@@ -73,7 +73,7 @@ run_suite() {
 
   # --- worktrees ---
   local o=$f/origin.git r=$f/repo w=$f/wtroot
-  git init -q --bare "$o"; gitq clone -q "$o" "$r" 2>/dev/null
+  git init -q -b main --bare "$o"; gitq clone -q "$o" "$r" 2>/dev/null
   (cd "$r" && echo 1 >f && gitq add f && gitq commit -qm init && gitq push -q origin main 2>/dev/null)
   mkwt() { # mkwt <name> : pushed clean worktree
     gitq -C "$r" worktree add -q -b "$1" "$w/$1" && gitq -C "$w/$1" push -q origin "$1" 2>/dev/null
