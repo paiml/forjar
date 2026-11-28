@@ -185,14 +185,25 @@ pub fn check_script(resource: &Resource) -> String {
             )
         }
         "uv" => {
+            // A pinned `version` is part of convergence: `uv tool list` prints
+            // `<name> v<version>` on the header line, so a wrong version must
+            // fail the check, not read as installed.
             let checks: Vec<String> = packages
                 .iter()
                 .map(|p| {
-                    verdict::assert_that(
-                        &format!(
+                    let cmd = match version {
+                        Some(v) => format!(
+                            "uv tool list 2>/dev/null | awk -v p={} -v v={} '$1==p && $2==(\"v\" v) {{f=1}} END {{exit !f}}'",
+                            sh_squote(p),
+                            sh_squote(v)
+                        ),
+                        None => format!(
                             "uv tool list 2>/dev/null | grep -q {}",
                             sh_squote(&format!("^{p}"))
                         ),
+                    };
+                    verdict::assert_that(
+                        &cmd,
                         &format!("installed:{p}"),
                         &format!("missing:{p}"),
                     )
