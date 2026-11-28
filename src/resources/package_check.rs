@@ -191,7 +191,7 @@ pub fn check_script(resource: &Resource) -> String {
             let checks: Vec<String> = packages
                 .iter()
                 .map(|p| {
-                    let cmd = match version {
+                    let cmd = match resource.version.as_deref() {
                         Some(v) => format!(
                             "uv tool list 2>/dev/null | awk -v p={} -v v={} '$1==p && $2==(\"v\" v) {{f=1}} END {{exit !f}}'",
                             sh_squote(p),
