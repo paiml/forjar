@@ -96,6 +96,7 @@ mod tests_package_c;
 mod tests_package_d;
 #[cfg(test)]
 mod tests_package_e;
+mod tests_package_uv_pin;
 #[cfg(test)]
 mod tests_user;
 #[cfg(test)]
