@@ -242,14 +242,24 @@ pub fn state_query_script(resource: &Resource) -> String {
             )
         }),
         "cargo" => cargo::state_query(packages),
-        "uv" => per_package_query(packages, |p| {
-            format!(
-                "uv tool list 2>/dev/null | grep -q {} && echo {} || echo {}",
-                sh_squote(&format!("^{p}")),
-                sh_squote(&format!("{p}=installed")),
-                sh_squote(&format!("{p}=MISSING"))
-            )
-        }),
+        // #1326: a pinned uv resource reports the installed version, so a
+        // version drift changes the state output (unpinned keeps `=installed`).
+        "uv" => match resource.version.as_deref() {
+            Some(_) => per_package_query(packages, |p| {
+                format!(
+                    "uv tool list 2>/dev/null | awk -v p={} 'BEGIN {{ o = p \"=MISSING\" }} $1 == p {{ o = p \"=\" $2 }} END {{ print o }}'",
+                    sh_squote(p)
+                )
+            }),
+            None => per_package_query(packages, |p| {
+                format!(
+                    "uv tool list 2>/dev/null | grep -q {} && echo {} || echo {}",
+                    sh_squote(&format!("^{p}")),
+                    sh_squote(&format!("{p}=installed")),
+                    sh_squote(&format!("{p}=MISSING"))
+                )
+            }),
+        },
         "brew" => per_package_query(packages, |p| {
             format!(
                 "brew list --versions {} 2>/dev/null || echo {}",

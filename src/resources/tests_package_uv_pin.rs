@@ -1,49 +1,96 @@
-//! #1326: uv pinned-version check (split out of tests_package.rs for the 500-line gate).
+//! #1326: uv pinned-version check and state (split out of tests_package.rs for the 500-line gate).
+use super::package::state_query_script;
 use super::package_check::check_script;
 use super::tests_package::make_apt_resource;
+use crate::core::types::Resource;
 
-/// #1326: a pinned uv version is verified by the check, not just presence.
-/// A fake `uv` on PATH prints the listing; the wrong version must fail.
-#[test]
-fn test_fj1326_uv_pinned_version_is_checked() {
+fn uv_resource(version: Option<&str>) -> Resource {
     let mut r = make_apt_resource(&["check-jsonschema"]);
     r.provider = Some("uv".to_string());
-    r.version = Some("0.38.0".to_string());
-    let script = check_script(&r);
-    let dir = std::env::temp_dir().join(format!("fj1326-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let uv = dir.join("uv");
-    let run = |listing: &str| -> i32 {
-        std::fs::write(&uv, format!("#!/bin/sh\nprintf '%s\\n' '{listing}'\n")).unwrap();
-        std::process::Command::new("chmod")
-            .arg("0755")
-            .arg(&uv)
-            .status()
-            .unwrap();
-        let path = format!(
-            "{}:{}",
-            dir.display(),
-            std::env::var("PATH").unwrap_or_default()
-        );
-        std::process::Command::new("sh")
-            .arg("-c")
-            .arg(&script)
-            .env("PATH", path)
-            .output()
-            .unwrap()
-            .status
-            .code()
-            .unwrap_or(-1)
-    };
+    r.version = version.map(str::to_string);
+    r
+}
+
+/// Run `script` under `sh` with a fake `uv` that prints `listing` (lines are
+/// separated by `\n`). The fake is a shell function, not a file on PATH: nothing
+/// is written to disk, so there is no temp path to clean up and no
+/// "Text file busy" race between parallel tests.
+fn run_with_uv_listing(script: &str, listing: &str) -> std::process::Output {
+    let body = format!("uv() {{ printf '%s\\n' '{listing}'; }}\n{script}");
+    std::process::Command::new("sh")
+        .arg("-c")
+        .arg(&body)
+        .output()
+        .unwrap()
+}
+
+fn check_exit(version: &str, listing: &str) -> i32 {
+    let script = check_script(&uv_resource(Some(version)));
+    run_with_uv_listing(&script, listing)
+        .status
+        .code()
+        .unwrap_or(-1)
+}
+
+/// #1326: a pinned uv version is verified by the check, not just presence.
+#[test]
+fn test_fj1326_uv_pinned_version_is_checked() {
+    let script = check_script(&uv_resource(Some("0.38.0")));
     assert_ne!(
-        run("check-jsonschema v0.37.0"),
-        0,
+        run_with_uv_listing(&script, "check-jsonschema v0.37.0")
+            .status
+            .code(),
+        Some(0),
         "wrong version must not pass:\n{script}"
     );
     assert_eq!(
-        run("check-jsonschema v0.38.0"),
-        0,
+        run_with_uv_listing(&script, "check-jsonschema v0.38.0")
+            .status
+            .code(),
+        Some(0),
         "pinned version must pass:\n{script}"
     );
-    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The check must accept every spelling the install (`uv tool install p==v`)
+/// accepts for the same version, or a valid pin can never converge.
+#[test]
+fn test_fj1326_uv_pin_equivalent_spellings_converge() {
+    assert_eq!(check_exit("0.38.0", "check-jsonschema v0.38"), 0);
+    assert_eq!(check_exit("v0.38.0", "check-jsonschema v0.38.0"), 0);
+    assert_eq!(check_exit("1.0", "check-jsonschema v1.0.0"), 0);
+}
+
+/// A longer or different version, or a longer package name, must not match.
+#[test]
+fn test_fj1326_uv_pin_is_exact() {
+    assert_ne!(check_exit("0.38.0", "check-jsonschema v0.38.01"), 0);
+    assert_ne!(check_exit("0.38.0", "check-jsonschema-x v0.38.0"), 0);
+    assert_ne!(check_exit("0.38.0", "check-jsonschema v0.38.0.1"), 0);
+}
+
+/// `0.38.*` is what `uv tool install p==0.38.*` accepts: any 0.38.x passes.
+#[test]
+fn test_fj1326_uv_pin_wildcard() {
+    assert_eq!(check_exit("0.38.*", "check-jsonschema v0.38.3"), 0);
+    assert_ne!(check_exit("0.38.*", "check-jsonschema v0.39.0"), 0);
+    assert_ne!(check_exit("0.38.*", "check-jsonschema v0.380.0"), 0);
+}
+
+/// The state query must report the installed version, so a version drift
+/// changes the query output.
+#[test]
+fn test_fj1326_uv_pinned_state_reports_version() {
+    let script = state_query_script(&uv_resource(Some("0.38.0")));
+    let out = run_with_uv_listing(&script, "check-jsonschema v0.37.0");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        stdout.contains("check-jsonschema=v0.37.0"),
+        "state must carry the installed version, got: {stdout}"
+    );
+    let missing = run_with_uv_listing(&script, "other v1.0.0");
+    assert!(
+        String::from_utf8_lossy(&missing.stdout).contains("check-jsonschema=MISSING"),
+        "absent package must report MISSING"
+    );
 }
