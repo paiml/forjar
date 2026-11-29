@@ -4,7 +4,7 @@
 //! Split out of `mod.rs` because that file reached the 500-line gate while
 //! PMAT-534 was adding to it. Nothing here asserts anything.
 
-use super::{HEAD_REF, PR, PREV_TAG};
+use super::{stub_gh, Fixture, HEAD_REF, PR, PREV_TAG};
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
@@ -12,7 +12,7 @@ use std::path::Path;
 /// release object `gh release view` answers with. Only `$1` tells them apart.
 fn stub_body(head: &str) -> String {
     format!(
-        r#"{{"number":{PR},"mergedAt":"2026-09-05T00:00:00Z","mergeCommit":{{"oid":"{head}"}},"headRefName":"{HEAD_REF}"}}"#
+        r#"{{"number":{PR},"mergedAt":"2026-09-05T00:00:00Z","mergeCommit":{{"oid":"{head}"}},"headRefName":"{HEAD_REF}","headRefOid":"{head}"}}"#
     )
 }
 
@@ -136,7 +136,7 @@ pub(crate) fn stub_gh_release_paged(fx: &super::Fixture, n: usize, mode: &str) -
     let row = |num: usize, t: i64| {
         let h = &fx.head;
         format!(
-            r#"{{"number":{num},"t":{t},"mergeCommit":{{"oid":"{h}"}},"headRefName":"{}","title":"t","body":"b"}}"#,
+            r#"{{"number":{num},"t":{t},"mergeCommit":{{"oid":"{h}"}},"headRefName":"{}","headRefOid":"{h}","title":"t","body":"b"}}"#,
             super::HEAD_REF
         )
     };
@@ -170,4 +170,19 @@ echo "$f"
         r = r.display(),
     );
     install(dir, "gh_paged", &body)
+}
+
+impl Fixture {
+    /// `gh` answering with one merged PR whose merge commit is in this
+    /// release, on the branch [`HEAD_REF`].
+    pub(crate) fn gh_reporting_the_pr(&self) -> String {
+        stub_gh(
+            self.root.parent().expect("tempdir"),
+            "gh-one-pr",
+            &format!(
+                r#"[{{"number":{PR},"mergedAt":"2026-09-05T00:00:00Z","mergeCommit":{{"oid":"{0}"}},"headRefName":"{HEAD_REF}","headRefOid":"{0}"}}]"#,
+                self.head
+            ),
+        )
+    }
 }
