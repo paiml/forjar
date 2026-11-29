@@ -13,7 +13,7 @@ use crate::resources::verdict;
 /// `-v want=<pin>`. `canon` drops a leading `v` and trailing `.0` components on
 /// both sides; a `X.Y.*` pin is a prefix match on whole components. Exits 0 only
 /// when the package line matches.
-const UV_PIN_AWK: &str = r#"function canon(s,  n, a, i, o) { sub(/^v/, "", s); n = split(s, a, "."); while (n > 1 && a[n] == "0") n--; o = a[1]; for (i = 2; i <= n; i++) o = o "." a[i]; return o } BEGIN { w = want; star = (w ~ /\.\*$/); if (star) w = substr(w, 1, length(w) - 2); w = canon(w) } $1 == p { g = canon($2); if (star) ok = (g == w || index(g, w ".") == 1); else ok = (g == w); if (ok) f = 1 } END { exit !f }"#;
+const UV_PIN_AWK: &str = r#"function canon(s,  n, a, i, o) { sub(/^v/, "", s); n = split(s, a, "."); while (n > 1 && a[n] == "0") n--; o = a[1]; for (i = 2; i <= n; i++) o = o "." a[i]; return o } BEGIN { w = want; star = (w ~ /\.\*$/); if (star) { w = substr(w, 1, length(w) - 2); sub(/^v/, "", w); nw = split(w, wa, ".") } else w = canon(w) } $1 == p { if (star) { g = $2; sub(/^v/, "", g); ng = split(g, ga, "."); ok = 1; for (i = 1; i <= nw; i++) { gi = (i <= ng ? ga[i] : "0"); if (gi != wa[i]) { ok = 0; break } } } else ok = (canon($2) == w); if (ok) f = 1 } END { exit !f }"#;
 
 /// Generate shell script to check if packages are installed.
 pub fn check_script(resource: &Resource) -> String {

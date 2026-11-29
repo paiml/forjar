@@ -77,6 +77,18 @@ fn test_fj1326_uv_pin_wildcard() {
     assert_ne!(check_exit("0.38.*", "check-jsonschema v0.380.0"), 0);
 }
 
+/// A wildcard whose prefix ends in `.0` is significant: `1.0.*` is 1.0.x,
+/// not 1. Zeros must not be stripped from the prefix (review B1).
+#[test]
+fn test_fj1326_uv_pin_wildcard_zero_prefix_is_exact() {
+    assert_ne!(check_exit("1.0.*", "check-jsonschema v1.9.3"), 0);
+    assert_ne!(check_exit("1.0.*", "check-jsonschema v2.0.0"), 0);
+    assert_ne!(check_exit("1.0.0.*", "check-jsonschema v1.5"), 0);
+    assert_eq!(check_exit("1.0.*", "check-jsonschema v1.0.4"), 0);
+    assert_eq!(check_exit("1.0.*", "check-jsonschema v1.0"), 0);
+    assert_eq!(check_exit("1.0.0.*", "check-jsonschema v1.0.0.9"), 0);
+}
+
 /// The state query must report the installed version, so a version drift
 /// changes the query output.
 #[test]
