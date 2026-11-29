@@ -9,6 +9,12 @@ use crate::core::types::Resource;
 use crate::resources::package::parse_cargo_features;
 use crate::resources::verdict;
 
+/// awk over `uv tool list` for a pinned version (#1326). Inputs: `-v p=<name>`,
+/// `-v want=<pin>`. `canon` drops a leading `v` and trailing `.0` components on
+/// both sides; a `X.Y.*` pin is a prefix match on whole components. Exits 0 only
+/// when the package line matches.
+const UV_PIN_AWK: &str = r#"function canon(s,  n, a, i, o) { sub(/^v/, "", s); n = split(s, a, "."); while (n > 1 && a[n] == "0") n--; o = a[1]; for (i = 2; i <= n; i++) o = o "." a[i]; return o } BEGIN { w = want; star = (w ~ /\.\*$/); if (star) { w = substr(w, 1, length(w) - 2); sub(/^v/, "", w); nw = split(w, wa, ".") } else w = canon(w) } $1 == p { if (star) { g = $2; sub(/^v/, "", g); ng = split(g, ga, "."); ok = 1; for (i = 1; i <= nw; i++) { gi = (i <= ng ? ga[i] : "0"); if (gi != wa[i]) { ok = 0; break } } } else ok = (canon($2) == w); if (ok) f = 1 } END { exit !f }"#;
+
 /// Generate shell script to check if packages are installed.
 pub fn check_script(resource: &Resource) -> String {
     let provider = resource.provider.as_deref().unwrap_or("apt");
@@ -185,17 +191,26 @@ pub fn check_script(resource: &Resource) -> String {
             )
         }
         "uv" => {
+            // A pinned `version` is part of convergence: `uv tool list` prints
+            // `<name> v<version>` on the header line, so a wrong version must
+            // fail the check, not read as installed. The comparison mirrors what
+            // `uv tool install p==v` accepts: a leading `v` and trailing `.0`
+            // components are not significant, and `X.Y.*` matches any `X.Y.n`.
             let checks: Vec<String> = packages
                 .iter()
                 .map(|p| {
-                    verdict::assert_that(
-                        &format!(
+                    let cmd = match resource.version.as_deref() {
+                        Some(v) => format!(
+                            "uv tool list 2>/dev/null | awk -v p={} -v want={} '{UV_PIN_AWK}'",
+                            sh_squote(p),
+                            sh_squote(v)
+                        ),
+                        None => format!(
                             "uv tool list 2>/dev/null | grep -q {}",
                             sh_squote(&format!("^{p}"))
                         ),
-                        &format!("installed:{p}"),
-                        &format!("missing:{p}"),
-                    )
+                    };
+                    verdict::assert_that(&cmd, &format!("installed:{p}"), &format!("missing:{p}"))
                 })
                 .collect();
             finish(resource, checks)
