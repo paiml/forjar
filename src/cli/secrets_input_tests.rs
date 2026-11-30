@@ -185,3 +185,37 @@ fn from_file_errors_name_no_path() {
         resolve_encrypt_input(Some(Path::new("/nonexistent/hunter2SECRET")), &[]).unwrap_err();
     assert!(!err.contains("hunter2SECRET"), "{err}");
 }
+
+/// `help` counts only in the SUBCOMMAND slot (after global flags), any case.
+#[test]
+fn argv_is_help_only_in_subcommand_slot() {
+    assert!(argv_is_help(&args(&["forjar", "help"])));
+    assert!(argv_is_help(&args(&["forjar", "HELP"])));
+    assert!(argv_is_help(&args(&["forjar", "--verbose", "help"])));
+    assert!(!argv_is_help(&args(&["forjar", "apply", "-f", "help"])));
+    assert!(!argv_is_help(&args(&["forjar", "apply"])));
+    assert!(!argv_is_help::<&str>(&[]));
+}
+
+/// A later `secret*` word (case-insensitive) after the subcommand slot is
+/// flagged; a plain command with no secrets word is not.
+#[test]
+fn argv_has_later_secrets_word_cases() {
+    assert!(argv_has_later_secrets_word(&args(&[
+        "forjar",
+        "--verbose",
+        "S",
+        "secrets",
+        "encrypt"
+    ])));
+    assert!(argv_has_later_secrets_word(&args(&[
+        "forjar", "apply", "Secrets"
+    ])));
+    assert!(argv_has_later_secrets_word(&args(&[
+        "forjar", "apply", "-f", "x", "secretS"
+    ])));
+    assert!(!argv_has_later_secrets_word(&args(&[
+        "forjar", "apply", "-f", "x"
+    ])));
+    assert!(!argv_has_later_secrets_word::<&str>(&[]));
+}
