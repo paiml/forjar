@@ -7,10 +7,13 @@
 //! `write_all` and asserted `resp.contains("200 OK")`, which could not observe any
 //! of it.
 
-use super::webhook_server::run_webhook_server;
+use super::webhook_server::{run_webhook_server, validate_for_display};
 use super::webhook_sig::{canonical_payload, compute_hmac_hex, unix_now};
-use super::webhook_source::WebhookConfig;
+use super::webhook_source::{
+    validate_request_at, ValidationResult, WebhookConfig, WebhookRequest, SIG_HEADER,
+};
 use crate::core::types::InfraEvent;
+use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -418,5 +421,52 @@ fn bad_config_does_not_bind() {
     assert!(
         bound,
         "port {port} was still bound 1s after a rejected config — the server left a listener"
+    );
+}
+
+// ── validate_for_display: the CLI dry-run entry point (#1343) ────────────────
+
+/// A POST to `/webhook` carrying the given forjar signature header.
+fn display_request(body: &[u8], sig: &str) -> WebhookRequest {
+    WebhookRequest {
+        method: "POST".to_string(),
+        path: "/webhook".to_string(),
+        headers: HashMap::from([(SIG_HEADER.to_string(), sig.to_string())]),
+        body: body.to_vec(),
+        source_ip: None,
+    }
+}
+
+#[test]
+fn validate_for_display_accepts_valid_signature() {
+    let config = config_for(0);
+    let body = br#"{"action":"deploy"}"#;
+    let req = display_request(body, &sign("/webhook", body, unix_now()));
+
+    let shown = validate_for_display(&config, &req);
+    assert_eq!(shown, ValidationResult::Valid);
+    assert_eq!(shown, validate_request_at(&config, &req, unix_now()));
+}
+
+#[test]
+fn validate_for_display_rejects_bad_signature() {
+    let config = config_for(0);
+    let body = br#"{"action":"deploy"}"#;
+    let good = sign("/webhook", body, unix_now());
+
+    // Flip the last hex digit of the v1 MAC: a one-byte change must flip the verdict.
+    let mut bad = good.clone();
+    let last = bad.pop().expect("signature is non-empty");
+    bad.push(if last == '0' { '1' } else { '0' });
+
+    let shown = validate_for_display(&config, &display_request(body, &bad));
+    assert_eq!(shown, ValidationResult::SignatureInvalid);
+    assert_eq!(
+        shown,
+        validate_request_at(&config, &display_request(body, &bad), unix_now())
+    );
+    assert_eq!(
+        validate_for_display(&config, &display_request(body, &good)),
+        ValidationResult::Valid
     );
 }
