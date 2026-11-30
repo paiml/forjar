@@ -102,3 +102,28 @@ fn plan_hash_is_stable_and_order_independent() {
         "plan-hash must be order-independent"
     );
 }
+
+#[test]
+fn i5_proved_when_all_declarative() {
+    let r = report("  a: { type: file, machine: m1, path: /etc/a, content: x }\n");
+    let i5 = inv(&r, "I5");
+    assert_eq!(i5.state, Assurance::Proved);
+    assert_eq!(
+        i5.detail,
+        "plan-idem 1/1 declarative; effect-idem 0 opaque UNKNOWN"
+    );
+}
+
+#[test]
+fn i5_unknown_when_a_task_is_present() {
+    let r = report(
+        "  a: { type: file, machine: m1, path: /etc/a, content: x }\n  t: { type: task, machine: m1, command: \"true\" }\n",
+    );
+    let i5 = inv(&r, "I5");
+    assert_eq!(i5.state, Assurance::Unknown);
+    assert!(
+        i5.detail.contains("effect-idem 1 opaque UNKNOWN"),
+        "detail: {}",
+        i5.detail
+    );
+}
