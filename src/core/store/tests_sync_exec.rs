@@ -458,3 +458,59 @@ fn parse_provider_other_error() {
     let err = parse_provider("brew").unwrap_err();
     assert!(err.contains("unknown provider: brew"));
 }
+
+// FJ-1340: `diff_all_entries` covers the store-dir read error, the empty
+// store, and the dot-dir / plain-file skips in `collect_diffable_entries`.
+fn diff_fixture_machine() -> crate::core::types::Machine {
+    crate::core::types::Machine {
+        hostname: "localhost".to_string(),
+        addr: "127.0.0.1".to_string(),
+        user: "root".to_string(),
+        arch: std::env::consts::ARCH.to_string(),
+        ssh_key: None,
+        roles: Vec::new(),
+        transport: None,
+        container: None,
+        pepita: None,
+        cost: 0,
+        allowed_operators: vec![],
+    }
+}
+
+#[test]
+fn diff_all_entries_missing_dir_is_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let missing = dir.path().join("no-such-store");
+    let err = super::sync_exec::diff_all_entries(&missing, &diff_fixture_machine(), Some(5))
+        .expect_err("a missing store dir must not read as an empty store");
+    assert!(err.starts_with("read store dir"), "got: {err}");
+}
+
+#[test]
+fn diff_all_entries_empty_dir_is_empty() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = super::sync_exec::diff_all_entries(dir.path(), &diff_fixture_machine(), Some(5))
+        .expect("an empty store dir is a valid store");
+    assert!(out.is_empty());
+}
+
+#[test]
+fn diff_all_entries_skips_dot_dirs_and_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let meta = meta_with_provenance("hid", "apt", "curl", "blake3:old_hash");
+    assert!(has_diffable_provenance(&meta), "fixture must be diffable");
+    let hidden = dir.path().join(".hidden");
+    std::fs::create_dir(&hidden).unwrap();
+    std::fs::write(
+        hidden.join("meta.yaml"),
+        serde_yaml_ng::to_string(&meta).unwrap(),
+    )
+    .unwrap();
+    std::fs::write(dir.path().join("stray.txt"), "not an entry").unwrap();
+    let out =
+        super::sync_exec::diff_all_entries(dir.path(), &diff_fixture_machine(), Some(5)).unwrap();
+    assert!(
+        out.is_empty(),
+        "dot dirs and plain files are not store entries"
+    );
+}
