@@ -6233,8 +6233,7 @@ roadmap:
   phases: []
   subtasks: []
   estimated_effort: null
-  labels:
-  - release:v1.34.2
+  labels: []
   notes: null
   release: 1.35.0
 - id: GH-749
@@ -9158,8 +9157,7 @@ roadmap:
   phases: []
   subtasks: []
   estimated_effort: null
-  labels:
-  - release:v1.34.2
+  labels: []
   notes: null
   release: 1.35.0
 - id: GH-1026
@@ -9176,8 +9174,7 @@ roadmap:
   phases: []
   subtasks: []
   estimated_effort: null
-  labels:
-  - release:v1.34.2
+  labels: []
   notes: 'RULING CADENCE-48H 2026-11-26: one retro row per pre-freeze PR so gate T can link it; data only, no waiver.'
   release: 1.34.2
 - id: GH-1087
@@ -9194,8 +9191,7 @@ roadmap:
   phases: []
   subtasks: []
   estimated_effort: null
-  labels:
-  - release:v1.34.2
+  labels: []
   notes: 'RULING CADENCE-48H 2026-11-26: one retro row per pre-freeze PR so gate T can link it; data only, no waiver.'
   release: 1.34.2
 - id: GH-1091
@@ -9212,8 +9208,7 @@ roadmap:
   phases: []
   subtasks: []
   estimated_effort: null
-  labels:
-  - release:v1.34.2
+  labels: []
   notes: 'RULING CADENCE-48H 2026-11-26: one retro row per pre-freeze PR so gate T can link it; data only, no waiver.'
   release: 1.34.2
 - id: GH-1094
@@ -9230,8 +9225,7 @@ roadmap:
   phases: []
   subtasks: []
   estimated_effort: null
-  labels:
-  - release:v1.34.2
+  labels: []
   notes: 'RULING CADENCE-48H 2026-11-26: one retro row per pre-freeze PR so gate T can link it; data only, no waiver.'
   release: 1.34.2
 - id: GH-1218
@@ -9248,8 +9242,7 @@ roadmap:
   phases: []
   subtasks: []
   estimated_effort: null
-  labels:
-  - release:v1.34.2
+  labels: []
   notes: 'RULING CADENCE-48H 2026-11-26: one retro row per pre-freeze PR so gate T can link it; data only, no waiver.'
   release: 1.34.2
 - id: GH-1219
@@ -9266,8 +9259,7 @@ roadmap:
   phases: []
   subtasks: []
   estimated_effort: null
-  labels:
-  - release:v1.34.2
+  labels: []
   notes: 'RULING CADENCE-48H 2026-11-26: one retro row per pre-freeze PR so gate T can link it; data only, no waiver.'
   release: 1.34.2
 - id: GH-1289
@@ -9284,8 +9276,7 @@ roadmap:
   phases: []
   subtasks: []
   estimated_effort: null
-  labels:
-  - release:v1.34.2
+  labels: []
   notes: 'data only: the PR merged without a ticket; this row cites issue #1289'
   release: 1.34.2
 - id: GH-1290
@@ -9302,8 +9293,7 @@ roadmap:
   phases: []
   subtasks: []
   estimated_effort: null
-  labels:
-  - release:v1.34.2
+  labels: []
   notes: 'data only: the PR merged without a ticket; this row cites issue #1290'
   release: 1.34.2
 - id: GH-1254
@@ -9320,7 +9310,24 @@ roadmap:
   phases: []
   subtasks: []
   estimated_effort: null
-  labels:
-  - release:v1.34.2
+  labels: []
   notes: 'data only: the PR merged without a ticket; this row cites issue #1254'
   release: 1.34.2
+- id: PMAT-1283
+  github_issue: 1283
+  item_type: task
+  title: 'gate T: waive v1.34.2''s eleven unticketed PRs, by operator ruling ("Waive v1.34.2 only"), and no other release or PR'
+  status: inprogress
+  priority: critical
+  assigned_to: null
+  created: 2026-11-30T19:45:00Z
+  updated: 2026-11-30T19:45:00Z
+  spec: null
+  acceptance_criteria: []
+  phases: []
+  subtasks: []
+  estimated_effort: null
+  labels:
+  - kind:code
+  - release:v1.34.3
+  notes: 'Ruling: operator, verbatim, arbiter-cop relay 2026-11-30T17:51Z. Waiver pinned in scripts/dogfood/lib/waiver.sh.'

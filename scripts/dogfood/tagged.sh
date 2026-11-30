@@ -101,6 +101,8 @@ number_word() {
 . "$(dirname "${BASH_SOURCE[0]}")/lib/releases.sh"
 # shellcheck source=scripts/dogfood/lib/cratesio.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib/cratesio.sh"
+# shellcheck source=scripts/dogfood/lib/waiver.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib/waiver.sh"
 
 # The clock. Overridable ONLY so the falsification tests can stand at a chosen
 # instant; the cadence arm measures the wall clock by design.
@@ -178,7 +180,10 @@ harness_regime() {
   if [ -n "$DOGFOOD_WINDOW_STRAYS" ]; then
     fail "${1}: PR(s) ${DOGFOOD_WINDOW_STRAYS} name a ticket id that is neither a row of docs/roadmaps/roadmap.yaml at HEAD nor declared by any row as its alias:<id> — a PR whose ticket is not on the roadmap is linked to nothing (declare the misnomer with: scripts/release-goal.sh alias STRAY OWNER)"
   fi
-  if [ -n "$DOGFOOD_WINDOW_UNTICKETED" ]; then
+  # The one ruled waiver (lib/waiver.sh): v1.34.2's eleven PRs, exactly.
+  if gate_t_waived "$1" "$DOGFOOD_WINDOW_UNTICKETED"; then
+    :
+  elif [ -n "$DOGFOOD_WINDOW_UNTICKETED" ]; then
     fail "${1}: PR(s) ${DOGFOOD_WINDOW_UNTICKETED} name no roadmap ticket in branch, title or body, so the release they shipped in can be linked to no ticket"
   fi
 }
@@ -440,6 +445,7 @@ for t in "$FLOOR" "$HARNESS_FLOOR" "$DOGFOOD_FLOOR"; do
     fail "the ledger's floor ${t} is not a tag origin carries: a floor that names no release bounds nothing"
   fi
 done
+gate_t_waiver_load
 dogfood_releases_field '.pr_ticket_aliases_frozen_at // ""'; ALIAS_FROZEN="$DOGFOOD_FIELD"
 case "$ALIAS_FROZEN" in
   v*)
