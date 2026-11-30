@@ -1,5 +1,6 @@
 use crate::core::{secrets, types::*};
 use std::borrow::Cow;
+use std::cell::Cell;
 use std::collections::HashMap;
 
 /// FJ-2300: Resolve a secret value using the configured provider.
@@ -121,16 +122,20 @@ fn resolve_variable<'a>(
     params: &HashMap<String, serde_yaml_ng::Value>,
     machines: &'a indexmap::IndexMap<String, Machine>,
     secrets_cfg: &SecretsConfig,
+    taint: &Cell<bool>,
 ) -> Result<Cow<'a, str>, String> {
     if let Some(param_key) = key.strip_prefix("params.") {
-        return Ok(Cow::Owned(
-            params
-                .get(param_key)
-                .map(yaml_value_to_string)
-                .ok_or_else(|| format!("unknown param: {param_key}"))?,
-        ));
+        let value = params
+            .get(param_key)
+            .map(yaml_value_to_string)
+            .ok_or_else(|| format!("unknown param: {param_key}"))?;
+        if value_is_secretish(&value, params, 4) {
+            taint.set(true);
+        }
+        return Ok(Cow::Owned(value));
     }
     if let Some(secret_key) = key.strip_prefix("secrets.") {
+        taint.set(true);
         return Ok(Cow::Owned(resolve_secret(secret_key, secrets_cfg)?));
     }
     if key.starts_with("machine.") {
@@ -145,11 +150,49 @@ fn resolve_variable<'a>(
         ));
     }
     if key.contains('(') {
-        return Ok(Cow::Owned(super::functions::resolve_function(
-            key, params, machines,
+        return Ok(Cow::Owned(super::functions::resolve_function_tainted(
+            key, params, machines, taint,
         )?));
     }
     Err(format!("unknown template variable: {key}"))
+}
+
+/// True when `text` is or contains a secret by provenance: an `ENC[` marker, a
+/// `{{ secrets.* }}` reference, an `env(...)` call, or a `{{ params.NAME }}`
+/// whose own value is secret-bearing in turn. `depth` bounds the param chain.
+pub(crate) fn value_is_secretish(
+    text: &str,
+    params: &HashMap<String, serde_yaml_ng::Value>,
+    depth: u8,
+) -> bool {
+    if text.contains("ENC[") {
+        return true;
+    }
+    text.match_indices("{{").any(|(open, _)| {
+        text[open + 2..].split("}}").next().is_some_and(|inner| {
+            let squeezed: String = inner.chars().filter(|c| !c.is_whitespace()).collect();
+            if squeezed.starts_with("secrets.") || squeezed.contains("env(") {
+                return true;
+            }
+            depth > 0
+                && squeezed.strip_prefix("params.").is_some_and(|name| {
+                    params.get(name).is_some_and(|v| {
+                        value_is_secretish(&yaml_value_to_string(v), params, depth - 1)
+                    })
+                })
+        })
+    })
+}
+
+thread_local! {
+    /// Accumulates the taint of every template resolved on this thread since the
+    /// last [`take_resolution_taint`], so a whole-resource resolve can report it.
+    static RESOLUTION_TAINT: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Clear and return the thread's accumulated resolution taint.
+pub fn take_resolution_taint() -> bool {
+    RESOLUTION_TAINT.with(|t| t.replace(false))
 }
 
 /// Resolve a machine.NAME.FIELD reference.
@@ -189,6 +232,26 @@ pub fn resolve_template_with_secrets(
     machines: &indexmap::IndexMap<String, Machine>,
     secrets_cfg: &SecretsConfig,
 ) -> Result<String, String> {
+    let (out, tainted) = resolve_template_tainted(template, params, machines, secrets_cfg)?;
+    if tainted {
+        RESOLUTION_TAINT.with(|t| t.set(true));
+    }
+    Ok(out)
+}
+
+/// Like [`resolve_template_with_secrets`], also reporting whether any
+/// substituted value came from a secret-bearing source: a `secrets.*` lookup,
+/// an `env(...)` call (at any nesting), a param that is or contains (through
+/// other params) an `ENC[age,...]` marker or secret reference, or the ENC
+/// decrypt step. The caller decides on the RESOLVED value's provenance, not on
+/// how the template was spelled.
+pub fn resolve_template_tainted(
+    template: &str,
+    params: &HashMap<String, serde_yaml_ng::Value>,
+    machines: &indexmap::IndexMap<String, Machine>,
+    secrets_cfg: &SecretsConfig,
+) -> Result<(String, bool), String> {
+    let taint = Cell::new(false);
     let mut result = template.to_string();
     let mut start = 0;
 
@@ -200,7 +263,7 @@ pub fn resolve_template_with_secrets(
         let close = open + close + 2;
         let key = result[open + 2..close - 2].trim();
 
-        let value = resolve_variable(key, params, machines, secrets_cfg)?;
+        let value = resolve_variable(key, params, machines, secrets_cfg, &taint)?;
         result.replace_range(open..close, &value);
         start = open + value.len();
     }
@@ -208,10 +271,13 @@ pub fn resolve_template_with_secrets(
     // forjar#674: an export shows an `ENC[age,...]` literal as written, the way
     // it shows `{{secrets.<key>}}` by name; it is never decrypted into a script.
     if secrets_cfg.provider.as_deref() == Some(EXPORT_REDACTED_SECRET_PROVIDER) {
-        return Ok(result);
+        return Ok((result, taint.get()));
     }
 
     // FJ-200: Decrypt any ENC[age,...] markers after template resolution
+    if secrets::has_encrypted_markers(&result) {
+        taint.set(true);
+    }
     #[cfg(feature = "encryption")]
     if secrets::has_encrypted_markers(&result) {
         let identities = secrets::load_identities(None)?;
@@ -222,5 +288,5 @@ pub fn resolve_template_with_secrets(
         return Err("ENC[age,...] markers found but forjar was compiled without encryption support. Rebuild with `--features encryption`.".to_string());
     }
 
-    Ok(result)
+    Ok((result, taint.get()))
 }

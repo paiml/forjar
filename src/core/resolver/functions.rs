@@ -1,4 +1,5 @@
 use crate::core::types::*;
+use std::cell::Cell;
 use std::collections::HashMap;
 
 /// A builtin template function's implementation.
@@ -46,13 +47,29 @@ const BUILTINS: &[(&str, usize, BuiltinImpl)] = &[
 ];
 
 /// Resolve a template function call like `upper(params.name)`.
+#[cfg(test)]
 pub(crate) fn resolve_function(
     expr: &str,
     params: &HashMap<String, serde_yaml_ng::Value>,
     machines: &indexmap::IndexMap<String, Machine>,
 ) -> Result<String, String> {
+    resolve_function_tainted(expr, params, machines, &Cell::new(false))
+}
+
+/// Like [`resolve_function`], but sets `taint` when any value that fed the
+/// result came from a secret-bearing source: an `env(...)` call at any nesting
+/// depth, or a `params.*` argument whose value is or contains a secret.
+pub(crate) fn resolve_function_tainted(
+    expr: &str,
+    params: &HashMap<String, serde_yaml_ng::Value>,
+    machines: &indexmap::IndexMap<String, Machine>,
+    taint: &Cell<bool>,
+) -> Result<String, String> {
     let (func_name, args_str) = split_call(expr)?;
-    let args = parse_func_args(args_str, params, machines)?;
+    if func_name == "env" {
+        taint.set(true);
+    }
+    let args = parse_func_args(args_str, params, machines, taint)?;
 
     let (_, arity, apply) = BUILTINS
         .iter()
@@ -86,10 +103,11 @@ fn parse_func_args(
     args_str: &str,
     params: &HashMap<String, serde_yaml_ng::Value>,
     machines: &indexmap::IndexMap<String, Machine>,
+    taint: &Cell<bool>,
 ) -> Result<Vec<String>, String> {
     split_top_level_args(args_str)
         .into_iter()
-        .map(|arg| resolve_func_arg(&arg, params, machines))
+        .map(|arg| resolve_func_arg(&arg, params, machines, taint))
         .collect()
 }
 
@@ -151,6 +169,7 @@ fn resolve_func_arg(
     arg: &str,
     params: &HashMap<String, serde_yaml_ng::Value>,
     machines: &indexmap::IndexMap<String, Machine>,
+    taint: &Cell<bool>,
 ) -> Result<String, String> {
     // Quoted literal — strip quotes and return
     if (arg.starts_with('"') && arg.ends_with('"'))
@@ -160,10 +179,7 @@ fn resolve_func_arg(
     }
     // Param reference — resolve from params
     if let Some(param_key) = arg.strip_prefix("params.") {
-        return params
-            .get(param_key)
-            .map(yaml_value_to_string)
-            .ok_or_else(|| format!("unknown param in function arg: {param_key}"));
+        return resolve_param_arg(param_key, params, taint);
     }
     // Machine reference
     if arg.starts_with("machine.") {
@@ -183,10 +199,26 @@ fn resolve_func_arg(
     }
     // Nested function call
     if arg.contains('(') {
-        return resolve_function(arg, params, machines);
+        return resolve_function_tainted(arg, params, machines, taint);
     }
     // Bare string (unquoted, no prefix) — treat as literal
     Ok(arg.to_string())
+}
+
+/// Resolve a `params.KEY` function argument, tainting when its value is secret-bearing.
+fn resolve_param_arg(
+    param_key: &str,
+    params: &HashMap<String, serde_yaml_ng::Value>,
+    taint: &Cell<bool>,
+) -> Result<String, String> {
+    let value = params
+        .get(param_key)
+        .map(yaml_value_to_string)
+        .ok_or_else(|| format!("unknown param in function arg: {param_key}"))?;
+    if super::template::value_is_secretish(&value, params, 4) {
+        taint.set(true);
+    }
+    Ok(value)
 }
 
 fn check_arg_count(func: &str, args: &[String], expected: usize) -> Result<(), String> {

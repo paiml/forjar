@@ -2,22 +2,79 @@
 //!
 //! Split out of `print_helpers` so that file stays under its size budget.
 
-use crate::core::types;
+use crate::core::{resolver, types};
 
-/// True when a change's content must never reach the terminal: the resource is
-/// `sensitive: true`, or its raw content names a secret, directly or through a
-/// param it references. Resolving the diff content (#1282) resolves secrets too,
-/// so without this `forjar plan` printed a decrypted credential.
+/// What a plan change's content diff may show.
+pub(crate) enum DiffContent {
+    /// Nothing to diff (not a create/update, or the resource has no content).
+    None,
+    /// The content is secret-bearing; it is never resolved into the output.
+    Withheld,
+    /// `(new_content, old_content)`; `old_content` is read from the resolved
+    /// `path` on Update only.
+    Show(String, Option<String>),
+}
+
+/// Decide what the diff of `change` may print.
+///
+/// The resource is `Withheld` when it is `sensitive: true`, when its raw content
+/// names a secret by spelling ([`names_secret`], a cheap pre-check), or, the
+/// real guard, when RESOLVING it substituted a value from a secret-bearing
+/// source (`secrets.*`, `env()`, a param that is or holds an `ENC[age,...]`
+/// marker or secret reference, the decrypt step). Spelling cannot enumerate every
+/// route to a secret; the resolved value's provenance can (#1337).
+pub(crate) fn diff_content(
+    change: &types::PlannedChange,
+    config: &types::ForjarConfig,
+) -> DiffContent {
+    if !matches!(
+        change.action,
+        types::PlanAction::Create | types::PlanAction::Update
+    ) {
+        return DiffContent::None;
+    }
+    let Some(resource) = config.resources.get(&change.resource_id) else {
+        return DiffContent::None;
+    };
+    if resource.sensitive
+        || resource
+            .content
+            .as_deref()
+            .is_some_and(|c| names_secret(c, &config.params, 1))
+    {
+        return DiffContent::Withheld;
+    }
+    let (resolved, tainted) = resolver::resolve_or_fallback_tainted(
+        &change.resource_id,
+        resource,
+        &config.params,
+        &config.machines,
+        &config.secrets,
+    );
+    if tainted {
+        return DiffContent::Withheld;
+    }
+    let Some(content) = resolved.content else {
+        return DiffContent::None;
+    };
+    let old_content = if matches!(change.action, types::PlanAction::Update) {
+        resolved
+            .path
+            .as_ref()
+            .and_then(|p| std::fs::read_to_string(p).ok())
+    } else {
+        None
+    };
+    DiffContent::Show(content, old_content)
+}
+
+/// True when the diff of `change` is withheld (see [`diff_content`]).
+#[cfg(test)]
 pub(crate) fn content_withheld(
     change: &types::PlannedChange,
     config: &types::ForjarConfig,
 ) -> bool {
-    config.resources.get(&change.resource_id).is_some_and(|r| {
-        r.sensitive
-            || r.content
-                .as_deref()
-                .is_some_and(|c| names_secret(c, &config.params, 1))
-    })
+    matches!(diff_content(change, config), DiffContent::Withheld)
 }
 
 /// True when `content` carries a value that resolves to a secret:
@@ -79,7 +136,7 @@ mod tests {
         );
         let yaml = format!("{base}    content: \"{content_expr}\"\n");
         let cfg = crate::core::parser::parse_config(&yaml).expect("parse");
-        content_withheld(&change(), &cfg)
+        matches!(diff_content(&change(), &cfg), DiffContent::Withheld)
     }
 
     fn withheld_for(content_expr: &str) -> bool {
@@ -129,6 +186,40 @@ mod tests {
         assert!(withheld_with("token={{params.tok}}", sref));
         let envref = "params:\n  tok: \"{{ env (\\\"X\\\") }}\"\n";
         assert!(withheld_with("token={{params.tok}}", envref));
+    }
+
+    /// #1337: the withhold decision follows the resolved value's provenance, so
+    /// a function wrapping an encrypted or secret-bearing param is withheld
+    /// whatever its spelling.
+    #[test]
+    fn functions_over_secret_params_are_withheld() {
+        let enc = "params:\n  tok: \"ENC[age,YWJj]\"\n";
+        assert!(withheld_with("token={{ trim(params.tok) }}", enc));
+        assert!(withheld_with("token={{ upper(params.tok) }}", enc));
+        assert!(withheld_with(
+            "token={{ default(params.tok, \\\"y\\\") }}",
+            enc
+        ));
+        let sref = "params:\n  tok: \"{{secrets.db}}\"\n";
+        assert!(withheld_with("{{params.tok}}", sref));
+        assert!(withheld_with("{{ trim(params.tok) }}", sref));
+        // A param chain: a -> b -> ENC.
+        let chain = "params:\n  a: \"{{params.b}}\"\n  b: \"ENC[age,YWJj]\"\n";
+        assert!(withheld_with("{{params.a}}", chain));
+    }
+
+    #[test]
+    fn nested_env_in_functions_is_withheld() {
+        assert!(withheld_for("{{ default(env(\\\"X\\\"), \\\"y\\\") }}"));
+        assert!(withheld_for("{{ upper(trim(env(\\\"X\\\"))) }}"));
+    }
+
+    #[test]
+    fn plain_params_through_functions_are_not_withheld() {
+        let plain = "params:\n  name: \"web\"\n";
+        assert!(!withheld_with("{{params.name}}", plain));
+        assert!(!withheld_with("{{ trim(params.name) }}", plain));
+        assert!(!withheld_with("{{ upper(params.name) }}", plain));
     }
 
     #[test]

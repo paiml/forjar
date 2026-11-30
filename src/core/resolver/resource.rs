@@ -307,6 +307,23 @@ pub fn resolve_or_fallback(
     )
 }
 
+/// [`resolve_or_fallback`], also reporting whether any template in the resource
+/// resolved a secret-bearing value (see `resolve_template_tainted`). On a
+/// resolution failure the unresolved resource is returned with the taint of the
+/// templates that did resolve.
+pub fn resolve_or_fallback_tainted(
+    resource_id: &str,
+    resource: &Resource,
+    params: &HashMap<String, serde_yaml_ng::Value>,
+    machines: &indexmap::IndexMap<String, Machine>,
+    secrets: &SecretsConfig,
+) -> (Resource, bool) {
+    super::template::take_resolution_taint();
+    let resolved = resolve_or_fallback(resource_id, resource, params, machines, secrets);
+    let tainted = super::template::take_resolution_taint();
+    (resolved, tainted)
+}
+
 /// Resolve every resource in a map. Use this anywhere a whole config is handed
 /// to a consumer that compares against live machine state.
 pub fn resolve_all(

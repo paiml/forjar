@@ -18,14 +18,14 @@ pub use data::{
 };
 pub use redaction::{carries_ciphertext, collect_secret_values, redact_transcript};
 pub use resource::{
-    has_unresolved_secret, resolve_all, resolve_or_fallback, resolve_resource_templates,
-    resolve_resource_templates_with_secrets, unresolved_secret_resources, with_secret_placeholders,
-    LINT_SECRET_PLACEHOLDER,
+    has_unresolved_secret, resolve_all, resolve_or_fallback, resolve_or_fallback_tainted,
+    resolve_resource_templates, resolve_resource_templates_with_secrets,
+    unresolved_secret_resources, with_secret_placeholders, LINT_SECRET_PLACEHOLDER,
 };
 pub use template::resolve_template;
 pub use template::{
-    redact_secrets, resolve_secret_with_provider, resolve_template_with_secrets,
-    EXPORT_REDACTED_SECRET_PROVIDER,
+    redact_secrets, resolve_secret_with_provider, resolve_template_tainted,
+    resolve_template_with_secrets, take_resolution_taint, EXPORT_REDACTED_SECRET_PROVIDER,
 };
 
 #[cfg(test)]
@@ -57,6 +57,8 @@ mod tests_resource;
 mod tests_resource_b;
 #[cfg(test)]
 mod tests_staleness;
+#[cfg(test)]
+mod tests_taint;
 #[cfg(test)]
 mod tests_template;
 #[cfg(test)]
