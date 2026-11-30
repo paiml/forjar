@@ -2654,7 +2654,7 @@ roadmap:
   priority: low
   assigned_to: null
   created: 2026-09-07T12:00:00Z
-  updated: 2026-09-07T12:00:00Z
+  updated: 2026-11-30T08:15:23Z
   spec: null
   acceptance_criteria: []
   phases: []
@@ -2662,6 +2662,7 @@ roadmap:
   estimated_effort: null
   labels:
   - kind:code
+  - release:v1.34.3
   notes: Named by the forjar-dogfood claims dossier; the gate counts the row and prints NOTE; nothing passes silently.
 - id: PMAT-190
   github_issue: null
@@ -8441,7 +8442,7 @@ roadmap:
   priority: high
   assigned_to: null
   created: 2026-11-15T18:15:00Z
-  updated: 2026-11-21T21:32:15.357499192+00:00
+  updated: 2026-11-30T08:15:23Z
   spec: null
   acceptance_criteria: []
   phases: []
@@ -8450,6 +8451,7 @@ roadmap:
   labels:
   - kind:code
   - release:v1.34.2
+  - release:v1.34.3
   notes: null
   epic: 764
 - id: PMAT-1186
