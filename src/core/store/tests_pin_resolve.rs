@@ -208,3 +208,61 @@ fn parse_uv_fallback_single_line() {
     let version = parse_resolved_version("uv", output).unwrap();
     assert_eq!(version, "2.31.0");
 }
+
+// ── check_pins_live: paths that need no live provider (no network, no ssh) ──
+
+fn local_test_machine() -> crate::core::types::Machine {
+    crate::core::types::Machine {
+        hostname: "local".to_string(),
+        addr: "localhost".to_string(),
+        user: "root".to_string(),
+        arch: "x86_64".to_string(),
+        ssh_key: None,
+        roles: vec![],
+        transport: None,
+        container: None,
+        cost: 0,
+        allowed_operators: vec![],
+        pepita: None,
+    }
+}
+
+#[test]
+fn check_pins_live_empty_lockfile_is_ok_empty() {
+    use super::lockfile::LockFile;
+    use super::pin_resolve::check_pins_live;
+    let lock = LockFile {
+        schema: "1.0".to_string(),
+        pins: std::collections::BTreeMap::new(),
+    };
+    let result = check_pins_live(&lock, &local_test_machine(), Some(5));
+    let v = result.expect("empty lockfile must not error");
+    assert!(v.is_empty());
+}
+
+#[test]
+fn check_pins_live_unknown_provider_is_skipped() {
+    use super::lockfile::{LockFile, Pin};
+    use super::pin_resolve::check_pins_live;
+    let mut pins = std::collections::BTreeMap::new();
+    pins.insert(
+        "pkg".to_string(),
+        Pin {
+            provider: "bogus".to_string(),
+            version: Some("1.0.0".to_string()),
+            hash: "blake3:0000".to_string(),
+            git_rev: None,
+            pin_type: None,
+        },
+    );
+    let lock = LockFile {
+        schema: "1.0".to_string(),
+        pins,
+    };
+    let result = check_pins_live(&lock, &local_test_machine(), Some(5));
+    let v = result.expect("unknown provider must not error");
+    assert!(
+        v.is_empty(),
+        "unknown provider must be skipped, not reported stale"
+    );
+}
