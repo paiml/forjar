@@ -2,7 +2,7 @@
 #![allow(clippy::unwrap_used)]
 
 use crate::core::parser::parse_config;
-use crate::core::prove::{prove, Assurance, InvariantResult, ProofReport};
+use crate::core::prove::{has_conflict, prove, Assurance, InvariantResult, ProofReport};
 
 fn report_with(machines: &str, resources: &str) -> ProofReport {
     let yaml = format!("version: \"1.0\"\nname: t\nmachines:\n{machines}resources:\n{resources}");
@@ -101,4 +101,13 @@ fn plan_hash_is_stable_and_order_independent() {
         a.plan_hash, b.plan_hash,
         "plan-hash must be order-independent"
     );
+}
+
+#[test]
+fn has_conflict_pins_duplicates() {
+    assert!(!has_conflict(&[]));
+    assert!(!has_conflict(&[7]));
+    assert!(!has_conflict(&[1, 2, 3]));
+    assert!(has_conflict(&[5, 9, 5]));
+    assert!(has_conflict(&[4, 4]));
 }
