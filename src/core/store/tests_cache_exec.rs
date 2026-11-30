@@ -1,8 +1,10 @@
 //! Tests for FJ-1360: Cache SSH execution.
 
 use super::cache::{build_inventory, CacheConfig, CacheEntry, CacheSource};
-use super::cache_exec::{pull_command, push_command};
-use super::substitution::{plan_substitution, SubstitutionContext, SubstitutionOutcome};
+use super::cache_exec::{execute_substitution, pull_command, push_command};
+use super::substitution::{
+    plan_substitution, SubstitutionContext, SubstitutionOutcome, SubstitutionPlan,
+};
 use crate::tripwire::hasher::hash_directory;
 use std::path::Path;
 
@@ -342,4 +344,48 @@ fn fj154_local_path_quoted() {
     // Local path is escaped; the embedded quote can't break out.
     assert!(cmd.contains("'\"'\"'"), "{cmd}");
     assert!(!cmd.contains("cp -a '/store/abc' '/cache';reboot"), "{cmd}");
+}
+
+fn subst_machine() -> crate::core::types::Machine {
+    crate::core::types::Machine {
+        hostname: "test".to_string(),
+        addr: "127.0.0.1".to_string(),
+        user: "root".to_string(),
+        arch: "x86_64".to_string(),
+        ssh_key: None,
+        roles: vec![],
+        transport: None,
+        container: None,
+        cost: 0,
+        allowed_operators: vec![],
+        pepita: None,
+    }
+}
+
+fn subst_plan(outcome: SubstitutionOutcome) -> SubstitutionPlan {
+    SubstitutionPlan {
+        steps: vec![],
+        outcome,
+        store_hash: "blake3:abc".to_string(),
+    }
+}
+
+#[test]
+fn execute_substitution_local_hit_returns_store_path() {
+    let plan = subst_plan(SubstitutionOutcome::LocalHit {
+        store_path: "/store/abc-pkg".to_string(),
+    });
+    let out = execute_substitution(&plan, &subst_machine(), Path::new("/store"), None);
+    assert_eq!(out, Ok("/store/abc-pkg".to_string()));
+}
+
+#[test]
+fn execute_substitution_cache_miss_errors_with_hash() {
+    let plan = subst_plan(SubstitutionOutcome::CacheMiss {
+        store_hash: "blake3:abc".to_string(),
+    });
+    let err = execute_substitution(&plan, &subst_machine(), Path::new("/store"), None).unwrap_err();
+    assert!(err.contains("cache miss for"), "{err}");
+    assert!(err.contains("blake3:abc"), "{err}");
+    assert!(err.contains("sandbox_run"), "{err}");
 }
