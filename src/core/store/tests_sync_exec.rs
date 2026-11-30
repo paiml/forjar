@@ -4,7 +4,7 @@ use super::meta::{Provenance, StoreMeta};
 use super::store_diff::{
     build_sync_plan, compute_diff, has_diffable_provenance, upstream_check_command, DiffResult,
 };
-use super::sync_exec::{DiffExecResult, SyncExecResult};
+use super::sync_exec::{diff_all_entries, DiffExecResult, SyncExecResult};
 
 fn meta_with_provenance(
     hash: &str,
@@ -457,4 +457,64 @@ fn parse_provider_apr() {
 fn parse_provider_other_error() {
     let err = parse_provider("brew").unwrap_err();
     assert!(err.contains("unknown provider: brew"));
+}
+
+// ── diff_all_entries: store scan (#1340) ─────────────────────────────────────
+
+fn scan_machine() -> crate::core::types::Machine {
+    crate::core::types::Machine {
+        hostname: "localhost".to_string(),
+        addr: "127.0.0.1".to_string(),
+        user: "root".to_string(),
+        arch: std::env::consts::ARCH.to_string(),
+        ssh_key: None,
+        roles: Vec::new(),
+        transport: None,
+        container: None,
+        pepita: None,
+        cost: 0,
+        allowed_operators: vec![],
+    }
+}
+
+/// Write a store entry whose meta carries diffable provenance. The provider is
+/// unknown, so `upstream_check_command` is None and the diff runs no command.
+fn write_diffable_entry(dir: &std::path::Path, name: &str) {
+    let entry = dir.join(name);
+    std::fs::create_dir_all(&entry).unwrap();
+    let meta = meta_with_provenance("aa", "bogus", "ref", "origin");
+    std::fs::write(
+        entry.join("meta.yaml"),
+        serde_yaml_ng::to_string(&meta).unwrap(),
+    )
+    .unwrap();
+}
+
+#[test]
+fn diff_all_entries_missing_dir_is_error() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let missing = dir.path().join("no-such-store");
+    let err = diff_all_entries(&missing, &scan_machine(), Some(1)).expect_err("missing dir");
+    assert!(err.starts_with("read store dir"), "got: {err}");
+}
+
+#[test]
+fn diff_all_entries_empty_dir_is_empty() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let results = diff_all_entries(dir.path(), &scan_machine(), Some(1)).expect("Ok");
+    assert!(results.is_empty());
+}
+
+#[test]
+fn diff_all_entries_skips_dot_dirs_and_files() {
+    let dir = tempfile::TempDir::new().unwrap();
+    // A visible entry with provenance is diffed: this proves the fixture is live.
+    write_diffable_entry(dir.path(), "visible");
+    // The same provenance under a dot-directory must be skipped.
+    write_diffable_entry(dir.path(), ".hidden");
+    // A plain file at the top level is not an entry.
+    std::fs::write(dir.path().join("stray.txt"), b"not an entry").unwrap();
+
+    let results = diff_all_entries(dir.path(), &scan_machine(), Some(1)).expect("Ok");
+    assert_eq!(results.len(), 1, "only the visible entry is diffed");
 }
