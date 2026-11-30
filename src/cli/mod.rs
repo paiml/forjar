@@ -219,6 +219,7 @@ mod policy_coverage;
 mod policy_install;
 mod preservation_check;
 mod print_helpers;
+mod print_withhold;
 mod privilege_analysis;
 pub mod progress;
 mod promote;

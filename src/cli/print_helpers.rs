@@ -1,6 +1,7 @@
 //! Plan printing and diff display helpers.
 
 use super::helpers::*;
+use super::print_withhold::content_withheld;
 use crate::core::{codegen, resolver, types};
 use std::path::Path;
 
@@ -61,32 +62,6 @@ pub(crate) fn change_content_diff(
         None
     };
     Some((content, old_content))
-}
-
-/// True when a change's content must never reach the terminal: the resource is
-/// `sensitive: true`, or its raw content names a `{{secrets.*}}` value. Resolving
-/// the diff content (#1282) resolves secrets too, so without this `forjar plan`
-/// printed a decrypted credential.
-pub(crate) fn content_withheld(
-    change: &types::PlannedChange,
-    config: &types::ForjarConfig,
-) -> bool {
-    config
-        .resources
-        .get(&change.resource_id)
-        .is_some_and(|r| r.sensitive || r.content.as_deref().is_some_and(names_secret))
-}
-
-/// True when a template in `content` names a secret. The resolver trims the key
-/// between the braces, so the check must too: `{{ secrets.x }}` and
-/// `{{\tsecrets.x}}` resolve exactly like `{{secrets.x}}`.
-fn names_secret(content: &str) -> bool {
-    content.match_indices("{{").any(|(open, _)| {
-        content[open + 2..]
-            .split("}}")
-            .next()
-            .is_some_and(|inner| inner.trim().starts_with("secrets."))
-    })
 }
 
 /// Print a single plan change entry, including optional content diff.
@@ -495,41 +470,5 @@ mod tests {
         assert_eq!(change_content_diff(&change, &cfg).expect("diff").0, "plain");
         assert!(!content_withheld(&change, &cfg));
         std::env::remove_var("FORJAR_SECRET_PLAN_DIFF_PROBE_1327");
-    }
-
-    /// The resolver trims the key inside `{{ }}`, so `{{ secrets.x }}` (spaced, or
-    /// tab-separated) resolves to the same credential as `{{secrets.x}}`. The
-    /// withhold check must see through that spacing too.
-    #[allow(clippy::disallowed_methods)]
-    #[test]
-    fn change_content_diff_withholds_spaced_secrets() {
-        std::env::set_var("FORJAR_SECRET_PLAN_DIFF_PROBE_1337", "s3cr3t-spaced-probe");
-        let base = "version: \"1.0\"\nname: t\nsecrets:\n  provider: env\nmachines:\n  m:\n    hostname: m\n    addr: 127.0.0.1\nresources:\n  a:\n    type: file\n    machine: m\n    path: /tmp/a\n";
-        let change = types::PlannedChange {
-            resource_id: "a".to_string(),
-            resource_type: types::ResourceType::File,
-            machine: "m".to_string(),
-            action: types::PlanAction::Create,
-            description: "create a".to_string(),
-        };
-        for spaced in [
-            "{{ secrets.plan-diff-probe-1337 }}",
-            "{{secrets.plan-diff-probe-1337 }}",
-            "{{ secrets.plan-diff-probe-1337}}",
-            "{{\tsecrets.plan-diff-probe-1337\t}}",
-        ] {
-            let yaml = format!("{base}    content: \"password={spaced}\"\n");
-            let cfg = crate::core::parser::parse_config(&yaml).expect("parse");
-            assert!(
-                change_content_diff(&change, &cfg).is_none(),
-                "diff printed for {spaced}"
-            );
-            assert!(content_withheld(&change, &cfg), "not withheld: {spaced}");
-        }
-        // A brace pair that merely contains the word is not a secret reference.
-        let plain = format!("{base}    content: \"text {{{{ params.secrets }}}} done\"\n");
-        let cfg = crate::core::parser::parse_config(&plain).expect("parse");
-        assert!(!content_withheld(&change, &cfg));
-        std::env::remove_var("FORJAR_SECRET_PLAN_DIFF_PROBE_1337");
     }
 }
