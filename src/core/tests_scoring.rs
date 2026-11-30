@@ -498,3 +498,41 @@ fn documentation_generic_name_no_bonus() {
     let doc = result.dimensions.iter().find(|d| d.code == "DOC").unwrap();
     assert_eq!(doc.score, 0);
 }
+
+// ============================================================================
+// compute_composite: direct coverage (empty, zero weights, rounding, weights)
+// ============================================================================
+
+fn dim(score: u32, weight: f64) -> DimensionScore {
+    DimensionScore {
+        code: "TST",
+        name: "test",
+        score,
+        weight,
+    }
+}
+
+#[test]
+fn compute_composite_empty_slice_is_zero() {
+    assert_eq!(compute_composite(&[]), 0);
+}
+
+#[test]
+fn compute_composite_zero_weight_is_zero() {
+    let dims = [dim(90, 0.0), dim(40, 0.0)];
+    assert_eq!(compute_composite(&dims), 0);
+}
+
+#[test]
+fn compute_composite_equal_weights_is_rounded_mean() {
+    // mean of 50 and 51 is 50.5 -> rounds to 51 (truncation would give 50)
+    let dims = [dim(50, 1.0), dim(51, 1.0)];
+    assert_eq!(compute_composite(&dims), 51);
+}
+
+#[test]
+fn compute_composite_respects_weights() {
+    // (100 * 3 + 0 * 1) / 4 = 75
+    let dims = [dim(100, 3.0), dim(0, 1.0)];
+    assert_eq!(compute_composite(&dims), 75);
+}
