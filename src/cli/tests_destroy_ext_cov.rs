@@ -136,7 +136,7 @@ fn write_destroy_log_no_matching_resource() {
     let mut locks = std::collections::HashMap::new();
     locks.insert("web".to_string(), lock);
     // Resource "nginx" doesn't exist in lock → pre_hash will be empty
-    super::destroy::write_destroy_log_entry(&log_path, "nginx", &resource, "web", &locks);
+    super::destroy::write_destroy_log_entry(&log_path, "nginx", &resource, "web", &locks, None);
     let content = std::fs::read_to_string(&log_path).unwrap();
     assert!(content.contains("nginx"));
     assert!(content.contains("\"pre_hash\":\"\""));
@@ -150,7 +150,7 @@ fn write_destroy_log_no_matching_machine() {
         serde_yaml_ng::from_str("type: package").unwrap();
     let locks = std::collections::HashMap::new();
     // Machine "db" not in locks → pre_hash will be empty
-    super::destroy::write_destroy_log_entry(&log_path, "pg", &resource, "db", &locks);
+    super::destroy::write_destroy_log_entry(&log_path, "pg", &resource, "db", &locks, None);
     let content = std::fs::read_to_string(&log_path).unwrap();
     assert!(content.contains("pg"));
 }

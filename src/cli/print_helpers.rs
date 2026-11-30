@@ -1,6 +1,7 @@
 //! Plan printing and diff display helpers.
 
 use super::helpers::*;
+use super::print_withhold::{diff_content, DiffContent};
 use crate::core::{codegen, resolver, types};
 use std::path::Path;
 
@@ -30,53 +31,15 @@ fn action_desc(action: &types::PlanAction, description: &str) -> String {
 /// still holds `{{params.*}}`, which would otherwise leak into the diff.
 /// Returns `(new_content, old_content)`; `old_content` is read from the
 /// resolved `path` on Update only. `None` when there is nothing to diff.
+#[cfg(test)]
 pub(crate) fn change_content_diff(
     change: &types::PlannedChange,
     config: &types::ForjarConfig,
 ) -> Option<(String, Option<String>)> {
-    if !matches!(
-        change.action,
-        types::PlanAction::Create | types::PlanAction::Update
-    ) {
-        return None;
+    match diff_content(change, config) {
+        DiffContent::Show(content, old) => Some((content, old)),
+        _ => None,
     }
-    if content_withheld(change, config) {
-        return None;
-    }
-    let resource = config.resources.get(&change.resource_id)?;
-    let resolved = resolver::resolve_or_fallback(
-        &change.resource_id,
-        resource,
-        &config.params,
-        &config.machines,
-        &config.secrets,
-    );
-    let content = resolved.content?;
-    let old_content = if matches!(change.action, types::PlanAction::Update) {
-        resolved
-            .path
-            .as_ref()
-            .and_then(|p| std::fs::read_to_string(p).ok())
-    } else {
-        None
-    };
-    Some((content, old_content))
-}
-
-/// True when a change's content must never reach the terminal: the resource is
-/// `sensitive: true`, or its raw content names a `{{secrets.*}}` value. Resolving
-/// the diff content (#1282) resolves secrets too, so without this `forjar plan`
-/// printed a decrypted credential.
-pub(crate) fn content_withheld(
-    change: &types::PlannedChange,
-    config: &types::ForjarConfig,
-) -> bool {
-    config.resources.get(&change.resource_id).is_some_and(|r| {
-        r.sensitive
-            || r.content
-                .as_deref()
-                .is_some_and(|c| c.contains("{{secrets."))
-    })
 }
 
 /// Print a single plan change entry, including optional content diff.
@@ -88,10 +51,14 @@ fn print_plan_change(change: &types::PlannedChange, config: Option<&types::Forja
     );
 
     // FJ-255/274: Show content diff for file resources on create/update
-    if let Some((content, old_content)) = config.and_then(|cfg| change_content_diff(change, cfg)) {
-        print_content_diff(&content, &change.action, old_content.as_deref());
-    } else if config.is_some_and(|cfg| content_withheld(change, cfg)) {
-        println!("    (content withheld: sensitive or carries a secret)");
+    match config.map(|cfg| diff_content(change, cfg)) {
+        Some(DiffContent::Show(content, old_content)) => {
+            print_content_diff(&content, &change.action, old_content.as_deref());
+        }
+        Some(DiffContent::Withheld) => {
+            println!("    (content withheld: sensitive or carries a secret)");
+        }
+        _ => {}
     }
 }
 
@@ -434,6 +401,7 @@ pub(crate) fn export_scripts(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::cli::print_withhold::content_withheld;
 
     /// #1282: the content diff must show resolved `{{params.*}}`, not the raw template.
     #[test]

@@ -181,6 +181,7 @@ impl Transcript {
     pub fn for_resource(
         resource: &crate::core::types::Resource,
         secrets: &crate::core::types::SecretsConfig,
+        params: &std::collections::HashMap<String, serde_yaml_ng::Value>,
     ) -> Self {
         Self {
             secrets: crate::core::resolver::collect_secret_values(resource, secrets),
@@ -189,8 +190,12 @@ impl Transcript {
             // and `collect_secret_values` cannot name it. A redactor with no
             // value to strike would write the decrypted bytes out verbatim —
             // the exact leak #406's criterion names — so such a resource is
-            // treated as `sensitive` whether or not it says so.
-            suppress: resource.sensitive || crate::core::resolver::carries_ciphertext(resource),
+            // treated as `sensitive` whether or not it says so. #1337: the same
+            // holds for an `env()` read and for a marker reached through a
+            // param, which the raw resource does not spell.
+            suppress: resource.sensitive
+                || crate::core::resolver::carries_ciphertext(resource)
+                || crate::core::resolver::secret_sources(resource, params).unnameable(),
         }
     }
 

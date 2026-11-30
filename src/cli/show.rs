@@ -38,9 +38,9 @@ pub(crate) fn cmd_show(
     resolver::resolve_data_sources(&mut config)?;
 
     // Resolve templates in all resources
+    // #1337: a secret-bearing resource is shown as declared, never resolved.
     for (_id, resource) in config.resources.iter_mut() {
-        *resource =
-            resolver::resolve_resource_templates(resource, &config.params, &config.machines)?;
+        *resource = resolver::resolve_for_display(resource, &config.params, &config.machines)?.0;
     }
 
     if let Some(resource_id) = resource_filter {
@@ -138,6 +138,9 @@ fn explain_json(
     Ok(())
 }
 
+/// What `explain` prints in place of a secret-bearing resource's scripts.
+pub(crate) const WITHHELD_SCRIPT: &str = "# (script withheld: sensitive or carries a secret)";
+
 /// FJ-271: Explain a resource — show raw YAML, resolved templates, codegen script, transport.
 pub(crate) fn cmd_explain(file: &Path, resource_id: &str, json: bool) -> Result<(), String> {
     let config = parse_and_validate(file)?;
@@ -151,13 +154,24 @@ pub(crate) fn cmd_explain(file: &Path, resource_id: &str, json: bool) -> Result<
         types::MachineTarget::Single(m) => m.clone(),
         types::MachineTarget::Multiple(ms) => ms.first().cloned().unwrap_or_default(),
     };
-    let resolved =
-        resolver::resolve_resource_templates(resource, &config.params, &config.machines)?;
+    // #1337: a secret-bearing resource is explained as declared; its scripts,
+    // which would carry every resolved value, are withheld.
+    let (resolved, withheld) =
+        resolver::resolve_for_display(resource, &config.params, &config.machines)?;
 
     let transport_type = detect_transport_type(&machine_name, &config.machines);
 
-    let apply_script = codegen::apply_script(&resolved).ok();
-    let check_script = codegen::check_script(&resolved).ok();
+    let (apply_script, check_script) = if withheld {
+        (
+            Some(WITHHELD_SCRIPT.to_string()),
+            Some(WITHHELD_SCRIPT.to_string()),
+        )
+    } else {
+        (
+            codegen::apply_script(&resolved).ok(),
+            codegen::check_script(&resolved).ok(),
+        )
+    };
 
     if json {
         return explain_json(

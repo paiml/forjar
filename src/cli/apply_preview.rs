@@ -33,26 +33,43 @@ pub(super) fn print_generated_scripts(args: &ApplyArgs) -> Result<(), String> {
     let config = parse_and_validate(&args.file)?;
     println!("Generated scripts for {}:", config.name);
     for (id, resource) in &config.resources {
-        let resolved = resolver::resolve_or_fallback(
-            id,
-            resource,
-            &config.params,
-            &config.machines,
-            &config.secrets,
-        );
-        println!("\n# ── {} ({}) ──", id, machine_label(&resolved));
-        match codegen::apply_script(&resolved) {
-            Ok(script) => println!("{script}"),
-            Err(e) => println!("# (no script could be generated: {e})"),
-        }
+        println!("{}", preview_block(id, resource, &config));
     }
     println!("\n--preview: the apply follows.");
     Ok(())
 }
 
+/// The header and script `--preview` prints for one resource.
+///
+/// #1337: a generated script carries every resolved value verbatim (a file's
+/// content as a base64 heredoc, a command as written), so a secret-bearing
+/// resource ([`resolver::is_secret_bearing`]) prints its header and a
+/// withhold note, never its script.
+pub(super) fn preview_block(
+    id: &str,
+    resource: &types::Resource,
+    config: &types::ForjarConfig,
+) -> String {
+    let header = format!("\n# ── {} ({}) ──", id, machine_label(&resource.machine));
+    if resolver::is_secret_bearing(resource, &config.params) {
+        return format!("{header}\n# (script withheld: sensitive or carries a secret)");
+    }
+    let resolved = resolver::resolve_or_fallback(
+        id,
+        resource,
+        &config.params,
+        &config.machines,
+        &config.secrets,
+    );
+    match codegen::apply_script(&resolved) {
+        Ok(script) => format!("{header}\n{script}"),
+        Err(e) => format!("{header}\n# (no script could be generated: {e})"),
+    }
+}
+
 /// Comma-joined machine list for a preview header.
-fn machine_label(resource: &types::Resource) -> String {
-    match &resource.machine {
+fn machine_label(machine: &types::MachineTarget) -> String {
+    match machine {
         types::MachineTarget::Single(m) => m.clone(),
         types::MachineTarget::Multiple(ms) => ms.join(","),
     }
@@ -108,5 +125,20 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         let missing = dir.path().join("nope.yaml");
         assert!(print_generated_scripts(&args_for(&missing)).is_err());
+    }
+
+    /// #1337: `--preview` printed the generated script, which carries every
+    /// resolved value, for every resource including secret-bearing ones.
+    #[test]
+    #[allow(clippy::disallowed_methods)]
+    fn secret_bearing_resources_print_no_script() {
+        std::env::set_var("FJ1337_PREVIEW_PROBE", "preview-env-value-1337");
+        let yaml = "version: \"1.0\"\nname: t\nmachines:\n  m:\n    hostname: m\n    addr: 127.0.0.1\nresources:\n  a:\n    type: file\n    machine: m\n    path: /tmp/fj1337-a\n    content: \"t={{ env(\\\"FJ1337_PREVIEW_PROBE\\\") }}\"\n  b:\n    type: file\n    machine: m\n    path: /tmp/fj1337-b\n    content: \"plain\"\n";
+        let cfg = crate::core::parser::parse_config(yaml).expect("parse");
+        let a = preview_block("a", &cfg.resources["a"], &cfg);
+        assert!(a.contains("script withheld"), "{a}");
+        assert!(!a.contains("preview-env-value-1337"), "{a}");
+        let b = preview_block("b", &cfg.resources["b"], &cfg);
+        assert!(!b.contains("script withheld"), "{b}");
     }
 }
