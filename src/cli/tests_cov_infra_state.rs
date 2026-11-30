@@ -307,3 +307,51 @@ fn history_resource_not_found() {
     let r = super::history_resource::cmd_history_resource(d.path(), None, "nonexistent", 10, false);
     assert!(r.is_ok());
 }
+
+// ── event_resource (#1363) ──
+
+#[test]
+fn event_resource_reads_the_typed_field() {
+    use super::history_resource::event_resource;
+    use crate::core::types::ProvenanceEvent as E;
+    let started = E::ResourceStarted {
+        machine: "m".into(),
+        resource: "nginx".into(),
+        action: "create".into(),
+    };
+    let converged = E::ResourceConverged {
+        machine: "m".into(),
+        resource: "nginx".into(),
+        duration_seconds: 1.0,
+        hash: "h".into(),
+        previous_hash: None,
+    };
+    let failed = E::ResourceFailed {
+        machine: "m".into(),
+        resource: "nginx".into(),
+        error: "boom".into(),
+    };
+    let drift = E::DriftDetected {
+        machine: "m".into(),
+        resource: "nginx".into(),
+        expected_hash: "a".into(),
+        actual_hash: "b".into(),
+    };
+    let secret = E::SecretAccessed {
+        resource: "nginx".into(),
+        marker_count: 1,
+        identity_recipient: "age1x".into(),
+    };
+    for e in [&started, &converged, &failed, &drift, &secret] {
+        assert_eq!(event_resource(e), Some("nginx"));
+    }
+    let apply = E::ApplyStarted {
+        machine: "m".into(),
+        run_id: "r".into(),
+        forjar_version: "0".into(),
+        operator: None,
+        config_hash: None,
+        param_count: None,
+    };
+    assert_eq!(event_resource(&apply), None);
+}
