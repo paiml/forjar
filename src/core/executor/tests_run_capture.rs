@@ -335,7 +335,14 @@ fn a_ciphertext_bearing_resource_suppresses_its_own_transcript() {
         content: Some(format!("api_token={marker}\n")),
         ..Default::default()
     };
-    assert!(run_capture::Transcript::for_resource(&encrypted, &SecretsConfig::default()).suppress);
+    assert!(
+        run_capture::Transcript::for_resource(
+            &encrypted,
+            &SecretsConfig::default(),
+            &Default::default()
+        )
+        .suppress
+    );
     // The control: an ordinary resource still gets a transcript.
     let plain = Resource {
         resource_type: ResourceType::File,
@@ -343,5 +350,76 @@ fn a_ciphertext_bearing_resource_suppresses_its_own_transcript() {
         content: Some("api_token=plain\n".into()),
         ..Default::default()
     };
-    assert!(!run_capture::Transcript::for_resource(&plain, &SecretsConfig::default()).suppress);
+    assert!(
+        !run_capture::Transcript::for_resource(
+            &plain,
+            &SecretsConfig::default(),
+            &Default::default()
+        )
+        .suppress
+    );
+}
+
+/// #1337: an `env()` read and an `ENC[age,...]` marker reached through a param
+/// have no key `collect_secret_values` can name, so redaction would strike
+/// nothing and the run log under `state/<m>/runs/` would hold the plaintext.
+/// Such a resource writes no transcript, like `sensitive: true`.
+#[test]
+fn unnameable_secret_sources_suppress_the_transcript() {
+    use crate::core::types::{Resource, ResourceType, SecretsConfig};
+    let file = |content: &str| Resource {
+        resource_type: ResourceType::File,
+        path: Some("/etc/app.conf".into()),
+        content: Some(content.into()),
+        ..Default::default()
+    };
+    let none = std::collections::HashMap::new();
+    let secrets = SecretsConfig::default();
+    for env_form in [
+        "t={{ env(\"API_TOKEN\") }}",
+        "t={{ default(env (\"X\"), \"y\") }}",
+    ] {
+        assert!(
+            run_capture::Transcript::for_resource(&file(env_form), &secrets, &none).suppress,
+            "{env_form}"
+        );
+    }
+    let params: std::collections::HashMap<String, serde_yaml_ng::Value> = [(
+        "tok".to_string(),
+        serde_yaml_ng::Value::String("ENC[age,YWJj]".into()),
+    )]
+    .into();
+    for via_param in ["t={{params.tok}}", "t={{ trim(params.tok) }}"] {
+        assert!(
+            run_capture::Transcript::for_resource(&file(via_param), &secrets, &params).suppress,
+            "{via_param}"
+        );
+    }
+    // Control: a plain param still gets a redacted transcript, not none.
+    let plain: std::collections::HashMap<String, serde_yaml_ng::Value> = [(
+        "tok".to_string(),
+        serde_yaml_ng::Value::String("web".into()),
+    )]
+    .into();
+    assert!(
+        !run_capture::Transcript::for_resource(&file("t={{params.tok}}"), &secrets, &plain)
+            .suppress
+    );
+}
+
+/// #1337: a tab inside the braces must still name the key, or its value is
+/// written to the transcript unredacted (YAML escapes the tab as `\t`).
+#[test]
+#[allow(clippy::disallowed_methods)]
+fn tab_spaced_secret_reference_is_still_redacted() {
+    use crate::core::types::{Resource, ResourceType, SecretsConfig};
+    std::env::set_var("FORJAR_SECRET_TAB_PROBE_1337", "tab-probe-value-1337");
+    let r = Resource {
+        resource_type: ResourceType::File,
+        path: Some("/etc/app.conf".into()),
+        content: Some("t={{\tsecrets.tab-probe-1337\t}}".into()),
+        ..Default::default()
+    };
+    let values = crate::core::resolver::collect_secret_values(&r, &SecretsConfig::default());
+    assert_eq!(values, vec!["tab-probe-value-1337".to_string()]);
 }

@@ -97,7 +97,7 @@ fn write_destroy_log_basic() {
     let log_path = d.path().join("destroy-log.jsonl");
     let resource = make_resource();
     let locks = HashMap::new();
-    super::destroy::write_destroy_log_entry(&log_path, "nginx", &resource, "web1", &locks);
+    super::destroy::write_destroy_log_entry(&log_path, "nginx", &resource, "web1", &locks, None);
     assert!(log_path.exists());
     let content = std::fs::read_to_string(&log_path).unwrap();
     assert!(content.contains("nginx"));
@@ -112,7 +112,7 @@ fn write_destroy_log_with_hash() {
     let lock: types::StateLock = serde_yaml_ng::from_str(LOCK_WEB1).unwrap();
     let mut locks = HashMap::new();
     locks.insert("web1".to_string(), lock);
-    super::destroy::write_destroy_log_entry(&log_path, "nginx", &resource, "web1", &locks);
+    super::destroy::write_destroy_log_entry(&log_path, "nginx", &resource, "web1", &locks, None);
     let content = std::fs::read_to_string(&log_path).unwrap();
     assert!(content.contains("abc123"));
 }
@@ -123,7 +123,7 @@ fn write_destroy_log_with_content() {
     let log_path = d.path().join("destroy-log.jsonl");
     let resource = make_resource_with_content();
     let locks = HashMap::new();
-    super::destroy::write_destroy_log_entry(&log_path, "app-conf", &resource, "web1", &locks);
+    super::destroy::write_destroy_log_entry(&log_path, "app-conf", &resource, "web1", &locks, None);
     let content = std::fs::read_to_string(&log_path).unwrap();
     assert!(content.contains("app-conf"));
     // reliable_recreate should be true for resources with content
@@ -136,8 +136,8 @@ fn write_destroy_log_appends() {
     let log_path = d.path().join("destroy-log.jsonl");
     let resource = make_resource();
     let locks = HashMap::new();
-    super::destroy::write_destroy_log_entry(&log_path, "nginx", &resource, "web1", &locks);
-    super::destroy::write_destroy_log_entry(&log_path, "mysql", &resource, "db1", &locks);
+    super::destroy::write_destroy_log_entry(&log_path, "nginx", &resource, "web1", &locks, None);
+    super::destroy::write_destroy_log_entry(&log_path, "mysql", &resource, "db1", &locks, None);
     let content = std::fs::read_to_string(&log_path).unwrap();
     let lines: Vec<&str> = content.lines().collect();
     assert_eq!(lines.len(), 2);
@@ -179,4 +179,28 @@ fn rollback_changes_modified_resource() {
     ).unwrap();
     let changes = super::destroy::compute_rollback_changes(&prev, &cur, 2);
     assert!(changes.iter().any(|c| c.contains("nginx") && c.contains("modified")));
+}
+
+/// #1337: destroy logged the RESOLVED resource, so a secret its content
+/// resolved to was written in cleartext to `state/destroy-log.jsonl`.
+#[test]
+fn write_destroy_log_keeps_a_secret_bearing_resource_as_declared() {
+    let d = tempfile::tempdir().unwrap();
+    let log_path = d.path().join("destroy-log.jsonl");
+    let mut declared = make_resource();
+    declared.content = Some("t={{ secrets.db-pass }}".into());
+    let mut resolved = declared.clone();
+    resolved.content = Some("t=resolved-secret-1337".into());
+    super::destroy::write_destroy_log_entry(
+        &log_path,
+        "app-conf",
+        &resolved,
+        "web1",
+        &HashMap::new(),
+        Some(&declared),
+    );
+    let content = std::fs::read_to_string(&log_path).unwrap();
+    assert!(!content.contains("resolved-secret-1337"), "{content}");
+    assert!(content.contains("secrets.db-pass"), "{content}");
+    assert!(content.contains("\"reliable_recreate\":false"), "{content}");
 }

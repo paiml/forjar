@@ -101,14 +101,36 @@ pub(crate) fn cleanup_succeeded_entries(
     }
 }
 
+/// #1337: the declared resource when it is secret-bearing (see
+/// [`write_destroy_log_entry`]); `None` logs the resolved resource as before.
+fn declared_if_secret<'a>(
+    config: &'a types::ForjarConfig,
+    resource_id: &str,
+) -> Option<&'a types::Resource> {
+    config
+        .resources
+        .get(resource_id)
+        .filter(|raw| resolver::is_secret_bearing(raw, &config.params))
+}
+
 /// FJ-2005: Write a destroy log entry with pre-state for undo-destroy recovery.
+///
+/// #1337: `declared` is `Some(raw)` when the resource is secret-bearing. The
+/// log then keeps the declaration as written (never the resolved secret) and
+/// marks the entry not reliably recreatable: undo-destroy replays a fragment
+/// without resolving it, so it cannot rebuild a value the log refused to keep.
 pub(crate) fn write_destroy_log_entry(
     log_path: &Path,
     resource_id: &str,
     resource: &types::Resource,
     machine_name: &str,
     locks: &std::collections::HashMap<String, types::StateLock>,
+    declared: Option<&types::Resource>,
 ) {
+    let (logged, recreatable) = match declared {
+        Some(raw) => (raw, false),
+        None => (resource, resource.content.is_some()),
+    };
     let pre_hash = locks
         .get(machine_name)
         .and_then(|l| l.resources.get(resource_id))
@@ -122,8 +144,8 @@ pub(crate) fn write_destroy_log_entry(
         resource_type: resource.resource_type.to_string(),
         pre_hash,
         generation: 0, // filled by caller if known
-        config_fragment: serde_yaml_ng::to_string(resource).ok(),
-        reliable_recreate: resource.content.is_some(),
+        config_fragment: serde_yaml_ng::to_string(logged).ok(),
+        reliable_recreate: recreatable,
     };
     if let Ok(line) = entry.to_jsonl() {
         use std::io::Write;
@@ -244,6 +266,7 @@ pub(crate) fn cmd_destroy(
                 resource,
                 machine_name,
                 &locks,
+                declared_if_secret(&config, resource_id),
             );
         } else {
             failed += 1;
@@ -272,12 +295,7 @@ pub(crate) fn cmd_destroy(
     // re-create everything the destroy removed (the quorum review's poisoned
     // rollback). So the recorded config drops exactly the resources this run
     // destroyed; a resource that failed to destroy, or was outside -m, stays.
-    let mut produced = config.clone();
-    for ids in succeeded_resources.values() {
-        for id in ids {
-            produced.resources.shift_remove(id);
-        }
-    }
+    let produced = config_without(&config, &succeeded_resources);
     super::apply_snapshot::maybe_record_generation(&produced, state_dir, false, verbose);
 
     println!();
@@ -288,6 +306,19 @@ pub(crate) fn cmd_destroy(
 
     println!("Destroy complete: {destroyed} resources removed.");
     Ok(())
+}
+
+/// forjar#449: `config` minus every resource this destroy removed (see the
+/// generation note in [`cmd_destroy`]).
+fn config_without(
+    config: &types::ForjarConfig,
+    destroyed: &std::collections::HashMap<String, Vec<String>>,
+) -> types::ForjarConfig {
+    let mut produced = config.clone();
+    for id in destroyed.values().flatten() {
+        produced.resources.shift_remove(id);
+    }
+    produced
 }
 
 /// Rollback to a previous config revision from git history.

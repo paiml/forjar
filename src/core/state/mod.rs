@@ -261,16 +261,26 @@ fn warn_on_stack_conflict(
 }
 
 /// FJ-1260: Resolve all output values from a config into a flat map.
+///
+/// #1337: an output whose template can resolve a secret (`secrets.*`, `env()`,
+/// `ENC[...]`, a param or data source reaching one) is kept as its
+/// `EPHEMERAL[blake3:...]` marker, never as cleartext. Both consumers, the
+/// global lock (`persist_outputs`) and `forjar output`, read this map; the
+/// marker keeps drift detection without the value at rest or on stdout.
 pub fn resolve_outputs(config: &super::types::ForjarConfig) -> indexmap::IndexMap<String, String> {
     let mut resolved = indexmap::IndexMap::new();
     for (k, output) in &config.outputs {
-        let value = super::resolver::resolve_template_with_secrets(
+        let secret = super::resolver::text_secret_sources(&output.value, &config.params).any();
+        let value = match super::resolver::resolve_template_tainted(
             &output.value,
             &config.params,
             &config.machines,
             &config.secrets,
-        )
-        .unwrap_or_else(|_| output.value.clone());
+        ) {
+            Ok((v, tainted)) if secret || tainted => ephemeral::redact_to_hash(&v),
+            Ok((v, _)) => v,
+            Err(_) => output.value.clone(),
+        };
         resolved.insert(k.clone(), value);
     }
     resolved

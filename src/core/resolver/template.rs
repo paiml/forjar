@@ -129,7 +129,7 @@ fn resolve_variable<'a>(
             .get(param_key)
             .map(yaml_value_to_string)
             .ok_or_else(|| format!("unknown param: {param_key}"))?;
-        if value_is_secretish(&value, params, 4) {
+        if value_is_secretish(&value, params) {
             taint.set(true);
         }
         return Ok(Cow::Owned(value));
@@ -150,6 +150,14 @@ fn resolve_variable<'a>(
         ));
     }
     if key.contains('(') {
+        // #1337: an export shows an `env()` read by name, as it shows a secret;
+        // `plan --output-dir` wrote the live environment value into its scripts.
+        if secrets_cfg.provider.as_deref() == Some(EXPORT_REDACTED_SECRET_PROVIDER)
+            && super::secret_sources::text_secret_sources(&format!("{{{{{key}}}}}"), params).env
+        {
+            taint.set(true);
+            return Ok(Cow::Borrowed("FORJAR_REDACTED_ENV"));
+        }
         return Ok(Cow::Owned(super::functions::resolve_function_tainted(
             key, params, machines, taint,
         )?));
@@ -157,31 +165,14 @@ fn resolve_variable<'a>(
     Err(format!("unknown template variable: {key}"))
 }
 
-/// True when `text` is or contains a secret by provenance: an `ENC[` marker, a
-/// `{{ secrets.* }}` reference, an `env(...)` call, or a `{{ params.NAME }}`
-/// whose own value is secret-bearing in turn. `depth` bounds the param chain.
+/// True when a substituted param value is or reaches a secret (an `ENC[`
+/// marker, a `secrets.*` reference, an `env(...)` call, through other params).
+/// One scanner decides this for every surface: `secret_sources`.
 pub(crate) fn value_is_secretish(
     text: &str,
     params: &HashMap<String, serde_yaml_ng::Value>,
-    depth: u8,
 ) -> bool {
-    if text.contains("ENC[") {
-        return true;
-    }
-    text.match_indices("{{").any(|(open, _)| {
-        text[open + 2..].split("}}").next().is_some_and(|inner| {
-            let squeezed: String = inner.chars().filter(|c| !c.is_whitespace()).collect();
-            if squeezed.starts_with("secrets.") || squeezed.contains("env(") {
-                return true;
-            }
-            depth > 0
-                && squeezed.strip_prefix("params.").is_some_and(|name| {
-                    params.get(name).is_some_and(|v| {
-                        value_is_secretish(&yaml_value_to_string(v), params, depth - 1)
-                    })
-                })
-        })
-    })
+    super::secret_sources::text_secret_sources(text, params).any()
 }
 
 thread_local! {
@@ -289,4 +280,9 @@ pub fn resolve_template_tainted(
     }
 
     Ok((result, taint.get()))
+}
+
+/// Set the thread's resolution taint (restores one a caller had taken).
+pub(crate) fn mark_resolution_taint() {
+    RESOLUTION_TAINT.with(|t| t.set(true));
 }

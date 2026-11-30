@@ -349,13 +349,14 @@ impl Handler for ShowHandler {
         // tool advertises itself as "Show fully resolved config with templates
         // expanded"; both branches must honour that. Mirrors `cli::show`.
         for (id, resource) in config.resources.iter_mut() {
-            *resource =
-                resolver::resolve_resource_templates(resource, &config.params, &config.machines)
-                    .map_err(|e| {
-                        pforge_runtime::Error::Handler(format!(
-                            "cannot resolve templates for resource '{id}': {e}"
-                        ))
-                    })?;
+            // #1337: a secret-bearing resource is answered as declared.
+            *resource = resolver::resolve_for_display(resource, &config.params, &config.machines)
+                .map(|(r, _)| r)
+                .map_err(|e| {
+                    pforge_runtime::Error::Handler(format!(
+                        "cannot resolve templates for resource '{id}': {e}"
+                    ))
+                })?;
         }
 
         let config_value = if let Some(ref r) = input.resource {

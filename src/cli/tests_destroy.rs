@@ -459,7 +459,7 @@ resources:
             content: Some("hello".into()),
             ..Default::default()
         };
-        write_destroy_log_entry(&log_path, "f1", &resource, "local", &Default::default());
+        write_destroy_log_entry(&log_path, "f1", &resource, "local", &Default::default(), None);
         let content = std::fs::read_to_string(&log_path).unwrap();
         let entry = types::DestroyLogEntry::from_jsonl(content.lines().next().unwrap()).unwrap();
         assert_eq!(entry.resource_id, "f1");

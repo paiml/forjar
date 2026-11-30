@@ -254,3 +254,20 @@ fn run_json_propagates_a_failing_task() {
         "--json masked a failing task's exit code (plain form: {plain:?})"
     );
 }
+
+/// #1337: `forjar run` printed the resolved command (and, with `--json`, the
+/// resolved script) of a task whose command read a secret.
+#[test]
+fn run_task_withholds_a_secret_bearing_command() {
+    let yaml = "version: \"1.0\"\nname: t\nmachines:\n  m:\n    hostname: m\n    addr: 127.0.0.1\nresources:\n  deploy:\n    type: task\n    machine: m\n    command: \"curl -H 'X: {{ env (\\\"API_TOKEN\\\") }}' x\"\n  ping:\n    type: task\n    machine: m\n    command: \"true\"\n";
+    let cfg = crate::core::parser::parse_config(yaml).expect("parse");
+    let (cmd, script) = super::run_task::dispatch_display(
+        &cfg,
+        &cfg.resources["deploy"],
+        "curl -H 'X: resolved-token-1337' x",
+        "#!/bin/sh\ncurl -H 'X: resolved-token-1337' x",
+    );
+    assert!(!cmd.contains("resolved-token-1337") && !script.contains("resolved-token-1337"));
+    let (cmd, _) = super::run_task::dispatch_display(&cfg, &cfg.resources["ping"], "true", "true");
+    assert_eq!(cmd, "true");
+}

@@ -215,7 +215,7 @@ fn resolve_param_arg(
         .get(param_key)
         .map(yaml_value_to_string)
         .ok_or_else(|| format!("unknown param in function arg: {param_key}"))?;
-    if super::template::value_is_secretish(&value, params, 4) {
+    if super::template::value_is_secretish(&value, params) {
         taint.set(true);
     }
     Ok(value)

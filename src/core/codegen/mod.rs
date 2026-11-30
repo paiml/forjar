@@ -27,9 +27,18 @@ mod tests_sudo;
 /// # Errors
 ///
 /// Returns `Err` when the config cannot be parsed, the resource does not exist,
-/// or the phase is unknown.
+/// or the phase is unknown, or the resource is secret-bearing (#1337).
 pub fn emit_for_cli(file: &std::path::Path, resource: &str, phase: &str) -> Result<(), String> {
     let cfg = crate::core::parser::parse_and_validate(file)?;
+    // #1337: a generated script carries every resolved value verbatim; a
+    // secret-bearing resource is refused rather than printed to stdout.
+    if let Some(raw) = cfg.resources.get(resource) {
+        if crate::core::resolver::is_secret_bearing(raw, &cfg.params) {
+            return Err(format!(
+                "resource {resource} is sensitive or carries a secret; codegen does not print its script"
+            ));
+        }
+    }
     let resolved = crate::core::resolver::resolve_all(
         &cfg.resources,
         &cfg.params,

@@ -138,7 +138,11 @@ fn record_one(
         // Refs #406: the SAME redaction policy at every width, from the same
         // UNRESOLVED declaration — under a wide wave this transcript is the
         // ONLY copy of a failing task's output, so it is written and cleaned here.
-        transcript: run_capture::Transcript::for_resource(rec.resource, &cfg.config.secrets),
+        transcript: run_capture::Transcript::for_resource(
+            rec.resource,
+            &cfg.config.secrets,
+            &cfg.config.params,
+        ),
     };
     let log = rec
         .output

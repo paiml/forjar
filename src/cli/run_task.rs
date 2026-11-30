@@ -136,7 +136,7 @@ fn task_machine(config: &types::ForjarConfig, resource: &types::Resource) -> typ
 fn print_json_outcome(
     task_id: &str,
     prepared: &dispatch::PreparedDispatch,
-    script: &str,
+    (command, script): (&str, &str),
     out: &crate::transport::ExecOutput,
     duration_ms: u128,
 ) {
@@ -144,7 +144,7 @@ fn print_json_outcome(
         "{}",
         serde_json::json!({
             "task": task_id,
-            "command": prepared.command,
+            "command": command,
             "script": script,
             "timeout_secs": prepared.timeout_secs,
             "exit_code": out.exit_code,
@@ -159,9 +159,9 @@ fn print_json_outcome(
 
 /// Human-readable banner, printed BEFORE execution so a hanging task is
 /// attributable.
-fn print_text_header(task_id: &str, prepared: &dispatch::PreparedDispatch) {
+fn print_text_header(task_id: &str, prepared: &dispatch::PreparedDispatch, command: &str) {
     println!("Running task: {task_id}");
-    println!("  command: {}", prepared.command);
+    println!("  command: {command}");
     if let Some(timeout) = prepared.timeout_secs {
         println!("  timeout: {timeout}s");
     }
@@ -179,6 +179,24 @@ fn print_text_outcome(out: &crate::transport::ExecOutput) {
             eprintln!("{}", out.stderr);
         }
     }
+}
+
+/// What `run` prints for the task's command and script.
+///
+/// #1337: both carry every resolved value verbatim, so a secret-bearing task
+/// ([`resolver::is_secret_bearing`] on the DECLARED task) prints a withhold
+/// note in their place. The task still runs with the real values.
+pub(super) fn dispatch_display(
+    config: &types::ForjarConfig,
+    declared: &types::Resource,
+    command: &str,
+    script: &str,
+) -> (String, String) {
+    if crate::core::resolver::is_secret_bearing(declared, &config.params) {
+        let note = "(withheld: sensitive or carries a secret)".to_string();
+        return (note.clone(), note);
+    }
+    (command.to_string(), script.to_string())
 }
 
 /// FJ-2700: Run a dispatch-mode task.
@@ -204,8 +222,10 @@ pub(crate) fn cmd_run(
     let prepared = dispatch::prepare_dispatch(&dispatch_config, &[]);
     let script = dispatch::dispatch_script(&prepared);
 
+    let (shown_command, shown_script) =
+        dispatch_display(&config, resource, &prepared.command, &script);
     if !json {
-        print_text_header(task_id, &prepared);
+        print_text_header(task_id, &prepared, &shown_command);
     }
 
     let machine = task_machine(&config, &resolved);
@@ -216,7 +236,13 @@ pub(crate) fn cmd_run(
     let out = output.map_err(|e| format!("task '{task_id}' execution error: {e}"))?;
 
     if json {
-        print_json_outcome(task_id, &prepared, &script, &out, duration_ms);
+        print_json_outcome(
+            task_id,
+            &prepared,
+            (&shown_command, &shown_script),
+            &out,
+            duration_ms,
+        );
     } else {
         print_text_outcome(&out);
     }

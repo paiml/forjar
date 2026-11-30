@@ -46,11 +46,15 @@ const MIN_BLOB_LEN: usize = 4;
 /// reporting path, after the resource has already executed, and a redaction
 /// pass must never be able to fail an apply that converged.
 pub fn collect_secret_values(resource: &Resource, secrets_cfg: &SecretsConfig) -> Vec<String> {
-    let Ok(yaml) = serde_yaml_ng::to_string(resource) else {
+    // #1337: scan each string field, not the YAML text: YAML escapes a tab as
+    // `\t`, so `{{\tsecrets.k}}` was never named and its value never redacted.
+    let Ok(tree) = serde_yaml_ng::to_value(resource) else {
         return Vec::new();
     };
+    let mut keys = Vec::new();
+    super::secret_sources::walk_strings(&tree, &mut |s| keys.extend(secret_keys(s)));
     let mut values: Vec<String> = Vec::new();
-    for key in secret_keys(&yaml) {
+    for key in keys {
         let Ok(value) = super::template::resolve_secret(&key, secrets_cfg) else {
             continue;
         };

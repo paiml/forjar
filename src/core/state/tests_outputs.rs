@@ -160,3 +160,23 @@ fn ephemeral_drift_detection() {
     // Changed secret: drift detected
     assert!(!ephemeral::verify_drift("changed-password", &marker));
 }
+
+/// #1337: a non-ephemeral stack persisted (and `forjar output` printed) the
+/// cleartext of an output whose template read a secret.
+#[test]
+#[allow(clippy::disallowed_methods)]
+fn secret_bearing_outputs_resolve_to_a_hash_marker() {
+    std::env::set_var("FORJAR_SECRET_OUT_PROBE_1337", "out-secret-1337");
+    let yaml = "version: '1.0'\nname: t\nmachines: {}\nresources: {}\nparams:\n  host: web1\noutputs:\n  db_pass:\n    value: \"{{ secrets.out-probe-1337 }}\"\n  host:\n    value: \"{{params.host}}\"\n";
+    let config: crate::core::types::ForjarConfig = serde_yaml_ng::from_str(yaml).unwrap();
+    let resolved = resolve_outputs(&config);
+    assert!(
+        ephemeral::is_ephemeral_marker(&resolved["db_pass"]),
+        "{resolved:?}"
+    );
+    assert!(ephemeral::verify_drift(
+        "out-secret-1337",
+        &resolved["db_pass"]
+    ));
+    assert_eq!(resolved["host"], "web1");
+}
