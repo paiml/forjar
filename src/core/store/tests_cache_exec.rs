@@ -343,3 +343,54 @@ fn fj154_local_path_quoted() {
     assert!(cmd.contains("'\"'\"'"), "{cmd}");
     assert!(!cmd.contains("cp -a '/store/abc' '/cache';reboot"), "{cmd}");
 }
+
+// --- execute_substitution: branches that need no transport (#1339) ---
+
+fn exec_machine() -> crate::core::types::Machine {
+    serde_yaml_ng::from_str("hostname: box\naddr: 127.0.0.1").unwrap()
+}
+
+#[test]
+fn execute_substitution_local_hit_returns_store_path() {
+    use super::cache_exec::execute_substitution;
+    use super::substitution::SubstitutionPlan;
+
+    let plan = SubstitutionPlan {
+        steps: vec![],
+        outcome: SubstitutionOutcome::LocalHit {
+            store_path: "/var/forjar/store/abc123-pkg".to_string(),
+        },
+        store_hash: "blake3:abc123".to_string(),
+    };
+    let result = execute_substitution(
+        &plan,
+        &exec_machine(),
+        Path::new("/var/forjar/store"),
+        Some(5),
+    );
+    assert_eq!(result, Ok("/var/forjar/store/abc123-pkg".to_string()));
+}
+
+#[test]
+fn execute_substitution_cache_miss_errors_with_hash() {
+    use super::cache_exec::execute_substitution;
+    use super::substitution::SubstitutionPlan;
+
+    let plan = SubstitutionPlan {
+        steps: vec![],
+        outcome: SubstitutionOutcome::CacheMiss {
+            store_hash: "blake3:deadbeef".to_string(),
+        },
+        store_hash: "blake3:deadbeef".to_string(),
+    };
+    let err = execute_substitution(
+        &plan,
+        &exec_machine(),
+        Path::new("/var/forjar/store"),
+        Some(5),
+    )
+    .unwrap_err();
+    assert!(err.contains("cache miss for"), "{err}");
+    assert!(err.contains("blake3:deadbeef"), "{err}");
+    assert!(err.contains("sandbox_run"), "{err}");
+}
