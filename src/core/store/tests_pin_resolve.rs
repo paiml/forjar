@@ -1,6 +1,10 @@
 //! Tests for FJ-1364: Pin resolution execution.
 
-use super::pin_resolve::{parse_resolved_version, pin_hash, resolution_command, ResolvedPin};
+use super::lockfile::{LockFile, Pin};
+use super::pin_resolve::{
+    check_pins_live, parse_resolved_version, pin_hash, resolution_command, ResolvedPin,
+};
+use std::collections::BTreeMap;
 
 #[test]
 fn resolution_command_apt() {
@@ -207,4 +211,57 @@ fn parse_uv_fallback_single_line() {
     let output = "2.31.0";
     let version = parse_resolved_version("uv", output).unwrap();
     assert_eq!(version, "2.31.0");
+}
+
+// ── check_pins_live: the no-provider paths (#1341) ───────────────────────────
+// Neither case reaches a provider: an empty lockfile has no pins to query, and
+// an unknown provider has no resolution command, so the pin is skipped before
+// any transport call. The machine is the local one, so nothing can go over ssh.
+
+fn local_test_machine() -> crate::core::types::Machine {
+    crate::core::types::Machine {
+        hostname: "localhost".to_string(),
+        addr: "127.0.0.1".to_string(),
+        user: "root".to_string(),
+        arch: std::env::consts::ARCH.to_string(),
+        ssh_key: None,
+        roles: Vec::new(),
+        transport: None,
+        container: None,
+        pepita: None,
+        cost: 0,
+        allowed_operators: vec![],
+    }
+}
+
+#[test]
+fn check_pins_live_empty_lockfile_is_ok_empty() {
+    let lock = LockFile {
+        schema: "1.0".to_string(),
+        pins: BTreeMap::new(),
+    };
+    let stale = check_pins_live(&lock, &local_test_machine(), Some(1)).expect("empty lock is Ok");
+    assert!(stale.is_empty());
+}
+
+#[test]
+fn check_pins_live_unknown_provider_is_skipped() {
+    let mut pins = BTreeMap::new();
+    pins.insert(
+        "pkg".to_string(),
+        Pin {
+            provider: "bogus".to_string(),
+            version: Some("1.0.0".to_string()),
+            hash: "deadbeef".to_string(),
+            git_rev: None,
+            pin_type: None,
+        },
+    );
+    let lock = LockFile {
+        schema: "1.0".to_string(),
+        pins,
+    };
+    // A pin we cannot query is skipped, not reported stale.
+    let stale = check_pins_live(&lock, &local_test_machine(), Some(1)).expect("Ok");
+    assert!(stale.is_empty());
 }
