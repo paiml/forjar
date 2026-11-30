@@ -272,3 +272,45 @@ fn test_fj051_adwin_default() {
     assert_eq!(*det.status(), DriftStatus::Stable);
     assert_eq!(det.stats().n_samples, 0);
 }
+
+#[test]
+fn absolute_failure_rate_boundaries() {
+    // (converge, fail, expected score) — None means no finding.
+    let cases: &[(u32, u32, Option<f64>)] = &[
+        // Fewer than 3 attempts is always None, even at 100% failure.
+        (0, 1, None),
+        (1, 1, None),
+        // Zero failures is None, however many attempts.
+        (5, 0, None),
+        // Rate under 25 percent is None (1 of 10 = 10%).
+        (9, 1, None),
+        // Exactly 25 percent with 4 attempts is Some: 0.5 + 0.25/2 = 0.625.
+        (3, 1, Some(0.625)),
+        // 3 attempts, 1 failure (33 percent): 0.5 + (1/3)/2.
+        (2, 1, Some(0.5 + (1.0 / 3.0) / 2.0)),
+        // 100 percent failure scores 1.0 (DRIFT).
+        (0, 3, Some(1.0)),
+    ];
+    for &(converge, fail, expected) in cases {
+        let got = absolute_failure_rate(converge, fail);
+        match expected {
+            None => assert!(
+                got.is_none(),
+                "converge={converge} fail={fail}: expected None, got {got:?}"
+            ),
+            Some(want) => {
+                let (score, reason) = got.unwrap_or_else(|| {
+                    panic!("converge={converge} fail={fail}: expected Some({want}), got None")
+                });
+                assert!(
+                    (score - want).abs() < 1e-9,
+                    "converge={converge} fail={fail}: score {score} != {want}"
+                );
+                assert!(
+                    !reason.is_empty(),
+                    "converge={converge} fail={fail}: reason must be non-empty"
+                );
+            }
+        }
+    }
+}
