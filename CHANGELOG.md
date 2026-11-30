@@ -8,6 +8,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 
+## [1.34.3] - 2026-11-30
+
+Patch release cut from `main` after v1.34.2. It carries the 40 non-merge commits merged since v1.34.2 (PRs #1256 to #1335).
+
+### Added
+- `ami_bake` resource type: parser, validator, spot builder plan, backend trait, register tags and an old-AMI cleanup policy (#1303, #1306, #1310, #1314, #1266 slices 1-3, #1321). It cannot be applied yet: it has no check, apply or state-query script, and the backend trait has only test fakes.
+- `ec2_spot_seat` resource type (#1262, #1269).
+- `cloud_instance` fleet launch T1: types, zones, count and cap (#1265, #1273); an `Owner` tag beside `forjar-owner` (#1272).
+- RAID reaper: a bash reaper for RAID tmp and worktrees with alarm and weekly report (#1256). The existing `disk_budget` resource gains `ttl_tree` and `idle_days`, with falsification tests (#1284).
+
+### Fixed
+- `plan` withholds the content diff of a resource that is `sensitive: true` or whose content contains the unspaced `{{secrets.` form (#1323), and resolves params in the content diff (#1288). **Known leak, not fixed here:** a spaced `{{ secrets.name }}` reference without `sensitive: true` is still resolved and printed by `forjar plan`. Mark such resources `sensitive: true` to withhold the plan diff. The fix is tracked in #1337, which also covers other output paths.
+- Gate E also requires the head-bound store receipt (#876, #1325).
+- `uv` pinned version is part of the check (#1331).
+- Phony targets converge after a run (#1299).
+- Nightly: Linux legs pinned to docker-capable runners so release is not skipped (#1278).
+- Build script no longer watches the package root or missing git paths (#1261).
+- Musl target install fails loudly in CI (#1300); behavior job timeout raised from 15 to 30 minutes (#1298).
+- Dogfood expects 26 with `ami_bake` and `nas_archive` named (fixes red main, #1313).
+- Per-machine state locks are independent (FJ-LOCK-001, #1329).
+- Fixture bare origin uses `main` (F6-1455-a, #1330).
+
+### Changed
+- Continue-on-error comments corrected for upstream jobs (#1257, #1259).
+- Dogfood canary receipt shape for zero-refuted review rounds (#1280).
+- Nightly guard bypasses closed: quoted `#`, `TOKEN` key case, `GITHUB_ENV` heredoc, `env -u` (#1286).
+
+### Documentation
+- README `forjar make clean` claim dropped and its gate D pin removed (PMAT-189, #1296).
+- Post-merge non-author review receipts for the v1.34.2 window, batches 1-6 (#1304, #1308, #1315-#1318, #1320); FAIL-row fix status (#1319); quorum receipt status (#1301).
+- Gate T roadmap rows and aliases for merged PRs (#1293); release goal booked for v1.34.2 and next goal v1.34.3 (#1276).
+
 ## [1.34.2] - 2026-11-17
 
 Patch release cut from `main` after v1.34.1. v1.34.1 and v1.34.0 were tagged but are not published to crates.io;
