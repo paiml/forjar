@@ -94,7 +94,7 @@ pub(crate) fn print_graph_svg(config: &ForjarConfig) {
     println!("</svg>");
 }
 
-fn type_color(rtype: &ResourceType) -> &'static str {
+pub(super) fn type_color(rtype: &ResourceType) -> &'static str {
     match rtype {
         ResourceType::Package => "#e3f2fd",
         ResourceType::File => "#f3e5f5",
