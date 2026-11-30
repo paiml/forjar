@@ -437,3 +437,70 @@ mod tests {
         assert!(!should_skip_stage(&stage, &state, true, Path::new(".")));
     }
 }
+
+#[cfg(test)]
+mod should_skip_cache_tests {
+    use super::*;
+
+    /// A one-file input tree plus a stage that reads it.
+    fn cached_stage(dir: &Path) -> PipelineStage {
+        std::fs::write(dir.join("in.txt"), "v1").unwrap();
+        PipelineStage {
+            name: "build".into(),
+            inputs: vec!["in.txt".into()],
+            ..Default::default()
+        }
+    }
+
+    /// A previous state holding one `build` entry with the given status and hash.
+    fn prev_state(status: StageStatus, input_hash: Option<String>) -> PipelineState {
+        PipelineState {
+            stages: vec![StageState {
+                name: "build".into(),
+                status,
+                exit_code: Some(0),
+                duration_ms: Some(10),
+                input_hash,
+            }],
+            ..Default::default()
+        }
+    }
+
+    fn live_hash(stage: &PipelineStage, dir: &Path) -> String {
+        super::super::hash_inputs(&stage.inputs, dir)
+            .unwrap()
+            .unwrap()
+    }
+
+    #[test]
+    fn should_skip_true_when_passed_and_hash_matches() {
+        let d = tempfile::tempdir().unwrap();
+        let stage = cached_stage(d.path());
+        let state = prev_state(StageStatus::Passed, Some(live_hash(&stage, d.path())));
+        assert!(should_skip_stage(&stage, &state, true, d.path()));
+    }
+
+    #[test]
+    fn should_skip_false_when_hash_differs() {
+        let d = tempfile::tempdir().unwrap();
+        let stage = cached_stage(d.path());
+        let state = prev_state(StageStatus::Passed, Some("deadbeef".into()));
+        assert!(!should_skip_stage(&stage, &state, true, d.path()));
+    }
+
+    #[test]
+    fn should_skip_false_when_previous_failed() {
+        let d = tempfile::tempdir().unwrap();
+        let stage = cached_stage(d.path());
+        let state = prev_state(StageStatus::Failed, Some(live_hash(&stage, d.path())));
+        assert!(!should_skip_stage(&stage, &state, true, d.path()));
+    }
+
+    #[test]
+    fn should_skip_false_when_cache_disabled() {
+        let d = tempfile::tempdir().unwrap();
+        let stage = cached_stage(d.path());
+        let state = prev_state(StageStatus::Passed, Some(live_hash(&stage, d.path())));
+        assert!(!should_skip_stage(&stage, &state, false, d.path()));
+    }
+}
