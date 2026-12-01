@@ -42,6 +42,27 @@ pub fn check_script(resource: &Resource) -> String {
         );
     }
     let n = sh_squote(name);
+    // #1426: `absent` and `stopped` are checked against what apply leaves behind,
+    // not against a running container (a removed or stopped container used to fail).
+    match resource.state.as_deref() {
+        Some("absent") => {
+            return verdict::single(
+                &format!("! docker inspect {n} >/dev/null 2>&1"),
+                &format!("absent:{name}"),
+                &format!("present:{name}"),
+            );
+        }
+        Some("stopped") => {
+            return verdict::single(
+                &format!(
+                    "[ \"$(docker inspect -f '{{{{.State.Running}}}}' {n} 2>/dev/null)\" = false ]"
+                ),
+                &format!("stopped:{name}"),
+                &format!("running:{name}"),
+            );
+        }
+        _ => {}
+    }
     let mut checks = vec![verdict::assert_that(
         &format!("docker inspect -f '{{{{.State.Running}}}}' {n} >/dev/null 2>&1"),
         &format!("exists:{name}"),

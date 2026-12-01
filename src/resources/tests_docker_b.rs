@@ -418,3 +418,39 @@ fn test_docker_apply_stop_then_run() {
         "run must reference image: {script}"
     );
 }
+
+/// Run a check script with a fake `docker` on PATH; true when it exits 0.
+fn docker_check_passes(state: &str, fake_docker_body: &str) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let p = dir.path().join("docker");
+    std::fs::write(&p, format!("#!/bin/sh\n{fake_docker_body}\n")).unwrap();
+    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let mut r = make_docker_resource("web", "nginx:1");
+    r.state = Some(state.to_string());
+    let path = format!(
+        "{}:{}",
+        dir.path().display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    std::process::Command::new("sh")
+        .arg("-c")
+        .arg(check_script(&r))
+        .env("PATH", path)
+        .status()
+        .unwrap()
+        .success()
+}
+
+/// #1426: state absent is converged when docker inspect fails (no container).
+#[test]
+fn docker_check_absent_is_converged_without_container() {
+    assert!(docker_check_passes("absent", "exit 1"));
+}
+
+/// #1426: state stopped is converged only when .State.Running is false.
+#[test]
+fn docker_check_stopped_requires_not_running() {
+    assert!(!docker_check_passes("stopped", "echo true"));
+    assert!(docker_check_passes("stopped", "echo false"));
+}
