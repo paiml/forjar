@@ -247,3 +247,50 @@ environments:
         "dev"
     );
 }
+
+/// #1454: `environments diff` lists params and machines in key order, so the
+/// output is the same on every run (HashSet iteration order is per-run random).
+#[test]
+fn diff_environments_lists_params_and_machines_sorted() {
+    let mut dev = Environment::default();
+    let mut staging = Environment::default();
+    for k in ["h", "g", "f", "e", "d", "c", "b", "a"] {
+        dev.params
+            .insert(k.into(), serde_yaml_ng::Value::String("1".into()));
+        staging
+            .params
+            .insert(k.into(), serde_yaml_ng::Value::String("2".into()));
+    }
+    let mut base_machines = IndexMap::new();
+    for m in ["m4", "m2", "m3", "m1"] {
+        base_machines.insert(m.into(), Machine::ssh(m, "10.0.0.1", "root"));
+        dev.machines.insert(
+            m.into(),
+            MachineOverride {
+                addr: format!("dev-{m}"),
+            },
+        );
+        staging.machines.insert(
+            m.into(),
+            MachineOverride {
+                addr: format!("stg-{m}"),
+            },
+        );
+    }
+    let diff = diff_environments(
+        "dev",
+        &dev,
+        "staging",
+        &staging,
+        &HashMap::new(),
+        &base_machines,
+    );
+    let keys: Vec<&str> = diff.param_diffs.iter().map(|d| d.key.as_str()).collect();
+    assert_eq!(keys, ["a", "b", "c", "d", "e", "f", "g", "h"]);
+    let names: Vec<&str> = diff
+        .machine_diffs
+        .iter()
+        .map(|d| d.machine.as_str())
+        .collect();
+    assert_eq!(names, ["m1", "m2", "m3", "m4"]);
+}

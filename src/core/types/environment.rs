@@ -270,7 +270,7 @@ pub fn diff_environments(
     let tgt_machines = resolve_env_machines(base_machines, target_env);
 
     let mut param_diffs = Vec::new();
-    let all_keys: std::collections::HashSet<&String> =
+    let all_keys: std::collections::BTreeSet<&String> =
         src_params.keys().chain(tgt_params.keys()).collect();
     for key in all_keys {
         let sv = src_params.get(key).map(|v| format!("{v:?}"));
@@ -285,7 +285,7 @@ pub fn diff_environments(
     }
 
     let mut machine_diffs = Vec::new();
-    let all_machines: std::collections::HashSet<&String> =
+    let all_machines: std::collections::BTreeSet<&String> =
         src_machines.keys().chain(tgt_machines.keys()).collect();
     for name in all_machines {
         let sa = src_machines.get(name).map(|m| m.addr.clone());
