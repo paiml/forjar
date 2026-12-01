@@ -108,9 +108,21 @@ fn insert_step(
     Ok(())
 }
 
-/// Expand an `A-B` range part into `values`.
+/// Expand an `A-B` or `A-B/N` range part into `values`.
 fn insert_range(values: &mut BTreeSet<u8>, part: &str, min: u8, max: u8) -> Result<(), String> {
-    let (start_str, end_str) = part
+    let (range, step) = match part.split_once('/') {
+        Some((range, step_str)) => {
+            let step: u8 = step_str
+                .parse()
+                .map_err(|_| format!("invalid step: {part}"))?;
+            if step == 0 {
+                return Err(format!("step cannot be 0: {part}"));
+            }
+            (range, step)
+        }
+        None => (part, 1),
+    };
+    let (start_str, end_str) = range
         .split_once('-')
         .ok_or_else(|| format!("invalid range: {part}"))?;
     let start: u8 = start_str
@@ -122,7 +134,7 @@ fn insert_range(values: &mut BTreeSet<u8>, part: &str, min: u8, max: u8) -> Resu
     if start > end || start < min || end > max {
         return Err(format!("range out of bounds: {part} (valid: {min}-{max})"));
     }
-    values.extend(start..=end);
+    values.extend((start..=end).step_by(usize::from(step)));
     Ok(())
 }
 
@@ -341,5 +353,12 @@ mod tests {
         let s = parse_cron("* * * * *").unwrap();
         let summary = schedule_summary(&s);
         assert!(summary.contains("*(60 values)"));
+    }
+
+    #[test]
+    fn parse_range_with_step() {
+        let s = parse_cron("1-30/10 * * * *").unwrap();
+        assert_eq!(s.minutes, [1u8, 11, 21].into_iter().collect());
+        assert!(parse_cron("1-30/0 * * * *").is_err());
     }
 }
