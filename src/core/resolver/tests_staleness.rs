@@ -131,3 +131,10 @@ fn epoch_to_iso(secs: u64) -> String {
     let d = remaining + 1;
     format!("{y:04}-{m:02}-{d:02}T{hours:02}:{minutes:02}:{seconds:02}Z")
 }
+
+#[test]
+fn parse_duration_multibyte_unit_is_error_not_panic() {
+    let err = parse_duration_secs("5é").unwrap_err();
+    assert!(err.contains("unknown duration unit"), "got: {err}");
+    assert!(parse_duration_secs("é").is_err());
+}
