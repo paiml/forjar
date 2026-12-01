@@ -604,3 +604,16 @@ fn a_task_with_nothing_to_observe_says_so() {
         "an unobservable task must be labelled as such:\n{q}"
     );
 }
+
+/// #1449: a single quote in a service command reaches the inner bash intact.
+#[test]
+fn task_bash_c_escapes_apostrophe() {
+    let mut r = make_task_resource("echo 'hi'");
+    r.task_mode = Some(TaskMode::Service);
+    r.name = Some("api".into());
+    let script = apply_script(&r);
+    assert!(
+        script.contains(r#"bash -c 'echo '"'"'hi'"'"''"#),
+        "apostrophe not escaped: {script}"
+    );
+}

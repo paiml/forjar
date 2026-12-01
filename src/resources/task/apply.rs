@@ -114,6 +114,12 @@ fn batch_script(resource: &Resource) -> String {
 /// 2. Starts the command in background with nohup
 /// 3. Writes PID file for lifecycle tracking
 /// 4. Runs initial health check if configured
+/// #1449: quote a command as one single-quoted `bash -c` word. Newlines are
+/// kept (sh_squote would strip them); each `'` becomes `'"'"'`.
+pub(crate) fn bash_c_word(cmd: &str) -> String {
+    format!("'{}'", cmd.replace('\'', "'\"'\"'"))
+}
+
 fn service_script(resource: &Resource) -> String {
     let command = resource.command.as_deref().unwrap_or("true");
     let rid = service_rid(resource);
@@ -134,8 +140,9 @@ fn service_script(resource: &Resource) -> String {
 
     // Start in background with nohup, capture PID. `command` is intentionally
     // arbitrary shell; the log redirect target is now a slugified, quoted path.
+    let cmd_q = bash_c_word(command);
     script.push_str(&format!(
-        "nohup bash -c '{command}' > {logfile} 2>&1 &\n\
+        "nohup bash -c {cmd_q} > {logfile} 2>&1 &\n\
          FORJAR_SVC_PID=$!\n\
          echo $FORJAR_SVC_PID > {pidfile}\n\
          echo 'service={rid} started (pid='$FORJAR_SVC_PID')'\n"
@@ -157,13 +164,13 @@ fn service_script(resource: &Resource) -> String {
              \x20\x20\x20 rm -f {pidfile}\n\
              \x20\x20\x20 exit 1\n\
              \x20 fi\n\
-             \x20 if timeout {timeout} bash -c '{}'; then\n\
+             \x20 if timeout {timeout} bash -c {}; then\n\
              \x20\x20\x20 echo 'service={rid} healthy'\n\
              \x20\x20\x20 exit 0\n\
              \x20 fi\n\
              \x20 sleep 1\ndone\n\
              echo 'service={rid} started but health check pending'\n",
-            hc.command
+            bash_c_word(&hc.command)
         ));
     }
 
@@ -190,9 +197,10 @@ fn dispatch_script(resource: &Resource) -> String {
                 .as_deref()
                 .unwrap_or("dispatch gate check failed");
             script.push_str(&format!(
-                "if ! bash -c '{gate_cmd}'; then\n\
+                "if ! bash -c {}; then\n\
                  \x20 echo {}\n\
                  \x20 exit 1\nfi\n",
+                bash_c_word(gate_cmd),
                 sh_squote(&format!("DISPATCH BLOCKED: {msg}"))
             ));
         }

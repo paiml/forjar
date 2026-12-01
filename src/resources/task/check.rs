@@ -125,7 +125,8 @@ pub(super) fn pipeline_script(resource: &Resource) -> String {
             // Gate stage: abort pipeline on failure. `cmd` is intentionally
             // arbitrary shell; the stage name in the message is escaped.
             script.push_str(&format!(
-                "if ! bash -c '{cmd}'; then\n  echo {}\n  exit 1\nfi\n",
+                "if ! bash -c {}; then\n  echo {}\n  exit 1\nfi\n",
+                super::apply::bash_c_word(cmd),
                 sh_squote(&format!("GATE FAILED: {name}"))
             ));
         } else {
