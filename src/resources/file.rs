@@ -294,6 +294,14 @@ pub fn apply_script(resource: &Resource) -> String {
         }
         "symlink" => {
             let target = resource.target.as_deref().unwrap_or("/dev/null");
+            // #1444: `ln -sfn` into a real directory creates the link INSIDE it
+            // and exits 0. Refuse instead, as the state: file arm does.
+            lines.push(format!(
+                "if [ -d {p} ] && [ ! -L {p} ]; then echo {}; exit 1; fi",
+                sh_squote(&format!(
+                    "ERROR: {path} is a directory; state: symlink will not replace it"
+                ))
+            ));
             lines.push(format!("ln -sfn {} {p}", sh_squote(target)));
         }
         "file" => push_regular_file_lines(&mut lines, path, &p, resource),
