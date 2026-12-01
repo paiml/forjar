@@ -108,3 +108,20 @@ mod tests {
         assert!(json.contains("\"source\":\"dpkg\""));
     }
 }
+
+/// #1406: a brownfield service is written with the `name` validation requires.
+#[test]
+fn brownfield_service_yaml_has_name() {
+    let resources = vec![DiscoveredResource {
+        id: "svc-nginx".to_string(),
+        resource_type: "service".to_string(),
+        properties: {
+            let mut m = std::collections::BTreeMap::new();
+            m.insert("unit".to_string(), "nginx.service".to_string());
+            m
+        },
+        source: "systemd".to_string(),
+    }];
+    let yaml = generate_config("m1", &resources);
+    assert!(yaml.contains("\n    name: nginx\n"), "service has no name:\n{yaml}");
+}
