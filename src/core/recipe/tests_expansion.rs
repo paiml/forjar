@@ -446,3 +446,34 @@ proptest! {
         }
     }
 }
+
+/// #1460: `{{inputs.X}}` resolves in working_dir, completion_check,
+/// output_artifacts and task_inputs.
+#[test]
+fn recipe_inputs_resolve_in_task_fields() {
+    let yaml = r#"
+recipe:
+  name: tsk
+  version: "1.0"
+  description: "tsk"
+  inputs:
+    d:
+      type: string
+      default: "/srv/app"
+resources:
+  job:
+    type: task
+    working_dir: "{{inputs.d}}"
+    completion_check: "test -f {{inputs.d}}/ok"
+    output_artifacts: ["{{inputs.d}}/ok"]
+    task_inputs: ["{{inputs.d}}/in"]
+"#;
+    let recipe = parse_recipe(yaml).unwrap();
+    let machine = MachineTarget::Single("m".to_string());
+    let expanded = expand_recipe("tsk", &recipe, &machine, &HashMap::new(), &[]).unwrap();
+    let job = &expanded["tsk/job"];
+    assert_eq!(job.working_dir.as_deref(), Some("/srv/app"));
+    assert_eq!(job.completion_check.as_deref(), Some("test -f /srv/app/ok"));
+    assert_eq!(job.output_artifacts, vec!["/srv/app/ok".to_string()]);
+    assert_eq!(job.task_inputs, vec!["/srv/app/in".to_string()]);
+}
