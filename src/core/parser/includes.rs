@@ -91,11 +91,11 @@ fn merge_section<V, M, I>(
 /// that is silent about policy is indistinguishable, after parsing, from one
 /// that set every field to its default. Only the raw document can tell them
 /// apart, so ask it.
-fn include_declares_policy(path: &Path) -> bool {
+fn include_declares(path: &Path, key: &str) -> bool {
     std::fs::read_to_string(path)
         .ok()
         .and_then(|s| serde_yaml_ng::from_str::<serde_yaml_ng::Value>(&s).ok())
-        .is_some_and(|v| v.get("policy").is_some())
+        .is_some_and(|v| v.get(key).is_some())
 }
 
 fn merge_includes_inner(
@@ -108,6 +108,7 @@ fn merge_includes_inner(
     // Which include last supplied a policy block, so a second one that also
     // does is reported the way an overwritten resource key is.
     let mut policy_from: Option<String> = None;
+    let mut secrets_from: Option<String> = None;
 
     for include_path in &base.includes {
         let full_path = base_dir.join(include_path);
@@ -176,7 +177,7 @@ fn merge_includes_inner(
         // Found via #376: an `includes:` stack recorded no generations at all,
         // so undo refused with "no generations found" and blamed a
         // `snapshot_generations` the operator had in fact set.
-        if include_declares_policy(&full_path) {
+        if include_declares(&full_path, "policy") {
             if let Some(prev) = policy_from.replace(include_path.clone()) {
                 eprintln!(
                     "warning: include '{include_path}' overwrites the policy block set by '{prev}'"
@@ -197,6 +198,17 @@ fn merge_includes_inner(
 
         // Merge policy rules
         merged.policies.extend(included.policies);
+
+        // Secrets: the same raw-document test as policy. A silent include must
+        // not replace the base provider with a default one.
+        if include_declares(&full_path, "secrets") {
+            if let Some(prev) = secrets_from.replace(include_path.clone()) {
+                eprintln!(
+                    "warning: include '{include_path}' overwrites the secrets block set by '{prev}'"
+                );
+            }
+            merged.secrets = included.secrets;
+        }
 
         // Merge data sources
         merge_section(

@@ -428,3 +428,59 @@ resources:
     );
     assert!(config.resources.contains_key("app"));
 }
+
+#[test]
+fn include_declared_secrets_block_is_applied() {
+    let dir = tempfile::tempdir().unwrap();
+    let base_yaml = r#"
+version: "1.0"
+name: base
+machines:
+  m1:
+    hostname: m1
+    addr: 127.0.0.1
+resources: {}
+"#;
+    let override_yaml = r#"
+version: "1.0"
+name: override
+resources: {}
+secrets:
+  provider: file
+  path: /run/secrets
+"#;
+    std::fs::write(dir.path().join("secrets.yaml"), override_yaml).unwrap();
+
+    let mut base = parse_config(base_yaml).unwrap();
+    base.includes = vec!["secrets.yaml".to_string()];
+    let merged = includes::merge_includes(base, dir.path()).unwrap();
+    assert_eq!(merged.secrets.provider.as_deref(), Some("file"));
+    assert_eq!(merged.secrets.path.as_deref(), Some("/run/secrets"));
+}
+
+#[test]
+fn silent_include_leaves_base_secrets_block_intact() {
+    let dir = tempfile::tempdir().unwrap();
+    let base_yaml = r#"
+version: "1.0"
+name: base
+machines:
+  m1:
+    hostname: m1
+    addr: 127.0.0.1
+resources: {}
+secrets:
+  provider: file
+  path: /base/secrets
+"#;
+    std::fs::write(
+        dir.path().join("plain.yaml"),
+        "version: \"1.0\"\nname: plain\nresources: {}\n",
+    )
+    .unwrap();
+
+    let mut base = parse_config(base_yaml).unwrap();
+    base.includes = vec!["plain.yaml".to_string()];
+    let merged = includes::merge_includes(base, dir.path()).unwrap();
+    assert_eq!(merged.secrets.path.as_deref(), Some("/base/secrets"));
+}
