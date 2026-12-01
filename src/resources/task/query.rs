@@ -9,11 +9,21 @@ use crate::resources::verdict;
 /// Hashes output_artifacts if specified, otherwise reports command string.
 pub fn state_query_script(resource: &Resource) -> String {
     if !resource.output_artifacts.is_empty() {
+        // #1448: hash the artifact where the task wrote it (under working_dir),
+        // the same resolution check_script's completion assertions use.
+        let base = crate::core::task::probe::probe_base_dir(resource);
         let hash_cmds: Vec<String> = resource
             .output_artifacts
             .iter()
             .map(|a| {
-                let q = sh_squote(a);
+                let path = if base == std::path::Path::new(".") {
+                    a.clone()
+                } else {
+                    crate::core::task::probe::resolve_under(&base, a)
+                        .to_string_lossy()
+                        .into_owned()
+                };
+                let q = sh_squote(&path);
                 format!(
                     "[ -f {q} ] && b3sum {q} 2>/dev/null || echo {}",
                     sh_squote(&format!("missing:{a}"))
