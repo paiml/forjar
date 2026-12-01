@@ -14,7 +14,7 @@
 //!
 //! Usage: cargo test --test falsification_rules_engine_runtime
 
-use forjar::core::rules_engine::{event_type_coverage, validate_rulebook_yaml};
+use forjar::core::rules_engine::{event_type_coverage, validate_rulebook_yaml, IssueSeverity};
 use forjar::core::rules_runtime::{
     evaluate_event, fired_actions, matching_rulebooks, runtime_summary,
 };
@@ -192,6 +192,40 @@ rulebooks:
 "#;
     let issues = validate_rulebook_yaml(yaml).unwrap();
     assert!(issues.iter().any(|i| i.message.contains("unusually high")));
+}
+
+#[test]
+fn validate_warns_that_conditions_are_not_evaluated() {
+    let yaml = r#"
+rulebooks:
+  - name: guarded
+    events: [{type: manual}]
+    actions: [{script: "echo ok"}]
+    conditions: ["false"]
+"#;
+    let issues = validate_rulebook_yaml(yaml).unwrap();
+    assert!(
+        issues.iter().any(|i| i.severity == IssueSeverity::Warning
+            && i.message.contains("conditions are not evaluated")),
+        "rulebook with conditions must warn they are not evaluated: {issues:?}"
+    );
+}
+
+#[test]
+fn validate_no_conditions_no_unevaluated_warning() {
+    let yaml = r#"
+rulebooks:
+  - name: unguarded
+    events: [{type: manual}]
+    actions: [{script: "echo ok"}]
+"#;
+    let issues = validate_rulebook_yaml(yaml).unwrap();
+    assert!(
+        !issues
+            .iter()
+            .any(|i| i.message.contains("conditions are not evaluated")),
+        "rulebook without conditions must not warn: {issues:?}"
+    );
 }
 
 #[test]

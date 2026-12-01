@@ -121,7 +121,10 @@ pub fn evaluate_metrics(
         .filter_map(|t| {
             values.get(&t.name).map(|&current| {
                 let violated = evaluate_threshold(t, current);
-                let should_fire = tracker.record(&t.name, violated, t.consecutive);
+                // Key by name, operator and value: two thresholds on one
+                // metric must not reset each other's consecutive count.
+                let key = format!("{}|{}|{}", t.name, t.operator, t.value);
+                let should_fire = tracker.record(&key, violated, t.consecutive);
                 MetricEvalResult {
                     name: t.name.clone(),
                     current,
@@ -259,6 +262,30 @@ mod tests {
         let mut tracker = ThresholdTracker::default();
         let results = evaluate_metrics(&thresholds, &values, &mut tracker);
         assert!(results.is_empty());
+    }
+
+    #[test]
+    fn two_thresholds_on_one_metric_keep_separate_counts() {
+        let thresholds = vec![
+            MetricThreshold {
+                name: "cpu".into(),
+                operator: ThresholdOp::Gt,
+                value: 80.0,
+                consecutive: 3,
+            },
+            threshold("cpu", ThresholdOp::Lt, 5.0),
+        ];
+        let mut values = std::collections::HashMap::new();
+        values.insert("cpu".into(), 90.0);
+        let mut tracker = ThresholdTracker::default();
+        evaluate_metrics(&thresholds, &values, &mut tracker);
+        evaluate_metrics(&thresholds, &values, &mut tracker);
+        let results = evaluate_metrics(&thresholds, &values, &mut tracker);
+        assert!(results[0].violated);
+        assert!(
+            results[0].should_fire,
+            "cpu > 80 must fire on the 3rd consecutive violation"
+        );
     }
 
     #[test]

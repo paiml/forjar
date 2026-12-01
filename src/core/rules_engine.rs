@@ -113,6 +113,15 @@ fn validate_single_rulebook(rb: &Rulebook, issues: &mut Vec<RuleIssue>) {
             message: format!("max_retries={} is unusually high", rb.max_retries),
         });
     }
+
+    // Conditions are parsed but the runtime never evaluates them
+    if !rb.conditions.is_empty() {
+        issues.push(RuleIssue {
+            rulebook: rb.name.clone(),
+            severity: IssueSeverity::Warning,
+            message: "conditions are not evaluated; the rulebook fires without them".into(),
+        });
+    }
 }
 
 /// Validate a single rulebook action.

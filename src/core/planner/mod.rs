@@ -485,6 +485,8 @@ mod tests_plan_secrets;
 #[cfg(test)]
 mod tests_proof_cov;
 #[cfg(test)]
+mod tests_propagation;
+#[cfg(test)]
 mod tests_reversibility;
 #[cfg(test)]
 mod tests_sat_deps_b;

@@ -155,6 +155,25 @@ fn package_version(version: Option<&str>) -> &str {
     version.map_or("VERSION", |v| v.strip_prefix('v').unwrap_or(v))
 }
 
+/// Debian `Architecture:` for the package: `arm64` only when the linux targets
+/// are all aarch64; `amd64` when an x86_64 linux target exists (or none is set).
+fn deb_architecture(dist: &DistConfig) -> &'static str {
+    let linux = dist.targets.iter().filter(|t| t.os == "linux");
+    let mut has_aarch64 = false;
+    for t in linux {
+        match t.arch.as_str() {
+            "x86_64" => return "amd64",
+            "aarch64" => has_aarch64 = true,
+            _ => {}
+        }
+    }
+    if has_aarch64 {
+        "arm64"
+    } else {
+        "amd64"
+    }
+}
+
 pub fn generate_deb(dist: &DistConfig, dir: &Path) -> Result<(), String> {
     generate_deb_versioned(dist, dir, None)
 }
@@ -173,12 +192,13 @@ pub fn generate_deb_versioned(
 Version: {deb_version}-1
 Section: utils
 Priority: optional
-Architecture: amd64
+Architecture: {arch}
 Maintainer: {maintainer}
 Description: {description}
 Homepage: {homepage}
 "#,
         binary = dist.binary,
+        arch = deb_architecture(dist),
         maintainer = if dist.maintainer.is_empty() {
             "Unknown"
         } else {

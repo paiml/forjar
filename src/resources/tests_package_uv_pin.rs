@@ -106,3 +106,42 @@ fn test_fj1326_uv_pinned_state_reports_version() {
         "absent package must report MISSING"
     );
 }
+
+/// #1458: an unpinned uv check must match the whole tool name. A longer
+/// installed name (`ruff-lsp`) must not count as `ruff`, in either the check
+/// or the state query.
+#[test]
+fn unpinned_uv_check_does_not_match_a_longer_name() {
+    let mut r = uv_resource(None);
+    r.packages = vec!["ruff".to_string()];
+    let listing = "ruff-lsp v0.0.1";
+
+    let check = check_script(&r);
+    let out = run_with_uv_listing(&check, listing);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert_ne!(out.status.code(), Some(0), "prefix must not pass:\n{check}");
+    assert!(
+        stdout.contains("missing:ruff"),
+        "check must report missing:ruff, got: {stdout}"
+    );
+
+    let state = state_query_script(&r);
+    let state_out = run_with_uv_listing(&state, listing);
+    assert!(
+        String::from_utf8_lossy(&state_out.stdout).contains("ruff=MISSING"),
+        "state must report ruff=MISSING, got: {}",
+        String::from_utf8_lossy(&state_out.stdout)
+    );
+}
+
+/// #1458: the exact unpinned name still converges.
+#[test]
+fn unpinned_uv_check_matches_exact_name() {
+    let mut r = uv_resource(None);
+    r.packages = vec!["ruff".to_string()];
+    let check = check_script(&r);
+    assert_eq!(
+        run_with_uv_listing(&check, "ruff v0.0.1").status.code(),
+        Some(0)
+    );
+}

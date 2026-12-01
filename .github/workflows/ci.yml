@@ -335,6 +335,8 @@ jobs:
       CARGO_HOME: ${{ github.workspace }}/../cargo-home-${{ github.job }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - name: Gate R falsifier — head-bound store receipt is refused when absent (forjar#1327)
+        run: bash scripts/dogfood/test-gate-r-store.sh
       - name: Build the artifact the surface gates measure
         run: cargo build --release --locked
       - name: Gate C — surface from the built artifact

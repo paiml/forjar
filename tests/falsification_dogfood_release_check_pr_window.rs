@@ -170,6 +170,11 @@ fn a_tag_that_exists_on_the_remote_is_never_pending() {
 fn a_window_over_one_page_is_read_whole() {
     for n in [200, 450] {
         let fx = fixture(false, Some(good_receipt()));
+        // Every PR in the window is a member at the fixture head, so each one
+        // needs its own head-bound store receipt (keyed by its number).
+        for pr in 1..=n {
+            store_receipt_for(&fx.store, pr as u32, &fx.head);
+        }
         let r = run(&fx, &stub_gh_release_paged(&fx, n, "honest"));
         r.assert_green(&format!("a window of {n} PRs is read in full"));
         r.assert_says(&format!("{n} PR(s)"));
@@ -218,9 +223,15 @@ fn a_page_that_is_not_an_array_of_prs_is_unmeasured_at_once() {
 
 // PMAT-1174: window membership. Only the first test is red without the fix;
 // the others pin one mutant each of `dogfood_pr_member_of`.
-fn row(n: u32, oid: &str, head_ref: &str) -> String {
+/// One `gh pr list` row. Its head is the merge commit (`headRefOid`), and the
+/// head-bound store receipt for it is written into the fixture's store, so the
+/// row is a member the store gate can measure.
+fn row(fx: &Fixture, n: u32, oid: &str, head_ref: &str) -> String {
+    store_receipt_for(&fx.store, n, oid);
     let m = r#""mergedAt":"2026-09-05T00:00:00Z""#;
-    format!(r#"{{"number":{n},{m},"mergeCommit":{{"oid":"{oid}"}},"headRefName":"{head_ref}"}}"#)
+    format!(
+        r#"{{"number":{n},{m},"mergeCommit":{{"oid":"{oid}"}},"headRefName":"{head_ref}","headRefOid":"{oid}"}}"#
+    )
 }
 
 fn run_rows(fx: &Fixture, rows: &[String]) -> Run {
@@ -241,7 +252,10 @@ fn later(fx: &Fixture) -> String {
 fn the_previous_releases_own_pr_is_outside_the_window_by_membership() {
     let fx = fixture(false, Some(good_receipt()));
     let prev = stdout_of(&git(&fx.root, &["rev-parse", PREV_TAG]));
-    let rows = [row(PR, &fx.head, HEAD_REF), row(76, &prev, "release/prev")];
+    let rows = [
+        row(&fx, PR, &fx.head, HEAD_REF),
+        row(&fx, 76, &prev, "release/prev"),
+    ];
     let r = run_rows(&fx, &rows);
     r.assert_green("the previous release's own PR is not a member");
     r.assert_says("1 PR(s)");
@@ -256,10 +270,24 @@ fn both_bounds_are_ancestry_not_equality() {
     let fx = fixture(false, Some(good_receipt()));
     let root = stdout_of(&git(&fx.root, &["rev-parse", PREV_TAG]));
     git(&fx.root, &["tag", "-f", PREV_TAG, &fx.head]);
-    git(&fx.root, &["commit", "-q", "--allow-empty", "-m", "mid"]);
+    git(
+        &fx.root,
+        &[
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            "mid",
+            "-m",
+            "Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>",
+        ],
+    );
     let mid = stdout_of(&git(&fx.root, &["rev-parse", "HEAD"]));
     git(&fx.root, &["commit", "-q", "--allow-empty", "-m", "tip"]);
-    let rows = [row(PR, &mid, HEAD_REF), row(75, &root, "release/older")];
+    let rows = [
+        row(&fx, PR, &mid, HEAD_REF),
+        row(&fx, 75, &root, "release/older"),
+    ];
     let r = run_rows(&fx, &rows);
     r.assert_green("mid is a member, root is inside the previous tag");
     r.assert_says("1 PR(s)");
@@ -276,8 +304,8 @@ fn both_bounds_are_ancestry_not_equality() {
 fn a_merge_commit_this_checkout_lacks_is_unmeasured_and_named() {
     let fx = fixture(false, Some(good_receipt()));
     let rows = [
-        row(PR, &fx.head, HEAD_REF),
-        row(99, &"d".repeat(40), "feat/ghost"),
+        row(&fx, PR, &fx.head, HEAD_REF),
+        row(&fx, 99, &"d".repeat(40), "feat/ghost"),
     ];
     let r = run_rows(&fx, &rows);
     r.assert_not_green("a commit the checkout lacks cannot be placed");
@@ -294,10 +322,10 @@ fn previous_and_after_carry_their_own_labels() {
         later(&fx),
     );
     let rows = [
-        row(PR, &fx.head, HEAD_REF),
-        row(76, &prev, "release/prev"),
-        row(78, &l, "feat/later"),
-        row(79, &l, "feat/later-2"),
+        row(&fx, PR, &fx.head, HEAD_REF),
+        row(&fx, 76, &prev, "release/prev"),
+        row(&fx, 78, &l, "feat/later"),
+        row(&fx, 79, &l, "feat/later-2"),
     ];
     let r = run_rows(&fx, &rows);
     r.assert_green("one member, one previous, two after");

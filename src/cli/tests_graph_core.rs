@@ -470,3 +470,28 @@ resources: {}
         cmd_graph(&config, "svg", None, None).unwrap();
     }
 }
+
+// ── graph_svg type_color fill literals (#1362) ──
+
+#[test]
+fn type_color_pins_each_fill() {
+    use super::graph_svg::type_color;
+    use crate::core::types::ResourceType as R;
+    let expected = [
+        (R::Package, "#e3f2fd"),
+        (R::File, "#f3e5f5"),
+        (R::Service, "#e8f5e9"),
+        (R::Docker, "#fff3e0"),
+        (R::Mount, "#fce4ec"),
+        (R::User, "#e0f7fa"),
+        (R::Cron, "#fff9c4"),
+        (R::Network, "#f1f8e9"),
+        (R::Model, "#ede7f6"),
+        (R::Gpu, "#ffccbc"),
+        (R::Task, "#e8eaf6"),
+        (R::Recipe, "#f5f5f5"),
+    ];
+    for (rtype, fill) in &expected {
+        assert_eq!(type_color(rtype), *fill, "fill for {rtype:?}");
+    }
+}
