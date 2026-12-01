@@ -446,3 +446,35 @@ proptest! {
         }
     }
 }
+
+/// #1462: `{{inputs.X}}` resolves in every github_release field, not only the
+/// file and service ones.
+#[test]
+fn recipe_inputs_resolve_in_release_fields() {
+    let yaml = r#"
+recipe:
+  name: rel
+  version: "1.0"
+  description: "rel"
+  inputs:
+    v:
+      type: string
+      default: "v1.2.3"
+resources:
+  dl:
+    type: github_release
+    repo: owner/tool
+    tag: "{{inputs.v}}"
+    asset_pattern: "tool-{{inputs.v}}.tar.gz"
+    binary: "tool-{{inputs.v}}"
+    install_dir: "/opt/{{inputs.v}}"
+"#;
+    let recipe = parse_recipe(yaml).unwrap();
+    let machine = MachineTarget::Single("m".to_string());
+    let expanded = expand_recipe("rel", &recipe, &machine, &HashMap::new(), &[]).unwrap();
+    let dl = &expanded["rel/dl"];
+    assert_eq!(dl.tag.as_deref(), Some("v1.2.3"));
+    assert_eq!(dl.asset_pattern.as_deref(), Some("tool-v1.2.3.tar.gz"));
+    assert_eq!(dl.binary.as_deref(), Some("tool-v1.2.3"));
+    assert_eq!(dl.install_dir.as_deref(), Some("/opt/v1.2.3"));
+}
