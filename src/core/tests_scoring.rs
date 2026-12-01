@@ -498,3 +498,37 @@ fn documentation_generic_name_no_bonus() {
     let doc = result.dimensions.iter().find(|d| d.code == "DOC").unwrap();
     assert_eq!(doc.score, 0);
 }
+
+fn dim(score: u32, weight: f64) -> DimensionScore {
+    DimensionScore {
+        code: "X",
+        name: "test",
+        score,
+        weight,
+    }
+}
+
+#[test]
+fn compute_composite_empty_is_zero() {
+    assert_eq!(compute_composite(&[]), 0);
+}
+
+#[test]
+fn compute_composite_zero_weight_is_zero() {
+    let dims = [dim(90, 0.0), dim(40, 0.0)];
+    assert_eq!(compute_composite(&dims), 0);
+}
+
+#[test]
+fn compute_composite_equal_weights_is_rounded_mean() {
+    // mean of 10 and 11 is 10.5; .round() gives 11, truncation would give 10
+    let dims = [dim(10, 1.0), dim(11, 1.0)];
+    assert_eq!(compute_composite(&dims), 11);
+}
+
+#[test]
+fn compute_composite_respects_weights() {
+    // (100*3 + 0*1) / 4 = 75
+    let dims = [dim(100, 3.0), dim(0, 1.0)];
+    assert_eq!(compute_composite(&dims), 75);
+}
