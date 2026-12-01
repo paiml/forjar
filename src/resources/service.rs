@@ -147,6 +147,7 @@ pub fn check_script(resource: &Resource) -> String {
 /// Generate shell to converge service to desired state.
 pub fn apply_script(resource: &Resource) -> String {
     let name = resource.name.as_deref().unwrap_or("unknown");
+    let n = sh_squote(name);
     let state = resource.state.as_deref().unwrap_or("running");
     let enabled = wants_enabled(resource);
 
@@ -155,7 +156,7 @@ pub fn apply_script(resource: &Resource) -> String {
     match wants_active(state) {
         Some(true) => {
             lines.push(format!(
-                "if ! systemctl is-active --quiet '{name}'; then\n  systemctl start '{name}'\nfi"
+                "if ! systemctl is-active --quiet {n}; then\n  systemctl start {n}\nfi"
             ));
         }
         Some(false) => {
@@ -166,17 +167,17 @@ pub fn apply_script(resource: &Resource) -> String {
 
     if enabled {
         lines.push(format!(
-            "if ! systemctl is-enabled --quiet '{name}'; then\n  systemctl enable '{name}'\nfi"
+            "if ! systemctl is-enabled --quiet {n}; then\n  systemctl enable {n}\nfi"
         ));
     } else {
         lines.push(format!(
-            "if systemctl is-enabled --quiet '{name}'; then\n  systemctl disable '{name}'\nfi"
+            "if systemctl is-enabled --quiet {n}; then\n  systemctl disable {n}\nfi"
         ));
     }
 
     // Reload if needed (after config changes)
     if !resource.restart_on.is_empty() {
-        lines.push(format!("systemctl reload-or-restart '{name}'"));
+        lines.push(format!("systemctl reload-or-restart {n}"));
     }
 
     // PMAT-560: a unit that is up and enabled but runs the wrong program is
@@ -189,10 +190,11 @@ pub fn apply_script(resource: &Resource) -> String {
 /// Generate shell to query service state (for hashing).
 pub fn state_query_script(resource: &Resource) -> String {
     let name = resource.name.as_deref().unwrap_or("unknown");
+    let n = sh_squote(name);
     format!(
         "{SYSTEMD_GUARD}\n\
-         echo \"active=$(systemctl is-active '{name}' 2>/dev/null || echo 'unknown')\"\n\
-         echo \"enabled=$(systemctl is-enabled '{name}' 2>/dev/null || echo 'unknown')\"{}",
+         echo \"active=$(systemctl is-active {n} 2>/dev/null || echo 'unknown')\"\n\
+         echo \"enabled=$(systemctl is-enabled {n} 2>/dev/null || echo 'unknown')\"{}",
         service_exec::query_lines(resource, name)
     )
 }
