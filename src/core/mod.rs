@@ -116,6 +116,8 @@ mod tests_purifier_b;
 mod tests_scoring;
 #[cfg(test)]
 mod tests_scoring_b;
+#[cfg(test)]
+mod tests_scoring_doc;
 #[cfg(all(test, feature = "encryption"))]
 mod tests_secrets;
 #[cfg(test)]
