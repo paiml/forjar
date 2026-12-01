@@ -159,27 +159,56 @@ pub(crate) fn write_destroy_log_entry(
     }
 }
 
-/// Decides which machine a resource is destroyed on, and whether `-m` selects it
-/// at all. A `Multiple` target is destroyed on its first machine; `None` means
-/// skip this resource entirely — either it names no machine, or the machine
-/// filter excludes it. Lifted out of the destroy loop so the loop body reads as
-/// "pick a machine, then destroy on it".
-fn destroy_target_machine<'a>(
+/// Destroys one resource on one machine and logs it on success. Returns whether
+/// the destroy succeeded; a machine missing from the config counts as a failure.
+fn destroy_on_machine(
+    config: &types::ForjarConfig,
+    resource_id: &str,
+    resource: &types::Resource,
+    machine_name: &str,
+    locks: &std::collections::HashMap<String, types::StateLock>,
+    destroy_log_path: &Path,
+    succeeded: &mut std::collections::HashMap<String, Vec<String>>,
+) -> bool {
+    let Some(machine) = config.machines.get(machine_name) else {
+        eprintln!("  SKIP {resource_id}: machine '{machine_name}' not found");
+        return false;
+    };
+    if !destroy_single_resource(resource_id, resource, machine) {
+        return false;
+    }
+    succeeded
+        .entry(machine_name.to_string())
+        .or_default()
+        .push(resource_id.to_string());
+    // FJ-2005: Write pre-state to destroy-log.jsonl
+    write_destroy_log_entry(
+        destroy_log_path,
+        resource_id,
+        resource,
+        machine_name,
+        locks,
+        declared_if_secret(config, resource_id),
+    );
+    true
+}
+
+/// Decides which machines a resource is destroyed on, narrowed by `-m`. A
+/// `Multiple` target is destroyed on every one of its machines (the filter keeps
+/// only the matching one); an empty list means skip this resource entirely,
+/// either because the filter excludes it or it names no machine.
+pub(super) fn destroy_target_machines<'a>(
     resource: &'a types::Resource,
     machine_filter: Option<&str>,
-) -> Option<&'a str> {
-    let machine_name = match &resource.machine {
-        types::MachineTarget::Single(m) => m.as_str(),
-        types::MachineTarget::Multiple(ms) => ms.first()?.as_str(),
+) -> Vec<&'a str> {
+    let names: Vec<&str> = match &resource.machine {
+        types::MachineTarget::Single(m) => vec![m.as_str()],
+        types::MachineTarget::Multiple(ms) => ms.iter().map(String::as_str).collect(),
     };
-
-    if let Some(filter) = machine_filter {
-        if machine_name != filter {
-            return None;
-        }
-    }
-
-    Some(machine_name)
+    names
+        .into_iter()
+        .filter(|name| machine_filter.is_none_or(|filter| *name == filter))
+        .collect()
 }
 
 pub(crate) fn cmd_destroy(
@@ -240,36 +269,21 @@ pub(crate) fn cmd_destroy(
             None => continue,
         };
 
-        let Some(machine_name) = destroy_target_machine(resource, machine_filter) else {
-            continue;
-        };
-
-        let machine = match config.machines.get(machine_name) {
-            Some(m) => m,
-            None => {
-                eprintln!("  SKIP {resource_id}: machine '{machine_name}' not found");
-                failed += 1;
-                continue;
-            }
-        };
-
-        if destroy_single_resource(resource_id, resource, machine) {
-            destroyed += 1;
-            succeeded_resources
-                .entry(machine_name.to_string())
-                .or_default()
-                .push(resource_id.clone());
-            // FJ-2005: Write pre-state to destroy-log.jsonl
-            write_destroy_log_entry(
-                &destroy_log_path,
+        for machine_name in destroy_target_machines(resource, machine_filter) {
+            let ok = destroy_on_machine(
+                &config,
                 resource_id,
                 resource,
                 machine_name,
                 &locks,
-                declared_if_secret(&config, resource_id),
+                &destroy_log_path,
+                &mut succeeded_resources,
             );
-        } else {
-            failed += 1;
+            if ok {
+                destroyed += 1;
+            } else {
+                failed += 1;
+            }
         }
     }
 

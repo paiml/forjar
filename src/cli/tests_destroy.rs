@@ -468,4 +468,13 @@ resources:
         assert!(entry.config_fragment.is_some());
     }
 
+    #[test]
+    fn destroy_targets_every_machine_of_a_multi_target() {
+        let resource = types::Resource {
+            machine: types::MachineTarget::Multiple(vec!["a".into(), "b".into()]),
+            ..Default::default()
+        };
+        assert_eq!(destroy_target_machines(&resource, None), vec!["a", "b"]);
+        assert_eq!(destroy_target_machines(&resource, Some("b")), vec!["b"]);
+    }
 }
