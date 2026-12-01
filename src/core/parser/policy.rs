@@ -5,7 +5,7 @@
 //! aggregate `PolicyCheckResult`.
 
 use super::*;
-use crate::core::types::{PolicyCheckResult, PolicyRuleType, PolicyViolation};
+use crate::core::types::{PolicyCheckResult, PolicyRule, PolicyRuleType, PolicyViolation};
 
 /// Decides whether a resource has a field set.
 type FieldPresence = fn(&Resource) -> bool;
@@ -297,4 +297,38 @@ pub fn policy_check_to_sarif(result: &PolicyCheckResult) -> String {
     // here; the quality gate, which does know the path, passes the real one.
     let sarif = findings_to_sarif(&findings, "forjar.yaml");
     serde_json::to_string_pretty(&sarif).unwrap_or_else(|_| "{}".to_string())
+}
+
+/// The list fields a `limit` rule may name (what [`resource_field_count`] counts).
+const COUNT_FIELDS: &[&str] = &["tags", "packages", "depends_on"];
+
+/// #1470: a rule naming a field the evaluator never reads can never fire, so it
+/// is reported at validation time instead of passing silently.
+pub(crate) fn policy_field_errors(policies: &[PolicyRule]) -> Vec<String> {
+    let mut errors = Vec::new();
+    for rule in policies {
+        let id = rule.id.as_deref().unwrap_or("<unnamed>");
+        let named: Option<(&str, &str, bool)> = match rule.rule_type {
+            PolicyRuleType::Require => rule.field.as_deref().map(|f| {
+                let known = FIELD_PRESENCE.iter().any(|(n, _)| *n == f);
+                ("field", f, known)
+            }),
+            PolicyRuleType::Limit => rule
+                .field
+                .as_deref()
+                .map(|f| ("field", f, COUNT_FIELDS.contains(&f))),
+            PolicyRuleType::Deny | PolicyRuleType::Warn | PolicyRuleType::Assert => {
+                rule.condition_field.as_deref().map(|f| {
+                    let known = FIELD_VALUES.iter().any(|(n, _)| *n == f);
+                    ("condition_field", f, known)
+                })
+            }
+        };
+        if let Some((key, field, false)) = named {
+            errors.push(format!(
+                "policy rule '{id}': {key} '{field}' is a field the evaluator does not read, so the rule would never fire"
+            ));
+        }
+    }
+    errors
 }

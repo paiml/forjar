@@ -236,6 +236,14 @@ impl ReplayGuard {
         self.seen.is_empty()
     }
 
+    /// Drop `signature` so a retry of a delivery that was not accepted is
+    /// admitted again. No-op when it is not retained.
+    pub fn forget(&mut self, signature: &str) {
+        if self.seen.remove(signature) {
+            self.order.retain(|(_, s)| s != signature);
+        }
+    }
+
     /// Whether `signature` is currently retained. Lets a caller distinguish
     /// "refused as a duplicate" from "expired and admissible again".
     #[must_use]
@@ -244,7 +252,12 @@ impl ReplayGuard {
     }
 
     fn expire(&mut self, now: i64) {
-        let cutoff = now.saturating_sub(i64::try_from(self.tolerance_secs).unwrap_or(i64::MAX));
+        // A signature may be up to one tolerance in the future and stays fresh for one
+        // more tolerance after receipt, so the entry is kept for twice the tolerance.
+        let window = i64::try_from(self.tolerance_secs)
+            .unwrap_or(i64::MAX)
+            .saturating_mul(2);
+        let cutoff = now.saturating_sub(window);
         while let Some((seen_at, _)) = self.order.front() {
             if *seen_at >= cutoff {
                 break;

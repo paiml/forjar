@@ -71,3 +71,42 @@ pub(crate) fn is_head(ticket: &Path) -> bool {
 fn ticket_pid(name: &str) -> Option<u32> {
     name.split(".q.").nth(1)?.split('.').nth(1)?.parse().ok()
 }
+
+#[cfg(test)]
+mod tests_queue_order {
+    use super::*;
+
+    #[test]
+    fn earlier_ticket_is_head_and_dequeue_promotes_next() {
+        let dir = tempfile::tempdir().unwrap();
+        let lock = dir.path().join("state.lock");
+        let first = enqueue(&lock, "a");
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        let second = enqueue(&lock, "b");
+        assert!(is_head(&first), "first arrival is head");
+        assert!(!is_head(&second), "late arrival waits");
+        dequeue(&first);
+        assert!(is_head(&second), "after dequeue the next arrival is head");
+    }
+
+    #[test]
+    fn dead_ticket_is_swept_and_does_not_block_the_queue() {
+        let dir = tempfile::tempdir().unwrap();
+        let lock = dir.path().join("state.lock");
+        // A pid far beyond any live process: its ticket must be swept.
+        let dead = lock.with_file_name(format!("state.lock.q.{:030}.4000000000.dead", 1));
+        std::fs::write(&dead, "4000000000").unwrap();
+        let live = enqueue(&lock, "live");
+        assert!(is_head(&live), "a dead ticket must not hold the head");
+        assert!(!dead.exists(), "dead ticket removed by the sweep");
+    }
+
+    #[test]
+    fn ticket_pid_reads_the_pid_segment() {
+        assert_eq!(
+            ticket_pid("state.lock.q.000000000000000000000000000001.1234.id"),
+            Some(1234)
+        );
+        assert_eq!(ticket_pid("state.lock"), None);
+    }
+}

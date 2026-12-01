@@ -175,7 +175,17 @@ fn test_fj241_apply_compute_mode() {
     let mut r = make_gpu_resource("gpu0");
     r.compute_mode = Some("exclusive_process".to_string());
     let script = apply_script(&r);
-    assert!(script.contains("nvidia-smi -c 1"));
+    assert!(script.contains("nvidia-smi -c 3"));
+}
+
+#[test]
+fn gpu_exclusive_process_sets_mode_3() {
+    // nvidia-smi: 1 is EXCLUSIVE_THREAD (deprecated); 3 is EXCLUSIVE_PROCESS.
+    let mut r = make_gpu_resource("gpu0");
+    r.compute_mode = Some("exclusive_process".to_string());
+    let script = apply_script(&r);
+    assert!(script.contains("nvidia-smi -c 3"));
+    assert!(!script.contains("nvidia-smi -c 1"));
 }
 
 #[test]

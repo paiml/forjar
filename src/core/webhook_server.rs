@@ -191,7 +191,11 @@ fn dispatch(request: &WebhookRequest, shared: &Shared) -> Vec<u8> {
     // extra header to specify or get wrong. A duplicate is answered 200, never
     // 4xx: a retrying sender did nothing wrong, and a 4xx would make it retry
     // harder.
-    let event_id = delivery_id(request);
+    let event_id = shared
+        .config
+        .secret
+        .as_deref()
+        .and_then(|secret| delivery_id(request, secret));
     if let Some(id) = &event_id {
         match shared.replay.lock() {
             Ok(mut guard) => {
@@ -213,24 +217,36 @@ fn dispatch(request: &WebhookRequest, shared: &Shared) -> Vec<u8> {
             // did `let _ = sender.send(event)` then returned 200, so a sender was
             // told its delivery was accepted when nothing would ever process it.
             if shared.sender.send(event).is_err() {
+                forget_delivery(shared, event_id.as_deref());
                 return webhook_http::response(503, "event_pipeline_closed");
             }
             webhook_http::response(200, "accepted")
         }
         Err(e) => {
             eprintln!("webhook: body rejected: {e}");
+            forget_delivery(shared, event_id.as_deref());
             webhook_http::response(400, "invalid_body")
         }
     }
 }
 
+/// Un-record a delivery that was not accepted, so the sender's retry is
+/// processed instead of answered `duplicate_ignored` (forjar#1474).
+fn forget_delivery(shared: &Shared, event_id: Option<&str>) {
+    if let (Some(id), Ok(mut guard)) = (event_id, shared.replay.lock()) {
+        guard.forget(id);
+    }
+}
+
 /// Delivery id: the first `v1` digest, which is unique per send.
-fn delivery_id(request: &WebhookRequest) -> Option<String> {
-    let raw = request.headers.get(SIG_HEADER)?;
-    crate::core::webhook_sig::parse_forjar_signature(raw)
-        .v1
-        .into_iter()
-        .next()
+fn delivery_id(request: &WebhookRequest, secret: &str) -> Option<String> {
+    use crate::core::webhook_sig::{canonical_payload, compute_hmac_hex, parse_forjar_signature};
+    let header = parse_forjar_signature(request.headers.get(SIG_HEADER)?);
+    let t = header.timestamp?;
+    // The digest we recompute from the signed bytes, not a header element: extra or
+    // re-cased `v1=` elements cannot change it.
+    let signed = canonical_payload(t, &request.method, &request.path, &request.body);
+    Some(compute_hmac_hex(secret.as_bytes(), &signed))
 }
 
 /// Validation outcome for a request, exposed for the CLI's dry-run path.

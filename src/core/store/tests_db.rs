@@ -221,4 +221,26 @@ mod tests {
         assert!(!results.is_empty(), "hyphenated query should match");
         assert_eq!(results[0].resource_id, "bash-aliases");
     }
+
+    #[test]
+    fn open_state_db_stamps_user_version() {
+        let f = NamedTempFile::new().unwrap();
+        let _conn = open_state_db(f.path()).unwrap();
+        let raw = rusqlite::Connection::open(f.path()).unwrap();
+        assert_eq!(schema_version(&raw).unwrap(), SCHEMA_VERSION);
+    }
+
+    #[test]
+    fn open_state_db_refuses_newer_schema() {
+        let f = NamedTempFile::new().unwrap();
+        {
+            let conn = rusqlite::Connection::open(f.path()).unwrap();
+            set_schema_version(&conn, 99).unwrap();
+        }
+        let err = open_state_db(f.path()).unwrap_err();
+        assert!(
+            err.contains("schema version 99 is newer than supported 2"),
+            "got: {err}"
+        );
+    }
 }
