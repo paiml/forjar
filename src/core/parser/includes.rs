@@ -198,6 +198,26 @@ fn merge_includes_inner(
         // Merge policy rules
         merged.policies.extend(included.policies);
 
+        // Merge checks and environments like the other keyed sections; moved
+        // entries are a list, so every include's entries are kept.
+        merge_section(
+            &mut merged.checks,
+            included.checks,
+            &mut merged.include_provenance,
+            "check",
+            "check",
+            include_path,
+        );
+        merge_section(
+            &mut merged.environments,
+            included.environments,
+            &mut merged.include_provenance,
+            "environment",
+            "environment",
+            include_path,
+        );
+        merged.moved.extend(included.moved);
+
         // Merge data sources
         merge_section(
             &mut merged.data,

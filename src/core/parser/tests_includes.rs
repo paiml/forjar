@@ -428,3 +428,41 @@ resources:
     );
     assert!(config.resources.contains_key("app"));
 }
+
+#[test]
+fn include_keeps_checks_environments_and_moved() {
+    let dir = tempfile::tempdir().unwrap();
+    let base_yaml = r#"
+version: "1.0"
+name: base
+machines:
+  m1:
+    hostname: m1
+    addr: 127.0.0.1
+resources: {}
+"#;
+    let extra_yaml = r#"
+version: "1.0"
+name: extra
+resources: {}
+checks:
+  c1:
+    machine: m1
+    command: "true"
+environments:
+  staging:
+    description: staging env
+moved:
+  - from: old-app
+    to: app
+"#;
+    std::fs::write(dir.path().join("extra.yaml"), extra_yaml).unwrap();
+
+    let mut base = parse_config(base_yaml).unwrap();
+    base.includes = vec!["extra.yaml".to_string()];
+    let merged = includes::merge_includes(base, dir.path()).unwrap();
+    assert!(merged.checks.contains_key("c1"));
+    assert!(merged.environments.contains_key("staging"));
+    assert_eq!(merged.moved.len(), 1);
+    assert_eq!(merged.moved[0].from, "old-app");
+}
