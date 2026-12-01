@@ -60,11 +60,21 @@ pub fn parse_cron(expr: &str) -> Result<CronSchedule, String> {
 
 /// Check if a cron schedule matches a given time.
 pub fn matches(schedule: &CronSchedule, time: &CronTime) -> bool {
+    // crontab(5): when both day-of-month and day-of-week are restricted (not
+    // `*`), the job runs when EITHER matches; otherwise the restricted field
+    // alone decides. A field that is `*` holds every value, so it is "not
+    // restricted" here.
+    let dom_restricted = schedule.days_of_month.len() < 31;
+    let dow_restricted = schedule.days_of_week.len() < 7;
+    let day_ok = if dom_restricted && dow_restricted {
+        schedule.days_of_month.contains(&time.day) || schedule.days_of_week.contains(&time.weekday)
+    } else {
+        schedule.days_of_month.contains(&time.day) && schedule.days_of_week.contains(&time.weekday)
+    };
     schedule.minutes.contains(&time.minute)
         && schedule.hours.contains(&time.hour)
-        && schedule.days_of_month.contains(&time.day)
         && schedule.months.contains(&time.month)
-        && schedule.days_of_week.contains(&time.weekday)
+        && day_ok
 }
 
 /// Parse a single cron field (e.g., `*/5`, `1-3`, `1,2,3`, `*`).
@@ -341,5 +351,33 @@ mod tests {
         let s = parse_cron("* * * * *").unwrap();
         let summary = schedule_summary(&s);
         assert!(summary.contains("*(60 values)"));
+    }
+}
+
+#[cfg(test)]
+mod tests_dom_dow_or {
+    use super::*;
+
+    fn at(day: u8, weekday: u8) -> CronTime {
+        CronTime {
+            minute: 0,
+            hour: 0,
+            day,
+            month: 6,
+            weekday,
+        }
+    }
+
+    /// #1455: when both day fields are restricted, crontab(5) runs the job when
+    /// EITHER matches. `0 0 1 * 1` is the 1st of the month OR a Monday.
+    #[test]
+    fn matches_day_of_month_or_weekday_when_both_restricted() {
+        let s = parse_cron("0 0 1 * 1").unwrap();
+        assert!(
+            matches(&s, &at(1, 3)),
+            "day 1 matches the day-of-month field"
+        );
+        assert!(matches(&s, &at(9, 1)), "a Monday matches the weekday field");
+        assert!(!matches(&s, &at(9, 3)), "neither field matches");
     }
 }
