@@ -196,6 +196,20 @@ pub fn expand_recipe(
             })
             .collect();
 
+        // Namespace triggers references the same way: a trigger on a recipe-local
+        // resource must name the expanded id the converged set is keyed by.
+        resolved.triggers = resolved
+            .triggers
+            .iter()
+            .map(|dep| {
+                if recipe_file.resources.contains_key(dep) {
+                    format!("{recipe_id}/{dep}")
+                } else {
+                    dep.clone()
+                }
+            })
+            .collect();
+
         expanded.insert(namespaced_id, resolved);
     }
 
