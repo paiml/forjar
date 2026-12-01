@@ -393,4 +393,38 @@ mod tests {
         assert!(cache.is_empty());
         assert_eq!(cache.generation(), 0);
     }
+
+    #[test]
+    fn resolve_cached_returns_current_entry_without_disk_resolve() {
+        let dir = TempDir::new().unwrap();
+        let path = write_wasm(&dir, "cached", b"cached wasm bytes");
+        let mut cache = PluginCache::new();
+        cache.insert("cached", test_manifest("cached"), path.clone());
+        let expected_hash = cache.get_if_current("cached").unwrap().loaded_hash.clone();
+
+        // The plugin dir does not exist: any disk resolution would fail, so Ok
+        // proves the current cached entry was returned without touching it.
+        let missing_dir = dir.path().join("no-such-plugin-dir");
+        let got = resolve_cached(&mut cache, &missing_dir, "cached")
+            .expect("current cached entry must be returned without disk resolve");
+
+        assert_eq!(got.loaded_hash, expected_hash);
+        assert_eq!(got.wasm_path, path);
+        assert_eq!(cache.len(), 1);
+    }
+
+    #[test]
+    fn resolve_cached_missing_plugin_is_error_and_cache_unchanged() {
+        let plugin_dir = TempDir::new().unwrap();
+        let mut cache = PluginCache::new();
+
+        let result = resolve_cached(&mut cache, plugin_dir.path(), "absent");
+
+        assert!(result.is_err(), "missing plugin must be an error");
+        assert!(
+            cache.is_empty(),
+            "failed resolve must not populate the cache"
+        );
+        assert_eq!(cache.generation(), 0);
+    }
 }
