@@ -66,7 +66,12 @@ pub(crate) fn cmd_trigger(
 
     // Evaluate with cooldown tracker
     let mut tracker = CooldownTracker::default();
-    let results = rules_runtime::evaluate_event(&event, &config, &mut tracker);
+    // #1451: evaluate only the named rulebook. The whole config would fire
+    // every rulebook that matches a manual event.
+    let only_target = RulebookConfig {
+        rulebooks: vec![target.clone()],
+    };
+    let results = rules_runtime::evaluate_event(&event, &only_target, &mut tracker);
 
     let matched: Vec<_> = results
         .iter()
