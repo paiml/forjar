@@ -244,7 +244,12 @@ impl ReplayGuard {
     }
 
     fn expire(&mut self, now: i64) {
-        let cutoff = now.saturating_sub(i64::try_from(self.tolerance_secs).unwrap_or(i64::MAX));
+        // A signature may be up to one tolerance in the future and stays fresh for one
+        // more tolerance after receipt, so the entry is kept for twice the tolerance.
+        let window = i64::try_from(self.tolerance_secs)
+            .unwrap_or(i64::MAX)
+            .saturating_mul(2);
+        let cutoff = now.saturating_sub(window);
         while let Some((seen_at, _)) = self.order.front() {
             if *seen_at >= cutoff {
                 break;
