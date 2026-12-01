@@ -59,6 +59,7 @@ fn emit_artifacts(
     dist: &crate::core::types::DistConfig,
     sel: DistSelection,
     release: Option<&super::dist_checksums::ResolvedRelease>,
+    version: Option<&str>,
     target: &super::dist_output::DistOutput,
 ) -> Result<Vec<GeneratedArtifact>, String> {
     let out_dir = target.dir();
@@ -90,13 +91,13 @@ fn emit_artifacts(
     }
     if sel.rpm {
         let name = format!("{}.spec", dist.binary);
-        emit("rpm", &name, &generate_rpm(dist))?;
+        emit("rpm", &name, &generate_rpm(dist, version))?;
     }
     if sel.deb {
         // --deb emits a debian/ TREE, not a file, so a single `-o` names that
         // directory and the generator writes into it itself.
         let dir = artifact_path(single, out_dir, "debian");
-        generate_deb(dist, &dir)?;
+        generate_deb(dist, &dir, version)?;
         artifacts.push(GeneratedArtifact::new("deb", &dir, 0));
     }
 
@@ -165,7 +166,13 @@ pub(crate) fn cmd_dist(args: &super::commands::DistArgs) -> Result<(), String> {
         &sel.flags(),
     )?;
 
-    let artifacts = emit_artifacts(dist, sel, release.as_ref(), &target)?;
+    let artifacts = emit_artifacts(
+        dist,
+        sel,
+        release.as_ref(),
+        args.version.as_deref(),
+        &target,
+    )?;
 
     if args.json {
         print_json(&artifacts);
@@ -435,13 +442,13 @@ mod tests {
 
     #[test]
     fn rpm_contains_name() {
-        let spec = generate_rpm(&sample_dist());
+        let spec = generate_rpm(&sample_dist(), None);
         assert!(spec.contains("Name:    forjar"));
     }
 
     #[test]
     fn rpm_contains_license() {
-        let spec = generate_rpm(&sample_dist());
+        let spec = generate_rpm(&sample_dist(), None);
         assert!(spec.contains("MIT OR Apache-2.0"));
     }
 

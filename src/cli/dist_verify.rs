@@ -127,12 +127,12 @@ fn write_extra_artifacts(
         write_artifact(&dir.join("action.yml"), &generate_github_action(dist))?;
     }
     if args.deb || args.all {
-        generate_deb(dist, &dir.join("debian"))?;
+        generate_deb(dist, &dir.join("debian"), args.version.as_deref())?;
     }
     if args.rpm || args.all {
         write_artifact(
             &dir.join(format!("{}.spec", dist.binary)),
-            &generate_rpm(dist),
+            &generate_rpm(dist, args.version.as_deref()),
         )?;
     }
     Ok(())
