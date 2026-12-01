@@ -190,6 +190,25 @@ fn run_spot_capacity_errors_map_to_capacity() {
 }
 
 #[test]
+fn run_spot_all_capacity_markers_map_to_capacity() {
+    // every marker is_capacity recognises, each inside a real CLI error line;
+    // dropping any one from is_capacity must turn this red
+    for marker in [
+        "InsufficientInstanceCapacity",
+        "InsufficientCapacity",
+        "MaxSpotInstanceCountExceeded",
+        "capacity-not-available",
+        "capacity-oversubscribed",
+        "price-too-low",
+    ] {
+        let msg = format!("An error occurred ({marker}) when calling RunInstances");
+        let f = Fake::new(Err(&msg));
+        let e = AwsCli::with_runner(&f, "r").run_spot(&req()).unwrap_err();
+        assert_eq!(e, LaunchError::Capacity(msg.clone()), "marker {marker}");
+    }
+}
+
+#[test]
 fn run_spot_other_error_maps_to_other() {
     let f = Fake::new(Err("UnauthorizedOperation"));
     let e = AwsCli::with_runner(&f, "r").run_spot(&req()).unwrap_err();
