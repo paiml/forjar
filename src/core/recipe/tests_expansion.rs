@@ -446,3 +446,38 @@ proptest! {
         }
     }
 }
+
+#[test]
+fn recipe_inputs_resolve_in_release_fields() {
+    let yaml = r#"
+recipe:
+  name: rel
+  version: "1.0"
+  description: "release recipe"
+  inputs:
+    v:
+      type: string
+      default: "v1.2.3"
+
+resources:
+  tool:
+    type: github_release
+    repo: "org/{{inputs.v}}"
+    tag: "{{inputs.v}}"
+    asset_pattern: "tool-{{inputs.v}}-x86_64.tar.gz"
+    binary: "tool-{{inputs.v}}"
+    install_dir: "/opt/{{inputs.v}}"
+"#;
+    let recipe = parse_recipe(yaml).unwrap();
+    let machine = MachineTarget::Single("m1".to_string());
+    let expanded = expand_recipe("rel", &recipe, &machine, &HashMap::new(), &[]).unwrap();
+    let r = &expanded["rel/tool"];
+    assert_eq!(r.repo.as_deref(), Some("org/v1.2.3"));
+    assert_eq!(r.tag.as_deref(), Some("v1.2.3"));
+    assert_eq!(
+        r.asset_pattern.as_deref(),
+        Some("tool-v1.2.3-x86_64.tar.gz")
+    );
+    assert_eq!(r.binary.as_deref(), Some("tool-v1.2.3"));
+    assert_eq!(r.install_dir.as_deref(), Some("/opt/v1.2.3"));
+}

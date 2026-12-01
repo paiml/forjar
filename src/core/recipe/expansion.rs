@@ -98,6 +98,13 @@ pub(crate) fn resolve_resource_inputs(
     r.action = resolve_opt(&r.action, inputs)?;
     r.from_addr = resolve_opt(&r.from_addr, inputs)?;
 
+    // GitHub Release fields
+    r.repo = resolve_opt(&r.repo, inputs)?;
+    r.tag = resolve_opt(&r.tag, inputs)?;
+    r.asset_pattern = resolve_opt(&r.asset_pattern, inputs)?;
+    r.binary = resolve_opt(&r.binary, inputs)?;
+    r.install_dir = resolve_opt(&r.install_dir, inputs)?;
+
     // GPU fields
     r.gpu_backend = resolve_opt(&r.gpu_backend, inputs)?;
     r.driver_version = resolve_opt(&r.driver_version, inputs)?;
