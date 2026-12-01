@@ -495,3 +495,18 @@ fn fj634_a_directory_at_the_path_is_refused_not_filled() {
         "file moved into the directory"
     );
 }
+
+#[test]
+fn symlink_apply_refuses_real_directory() {
+    // #1444: `ln -sfn` with a real directory at the path creates the link
+    // INSIDE it and exits 0. The guard must refuse before the ln runs.
+    let mut r = make_file_resource("/srv/app", None);
+    r.state = Some("symlink".to_string());
+    r.target = Some("/opt/app".to_string());
+    let script = apply_script(&r);
+    let guard = script
+        .find("is a directory; state: symlink will not replace it")
+        .expect("symlink guard missing");
+    let ln = script.find("ln -sfn").expect("ln missing");
+    assert!(guard < ln, "guard must precede ln:\n{script}");
+}
