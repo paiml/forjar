@@ -192,13 +192,12 @@ fn check_field_invariant(
     config: &crate::core::types::ForjarConfig,
     field: &str,
 ) -> InvariantStatus {
-    let all_have = config.resources.values().all(|r| match field {
-        "tags" => !r.tags.is_empty(),
-        "depends_on" => !r.depends_on.is_empty(),
-        "name" => r.name.is_some(),
-        "path" => r.path.is_some(),
-        _ => true,
-    });
+    // #1468: the same presence predicate the policy evaluator uses for `require`,
+    // so `forjar invariants` and `forjar policy` agree. An unlisted field is absent.
+    let all_have = config
+        .resources
+        .values()
+        .all(|r| crate::core::parser::resource_has_field(r, field));
     if all_have {
         InvariantStatus::Satisfied
     } else {
@@ -242,5 +241,46 @@ fn print_invariant_report(report: &InvariantReport) {
             InvariantStatus::Unknown => "???",
         };
         println!("[{icon}] {}: {} ({})", inv.id, inv.expression, inv.category);
+    }
+}
+
+#[cfg(test)]
+mod tests_require_agrees_with_policy {
+    use super::*;
+    use crate::core::parser::parse_config;
+
+    const YAML: &str = "version: \"1.0\"\nname: t\nmachines:\n  m1:\n    hostname: m1\n    addr: 1.2.3.4\nresources:\n  f:\n    type: file\n    machine: m1\n    path: /etc/x\n    content: hi\n";
+
+    #[test]
+    fn require_owner_invariant_is_violated_when_owner_missing() {
+        let cfg = parse_config(YAML).unwrap();
+        assert!(matches!(
+            check_field_invariant(&cfg, "owner"),
+            InvariantStatus::Violated
+        ));
+    }
+
+    #[test]
+    fn require_owner_invariant_is_satisfied_when_every_resource_has_owner() {
+        let yaml = format!("{YAML}    owner: root\n");
+        let cfg = parse_config(&yaml).unwrap();
+        assert!(matches!(
+            check_field_invariant(&cfg, "owner"),
+            InvariantStatus::Satisfied
+        ));
+    }
+
+    #[test]
+    fn invariant_agrees_with_policy_evaluator_on_presence() {
+        let cfg = parse_config(YAML).unwrap();
+        let res = cfg.resources.get("f").unwrap();
+        let evaluator_says_present = crate::core::parser::resource_has_field(res, "owner");
+        assert_eq!(
+            matches!(
+                check_field_invariant(&cfg, "owner"),
+                InvariantStatus::Satisfied
+            ),
+            evaluator_says_present
+        );
     }
 }
