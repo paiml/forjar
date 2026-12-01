@@ -153,6 +153,12 @@ pub fn open_state_db(path: &std::path::Path) -> Result<Connection, String> {
     let conn = Connection::open(path).map_err(|e| format!("sqlite open: {e}"))?;
     conn.execute_batch(SCHEMA_SQL)
         .map_err(|e| format!("sqlite schema: {e}"))?;
+    // #1497: stamp a new database. Only a 0 (never stamped) is written; a
+    // database already at a version is left as it is.
+    if schema_version(&conn).map_err(|e| format!("sqlite user_version: {e}"))? == 0 {
+        set_schema_version(&conn, SCHEMA_VERSION)
+            .map_err(|e| format!("sqlite user_version: {e}"))?;
+    }
     Ok(conn)
 }
 

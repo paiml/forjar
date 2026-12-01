@@ -221,4 +221,15 @@ mod tests {
         assert!(!results.is_empty(), "hyphenated query should match");
         assert_eq!(results[0].resource_id, "bash-aliases");
     }
+
+    // #1497: a fresh state.db is stamped with the schema version.
+    #[test]
+    fn open_state_db_stamps_user_version() {
+        let f = NamedTempFile::new().unwrap();
+        let conn = open_state_db(f.path()).unwrap();
+        let v: u32 = conn
+            .pragma_query_value(None, "user_version", |row| row.get(0))
+            .unwrap();
+        assert_eq!(v, 2);
+    }
 }
