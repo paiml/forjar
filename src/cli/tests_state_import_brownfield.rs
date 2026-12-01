@@ -108,3 +108,10 @@ mod tests {
         assert!(json.contains("\"source\":\"dpkg\""));
     }
 }
+
+/// #1403: a removed-but-not-purged package (`deinstall`) is not imported.
+#[test]
+fn parse_dpkg_skips_removed_packages() {
+    let content = "Package: curl\nStatus: install ok installed\n\nPackage: gone\nStatus: deinstall ok config-files\n";
+    assert_eq!(parse_dpkg_packages(content), vec!["curl".to_string()]);
+}
