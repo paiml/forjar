@@ -88,6 +88,7 @@ mod tests_mount_b;
 mod tests_mount_options;
 #[cfg(test)]
 mod tests_package;
+mod tests_package_absent;
 #[cfg(test)]
 mod tests_package_b;
 #[cfg(test)]

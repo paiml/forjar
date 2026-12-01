@@ -19,6 +19,7 @@ const UV_PIN_AWK: &str = r#"function canon(s,  n, a, i, o) { sub(/^v/, "", s); n
 pub fn check_script(resource: &Resource) -> String {
     let provider = resource.provider.as_deref().unwrap_or("apt");
     let packages = &resource.packages;
+    let absent = resource.state.as_deref() == Some("absent");
 
     match provider {
         "apt" => {
@@ -26,10 +27,10 @@ pub fn check_script(resource: &Resource) -> String {
                 .iter()
                 .map(|p| {
                     let q = sh_squote(p);
-                    verdict::assert_that(
+                    presence_assert(
                         &format!("dpkg -l {q} 2>/dev/null | grep -q '^ii '"),
-                        &format!("installed:{p}"),
-                        &format!("missing:{p}"),
+                        p,
+                        absent,
                     )
                 })
                 .collect();
@@ -169,11 +170,7 @@ pub fn check_script(resource: &Resource) -> String {
                         sh_squote(BINS_UNDER_HEADER),
                         sh_squote(version.unwrap_or("")),
                     );
-                    verdict::assert_that(
-                        &condition,
-                        &format!("installed:{crate_name}"),
-                        &format!("missing:{crate_name}"),
-                    )
+                    presence_assert(&condition, crate_name, absent)
                 })
                 .collect();
             // forjar#489: repair PATH before asking cargo anything.
@@ -212,7 +209,7 @@ pub fn check_script(resource: &Resource) -> String {
                             sh_squote(p)
                         ),
                     };
-                    verdict::assert_that(&cmd, &format!("installed:{p}"), &format!("missing:{p}"))
+                    presence_assert(&cmd, p, absent)
                 })
                 .collect();
             finish(resource, checks)
@@ -222,11 +219,7 @@ pub fn check_script(resource: &Resource) -> String {
                 .iter()
                 .map(|p| {
                     let q = sh_squote(p);
-                    verdict::assert_that(
-                        &format!("brew list {q} >/dev/null 2>&1"),
-                        &format!("installed:{p}"),
-                        &format!("missing:{p}"),
-                    )
+                    presence_assert(&format!("brew list {q} >/dev/null 2>&1"), p, absent)
                 })
                 .collect();
             finish(resource, checks)
@@ -243,6 +236,26 @@ pub fn check_script(resource: &Resource) -> String {
 /// was graded on presence alone while its config read as if the tool ran.
 /// It is appended after the provider's presence assertions, with the same
 /// marker names the task check uses.
+/// One package's assertion. Present: the probe must succeed, labelled
+/// `installed:`/`missing:`. `state: absent`: the probe must FAIL, labelled
+/// `absent:`/`present:`. The probe is wrapped in a subshell so a compound probe
+/// (cargo) stays one unit under `!`.
+fn presence_assert(probe: &str, name: &str, absent: bool) -> String {
+    if absent {
+        verdict::assert_that(
+            &format!("! ( {probe} )"),
+            &format!("absent:{name}"),
+            &format!("present:{name}"),
+        )
+    } else {
+        verdict::assert_that(
+            probe,
+            &format!("installed:{name}"),
+            &format!("missing:{name}"),
+        )
+    }
+}
+
 fn finish(resource: &Resource, mut checks: Vec<String>) -> String {
     // A blank `completion_check` asserts nothing; as an `if` condition it is a
     // shell syntax error, so it is dropped here rather than quoted into the script.
