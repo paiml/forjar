@@ -224,6 +224,13 @@ impl ReplayGuard {
         true
     }
 
+    /// Drop `signature` so a delivery that was not accepted can be judged again.
+    pub fn forget(&mut self, signature: &str) {
+        if self.seen.remove(signature) {
+            self.order.retain(|(_, s)| s != signature);
+        }
+    }
+
     /// Number of retained entries.
     #[must_use]
     pub fn len(&self) -> usize {

@@ -213,14 +213,25 @@ fn dispatch(request: &WebhookRequest, shared: &Shared) -> Vec<u8> {
             // did `let _ = sender.send(event)` then returned 200, so a sender was
             // told its delivery was accepted when nothing would ever process it.
             if shared.sender.send(event).is_err() {
+                // #1474: a delivery that was not accepted must stay retryable.
+                forget_delivery(&shared.replay, event_id.as_deref());
                 return webhook_http::response(503, "event_pipeline_closed");
             }
             webhook_http::response(200, "accepted")
         }
         Err(e) => {
             eprintln!("webhook: body rejected: {e}");
+            // #1474: a rejected delivery must stay retryable, not be remembered.
+            forget_delivery(&shared.replay, event_id.as_deref());
             webhook_http::response(400, "invalid_body")
         }
+    }
+}
+
+/// #1474: un-remember a delivery that was not accepted, so a retry is judged again.
+fn forget_delivery(replay: &Mutex<ReplayGuard>, id: Option<&str>) {
+    if let (Some(id), Ok(mut guard)) = (id, replay.lock()) {
+        guard.forget(id);
     }
 }
 

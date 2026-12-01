@@ -243,6 +243,25 @@ fn duplicate_delivery_yields_exactly_one_event() {
     );
 }
 
+/// #1474: a delivery refused as invalid_body is not remembered as seen, so a
+/// second identical send is judged again (400), not acknowledged as a duplicate.
+#[test]
+fn rejected_delivery_is_not_reported_as_duplicate() {
+    let srv = start(config_for(free_port()));
+    let body = b"not-json";
+    let sig = sign("/webhook", body, unix_now());
+    let (head, b) = request_bytes("/webhook", body, Some(&sig));
+    let raw = [head, b].concat();
+
+    let first = send(srv.port, &raw, None);
+    let second = send(srv.port, &raw, None);
+
+    for resp in [&first, &second] {
+        assert!(resp.starts_with("HTTP/1.1 400"), "resp: {resp}");
+        assert!(resp.contains("invalid_body"), "resp: {resp}");
+    }
+}
+
 // ── Method and path ──────────────────────────────────────────────────────────
 
 #[test]
