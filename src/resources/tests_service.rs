@@ -477,3 +477,15 @@ fn test_fj036_service_state_query_active() {
         "state_query must capture active state into variable"
     );
 }
+
+/// #1430: a service name with a single quote is one shell word in apply and state query.
+#[test]
+fn service_apply_escapes_single_quote() {
+    use super::service::{apply_script, state_query_script};
+    let r = make_service_resource("a'b", "running");
+    let apply = apply_script(&r);
+    let query = state_query_script(&r);
+    assert!(apply.contains("'a'\"'\"'b'"), "{apply}");
+    assert!(query.contains("'a'\"'\"'b'"), "{query}");
+    assert!(!apply.contains("'a'b'"), "{apply}");
+}
