@@ -157,7 +157,7 @@ fn emit_nvidia_post_install(script: &mut String, resource: &Resource) {
     }
     if let Some(ref mode) = resource.compute_mode {
         let mode_val = match mode.as_str() {
-            "exclusive_process" => "1",
+            "exclusive_process" => "3",
             "prohibited" => "2",
             _ => "0",
         };
