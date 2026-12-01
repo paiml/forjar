@@ -11,7 +11,10 @@ pub fn parse_duration_secs(s: &str) -> Result<u64, String> {
         return Err("empty duration string".to_string());
     }
 
-    let (num_str, unit) = s.split_at(s.len() - 1);
+    // Split before the last *character*, not the last byte: a multibyte
+    // unit (e.g. "5é") must yield an error, not a char-boundary panic.
+    let last_len = s.chars().last().map_or(0, char::len_utf8);
+    let (num_str, unit) = s.split_at(s.len() - last_len);
     let n: u64 = num_str
         .parse()
         .map_err(|_| format!("invalid duration number: '{num_str}'"))?;

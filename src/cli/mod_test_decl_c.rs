@@ -162,3 +162,5 @@ mod tests_dogfood_observ;
 mod tests_dogfood_p4;
 #[cfg(test)]
 mod tests_check_secrets;
+#[cfg(test)]
+mod tests_drift_report;
