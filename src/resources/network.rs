@@ -120,9 +120,12 @@ pub fn apply_script(resource: &Resource) -> String {
 /// Generate shell to query firewall state (for BLAKE3 hashing).
 pub fn state_query_script(resource: &Resource) -> String {
     let port = resource.port.as_deref().unwrap_or("0");
+    let protocol = resource.protocol.as_deref().unwrap_or("tcp");
+    // #1422: match the whole `port/protocol` token, so port 22 ignores 2222/tcp.
+    let token = sh_squote(&format!("(^|[[:space:]]){port}/{protocol}([[:space:]]|$)"));
     format!(
-        "{UFW_GUARD}\nufw status verbose 2>/dev/null | grep {} || echo {}",
-        sh_squote(port),
+        "{UFW_GUARD}\nufw status verbose 2>/dev/null | grep -E {} || echo {}",
+        token,
         sh_squote(&format!("rule=MISSING:{port}"))
     )
 }

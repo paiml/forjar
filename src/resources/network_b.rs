@@ -335,7 +335,9 @@ mod tests {
     fn test_fj132_state_query_port_in_pattern() {
         let r = make_network_resource("8443", "allow");
         let script = state_query_script(&r);
-        assert!(script.contains("grep '8443'"));
+        // #1422: the query matches the whole port/protocol token, not the bare port.
+        assert!(script.contains("8443/tcp"));
+        assert!(!script.contains("grep '8443'"));
     }
 
     #[test]
@@ -534,5 +536,40 @@ mod tests {
         );
         let out = run_ufw_check(&r, "Status: active");
         assert!(!out.status.success(), "no row must diverge from present");
+    }
+
+    /// #1422: the state query grepped the bare port, so `22` matched `2222/tcp`.
+    #[test]
+    fn network_state_query_port_22_ignores_2222() {
+        let r = make_network_resource("22", "allow");
+        let script = state_query_script(&r);
+        let dir = std::env::temp_dir().join(format!("forjar-ufw-1422-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let bin = dir.join("ufw");
+        std::fs::write(
+            &bin,
+            "#!/bin/sh\necho '2222/tcp                   ALLOW IN    Anywhere'\n",
+        )
+        .expect("write");
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        }
+        let path = format!(
+            "{}:{}",
+            dir.display(),
+            std::env::var("PATH").unwrap_or_default()
+        );
+        let out = std::process::Command::new("bash")
+            .arg("-c")
+            .arg(&script)
+            .env("PATH", path)
+            .output()
+            .expect("bash");
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert!(
+            stdout.contains("rule=MISSING:22"),
+            "port 22 must not match 2222: {stdout}"
+        );
     }
 }
