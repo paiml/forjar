@@ -151,8 +151,20 @@ CREATE INDEX IF NOT EXISTS idx_destroy_resource ON destroy_log(resource_id);
 /// Open (or create) the state database at the given path.
 pub fn open_state_db(path: &std::path::Path) -> Result<Connection, String> {
     let conn = Connection::open(path).map_err(|e| format!("sqlite open: {e}"))?;
+    // A database written by a newer forjar must not be read or rewritten by this
+    // one: refuse it before touching the schema (FJ-2001 downgrade guard).
+    let found = schema_version(&conn).map_err(|e| format!("sqlite user_version: {e}"))?;
+    if found > SCHEMA_VERSION {
+        return Err(format!(
+            "state db schema version {found} is newer than supported {SCHEMA_VERSION}"
+        ));
+    }
     conn.execute_batch(SCHEMA_SQL)
         .map_err(|e| format!("sqlite schema: {e}"))?;
+    // A fresh database (user_version 0) is stamped so later opens can tell its version.
+    if found == 0 {
+        set_schema_version(&conn, SCHEMA_VERSION).map_err(|e| format!("sqlite stamp: {e}"))?;
+    }
     Ok(conn)
 }
 
