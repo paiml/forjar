@@ -92,7 +92,11 @@ fn collect_policy_invariants(
     config: &crate::core::types::ForjarConfig,
     invariants: &mut Vec<Invariant>,
 ) {
-    for policy in &config.policies {
+    // #1469: a conditional rule's verdict is the evaluator's own, so the
+    // invariant and `forjar policy` cannot disagree. `assert` is labelled as
+    // an assert (it is violated by a mismatch, not by a match).
+    let violating = crate::core::parser::violating_pairs(config);
+    for (index, policy) in config.policies.iter().enumerate() {
         if let Some(ref field) = policy.field {
             invariants.push(Invariant {
                 id: format!("policy-require-{field}"),
@@ -103,12 +107,29 @@ fn collect_policy_invariants(
             });
         }
         if let (Some(ref cf), Some(ref cv)) = (&policy.condition_field, &policy.condition_value) {
+            let (id, category, expression) = match policy.rule_type {
+                crate::core::types::PolicyRuleType::Assert => (
+                    format!("policy-assert-{cf}"),
+                    "policy",
+                    format!("every resource has {cf} == '{cv}'"),
+                ),
+                _ => (
+                    format!("policy-deny-{cf}"),
+                    "security",
+                    format!("no resource has {cf} == '{cv}'"),
+                ),
+            };
+            let status = if violating.iter().any(|(i, _)| *i == index) {
+                InvariantStatus::Violated
+            } else {
+                InvariantStatus::Satisfied
+            };
             invariants.push(Invariant {
-                id: format!("policy-deny-{cf}"),
-                category: "security".to_string(),
-                expression: format!("no resource has {cf} == '{cv}'"),
+                id,
+                category: category.to_string(),
+                expression,
                 scope: "global".to_string(),
-                status: check_deny_condition(config, cf, cv),
+                status,
             });
         }
     }
@@ -206,27 +227,6 @@ fn check_field_invariant(
     }
 }
 
-fn check_deny_condition(
-    config: &crate::core::types::ForjarConfig,
-    field: &str,
-    value: &str,
-) -> InvariantStatus {
-    let any_match = config.resources.values().any(|r| {
-        let field_val = match field {
-            "content" => r.content.as_deref(),
-            "command" => r.command.as_deref(),
-            "path" => r.path.as_deref(),
-            _ => None,
-        };
-        field_val == Some(value)
-    });
-    if any_match {
-        InvariantStatus::Violated
-    } else {
-        InvariantStatus::Satisfied
-    }
-}
-
 fn print_invariant_report(report: &InvariantReport) {
     println!("Runtime Invariant Report");
     println!("========================");
@@ -242,5 +242,48 @@ fn print_invariant_report(report: &InvariantReport) {
             InvariantStatus::Unknown => "???",
         };
         println!("[{icon}] {}: {} ({})", inv.id, inv.expression, inv.category);
+    }
+}
+
+#[cfg(test)]
+mod tests_conditional_rules {
+    use super::*;
+    use crate::core::parser::parse_config;
+
+    fn status_of(yaml: &str, id: &str) -> String {
+        let cfg = parse_config(yaml).unwrap();
+        let mut invs = Vec::new();
+        collect_policy_invariants(&cfg, &mut invs);
+        let inv = invs.iter().find(|i| i.id == id).unwrap_or_else(|| {
+            panic!(
+                "no invariant {id} in {:?}",
+                invs.iter().map(|i| &i.id).collect::<Vec<_>>()
+            )
+        });
+        inv.status.to_string()
+    }
+
+    fn with_policy(policy: &str) -> String {
+        format!(
+            "version: \"1.0\"\nname: t\nmachines:\n  m1:\n    hostname: m1\n    addr: 1.2.3.4\nresources:\n  f:\n    type: file\n    machine: m1\n    path: /etc/x\n    content: hi\n    owner: root\npolicies:\n{policy}"
+        )
+    }
+
+    #[test]
+    fn deny_owner_root_invariant_is_violated() {
+        let y = with_policy("  - type: deny\n    message: no root\n    condition_field: owner\n    condition_value: root\n");
+        assert_eq!(status_of(&y, "policy-deny-owner"), "VIOLATED");
+    }
+
+    #[test]
+    fn assert_owner_root_invariant_is_satisfied() {
+        let y = with_policy("  - type: assert\n    message: must be root\n    condition_field: owner\n    condition_value: root\n");
+        assert_eq!(status_of(&y, "policy-assert-owner"), "SATISFIED");
+    }
+
+    #[test]
+    fn assert_owner_noah_invariant_is_violated() {
+        let y = with_policy("  - type: assert\n    message: must be noah\n    condition_field: owner\n    condition_value: noah\n");
+        assert_eq!(status_of(&y, "policy-assert-owner"), "VIOLATED");
     }
 }
