@@ -473,4 +473,48 @@ mod tests {
             "check script must emit missing token"
         );
     }
+
+    /// #1421: `check` never read `state`, so an absent rule (no matching line in
+    /// `ufw status numbered`) always reported missing. Runs the generated script
+    /// against a fake `ufw` on PATH.
+    fn run_ufw_check(r: &Resource, ufw_output: &str) -> std::process::Output {
+        let dir = std::env::temp_dir().join(format!("forjar-ufw-1421-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("fake ufw dir");
+        let bin = dir.join("ufw");
+        std::fs::write(
+            &bin,
+            format!("#!/bin/sh\ncat <<'EOF_UFW'\n{ufw_output}\nEOF_UFW\n"),
+        )
+        .expect("write fake ufw");
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        }
+        let path = format!(
+            "{}:{}",
+            dir.display(),
+            std::env::var("PATH").unwrap_or_default()
+        );
+        std::process::Command::new("bash")
+            .arg("-c")
+            .arg(check_script(r))
+            .env("PATH", path)
+            .output()
+            .expect("bash")
+    }
+
+    #[test]
+    fn network_check_absent_is_converged_without_rule() {
+        let mut r = make_network_resource("8080", "allow");
+        r.state = Some("absent".to_string());
+        let out = run_ufw_check(&r, "Status: active");
+        assert!(
+            out.status.success(),
+            "no rule must pass absent: {}",
+            String::from_utf8_lossy(&out.stdout)
+        );
+        // A present rule diverging from absent needs the uppercase ALLOW row
+        // to match; that is #1420, not this ticket.
+    }
 }
