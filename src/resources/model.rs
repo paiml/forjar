@@ -66,7 +66,9 @@ fn download_command(source: &str, path: &str, cache_dir: &str) -> String {
         // placeholder path — create a stub file so dependent resources can proceed.
         // The NOTICE message embeds the source as a quoted literal too.
         let notice = sh_squote(&format!("NOTICE: source {source} not found, creating stub"));
-        format!("if [ -f {s} ]; then cp {s} {p}; else echo {notice}; touch {p}; fi\n")
+        // #1442: a `~/` source expands under $HOME, so an existing file is copied.
+        let hs = home_squote(source);
+        format!("if [ -f {hs} ]; then cp {hs} {p}; else echo {notice}; touch {p}; fi\n")
     } else if source.contains('/') {
         // HuggingFace repo ID — use apr pull with fallback to huggingface-cli
         format!(
@@ -507,5 +509,24 @@ mod tests_cache_home {
             "{script}"
         );
         assert!(!script.contains("'~/.cache/apr'"), "{script}");
+    }
+}
+
+#[cfg(test)]
+mod tests_tilde_source {
+    use super::*;
+    use crate::core::types::{MachineTarget, ResourceType};
+    #[test]
+    fn model_tilde_source_is_expanded() {
+        let r = Resource {
+            resource_type: ResourceType::Model,
+            machine: MachineTarget::Single("m1".to_string()),
+            name: Some("m".to_string()),
+            path: Some("/models/m.bin".to_string()),
+            source: Some("~/m.bin".to_string()),
+            ..Default::default()
+        };
+        let script = apply_script(&r);
+        assert!(script.contains("[ -f \"$HOME\"/'m.bin' ]"), "{script}");
     }
 }
