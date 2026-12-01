@@ -135,11 +135,11 @@ runs:
         if [ "$VERSION" = "latest" ]; then
           VERSION=$(curl -sSf https://api.github.com/repos/{repo}/releases/latest | grep tag_name | cut -d'"' -f4)
         fi
+        VERSION_NUM="${{VERSION#v}}"
         ARCH=$(uname -m)
         case "$ARCH" in
 {target_cases}          *) echo "Unsupported architecture: $ARCH"; exit 1 ;;
         esac
-        VERSION_NUM="${{VERSION#v}}"
         curl -sSfL "https://github.com/{repo}/releases/download/${{VERSION}}/$ASSET" | tar xz
         sudo mv {binary} /usr/local/bin/
         {binary} --version

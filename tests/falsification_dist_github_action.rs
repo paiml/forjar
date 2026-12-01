@@ -73,3 +73,43 @@ fn github_action_uses_the_declared_asset_name() {
         "github action must not use the fixed asset pattern"
     );
 }
+
+/// Runs the generated install step's arch/asset section with bash and checks
+/// that `{version}` expands to the real version (VERSION_NUM must be assigned
+/// before the `case` that builds ASSET).
+#[test]
+fn github_action_asset_expands_version_when_run() {
+    let mut dist = minimal_dist();
+    dist.targets = vec![DistBinaryTarget {
+        os: "linux".into(),
+        arch: "x86_64".into(),
+        asset: "mytool_{version}_linux_amd64.tar.gz".into(),
+        libc: Some("gnu".into()),
+    }];
+    let action = forjar::cli::dist_generators_b::generate_github_action(&dist);
+    let lines: Vec<&str> = action.lines().map(str::trim).collect();
+    let start = lines
+        .iter()
+        .position(|l| *l == "fi")
+        .expect("generated action has the latest-version block");
+    let end = lines
+        .iter()
+        .position(|l| l.starts_with("curl -sSfL"))
+        .expect("generated action has the download line");
+    let body = lines[start + 1..end]
+        .iter()
+        .map(|l| l.replace("$(uname -m)", "x86_64"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let script = format!("VERSION=v1.2.3\n{body}\nprintf '%s' \"$ASSET\"\n");
+    let out = std::process::Command::new("bash")
+        .args(["-c", &script])
+        .output()
+        .expect("bash runs");
+    assert!(out.status.success(), "script failed:\n{script}");
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "mytool_1.2.3_linux_amd64.tar.gz",
+        "ASSET must carry the version, script:\n{script}"
+    );
+}
