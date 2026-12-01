@@ -64,6 +64,14 @@ pub fn sh_squote(s: &str) -> String {
     format!("'{}'", cleaned.replace('\'', "'\"'\"'"))
 }
 
+/// Quote a command as the argument of `bash -c`: wrap it in single quotes and
+/// escape each embedded single quote. Unlike [`sh_squote`] it keeps every byte,
+/// newlines included, because the command is the program text, not a word.
+#[must_use]
+pub fn bash_c_arg(cmd: &str) -> String {
+    format!("'{}'", cmd.replace('\'', "'\"'\"'"))
+}
+
 /// Render a possibly multi-line command as one line, with its line breaks
 /// spelled `\n` instead of dropped.
 ///

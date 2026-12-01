@@ -3,7 +3,7 @@
 use super::check::pipeline_script;
 use super::helpers::{service_rid, timeout_wrapped, NOT_CONVERGED_MARKER};
 use super::query::{gather_script, scatter_script};
-use crate::core::shell_escape::sh_squote;
+use crate::core::shell_escape::{bash_c_arg, sh_squote};
 use crate::core::types::{Resource, TaskMode};
 
 /// Generate shell script to execute the task command.
@@ -135,10 +135,11 @@ fn service_script(resource: &Resource) -> String {
     // Start in background with nohup, capture PID. `command` is intentionally
     // arbitrary shell; the log redirect target is now a slugified, quoted path.
     script.push_str(&format!(
-        "nohup bash -c '{command}' > {logfile} 2>&1 &\n\
+        "nohup bash -c {command_q} > {logfile} 2>&1 &\n\
          FORJAR_SVC_PID=$!\n\
          echo $FORJAR_SVC_PID > {pidfile}\n\
-         echo 'service={rid} started (pid='$FORJAR_SVC_PID')'\n"
+         echo 'service={rid} started (pid='$FORJAR_SVC_PID')'\n",
+        command_q = bash_c_arg(command)
     ));
 
     // FJ-3000: PID-aware health check — verify process is alive before each probe
@@ -157,13 +158,13 @@ fn service_script(resource: &Resource) -> String {
              \x20\x20\x20 rm -f {pidfile}\n\
              \x20\x20\x20 exit 1\n\
              \x20 fi\n\
-             \x20 if timeout {timeout} bash -c '{}'; then\n\
+             \x20 if timeout {timeout} bash -c {}; then\n\
              \x20\x20\x20 echo 'service={rid} healthy'\n\
              \x20\x20\x20 exit 0\n\
              \x20 fi\n\
              \x20 sleep 1\ndone\n\
              echo 'service={rid} started but health check pending'\n",
-            hc.command
+            bash_c_arg(&hc.command)
         ));
     }
 
@@ -190,10 +191,11 @@ fn dispatch_script(resource: &Resource) -> String {
                 .as_deref()
                 .unwrap_or("dispatch gate check failed");
             script.push_str(&format!(
-                "if ! bash -c '{gate_cmd}'; then\n\
+                "if ! bash -c {gate_q}; then\n\
                  \x20 echo {}\n\
                  \x20 exit 1\nfi\n",
-                sh_squote(&format!("DISPATCH BLOCKED: {msg}"))
+                sh_squote(&format!("DISPATCH BLOCKED: {msg}")),
+                gate_q = bash_c_arg(gate_cmd)
             ));
         }
     }

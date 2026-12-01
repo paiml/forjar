@@ -1,7 +1,7 @@
 //! Pre-flight: has this task already converged, and pipeline-stage scripts.
 
 use super::helpers::{extract_absolute_binary, service_rid};
-use crate::core::shell_escape::sh_squote;
+use crate::core::shell_escape::{bash_c_arg, sh_squote};
 use crate::core::types::{Resource, TaskMode};
 use crate::resources::verdict;
 
@@ -125,8 +125,9 @@ pub(super) fn pipeline_script(resource: &Resource) -> String {
             // Gate stage: abort pipeline on failure. `cmd` is intentionally
             // arbitrary shell; the stage name in the message is escaped.
             script.push_str(&format!(
-                "if ! bash -c '{cmd}'; then\n  echo {}\n  exit 1\nfi\n",
-                sh_squote(&format!("GATE FAILED: {name}"))
+                "if ! bash -c {cmd_q}; then\n  echo {}\n  exit 1\nfi\n",
+                sh_squote(&format!("GATE FAILED: {name}")),
+                cmd_q = bash_c_arg(cmd)
             ));
         } else {
             script.push_str(&format!("{cmd}\n"));
