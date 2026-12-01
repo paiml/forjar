@@ -108,3 +108,19 @@ mod tests {
         assert!(json.contains("\"source\":\"dpkg\""));
     }
 }
+
+/// #1405: one basename in two scanned directories gives two distinct resource keys.
+#[test]
+fn brownfield_file_ids_unique_across_dirs() {
+    let base = tempfile::tempdir().unwrap();
+    for d in ["a", "b"] {
+        let dir = base.path().join(d);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("x.conf"), "x").unwrap();
+    }
+    let mut res = Vec::new();
+    discover_dir_files(&mut res, &base.path().join("a"));
+    discover_dir_files(&mut res, &base.path().join("b"));
+    let ids: Vec<String> = res.iter().map(|r| r.id.clone()).collect();
+    assert_eq!(ids, vec!["file-a-x-conf".to_string(), "file-b-x-conf".to_string()]);
+}
