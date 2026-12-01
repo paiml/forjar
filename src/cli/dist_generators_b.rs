@@ -155,7 +155,16 @@ fn package_version(version: Option<&str>) -> &str {
     version.map_or("VERSION", |v| v.strip_prefix('v').unwrap_or(v))
 }
 
-pub fn generate_deb(dist: &DistConfig, dir: &Path, version: Option<&str>) -> Result<(), String> {
+pub fn generate_deb(dist: &DistConfig, dir: &Path) -> Result<(), String> {
+    generate_deb_versioned(dist, dir, None)
+}
+
+/// [`generate_deb`] with the `--version` value written into `Version:`.
+pub fn generate_deb_versioned(
+    dist: &DistConfig,
+    dir: &Path,
+    version: Option<&str>,
+) -> Result<(), String> {
     std::fs::create_dir_all(dir).map_err(|e| format!("mkdir {}: {e}", dir.display()))?;
 
     let deb_version = package_version(version);
@@ -225,7 +234,12 @@ override_dh_auto_build:
 
 // ── FJ-3606: RPM Spec ──
 
-pub fn generate_rpm(dist: &DistConfig, version: Option<&str>) -> String {
+pub fn generate_rpm(dist: &DistConfig) -> String {
+    generate_rpm_versioned(dist, None)
+}
+
+/// [`generate_rpm`] with the `--version` value written into `Version:`.
+pub fn generate_rpm_versioned(dist: &DistConfig, version: Option<&str>) -> String {
     // Pick the first linux/x86_64/gnu target for Source0
     let source_asset = dist
         .targets

@@ -117,7 +117,7 @@ fn write_extra_artifacts(
 ) -> Result<(), String> {
     use super::dist_generators::generate_binstall;
     use super::dist_generators_b::{
-        generate_deb, generate_github_action, generate_rpm, write_artifact,
+        generate_deb_versioned, generate_github_action, generate_rpm_versioned, write_artifact,
     };
 
     if args.binstall || args.all {
@@ -127,12 +127,12 @@ fn write_extra_artifacts(
         write_artifact(&dir.join("action.yml"), &generate_github_action(dist))?;
     }
     if args.deb || args.all {
-        generate_deb(dist, &dir.join("debian"), args.version.as_deref())?;
+        generate_deb_versioned(dist, &dir.join("debian"), args.version.as_deref())?;
     }
     if args.rpm || args.all {
         write_artifact(
             &dir.join(format!("{}.spec", dist.binary)),
-            &generate_rpm(dist, args.version.as_deref()),
+            &generate_rpm_versioned(dist, args.version.as_deref()),
         )?;
     }
     Ok(())

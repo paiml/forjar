@@ -91,13 +91,13 @@ fn emit_artifacts(
     }
     if sel.rpm {
         let name = format!("{}.spec", dist.binary);
-        emit("rpm", &name, &generate_rpm(dist, version))?;
+        emit("rpm", &name, &generate_rpm_versioned(dist, version))?;
     }
     if sel.deb {
         // --deb emits a debian/ TREE, not a file, so a single `-o` names that
         // directory and the generator writes into it itself.
         let dir = artifact_path(single, out_dir, "debian");
-        generate_deb(dist, &dir, version)?;
+        generate_deb_versioned(dist, &dir, version)?;
         artifacts.push(GeneratedArtifact::new("deb", &dir, 0));
     }
 
@@ -442,13 +442,13 @@ mod tests {
 
     #[test]
     fn rpm_contains_name() {
-        let spec = generate_rpm(&sample_dist(), None);
+        let spec = generate_rpm(&sample_dist());
         assert!(spec.contains("Name:    forjar"));
     }
 
     #[test]
     fn rpm_contains_license() {
-        let spec = generate_rpm(&sample_dist(), None);
+        let spec = generate_rpm(&sample_dist());
         assert!(spec.contains("MIT OR Apache-2.0"));
     }
 
