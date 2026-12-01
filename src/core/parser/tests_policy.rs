@@ -469,3 +469,35 @@ policies:
     let violations = evaluate_policies(&config);
     assert!(violations.is_empty());
 }
+
+/// A misspelled condition field used to make a `deny` rule silently never fire.
+/// It is now a validation error that names the field.
+#[test]
+fn validate_rejects_unknown_policy_condition_field() {
+    let yaml = r#"
+version: "1.0"
+name: test
+machines:
+  m1:
+    hostname: m1
+    addr: 1.2.3.4
+resources:
+  cfg:
+    type: file
+    machine: m1
+    path: /etc/app.conf
+    owner: root
+policies:
+  - type: deny
+    message: "files must not be owned by root"
+    resource_type: file
+    condition_field: onwer
+    condition_value: root
+"#;
+    let config = parse_config(yaml).unwrap();
+    let errors = validate_config(&config);
+    assert!(
+        errors.iter().any(|e| e.message.contains("onwer")),
+        "errors: {errors:?}"
+    );
+}

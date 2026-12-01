@@ -298,3 +298,40 @@ pub fn policy_check_to_sarif(result: &PolicyCheckResult) -> String {
     let sarif = findings_to_sarif(&findings, "forjar.yaml");
     serde_json::to_string_pretty(&sarif).unwrap_or_else(|_| "{}".to_string())
 }
+
+/// Field names a `limit` rule can count. Mirrors [`resource_field_count`].
+const LIST_FIELDS: &[&str] = &["tags", "packages", "depends_on"];
+
+/// The field names a rule reads that the evaluator does not know, so the rule
+/// would never fire (or would count 0). Empty when every name is known.
+///
+/// `require` reads [`FIELD_PRESENCE`], `deny`/`warn`/`assert` read
+/// [`FIELD_VALUES`], and `limit` reads [`LIST_FIELDS`]. A misspelling in any of
+/// them is a silent no-op without this check.
+#[must_use]
+pub(crate) fn unknown_policy_fields(rule: &PolicyRule) -> Vec<String> {
+    let (name, known) = match rule.rule_type {
+        PolicyRuleType::Require => (
+            rule.field.as_deref(),
+            FIELD_PRESENCE
+                .iter()
+                .any(|(n, _)| Some(*n) == rule.field.as_deref()),
+        ),
+        PolicyRuleType::Deny | PolicyRuleType::Warn | PolicyRuleType::Assert => (
+            rule.condition_field.as_deref(),
+            FIELD_VALUES
+                .iter()
+                .any(|(n, _)| Some(*n) == rule.condition_field.as_deref()),
+        ),
+        PolicyRuleType::Limit => (
+            rule.field.as_deref(),
+            rule.field
+                .as_deref()
+                .is_some_and(|f| LIST_FIELDS.contains(&f)),
+        ),
+    };
+    match name {
+        Some(n) if !known => vec![n.to_string()],
+        _ => Vec::new(),
+    }
+}

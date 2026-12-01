@@ -193,6 +193,17 @@ pub fn validate_config(config: &ForjarConfig) -> Vec<ValidationError> {
         });
     }
 
+    for rule in &config.policies {
+        for field in policy::unknown_policy_fields(rule) {
+            errors.push(ValidationError {
+                message: format!(
+                    "policy \"{}\" reads unknown field \"{field}\"; the rule would never fire",
+                    rule.message
+                ),
+            });
+        }
+    }
+
     for (id, resource) in &config.resources {
         validation::validate_resource_refs(config, id, resource, &mut errors);
         validation::validate_lifecycle(id, resource, &mut errors);
