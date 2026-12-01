@@ -56,8 +56,19 @@ pub fn apply_script(resource: &Resource) -> String {
     }
     let tag = resource.tag.as_deref().unwrap_or("latest");
     let asset_pattern = resource.asset_pattern.as_deref().unwrap_or("*");
-    // Strip glob wildcards for use in grep -F (fixed string match)
-    let grep_pattern = sh_squote(asset_pattern.trim_matches('*'));
+    // #1412: each `*`-separated segment is one fixed-string grep stage, so an
+    // inner `*` is a wildcard, not a literal. Stages AND together.
+    let grep_filter = asset_pattern
+        .split('*')
+        .filter(|seg| !seg.is_empty())
+        .map(|seg| format!("grep -F -e {}", sh_squote(seg)))
+        .collect::<Vec<_>>()
+        .join(" | ");
+    let grep_filter = if grep_filter.is_empty() {
+        "cat".to_string()
+    } else {
+        grep_filter
+    };
     let binary = resource.binary.as_deref().unwrap_or("unknown");
     let binary_q = sh_squote(binary);
     let install_dir = resource.install_dir.as_deref().unwrap_or("/usr/local/bin");
@@ -94,7 +105,7 @@ pub fn apply_script(resource: &Resource) -> String {
              RELEASE_URL={release_url}\n\
              RELEASE_JSON=$(curl -fsSL \"$RELEASE_URL\")\n\
              DOWNLOAD_URL=$(printf '%s\\n' \"$RELEASE_JSON\" | \\\n\
-             \x20 grep -F {grep_pattern} | \\\n\
+             \x20 {grep_filter} | \\\n\
              \x20 grep -o '\"browser_download_url\": *\"[^\"]*\"' | \\\n\
              \x20 head -1 | \\\n\
              \x20 grep -o 'https://[^\"]*' || true)\n\

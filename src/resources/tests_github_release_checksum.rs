@@ -85,3 +85,31 @@ fn no_checksum_keeps_the_presence_only_check() {
     let (ok, ran, out) = check(d.path(), None);
     assert!(ok && ran, "{out}");
 }
+
+/// #1412: `asset_pattern.trim_matches('*')` kept an inner `*` and grep -F
+/// matched it literally, so `*tool-*-linux*` never matched `tool-1.2-linux`.
+#[test]
+fn github_release_inner_wildcard_matches() {
+    use super::github_release::apply_script;
+    let r = Resource {
+        resource_type: ResourceType::GithubRelease,
+        machine: MachineTarget::Single("m1".to_string()),
+        repo: Some("owner/tool".to_string()),
+        asset_pattern: Some("*tool-*-linux*".to_string()),
+        binary: Some("tool".to_string()),
+        ..Default::default()
+    };
+    let script = apply_script(&r);
+    assert!(
+        script.contains("grep -F -e 'tool-'"),
+        "first segment stage: {script}"
+    );
+    assert!(
+        script.contains("grep -F -e '-linux'"),
+        "second segment stage: {script}"
+    );
+    assert!(
+        !script.contains("grep -F 'tool-*-linux'"),
+        "inner * must not be literal: {script}"
+    );
+}
