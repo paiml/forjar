@@ -4,20 +4,6 @@ use crate::core::shell_escape::sh_squote;
 use crate::core::types::Resource;
 use crate::resources::verdict;
 
-/// Escape sed BRE metacharacters so a path is matched literally inside a
-/// `\|PATTERN|d` address. Escapes the `|` delimiter, `\` and the regex
-/// specials `.`, `*`, `[`, `]`, `^`, `$`.
-fn sed_escape(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for c in s.chars() {
-        if matches!(c, '\\' | '|' | '.' | '*' | '[' | ']' | '^' | '$' | '/') {
-            out.push('\\');
-        }
-        out.push(c);
-    }
-    out
-}
-
 /// The ownership and permission options a kernel echoes back in the live mount's
 /// OPTIONS (cifs, tmpfs, vfat, ntfs3). These are the ones whose drift changes who
 /// may write, and #642 is exactly that: a declared `gid=` that never reached the
@@ -275,13 +261,17 @@ pub fn apply_script(resource: &Resource) -> String {
         }
         "absent" => {
             lines.push(format!("if mountpoint -q {t}; then\n  umount {t}\nfi"));
-            // Remove from fstab via sed. The whole `\|PATTERN|d` program is
-            // shell-quoted as one word (no break-out), and sed metacharacters
-            // in the target are backslash-escaped so they stay literal.
-            let sed_pattern = sed_escape(target);
+            // #1423: drop only the line whose mount point (field 2) is exactly
+            // the target. The old unanchored `sed \|target|d` also deleted
+            // siblings such as /mnt/x2 and children such as /mnt/x/sub.
+            let awk_drop = sh_squote(&format!("$2 != \"{target}\""));
             lines.push(format!(
-                "sed -i {} /etc/fstab 2>/dev/null || true",
-                sh_squote(&format!("\\|{sed_pattern}|d"))
+                "if [ -f /etc/fstab ]; then\n  \
+                 _fj_tmp=$(mktemp)\n  \
+                 awk {awk_drop} /etc/fstab > \"$_fj_tmp\" 2>/dev/null || true\n  \
+                 cat \"$_fj_tmp\" > /etc/fstab\n  \
+                 rm -f \"$_fj_tmp\"\n\
+                 fi"
             ));
         }
         _ => {}
@@ -344,9 +334,10 @@ mod tests {
         let mut r = mount_resource();
         r.state = Some("absent".to_string());
         let script = apply_script(&r);
-        // sed program is one shell-quoted word; the `/` in the path is
-        // sed-escaped so it stays a literal pattern.
-        assert!(script.contains("sed -i '\\|\\/mnt\\/data|d' /etc/fstab"));
+        // #1423: the removal filters on the exact mount point (field 2) with
+        // awk, one shell-quoted program; the old sed pattern matched substrings.
+        assert!(script.contains("awk '$2 != \"/mnt/data\"' /etc/fstab"));
+        assert!(!script.contains("sed -i"));
     }
 
     #[test]
