@@ -470,3 +470,6 @@ fn action_icon(action: &types::PlanAction) -> String {
 #[cfg(test)]
 #[path = "plan_tests_selector_scope.rs"]
 mod tests_selector_scope;
+
+#[path = "plan_tests_why_filter.rs"]
+mod tests_why_filter;
