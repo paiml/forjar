@@ -356,6 +356,26 @@ fn github_action_has_version_input() {
 }
 
 #[test]
+fn github_action_uses_the_declared_asset_name() {
+    let mut dist = minimal_dist();
+    dist.targets = vec![DistBinaryTarget {
+        os: "linux".into(),
+        arch: "x86_64".into(),
+        asset: "mytool_{version}_linux_amd64.tar.gz".into(),
+        libc: Some("gnu".into()),
+    }];
+    let action = forjar::cli::dist_generators_b::generate_github_action(&dist);
+    assert!(
+        action.contains("mytool_${VERSION_NUM}_linux_amd64.tar.gz"),
+        "github action must download the declared asset name, got:\n{action}"
+    );
+    assert!(
+        !action.contains("mytool-${VERSION_NUM}-${TARGET}.tar.gz"),
+        "github action must not use the fixed asset pattern"
+    );
+}
+
+#[test]
 fn github_action_is_composite() {
     let action = forjar::cli::dist_generators_b::generate_github_action(&minimal_dist());
     assert!(
