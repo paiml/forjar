@@ -108,8 +108,10 @@ pub fn generate_github_action(dist: &DistConfig) -> String {
             "aarch64" => "aarch64",
             _ => continue,
         };
+        // The release asset name comes from the declared template, never a fixed pattern.
+        let asset = t.asset.replace("{version}", "${VERSION_NUM}");
         target_cases.push_str(&format!(
-            r#"          {arch_pattern})  TARGET="{rust_triple}" ;;
+            r#"          {arch_pattern})  TARGET="{rust_triple}"; ASSET="{asset}" ;;
 "#
         ));
     }
@@ -133,12 +135,12 @@ runs:
         if [ "$VERSION" = "latest" ]; then
           VERSION=$(curl -sSf https://api.github.com/repos/{repo}/releases/latest | grep tag_name | cut -d'"' -f4)
         fi
+        VERSION_NUM="${{VERSION#v}}"
         ARCH=$(uname -m)
         case "$ARCH" in
 {target_cases}          *) echo "Unsupported architecture: $ARCH"; exit 1 ;;
         esac
-        VERSION_NUM="${{VERSION#v}}"
-        curl -sSfL "https://github.com/{repo}/releases/download/${{VERSION}}/{binary}-${{VERSION_NUM}}-${{TARGET}}.tar.gz" | tar xz
+        curl -sSfL "https://github.com/{repo}/releases/download/${{VERSION}}/$ASSET" | tar xz
         sudo mv {binary} /usr/local/bin/
         {binary} --version
 "#,
