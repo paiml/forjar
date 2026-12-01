@@ -2,7 +2,6 @@
 
 use super::scoring::*;
 use super::tests_scoring::*;
-use super::types::*;
 
 // ============================================================================
 // DOC dimension tests (v2: 15% weight, quality signals)
