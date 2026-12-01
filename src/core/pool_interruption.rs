@@ -56,6 +56,18 @@ pub enum InterruptionError {
     FutureTimestamp { ts: u64, now_secs: u64 },
 }
 
+impl std::fmt::Display for InterruptionError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::FutureTimestamp { ts, now_secs } => {
+                write!(f, "timestamp {ts} is after now {now_secs}")
+            }
+        }
+    }
+}
+
+impl std::error::Error for InterruptionError {}
+
 /// Choose the capacity mode from launch and interruption timestamps (seconds).
 /// An event counts when its age is strictly under `WINDOW_SECS`. A timestamp in
 /// the future is refused (a unit slip would otherwise count forever). Over 5%
@@ -162,5 +174,18 @@ mod tests {
     #[test]
     fn timestamp_equal_to_now_is_accepted() {
         assert_eq!(capacity_mode(&[NOW], &[], NOW), Ok(CapacityMode::Spot));
+    }
+
+    #[test]
+    fn sweep_and_interruption_errors_display() {
+        use crate::core::pool_orphans::SweepError;
+        assert_eq!(
+            SweepError::IncompleteListing.to_string(),
+            "runner listing is incomplete"
+        );
+        assert_eq!(
+            InterruptionError::FutureTimestamp { ts: 7, now_secs: 5 }.to_string(),
+            "timestamp 7 is after now 5"
+        );
     }
 }

@@ -51,3 +51,47 @@ pub(super) fn write_build_cache(output_dir: &std::path::Path, input_hash: &str) 
     let cache_path = output_dir.join("build-cache.hash");
     let _ = std::fs::write(cache_path, input_hash);
 }
+
+#[cfg(test)]
+mod tests_cache_hit_miss {
+    use super::*;
+
+    #[test]
+    fn hit_when_hash_matches_and_metrics_exist() {
+        let dir = tempfile::tempdir().unwrap();
+        write_build_cache(dir.path(), "abcdef0123456789ff");
+        std::fs::write(dir.path().join("build-metrics.json"), "{}").unwrap();
+        let msg = check_build_cache(dir.path(), "abcdef0123456789ff");
+        assert!(msg.unwrap().contains("skipping rebuild"));
+    }
+
+    #[test]
+    fn miss_when_hash_differs() {
+        let dir = tempfile::tempdir().unwrap();
+        write_build_cache(dir.path(), "aaaa");
+        std::fs::write(dir.path().join("build-metrics.json"), "{}").unwrap();
+        assert!(check_build_cache(dir.path(), "bbbb").is_none());
+    }
+
+    #[test]
+    fn miss_when_metrics_absent_even_if_hash_matches() {
+        let dir = tempfile::tempdir().unwrap();
+        write_build_cache(dir.path(), "aaaa");
+        assert!(check_build_cache(dir.path(), "aaaa").is_none());
+    }
+
+    #[test]
+    fn miss_when_no_cache_file() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("build-metrics.json"), "{}").unwrap();
+        assert!(check_build_cache(dir.path(), "aaaa").is_none());
+    }
+
+    #[test]
+    fn hit_ignores_trailing_whitespace_in_stored_hash() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("build-cache.hash"), "aaaa\n").unwrap();
+        std::fs::write(dir.path().join("build-metrics.json"), "{}").unwrap();
+        assert!(check_build_cache(dir.path(), "aaaa").is_some());
+    }
+}

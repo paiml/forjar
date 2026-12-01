@@ -77,6 +77,32 @@ pub enum SweepError {
     BusyRunnerOnUnlistedHost { runner: String, host: String },
 }
 
+impl std::fmt::Display for SweepError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::IncompleteListing => write!(f, "runner listing is incomplete"),
+            Self::EmptyHostId => write!(f, "host id is empty"),
+            Self::EmptyRunnerHostId { runner } => write!(f, "runner {runner} has an empty host id"),
+            Self::DuplicateHostId(id) => write!(f, "duplicate host id: {id}"),
+            Self::DuplicateRunnerName(name) => write!(f, "duplicate runner name: {name}"),
+            Self::EmptyRunnerName => write!(f, "runner name is empty"),
+            Self::IdleExceedsAge(id) => write!(f, "host {id} reports more idle time than its age"),
+            Self::MalformedId(id) => write!(
+                f,
+                "host id has a non-printable or non-ASCII character: {id}"
+            ),
+            Self::MalformedRunnerHostId { runner, host } => {
+                write!(f, "runner {runner} has a malformed host id: {host}")
+            }
+            Self::BusyRunnerOnUnlistedHost { runner, host } => {
+                write!(f, "runner {runner} is busy on unlisted host {host}")
+            }
+        }
+    }
+}
+
+impl std::error::Error for SweepError {}
+
 /// What one orphaned-runner cleanup pass removes. It terminates nothing.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Cleanup {

@@ -61,6 +61,8 @@ mod tests_policy;
 #[cfg(test)]
 mod tests_policy_b;
 #[cfg(test)]
+mod tests_policy_fields;
+#[cfg(test)]
 mod tests_regressions;
 #[cfg(test)]
 mod tests_resource_types_cov;
@@ -230,6 +232,13 @@ pub fn validate_config(config: &ForjarConfig) -> Vec<ValidationError> {
     // FJ-154 (#23): Reject colliding / chained moved blocks before they can
     // silently overwrite lock state during planning.
     crate::core::planner::moved::validate_moved_blocks(config, &mut errors);
+
+    // #1470: a policy rule naming a field the evaluator never reads never fires.
+    errors.extend(
+        policy::policy_field_errors(&config.policies)
+            .into_iter()
+            .map(|message| ValidationError { message }),
+    );
 
     errors
 }
