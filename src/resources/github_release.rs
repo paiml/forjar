@@ -107,6 +107,7 @@ pub fn apply_script(resource: &Resource) -> String {
              DOWNLOAD_URL=$(printf '%s\\n' \"$RELEASE_JSON\" | \\\n\
              \x20 {grep_filter} | \\\n\
              \x20 grep -o '\"browser_download_url\": *\"[^\"]*\"' | \\\n\
+             \x20 grep -vE '\\.(sha256|sha512|asc|sig)\"$' | \\\n\
              \x20 head -1 | \\\n\
              \x20 grep -o 'https://[^\"]*' || true)\n\
              \n\
