@@ -248,3 +248,30 @@ fn test_mount_bind_type() {
         "fstab entry must have correct format for bind mount: {script}"
     );
 }
+
+/// #1424: `state: unmounted` is converged when nothing is mounted at the target.
+#[test]
+fn mount_check_unmounted_is_converged_when_not_mounted() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    for name in ["findmnt", "mountpoint"] {
+        let p = dir.path().join(name);
+        std::fs::write(&p, "#!/bin/sh\nexit 1\n").unwrap();
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let mut r = make_mount_resource();
+    r.state = Some("unmounted".to_string());
+    r.path = Some("/mnt/forjar-1424".to_string());
+    let path = format!(
+        "{}:{}",
+        dir.path().display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    let status = std::process::Command::new("sh")
+        .arg("-c")
+        .arg(check_script(&r))
+        .env("PATH", path)
+        .status()
+        .unwrap();
+    assert!(status.success(), "unmounted target must pass check");
+}

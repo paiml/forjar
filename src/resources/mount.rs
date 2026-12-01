@@ -140,6 +140,27 @@ pub fn check_script(resource: &Resource) -> String {
     let t = sh_squote(target);
     let source = resource.source.as_deref().unwrap_or("none");
     let s = sh_squote(source);
+    // #1424: `unmounted` and `absent` are checked against what apply leaves behind.
+    // With a source, the mounted-source comparison below always failed for them.
+    match resource.state.as_deref() {
+        Some("unmounted") => {
+            return verdict::single(
+                &format!("! mountpoint -q {t} 2>/dev/null"),
+                &format!("unmounted:{target}"),
+                &format!("mounted:{target}"),
+            );
+        }
+        Some("absent") => {
+            return verdict::single(
+                &format!(
+                    "! mountpoint -q {t} 2>/dev/null && ! FJ_T={t} awk '$2==ENVIRON[\"FJ_T\"]{{f=1}} END{{exit f?0:1}}' /etc/fstab 2>/dev/null"
+                ),
+                &format!("absent:{target}"),
+                &format!("present:{target}"),
+            );
+        }
+        _ => {}
+    }
     // `mountpoint -q` answers "is ANYTHING mounted here", which is not the
     // question the resource asks. A cifs mount of the wrong share satisfies it
     // exactly as well as the right one, so `check` reported converged on two
