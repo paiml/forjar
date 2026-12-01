@@ -604,3 +604,34 @@ fn a_task_with_nothing_to_observe_says_so() {
         "an unobservable task must be labelled as such:\n{q}"
     );
 }
+
+/// #1450: health_check.timeout accepts s, m and h suffixes; `2m` is 120 s,
+/// not the silent 5 s fallback.
+fn health_timeout_script(timeout: &str) -> String {
+    let mut r = make_task_resource("python server.py");
+    r.task_mode = Some(TaskMode::Service);
+    r.name = Some("api".into());
+    r.health_check = Some(crate::core::types::HealthCheck {
+        command: "curl -sf http://localhost:8080/health".into(),
+        timeout: Some(timeout.into()),
+        retries: Some(1),
+        ..Default::default()
+    });
+    apply_script(&r)
+}
+
+#[test]
+fn health_check_timeout_minutes() {
+    let script = health_timeout_script("2m");
+    assert!(
+        script.contains("timeout 120 bash -c"),
+        "2m must wait 120 seconds"
+    );
+    assert!(!script.contains("timeout 5 bash -c"), "2m fell back to 5s");
+}
+
+#[test]
+fn health_check_timeout_seconds_and_hours() {
+    assert!(health_timeout_script("5s").contains("timeout 5 bash -c"));
+    assert!(health_timeout_script("1h").contains("timeout 3600 bash -c"));
+}
