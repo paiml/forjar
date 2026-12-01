@@ -428,3 +428,26 @@ resources:
     );
     assert!(config.resources.contains_key("app"));
 }
+
+/// #1464: `checks`, `environments` and `moved` declared in an include survive
+/// the merge; none of the three is dropped.
+#[test]
+fn include_keeps_checks_environments_and_moved() {
+    let dir = tempfile::tempdir().unwrap();
+    let base_yaml = "version: \"1.0\"\nname: base\nmachines:\n  m1:\n    hostname: m1\n    addr: 127.0.0.1\nresources: {}\n";
+    std::fs::write(
+        dir.path().join("extra.yaml"),
+        "version: \"1.0\"\nname: extra\nchecks:\n  c1:\n    machine: m1\n    command: \"true\"\nenvironments:\n  staging:\n    description: s\nmoved:\n  - from: a\n    to: b\nresources: {}\n",
+    )
+    .unwrap();
+    let mut base = parse_config(base_yaml).unwrap();
+    base.includes = vec!["extra.yaml".to_string()];
+    let merged = includes::merge_includes(base, dir.path()).unwrap();
+    assert!(merged.checks.contains_key("c1"), "checks dropped");
+    assert!(
+        merged.environments.contains_key("staging"),
+        "environments dropped"
+    );
+    assert_eq!(merged.moved.len(), 1, "moved dropped");
+    assert_eq!(merged.moved[0].from, "a");
+}
