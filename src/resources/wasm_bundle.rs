@@ -170,6 +170,18 @@ mod tests {
 
     /// #1445: state: absent removes the bundle and deploys nothing.
     #[test]
+    fn wasm_absent_check_passes_only_when_gone() {
+        let yaml = "type: wasm_bundle\npath: /opt/app/bundle.wasm\nstate: absent";
+        let r: Resource = serde_yaml_ng::from_str(yaml).unwrap();
+        let script = check_script(&r);
+        assert!(
+            script.contains("if [ -e '/opt/app/bundle.wasm' ]; then"),
+            "{script}"
+        );
+        assert!(!script.contains("wasm=missing"), "{script}");
+    }
+
+    #[test]
     fn wasm_absent_removes_and_does_not_deploy() {
         let yaml =
             "type: wasm_bundle\npath: /opt/app/bundle.wasm\nsource: dist/app.wasm\nstate: absent";
