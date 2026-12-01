@@ -387,3 +387,22 @@ fn the_err_trap_file_is_removed() {
     let left = std::fs::read_dir(&tmp).unwrap().count();
     assert_eq!(left, 0, "the ERR temp file leaked");
 }
+
+/// #1427: `check` never read `state`, so a removed job always reported
+/// `missing:` and `forjar check` could never pass an absent resource. For
+/// `state: absent` the job being gone is the converged state.
+#[test]
+fn cron_check_absent_is_converged_without_marker() {
+    let fx = FakeCrontab::new("t1427");
+    fx.seed("MAILTO=me\n");
+    let out = fx.run(&check_script(&absent("backup")));
+    assert!(
+        out.status.success(),
+        "a removed job must pass check: stdout={} stderr={}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    fx.seed("# forjar:backup\n# forjar-cmd:backup\n0 3 * * * /usr/local/bin/backup.sh\n");
+    let out = fx.run(&check_script(&absent("backup")));
+    assert!(!out.status.success(), "a job still scheduled must diverge");
+}
