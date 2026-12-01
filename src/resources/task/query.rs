@@ -13,7 +13,17 @@ pub fn state_query_script(resource: &Resource) -> String {
             .output_artifacts
             .iter()
             .map(|a| {
-                let q = sh_squote(a);
+                // #1448: resolve under working_dir, as check_script does, so drift
+                // hashes the file the task wrote. No working_dir keeps the bare name.
+                let base = crate::core::task::probe::probe_base_dir(resource);
+                let path = if base == std::path::Path::new(".") {
+                    a.clone()
+                } else {
+                    crate::core::task::probe::resolve_under(&base, a)
+                        .to_string_lossy()
+                        .into_owned()
+                };
+                let q = sh_squote(&path);
                 format!(
                     "[ -f {q} ] && b3sum {q} 2>/dev/null || echo {}",
                     sh_squote(&format!("missing:{a}"))

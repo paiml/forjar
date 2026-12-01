@@ -604,3 +604,16 @@ fn a_task_with_nothing_to_observe_says_so() {
         "an unobservable task must be labelled as such:\n{q}"
     );
 }
+
+#[test]
+fn state_query_artifacts_resolve_under_working_dir() {
+    // #1448: check_script resolves output_artifacts under working_dir, but the
+    // drift state query hashed the bare declared name, so drift hashed a file
+    // in the wrong directory.
+    let mut r = make_task_resource("train");
+    r.working_dir = Some("/srv/w".to_string());
+    r.output_artifacts = vec!["model.bin".to_string()];
+    let script = state_query_script(&r);
+    assert!(script.contains("b3sum '/srv/w/model.bin'"), "{script}");
+    assert!(script.contains("missing:model.bin"));
+}
