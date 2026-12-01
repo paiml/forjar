@@ -44,11 +44,21 @@ pub fn check_script(resource: &Resource) -> String {
     }
 }
 
+/// Quote a path that may start with `~/`. The shell expands `~` only unquoted,
+/// so `sh_squote("~/.cache/apr")` made a directory literally named `~` (#1441).
+/// The leading `~/` becomes `"$HOME"/` and the rest is quoted.
+fn home_squote(path: &str) -> String {
+    match path.strip_prefix("~/") {
+        Some(rest) => format!("\"$HOME\"/{}", sh_squote(rest)),
+        None => sh_squote(path),
+    }
+}
+
 /// Generate the download command fragment based on source type.
 fn download_command(source: &str, path: &str, cache_dir: &str) -> String {
     let p = sh_squote(path);
     let s = sh_squote(source);
-    let cd = sh_squote(cache_dir);
+    let cd = home_squote(cache_dir);
     if source.starts_with("http://") || source.starts_with("https://") {
         format!("curl -fSL -o {p} {s}\n")
     } else if source.starts_with('/') || source.starts_with("./") || source.starts_with("~/") {
@@ -99,7 +109,7 @@ pub fn apply_script(resource: &Resource) -> String {
         _ => {
             let mut script = String::from("set -euo pipefail\n");
             script.push_str("export PATH=\"$HOME/.cargo/bin:$PATH\"\n");
-            script.push_str(&format!("mkdir -p {}\n", sh_squote(cache_dir)));
+            script.push_str(&format!("mkdir -p {}\n", home_squote(cache_dir)));
 
             if let Some(parent) = std::path::Path::new(path).parent() {
                 if let Some(pp) = parent.to_str() {
@@ -472,5 +482,30 @@ resources:
         assert!(script.contains("chown 'noah'"));
         assert!(script.contains("downloaded:llama-7b"));
         assert!(state_query_script(&r).contains("model=llama-7b"));
+    }
+}
+
+#[cfg(test)]
+mod tests_cache_home {
+    use super::*;
+    use crate::core::types::{MachineTarget, ResourceType};
+
+    /// #1441: the default cache dir is created under $HOME, not as a literal `~`.
+    #[test]
+    fn model_default_cache_dir_expands_home() {
+        let r = Resource {
+            resource_type: ResourceType::Model,
+            machine: MachineTarget::Single("m1".to_string()),
+            name: Some("m".to_string()),
+            path: Some("/models/m.gguf".to_string()),
+            source: Some("https://example.com/m.gguf".to_string()),
+            ..Default::default()
+        };
+        let script = apply_script(&r);
+        assert!(
+            script.contains("mkdir -p \"$HOME\"/'.cache/apr'"),
+            "{script}"
+        );
+        assert!(!script.contains("'~/.cache/apr'"), "{script}");
     }
 }
