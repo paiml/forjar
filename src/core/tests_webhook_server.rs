@@ -35,16 +35,16 @@ const SECRET: &str = "test-secret";
 /// other half of this race and the half that mattered most — a probe that binds
 /// competes with the server it is waiting for, holds the port when it wins, and
 /// starves the server until the timeout (forjar#276).
-static PORT_GUARD: std::sync::Mutex<()> = std::sync::Mutex::new(());
+pub(super) static PORT_GUARD: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-fn free_port() -> u16 {
+pub(super) fn free_port() -> u16 {
     let l = TcpListener::bind("127.0.0.1:0").unwrap();
     l.local_addr().unwrap().port()
 }
 
-struct Server {
-    port: u16,
-    rx: Receiver<InfraEvent>,
+pub(super) struct Server {
+    pub(super) port: u16,
+    pub(super) rx: Receiver<InfraEvent>,
     shutdown: Arc<AtomicBool>,
 }
 
@@ -54,7 +54,7 @@ impl Drop for Server {
     }
 }
 
-fn start(config: WebhookConfig) -> Server {
+pub(super) fn start(config: WebhookConfig) -> Server {
     // Held until the returned Server is dropped, i.e. for the whole test.
     let _guard = PORT_GUARD.lock().unwrap_or_else(|e| e.into_inner());
     let port = config.port;
@@ -75,7 +75,7 @@ fn start(config: WebhookConfig) -> Server {
     Server { port, rx, shutdown }
 }
 
-fn config_for(port: u16) -> WebhookConfig {
+pub(super) fn config_for(port: u16) -> WebhookConfig {
     WebhookConfig {
         port,
         secret: Some(SECRET.to_string()),
@@ -84,13 +84,13 @@ fn config_for(port: u16) -> WebhookConfig {
 }
 
 /// Sign `body` for `path` and return the header value.
-fn sign(path: &str, body: &[u8], t: i64) -> String {
+pub(super) fn sign(path: &str, body: &[u8], t: i64) -> String {
     let signed = canonical_payload(t, "POST", path, body);
     format!("t={t},v1={}", compute_hmac_hex(SECRET.as_bytes(), &signed))
 }
 
 /// Send raw bytes, optionally in two writes separated by a pause.
-fn send(port: u16, first: &[u8], second: Option<&[u8]>) -> String {
+pub(super) fn send(port: u16, first: &[u8], second: Option<&[u8]>) -> String {
     let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
     s.write_all(first).unwrap();
     s.flush().unwrap();
@@ -105,7 +105,7 @@ fn send(port: u16, first: &[u8], second: Option<&[u8]>) -> String {
     String::from_utf8_lossy(&out).to_string()
 }
 
-fn request_bytes(path: &str, body: &[u8], sig: Option<&str>) -> (Vec<u8>, Vec<u8>) {
+pub(super) fn request_bytes(path: &str, body: &[u8], sig: Option<&str>) -> (Vec<u8>, Vec<u8>) {
     let mut head = format!(
         "POST {path} HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: {}\r\n",
         body.len()

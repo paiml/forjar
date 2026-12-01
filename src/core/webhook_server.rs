@@ -217,14 +217,24 @@ fn dispatch(request: &WebhookRequest, shared: &Shared) -> Vec<u8> {
             // did `let _ = sender.send(event)` then returned 200, so a sender was
             // told its delivery was accepted when nothing would ever process it.
             if shared.sender.send(event).is_err() {
+                forget_delivery(shared, event_id.as_deref());
                 return webhook_http::response(503, "event_pipeline_closed");
             }
             webhook_http::response(200, "accepted")
         }
         Err(e) => {
             eprintln!("webhook: body rejected: {e}");
+            forget_delivery(shared, event_id.as_deref());
             webhook_http::response(400, "invalid_body")
         }
+    }
+}
+
+/// Un-record a delivery that was not accepted, so the sender's retry is
+/// processed instead of answered `duplicate_ignored` (forjar#1474).
+fn forget_delivery(shared: &Shared, event_id: Option<&str>) {
+    if let (Some(id), Ok(mut guard)) = (event_id, shared.replay.lock()) {
+        guard.forget(id);
     }
 }
 
