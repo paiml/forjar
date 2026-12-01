@@ -470,3 +470,6 @@ fn validate_for_display_rejects_bad_signature() {
         ValidationResult::Valid
     );
 }
+
+#[cfg(test)]
+mod replay;
