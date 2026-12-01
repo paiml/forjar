@@ -98,6 +98,12 @@ pub(crate) fn resolve_resource_inputs(
     r.action = resolve_opt(&r.action, inputs)?;
     r.from_addr = resolve_opt(&r.from_addr, inputs)?;
 
+    // Task fields
+    r.working_dir = resolve_opt(&r.working_dir, inputs)?;
+    r.completion_check = resolve_opt(&r.completion_check, inputs)?;
+    r.output_artifacts = resolve_vec(&r.output_artifacts, inputs)?;
+    r.task_inputs = resolve_vec(&r.task_inputs, inputs)?;
+
     // GPU fields
     r.gpu_backend = resolve_opt(&r.gpu_backend, inputs)?;
     r.driver_version = resolve_opt(&r.driver_version, inputs)?;

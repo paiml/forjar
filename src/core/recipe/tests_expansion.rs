@@ -446,3 +446,34 @@ proptest! {
         }
     }
 }
+
+#[test]
+fn recipe_inputs_resolve_in_task_fields() {
+    let yaml = r#"
+recipe:
+  name: tsk
+  version: "1.0"
+  description: "task recipe"
+  inputs:
+    d:
+      type: string
+      default: "/srv/app"
+
+resources:
+  job:
+    type: task
+    command: "true"
+    working_dir: "{{inputs.d}}"
+    completion_check: "test -f {{inputs.d}}/ok"
+    output_artifacts: ["{{inputs.d}}/ok"]
+    task_inputs: ["{{inputs.d}}/in"]
+"#;
+    let recipe = parse_recipe(yaml).unwrap();
+    let machine = MachineTarget::Single("m1".to_string());
+    let expanded = expand_recipe("tsk", &recipe, &machine, &HashMap::new(), &[]).unwrap();
+    let r = &expanded["tsk/job"];
+    assert_eq!(r.working_dir.as_deref(), Some("/srv/app"));
+    assert_eq!(r.completion_check.as_deref(), Some("test -f /srv/app/ok"));
+    assert_eq!(r.output_artifacts, vec!["/srv/app/ok".to_string()]);
+    assert_eq!(r.task_inputs, vec!["/srv/app/in".to_string()]);
+}
