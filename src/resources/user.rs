@@ -137,11 +137,18 @@ pub fn apply_script(resource: &Resource) -> String {
             }
 
             let create_cmd = format!("$SUDO useradd {} '{}'", create_args.join(" "), username);
-            let modify_cmd = format!("$SUDO usermod {} '{}'", modify_args.join(" "), username);
-
-            lines.push(format!(
-                "if ! id '{username}' >/dev/null 2>&1; then\n  {create_cmd}\nelse\n  {modify_cmd}\nfi"
-            ));
+            // #1428: `usermod` with no options exits non-zero and aborts the script
+            // under `set -e`, so an attribute-less existing user gets no usermod line.
+            if modify_args.is_empty() {
+                lines.push(format!(
+                    "if ! id '{username}' >/dev/null 2>&1; then\n  {create_cmd}\nfi"
+                ));
+            } else {
+                let modify_cmd = format!("$SUDO usermod {} '{}'", modify_args.join(" "), username);
+                lines.push(format!(
+                    "if ! id '{username}' >/dev/null 2>&1; then\n  {create_cmd}\nelse\n  {modify_cmd}\nfi"
+                ));
+            }
 
             // SSH authorized keys
             if !resource.ssh_authorized_keys.is_empty() {
