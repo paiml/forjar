@@ -200,6 +200,8 @@ mod tests_substitution;
 #[cfg(test)]
 mod tests_sync_exec;
 #[cfg(test)]
+mod tests_sync_exec_b;
+#[cfg(test)]
 mod tests_validate;
 #[cfg(test)]
 mod tests_verify;
