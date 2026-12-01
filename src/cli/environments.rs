@@ -160,14 +160,7 @@ fn cmd_environments_history(
     } else {
         println!("History for '{}' (last {} events):", env, shown.len());
         for ev in &shown {
-            let ts = ev.get("timestamp").and_then(|v| v.as_str()).unwrap_or("?");
-            let et = ev.get("event_type").and_then(|v| v.as_str()).unwrap_or("?");
-            let detail = ev
-                .get("reason")
-                .or_else(|| ev.get("source"))
-                .and_then(|v| v.as_str())
-                .unwrap_or("");
-            println!("  {} | {:<25} | {}", ts, et, detail);
+            println!("{}", history_line(ev));
         }
     }
     Ok(())
@@ -281,4 +274,16 @@ mod tests {
         std::fs::write(ed.join("events.jsonl"), "{\"event_type\":\"e\"}\n").unwrap();
         assert!(cmd_environments_history("dev", dir.path(), 5, true).is_ok());
     }
+}
+
+/// One `environments history` text line: time, event name, and detail.
+pub(crate) fn history_line(ev: &serde_json::Value) -> String {
+    let ts = ev.get("ts").and_then(|v| v.as_str()).unwrap_or("?");
+    let et = ev.get("event").and_then(|v| v.as_str()).unwrap_or("?");
+    let detail = ev
+        .get("reason")
+        .or_else(|| ev.get("source"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    format!("  {} | {:<25} | {}", ts, et, detail)
 }
