@@ -183,18 +183,17 @@ pub fn expand_recipe(
 
         resolved.depends_on = new_deps;
 
-        // Namespace restart_on references
-        resolved.restart_on = resolved
-            .restart_on
-            .iter()
-            .map(|dep| {
-                if recipe_file.resources.contains_key(dep) {
-                    format!("{recipe_id}/{dep}")
-                } else {
-                    dep.clone()
-                }
-            })
-            .collect();
+        // Namespace restart_on and triggers references (#1463: triggers were
+        // left bare, so they never matched the namespaced converged ids).
+        let namespace = |dep: &String| {
+            if recipe_file.resources.contains_key(dep) {
+                format!("{recipe_id}/{dep}")
+            } else {
+                dep.clone()
+            }
+        };
+        resolved.restart_on = resolved.restart_on.iter().map(namespace).collect();
+        resolved.triggers = resolved.triggers.iter().map(namespace).collect();
 
         expanded.insert(namespaced_id, resolved);
     }

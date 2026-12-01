@@ -446,3 +446,31 @@ proptest! {
         }
     }
 }
+
+/// #1463: a trigger naming a recipe-local resource is namespaced the same way
+/// `restart_on` is, so the executor's match against converged ids can fire.
+#[test]
+fn recipe_local_triggers_are_namespaced() {
+    let yaml = r#"
+recipe:
+  name: web
+  version: "1.0"
+  description: "web"
+resources:
+  conf:
+    type: file
+    path: /etc/web.conf
+    content: "x"
+  reload:
+    type: service
+    name: web
+    triggers: [conf, external-thing]
+"#;
+    let recipe = parse_recipe(yaml).unwrap();
+    let machine = MachineTarget::Single("m".to_string());
+    let expanded = expand_recipe("web", &recipe, &machine, &HashMap::new(), &[]).unwrap();
+    assert_eq!(
+        expanded["web/reload"].triggers,
+        vec!["web/conf".to_string(), "external-thing".to_string()]
+    );
+}
