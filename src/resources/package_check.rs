@@ -205,9 +205,11 @@ pub fn check_script(resource: &Resource) -> String {
                             sh_squote(p),
                             sh_squote(v)
                         ),
+                        // #1458: whole-name match on the first field; a prefix
+                        // match let `ruff-lsp` satisfy a declared `ruff`.
                         None => format!(
-                            "uv tool list 2>/dev/null | grep -q {}",
-                            sh_squote(&format!("^{p}"))
+                            "uv tool list 2>/dev/null | awk -v p={} '$1 == p {{ f = 1 }} END {{ exit !f }}'",
+                            sh_squote(p)
                         ),
                     };
                     verdict::assert_that(&cmd, &format!("installed:{p}"), &format!("missing:{p}"))

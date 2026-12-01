@@ -251,12 +251,11 @@ pub fn state_query_script(resource: &Resource) -> String {
                     sh_squote(p)
                 )
             }),
+            // #1458: whole-name match, as in the check script.
             None => per_package_query(packages, |p| {
                 format!(
-                    "uv tool list 2>/dev/null | grep -q {} && echo {} || echo {}",
-                    sh_squote(&format!("^{p}")),
-                    sh_squote(&format!("{p}=installed")),
-                    sh_squote(&format!("{p}=MISSING"))
+                    "uv tool list 2>/dev/null | awk -v p={} 'BEGIN {{ o = p \"=MISSING\" }} $1 == p {{ o = p \"=installed\" }} END {{ print o }}'",
+                    sh_squote(p)
                 )
             }),
         },

@@ -255,7 +255,8 @@ fn test_fj006_uv_check() {
     r.provider = Some("uv".to_string());
     let script = check_script(&r);
     assert!(script.contains("uv tool list"));
-    assert!(script.contains("grep -q '^ruff'"));
+    // #1458: whole-name match on the first field, not a prefix grep.
+    assert!(script.contains("$1 == p"));
     assert!(script.contains("echo 'installed:ruff'"));
     assert!(script.contains("echo 'missing:mypy'"));
 }
@@ -284,8 +285,10 @@ fn test_fj006_uv_state_query() {
     r.provider = Some("uv".to_string());
     let script = state_query_script(&r);
     assert!(script.contains("uv tool list"));
-    assert!(script.contains("echo 'ruff=installed'"));
-    assert!(script.contains("echo 'mypy=MISSING'"));
+    // #1458: whole-name match; the awk program carries both verdicts.
+    assert!(script.contains("$1 == p"));
+    assert!(script.contains("=installed\""));
+    assert!(script.contains("=MISSING\""));
 }
 
 #[test]
