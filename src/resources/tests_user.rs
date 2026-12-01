@@ -211,7 +211,9 @@ fn test_fj031_state_query() {
 
 #[test]
 fn test_fj031_apply_usermod_on_existing() {
-    let r = make_user_resource("deploy");
+    // #1428: usermod is emitted only when there is an attribute to change.
+    let mut r = make_user_resource("deploy");
+    r.shell = Some("/bin/bash".to_string());
     let script = apply_script(&r);
     // Should contain both create and modify branches
     assert!(script.contains("useradd"));
@@ -461,4 +463,27 @@ fn test_fj153_user_all_fields_present() {
         b"ssh-ed25519 KEY1 user@host1\nssh-rsa KEY2 user@host2"
     );
     assert!(script.contains("chown -R 'fulluser':'staff'"));
+}
+
+/// #1428: with no attribute to change, `usermod` ran with no options on an
+/// existing user. usermod with no option exits non-zero, and the script runs
+/// under `set -euo pipefail`, so re-applying an attribute-less user failed.
+#[test]
+fn user_apply_without_attributes_emits_no_usermod() {
+    let mut r = make_user_resource("svc");
+    r.system_user = true;
+    r.shell = None;
+    r.home = None;
+    r.uid = None;
+    r.group = None;
+    r.groups = Vec::new();
+    let script = apply_script(&r);
+    assert!(
+        script.contains("useradd"),
+        "create branch missing:\n{script}"
+    );
+    assert!(
+        !script.contains("usermod"),
+        "must not call usermod with no options:\n{script}"
+    );
 }
