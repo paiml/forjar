@@ -102,3 +102,25 @@ fn plan_hash_is_stable_and_order_independent() {
         "plan-hash must be order-independent"
     );
 }
+
+#[test]
+fn i6_falsified_when_resource_depends_on_absent_one() {
+    let r = report(
+        "  a: { type: file, machine: m1, path: /etc/a, content: x, state: absent }\n  b: { type: file, machine: m1, path: /etc/b, content: y, depends_on: [a] }\n",
+    );
+    let i6 = inv(&r, "I6");
+    assert_eq!(i6.state, Assurance::Falsified);
+    assert!(
+        i6.detail.contains("b depends on removed a"),
+        "{}",
+        i6.detail
+    );
+}
+
+#[test]
+fn i6_checked_when_removal_has_no_dependents() {
+    let r = report("  a: { type: file, machine: m1, path: /etc/a, content: x, state: absent }\n");
+    let i6 = inv(&r, "I6");
+    assert_eq!(i6.state, Assurance::Checked);
+    assert_eq!(i6.detail, "0 violations; 1 removal(s) flagged");
+}

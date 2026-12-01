@@ -482,3 +482,13 @@ resources:
         report.findings
     );
 }
+
+#[test]
+fn severity_string_maps_to_gate_level() {
+    assert_eq!(GateLevel::from_severity_str("error"), GateLevel::Error);
+    assert_eq!(GateLevel::from_severity_str("info"), GateLevel::Note);
+    assert_eq!(GateLevel::from_severity_str("warning"), GateLevel::Warning);
+    assert_eq!(GateLevel::from_severity_str(""), GateLevel::Warning);
+    // Matching is case-sensitive: an unrecognised casing is not an error.
+    assert_eq!(GateLevel::from_severity_str("ERROR"), GateLevel::Warning);
+}

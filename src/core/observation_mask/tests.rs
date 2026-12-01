@@ -136,3 +136,22 @@ fn every_vocabulary_field_is_emitted_by_its_generator() {
         }
     }
 }
+
+#[test]
+fn record_mask_round_trips_through_the_lock_detail() {
+    let mut d = std::collections::HashMap::new();
+    record_mask(&mut d, "mode");
+    assert_eq!(
+        d[MASK_KEY],
+        serde_yaml_ng::Value::String("mode".to_string())
+    );
+    record_mask(&mut d, "");
+    assert!(d.is_empty(), "an empty mask must remove the key");
+}
+
+#[test]
+fn recorded_mask_defaults_to_empty_without_a_detail() {
+    let lock: crate::core::types::ResourceLock =
+        serde_yaml_ng::from_str("type: file\nstatus: converged\nhash: h\n").unwrap();
+    assert_eq!(recorded_mask(&lock), "");
+}
