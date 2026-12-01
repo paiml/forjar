@@ -484,3 +484,21 @@ resources:
     assert_eq!(r.driver_version.as_deref(), Some("6.3"));
     assert_eq!(r.rocm_version.as_deref(), Some("6.0"));
 }
+
+/// #1440: both `state: absent` removal scripts define SUDO before `$SUDO` is used.
+#[test]
+fn gpu_absent_script_defines_sudo_before_use() {
+    for backend in ["nvidia", "rocm"] {
+        let mut r = make_gpu_resource("gpu0");
+        r.state = Some("absent".to_string());
+        r.gpu_backend = Some(backend.to_string());
+        let s = apply_script(&r);
+        let use_at = s
+            .find("$SUDO apt-get remove")
+            .unwrap_or_else(|| panic!("{backend}: {s}"));
+        let def_at = s
+            .find("SUDO=\"\"")
+            .unwrap_or_else(|| panic!("{backend}: {s}"));
+        assert!(def_at < use_at, "{backend}: SUDO used before defined:\n{s}");
+    }
+}
