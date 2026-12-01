@@ -446,3 +446,27 @@ proptest! {
         }
     }
 }
+
+#[test]
+fn recipe_inputs_resolve_in_packages() {
+    let yaml = r#"
+recipe:
+  name: pkgs
+  version: "1.0"
+  description: "package recipe"
+  inputs:
+    pkg:
+      type: string
+      default: "nginx"
+
+resources:
+  web:
+    type: package
+    provider: apt
+    packages: ["{{inputs.pkg}}"]
+"#;
+    let recipe = parse_recipe(yaml).unwrap();
+    let machine = MachineTarget::Single("m1".to_string());
+    let expanded = expand_recipe("pkgs", &recipe, &machine, &HashMap::new(), &[]).unwrap();
+    assert_eq!(expanded["pkgs/web"].packages, vec!["nginx".to_string()]);
+}

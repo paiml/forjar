@@ -114,6 +114,7 @@ pub(crate) fn resolve_resource_inputs(
     // Package fields
     r.provider = resolve_opt(&r.provider, inputs)?;
     r.version = resolve_opt(&r.version, inputs)?;
+    r.packages = resolve_vec(&r.packages, inputs)?;
 
     // Conditional execution
     r.when = resolve_opt(&r.when, inputs)?;
