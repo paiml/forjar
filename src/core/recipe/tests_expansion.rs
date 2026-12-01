@@ -446,3 +446,34 @@ proptest! {
         }
     }
 }
+
+#[test]
+fn recipe_inputs_resolve_in_user_fields() {
+    let yaml = r#"
+recipe:
+  name: usr
+  version: "1.0"
+  description: "user recipe"
+  inputs:
+    u:
+      type: string
+      default: "deploy"
+
+resources:
+  acct:
+    type: user
+    name: "{{inputs.u}}"
+    home: "/home/{{inputs.u}}"
+    shell: "/bin/{{inputs.u}}"
+    groups: ["{{inputs.u}}"]
+    ssh_authorized_keys: ["key-{{inputs.u}}"]
+"#;
+    let recipe = parse_recipe(yaml).unwrap();
+    let machine = MachineTarget::Single("m1".to_string());
+    let expanded = expand_recipe("usr", &recipe, &machine, &HashMap::new(), &[]).unwrap();
+    let r = &expanded["usr/acct"];
+    assert_eq!(r.home.as_deref(), Some("/home/deploy"));
+    assert_eq!(r.shell.as_deref(), Some("/bin/deploy"));
+    assert_eq!(r.groups, vec!["deploy".to_string()]);
+    assert_eq!(r.ssh_authorized_keys, vec!["key-deploy".to_string()]);
+}
