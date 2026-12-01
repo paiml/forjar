@@ -143,11 +143,7 @@ fn service_script(resource: &Resource) -> String {
 
     // FJ-3000: PID-aware health check — verify process is alive before each probe
     if let Some(ref hc) = resource.health_check {
-        let timeout = hc
-            .timeout
-            .as_deref()
-            .and_then(|t| t.strip_suffix('s'))
-            .unwrap_or("5");
+        let timeout = health_timeout_secs(hc.timeout.as_deref());
         let retries = hc.retries.unwrap_or(3);
         script.push_str(&format!(
             "sleep 1\nfor _i in $(seq 1 {retries}); do\n\
@@ -212,4 +208,18 @@ fn dispatch_script(resource: &Resource) -> String {
         script.push_str(&gather);
     }
     script
+}
+
+/// Seconds for a `health_check.timeout` value: `s`, `m` or `h` suffix, or
+/// a bare number of seconds. Anything unparseable falls back to 5 seconds.
+fn health_timeout_secs(raw: Option<&str>) -> u64 {
+    let Some(t) = raw else { return 5 };
+    let (num, mult) = if let Some(n) = t.strip_suffix('h') {
+        (n, 3600)
+    } else if let Some(n) = t.strip_suffix('m') {
+        (n, 60)
+    } else {
+        (t.strip_suffix('s').unwrap_or(t), 1)
+    };
+    num.trim().parse::<u64>().map_or(5, |n| n * mult)
 }

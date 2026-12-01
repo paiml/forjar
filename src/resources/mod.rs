@@ -41,6 +41,8 @@ mod tests_task;
 #[cfg(test)]
 mod tests_task_fj154;
 #[cfg(test)]
+mod tests_task_health_timeout;
+#[cfg(test)]
 mod tests_task_phony;
 pub mod tmp_reaper;
 pub mod user;
