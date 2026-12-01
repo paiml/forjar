@@ -470,3 +470,34 @@ fn test_fj036_cron_state_query_lists_crontab() {
         "state_query must filter by forjar tag"
     );
 }
+
+/// #1427: a removed cron job (state absent, marker not in the crontab) passes check.
+#[test]
+fn cron_check_absent_is_converged_without_marker() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let bin = dir.path();
+    for (name, body) in [("id", "echo 0"), ("crontab", "exit 0")] {
+        let p = bin.join(name);
+        std::fs::write(&p, format!("#!/bin/sh\n{body}\n")).unwrap();
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let mut r = make_cron_resource("backup");
+    r.state = Some("absent".to_string());
+    let script = check_script(&r);
+    let path = format!(
+        "{}:{}",
+        bin.display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    let status = std::process::Command::new("sh")
+        .arg("-c")
+        .arg(&script)
+        .env("PATH", path)
+        .status()
+        .unwrap();
+    assert!(
+        status.success(),
+        "absent job with no marker must pass check"
+    );
+}
