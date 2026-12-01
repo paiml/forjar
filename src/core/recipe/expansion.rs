@@ -98,6 +98,12 @@ pub(crate) fn resolve_resource_inputs(
     r.action = resolve_opt(&r.action, inputs)?;
     r.from_addr = resolve_opt(&r.from_addr, inputs)?;
 
+    // User fields (#1461): resolved like the others.
+    r.home = resolve_opt(&r.home, inputs)?;
+    r.shell = resolve_opt(&r.shell, inputs)?;
+    r.groups = resolve_vec(&r.groups, inputs)?;
+    r.ssh_authorized_keys = resolve_vec(&r.ssh_authorized_keys, inputs)?;
+
     // GPU fields
     r.gpu_backend = resolve_opt(&r.gpu_backend, inputs)?;
     r.driver_version = resolve_opt(&r.driver_version, inputs)?;

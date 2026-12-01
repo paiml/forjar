@@ -446,3 +446,38 @@ proptest! {
         }
     }
 }
+
+/// #1461: `{{inputs.X}}` resolves in the user resource fields home, shell,
+/// groups and ssh_authorized_keys.
+#[test]
+fn recipe_inputs_resolve_in_user_fields() {
+    let yaml = r#"
+recipe:
+  name: usr
+  version: "1.0"
+  description: "usr"
+  inputs:
+    u:
+      type: string
+      default: "deploy"
+resources:
+  acct:
+    type: user
+    name: "{{inputs.u}}"
+    home: "/home/{{inputs.u}}"
+    shell: "/bin/{{inputs.u}}sh"
+    groups: ["{{inputs.u}}"]
+    ssh_authorized_keys: ["ssh-ed25519 key-{{inputs.u}}"]
+"#;
+    let recipe = parse_recipe(yaml).unwrap();
+    let machine = MachineTarget::Single("m".to_string());
+    let expanded = expand_recipe("usr", &recipe, &machine, &HashMap::new(), &[]).unwrap();
+    let acct = &expanded["usr/acct"];
+    assert_eq!(acct.home.as_deref(), Some("/home/deploy"));
+    assert_eq!(acct.shell.as_deref(), Some("/bin/deploysh"));
+    assert_eq!(acct.groups, vec!["deploy".to_string()]);
+    assert_eq!(
+        acct.ssh_authorized_keys,
+        vec!["ssh-ed25519 key-deploy".to_string()]
+    );
+}
