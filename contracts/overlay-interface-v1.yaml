@@ -20,7 +20,7 @@ metadata:
   references:
     - "issue: https://github.com/paiml/forjar/pull/189"
     - "RFC 5227 — IPv4 Address Conflict Detection (arping -D / DAD)"
-    - "src/resources/overlay_interface.rs — handler (check/apply/state_query)"
+    - "src/resources/overlay_interface/mod.rs — handler (check/apply/state_query)"
     - "src/core/parser/overlay_interface_validate.rs::validate_overlay_ip_injective"
     - "src/core/planner/hashing.rs::hash_desired_state (overlay_hosts sensitivity)"
     - "tests/falsification_overlay_interface_contract.rs — the contract's teeth"
@@ -154,7 +154,7 @@ enforcement:
       fleet at runtime: a duplicate IP refuses to bind (nonzero exit), and a
       wedged ensure loop surfaces as a stale heartbeat / failed systemd unit.
     severity: error
-    reference: "src/resources/overlay_interface.rs"
+    reference: "src/resources/overlay_interface/mod.rs"
 
 falsification_tests:
   - id: FALSIFY-OVL-001
