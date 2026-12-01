@@ -374,6 +374,8 @@ mod tests_apply_selection_tag;
 mod tests_plan_param;
 #[cfg(test)]
 mod tests_plan_review_fixes;
+#[cfg(test)]
+mod tests_promote_events;
 
 /// forjar#615: plan and apply compute the same set for -r / -g.
 #[cfg(test)]

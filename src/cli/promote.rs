@@ -2,7 +2,8 @@
 //!
 //! Evaluates promotion gates for a target environment and reports results.
 
-use crate::core::promotion::{evaluate_gates, GateResult};
+use crate::core::promotion::{evaluate_gates, GateResult, PromotionResult};
+use crate::core::promotion_events::{log_promotion, log_promotion_failure, PromotionParams};
 use std::path::Path;
 
 /// Run promote command: parse config, find promotion config, evaluate gates.
@@ -40,6 +41,10 @@ pub fn cmd_promote(
     }
 
     let result = evaluate_gates(file, target, promotion);
+
+    if !dry_run {
+        record_promotion(file, target, &result)?;
+    }
 
     if json {
         print_json(
@@ -118,6 +123,30 @@ fn print_json(from: &str, to: &str, gates: &[GateResult], all_passed: bool, auto
         "{}",
         serde_json::to_string_pretty(&output).unwrap_or_else(|_| "{}".to_string())
     );
+}
+
+/// FJ-3509: append the promotion outcome to `state/<target>/events.jsonl`
+/// beside the config file (same directory rule as `trigger_exec`).
+fn record_promotion(file: &Path, target: &str, result: &PromotionResult) -> Result<(), String> {
+    let state_dir = match file.parent() {
+        Some(p) if !p.as_os_str().is_empty() => p.join("state"),
+        _ => std::path::PathBuf::from("state"),
+    };
+    let gates_passed = result.gates.iter().filter(|g| g.passed).count() as u32;
+    let params = PromotionParams {
+        state_dir: &state_dir,
+        target_env: target,
+        source: &result.from,
+        target,
+        gates_passed,
+        gates_total: result.gates.len() as u32,
+        rollout_strategy: None,
+    };
+    if result.all_passed {
+        log_promotion(&params)
+    } else {
+        log_promotion_failure(&params)
+    }
 }
 
 #[cfg(test)]
