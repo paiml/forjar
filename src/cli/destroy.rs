@@ -159,27 +159,60 @@ pub(crate) fn write_destroy_log_entry(
     }
 }
 
-/// Decides which machine a resource is destroyed on, and whether `-m` selects it
+/// Decides which machines a resource is destroyed on, and whether `-m` selects it
 /// at all. A `Multiple` target is destroyed on its first machine; `None` means
 /// skip this resource entirely — either it names no machine, or the machine
 /// filter excludes it. Lifted out of the destroy loop so the loop body reads as
 /// "pick a machine, then destroy on it".
-fn destroy_target_machine<'a>(
+/// Destroys one resource on one machine. Returns whether it succeeded; a
+/// success is recorded in `succeeded` and the destroy log.
+fn destroy_on_machine(
+    config: &types::ForjarConfig,
+    resource_id: &str,
+    resource: &types::Resource,
+    machine_name: &str,
+    locks: &std::collections::HashMap<String, types::StateLock>,
+    destroy_log_path: &Path,
+    succeeded: &mut std::collections::HashMap<String, Vec<String>>,
+) -> bool {
+    let Some(machine) = config.machines.get(machine_name) else {
+        eprintln!("  SKIP {resource_id}: machine '{machine_name}' not found");
+        return false;
+    };
+    if !destroy_single_resource(resource_id, resource, machine) {
+        return false;
+    }
+    succeeded
+        .entry(machine_name.to_string())
+        .or_default()
+        .push(resource_id.to_string());
+    // FJ-2005: Write pre-state to destroy-log.jsonl
+    write_destroy_log_entry(
+        destroy_log_path,
+        resource_id,
+        resource,
+        machine_name,
+        locks,
+        declared_if_secret(config, resource_id),
+    );
+    true
+}
+
+/// Every machine a resource is destroyed on, in declaration order, narrowed by
+/// `-m` (#1466). A `Multiple` target was once destroyed on its first machine
+/// only, so a lock was removed for machines that were never visited.
+fn destroy_target_machines<'a>(
     resource: &'a types::Resource,
     machine_filter: Option<&str>,
-) -> Option<&'a str> {
-    let machine_name = match &resource.machine {
-        types::MachineTarget::Single(m) => m.as_str(),
-        types::MachineTarget::Multiple(ms) => ms.first()?.as_str(),
+) -> Vec<&'a str> {
+    let names: Vec<&str> = match &resource.machine {
+        types::MachineTarget::Single(m) => vec![m.as_str()],
+        types::MachineTarget::Multiple(ms) => ms.iter().map(String::as_str).collect(),
     };
-
-    if let Some(filter) = machine_filter {
-        if machine_name != filter {
-            return None;
-        }
-    }
-
-    Some(machine_name)
+    names
+        .into_iter()
+        .filter(|m| machine_filter.is_none_or(|f| *m == f))
+        .collect()
 }
 
 pub(crate) fn cmd_destroy(
@@ -240,36 +273,22 @@ pub(crate) fn cmd_destroy(
             None => continue,
         };
 
-        let Some(machine_name) = destroy_target_machine(resource, machine_filter) else {
-            continue;
-        };
-
-        let machine = match config.machines.get(machine_name) {
-            Some(m) => m,
-            None => {
-                eprintln!("  SKIP {resource_id}: machine '{machine_name}' not found");
-                failed += 1;
-                continue;
-            }
-        };
-
-        if destroy_single_resource(resource_id, resource, machine) {
-            destroyed += 1;
-            succeeded_resources
-                .entry(machine_name.to_string())
-                .or_default()
-                .push(resource_id.clone());
-            // FJ-2005: Write pre-state to destroy-log.jsonl
-            write_destroy_log_entry(
-                &destroy_log_path,
+        // #1466: destroy on every declared machine, not only the first.
+        for machine_name in destroy_target_machines(resource, machine_filter) {
+            let ok = destroy_on_machine(
+                &config,
                 resource_id,
                 resource,
                 machine_name,
                 &locks,
-                declared_if_secret(&config, resource_id),
+                &destroy_log_path,
+                &mut succeeded_resources,
             );
-        } else {
-            failed += 1;
+            if ok {
+                destroyed += 1;
+            } else {
+                failed += 1;
+            }
         }
     }
 
@@ -441,4 +460,34 @@ pub(crate) fn compute_rollback_changes(
         }
     }
     changes
+}
+
+#[cfg(test)]
+mod tests_multi_machine {
+    use super::*;
+
+    fn res(yaml: &str) -> types::Resource {
+        serde_yaml_ng::from_str(yaml).unwrap()
+    }
+
+    #[test]
+    fn destroy_targets_every_machine_of_a_multi_target() {
+        // #1466: a multi-machine resource is destroyed on every declared machine.
+        let r = res("type: file\nmachine: [a, b]\npath: /tmp/x");
+        assert_eq!(destroy_target_machines(&r, None), vec!["a", "b"]);
+    }
+
+    #[test]
+    fn destroy_filter_narrows_a_multi_target_to_the_named_machine() {
+        let r = res("type: file\nmachine: [a, b]\npath: /tmp/x");
+        assert_eq!(destroy_target_machines(&r, Some("b")), vec!["b"]);
+        assert!(destroy_target_machines(&r, Some("z")).is_empty());
+    }
+
+    #[test]
+    fn single_target_is_unchanged() {
+        let r = res("type: file\nmachine: a\npath: /tmp/x");
+        assert_eq!(destroy_target_machines(&r, None), vec!["a"]);
+        assert!(destroy_target_machines(&r, Some("b")).is_empty());
+    }
 }
