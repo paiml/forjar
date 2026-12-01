@@ -281,10 +281,10 @@ fn replay_guard_admits_once() {
 fn replay_guard_expires_outside_the_window() {
     let mut g = ReplayGuard::new(300, 16);
     assert!(g.admit("sig-a", 1000));
-    // 400s later the entry is outside the 300s window and is dropped, so the
+    // 601s later the entry is outside the 2x300s window and is dropped, so the
     // same digest is admissible again — by then the freshness check rejects it
     // anyway, which is why persistence buys nothing.
-    assert!(g.admit("sig-b", 1400));
+    assert!(g.admit("sig-b", 1601));
     assert!(!g.seen_contains("sig-a"));
 }
 
@@ -304,4 +304,13 @@ fn replay_guard_starts_empty() {
     let g = ReplayGuard::new(300, 4);
     assert!(g.is_empty());
     assert_eq!(g.len(), 0);
+}
+
+/// A timestamp up to `tolerance` in the future is accepted, so it stays fresh
+/// for a further `tolerance` after receipt: the replay entry must outlive it.
+#[test]
+fn future_dated_signature_stays_in_the_replay_window() {
+    let mut g = ReplayGuard::new(300, 16);
+    assert!(g.admit("sig-a", 1000));
+    assert!(!g.admit("sig-a", 1600));
 }
