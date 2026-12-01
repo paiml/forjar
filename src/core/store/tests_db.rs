@@ -221,4 +221,19 @@ mod tests {
         assert!(!results.is_empty(), "hyphenated query should match");
         assert_eq!(results[0].resource_id, "bash-aliases");
     }
+
+    // #1496: a database from a newer forjar is refused, not downgraded.
+    #[test]
+    fn open_state_db_refuses_newer_schema() {
+        let f = NamedTempFile::new().unwrap();
+        {
+            let c = rusqlite::Connection::open(f.path()).unwrap();
+            set_schema_version(&c, 99).unwrap();
+        }
+        let err = open_state_db(f.path()).expect_err("newer schema must be refused");
+        assert!(
+            err.contains("schema version 99 is newer than supported 2"),
+            "unexpected error: {err}"
+        );
+    }
 }
