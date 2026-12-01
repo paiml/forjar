@@ -418,3 +418,63 @@ fn test_docker_apply_stop_then_run() {
         "run must reference image: {script}"
     );
 }
+
+/// #1426: `check` ignored `state` except for `pulled`, so an absent container
+/// could never pass and a stopped one was judged by "exists" alone. Runs the
+/// generated script against a fake `docker` on PATH.
+fn run_docker_check(r: &Resource, exit: &str, running: &str) -> std::process::Output {
+    let dir = std::env::temp_dir().join(format!("forjar-docker-1426-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("fake docker dir");
+    let bin = dir.join("docker");
+    std::fs::write(
+        &bin,
+        "#!/bin/sh\n[ \"$FAKE_EXIT\" = 0 ] || exit 1\nprintf '%s\\n' \"$FAKE_RUNNING\"\nexit 0\n",
+    )
+    .expect("write fake docker");
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    }
+    let path = format!(
+        "{}:{}",
+        dir.display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    std::process::Command::new("bash")
+        .arg("-c")
+        .arg(crate::resources::docker::check_script(r))
+        .env("PATH", path)
+        .env("FAKE_EXIT", exit)
+        .env("FAKE_RUNNING", running)
+        .output()
+        .expect("bash")
+}
+
+#[test]
+fn docker_check_absent_is_converged_without_container() {
+    let mut r = make_docker_resource("web", "nginx:latest");
+    r.state = Some("absent".to_string());
+    assert!(
+        run_docker_check(&r, "1", "").status.success(),
+        "no container must pass absent"
+    );
+    assert!(
+        !run_docker_check(&r, "0", "true").status.success(),
+        "a container must diverge"
+    );
+}
+
+#[test]
+fn docker_check_stopped_requires_not_running() {
+    let mut r = make_docker_resource("web", "nginx:latest");
+    r.state = Some("stopped".to_string());
+    assert!(
+        !run_docker_check(&r, "0", "true").status.success(),
+        "a running container is not stopped"
+    );
+    assert!(
+        run_docker_check(&r, "0", "false").status.success(),
+        "a stopped container must pass"
+    );
+}

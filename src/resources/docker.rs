@@ -42,6 +42,27 @@ pub fn check_script(resource: &Resource) -> String {
         );
     }
     let n = sh_squote(name);
+    // #1426: `absent` converges when the container is GONE; `stopped` when it
+    // exists and is not running. Both are what `apply_script` drives toward.
+    match resource.state.as_deref() {
+        Some("absent") => {
+            return verdict::single(
+                &format!("! docker inspect {n} >/dev/null 2>&1"),
+                &format!("missing:{name}"),
+                &format!("exists:{name}"),
+            );
+        }
+        Some("stopped") => {
+            return verdict::single(
+                &format!(
+                    "[ \"$(docker inspect -f '{{{{.State.Running}}}}' {n} 2>/dev/null)\" = false ]"
+                ),
+                &format!("stopped:{name}"),
+                &format!("running:{name}"),
+            );
+        }
+        _ => {}
+    }
     let mut checks = vec![verdict::assert_that(
         &format!("docker inspect -f '{{{{.State.Running}}}}' {n} >/dev/null 2>&1"),
         &format!("exists:{name}"),
