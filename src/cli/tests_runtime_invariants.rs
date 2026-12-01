@@ -202,4 +202,32 @@ policies:
         let p = write_config(dir.path(), &owner_root_config("assert"));
         assert!(cmd_invariants(&p, &state, false).is_ok());
     }
+
+    #[test]
+    fn require_owner_invariant_is_violated_when_owner_missing() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = dir.path().join("state");
+        std::fs::create_dir_all(&state).unwrap();
+        let p = write_config(
+            dir.path(),
+            r#"
+version: "1.0"
+name: test
+machines:
+  local:
+    hostname: local
+    addr: 127.0.0.1
+resources:
+  cfg:
+    type: file
+    machine: local
+    path: /etc/app.conf
+policies:
+  - type: require
+    message: "files need an owner"
+    field: owner
+"#,
+        );
+        assert!(cmd_invariants(&p, &state, false).is_err());
+    }
 }
