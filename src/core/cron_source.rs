@@ -62,9 +62,23 @@ pub fn parse_cron(expr: &str) -> Result<CronSchedule, String> {
 pub fn matches(schedule: &CronSchedule, time: &CronTime) -> bool {
     schedule.minutes.contains(&time.minute)
         && schedule.hours.contains(&time.hour)
-        && schedule.days_of_month.contains(&time.day)
+        && day_matches(schedule, time)
         && schedule.months.contains(&time.month)
-        && schedule.days_of_week.contains(&time.weekday)
+}
+
+/// crontab(5): when BOTH day-of-month and day-of-week are restricted, the job
+/// runs when either matches; otherwise the (unrestricted) field is always true,
+/// so AND and OR agree. #1455.
+fn day_matches(schedule: &CronSchedule, time: &CronTime) -> bool {
+    let dom_ok = schedule.days_of_month.contains(&time.day);
+    let dow_ok = schedule.days_of_week.contains(&time.weekday);
+    let dom_restricted = schedule.days_of_month.len() < 31;
+    let dow_restricted = schedule.days_of_week.len() < 7;
+    if dom_restricted && dow_restricted {
+        dom_ok || dow_ok
+    } else {
+        dom_ok && dow_ok
+    }
 }
 
 /// Parse a single cron field (e.g., `*/5`, `1-3`, `1,2,3`, `*`).
@@ -360,5 +374,27 @@ mod tests {
         let s = parse_cron("1-30/10 * * * *").unwrap();
         assert_eq!(s.minutes, [1u8, 11, 21].into_iter().collect());
         assert!(parse_cron("1-30/0 * * * *").is_err());
+    }
+}
+
+#[cfg(test)]
+mod tests_cron_dom_dow {
+    use super::*;
+
+    /// #1455: when both day fields are restricted, crontab(5) runs the job when
+    /// EITHER matches; the matcher used AND.
+    #[test]
+    fn matches_day_of_month_or_weekday_when_both_restricted() {
+        let s = parse_cron("0 0 1 * 1").unwrap();
+        let at = |day, weekday| CronTime {
+            minute: 0,
+            hour: 0,
+            day,
+            month: 6,
+            weekday,
+        };
+        assert!(matches(&s, &at(1, 3)), "day 1 must match");
+        assert!(matches(&s, &at(9, 1)), "weekday 1 must match");
+        assert!(!matches(&s, &at(9, 3)), "neither day may not match");
     }
 }
