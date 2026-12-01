@@ -149,6 +149,25 @@ runs:
 
 // ── FJ-3606: Debian Package ──
 
+/// Debian `Architecture:` for the package: `arm64` only when the linux targets
+/// are all aarch64; `amd64` when an x86_64 linux target exists (or none is set).
+fn deb_architecture(dist: &DistConfig) -> &'static str {
+    let linux = dist.targets.iter().filter(|t| t.os == "linux");
+    let mut has_aarch64 = false;
+    for t in linux {
+        match t.arch.as_str() {
+            "x86_64" => return "amd64",
+            "aarch64" => has_aarch64 = true,
+            _ => {}
+        }
+    }
+    if has_aarch64 {
+        "arm64"
+    } else {
+        "amd64"
+    }
+}
+
 pub fn generate_deb(dist: &DistConfig, dir: &Path) -> Result<(), String> {
     std::fs::create_dir_all(dir).map_err(|e| format!("mkdir {}: {e}", dir.display()))?;
 
@@ -157,12 +176,13 @@ pub fn generate_deb(dist: &DistConfig, dir: &Path) -> Result<(), String> {
 Version: VERSION-1
 Section: utils
 Priority: optional
-Architecture: amd64
+Architecture: {arch}
 Maintainer: {maintainer}
 Description: {description}
 Homepage: {homepage}
 "#,
         binary = dist.binary,
+        arch = deb_architecture(dist),
         maintainer = if dist.maintainer.is_empty() {
             "Unknown"
         } else {
