@@ -236,3 +236,10 @@ mod tests {
 
     // ── Show command tests ─────────────────────────────────────
 }
+
+/// #1410: a removed package with leftover config files (`rc`) is not imported.
+#[test]
+fn import_packages_keeps_installed_only() {
+    let out = "ii  curl\nrc  gone\n";
+    assert_eq!(installed_package_names(out), vec!["curl".to_string()]);
+}
