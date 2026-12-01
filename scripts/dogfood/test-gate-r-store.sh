@@ -6,12 +6,17 @@
 # serves it, then runs the REAL release-check.sh with stubbed gh, cargo and
 # curl (the three network reads; everything else is git). Gate R must refuse
 # in both cases below. Case 2 is the falsifier: with the store check removed,
-# the committed receipt alone passes arm 5 and gate R reaches PASS.
+# the committed receipt still clears the committed check, but DOGFOOD_STORE_TOKEN
+# is never set; release-check.sh runs under `set -u` and dies with "unbound
+# variable" before any GATE R line, so case 2 cannot see store=missing and fails.
 #
-# Not covered here: a gate R PASS, which needs a real store receipt that the
-# store gate accepts. That half runs in CI on the release tag.
+# Not covered here: a GATE R PASS on a real release. This file checks only the
+# two refusals. The PASS path is exercised with fixture store receipts by
+# tests/falsification_dogfood_release_check_pr_window.rs. The falsifier runs as
+# the dogfood-surface step of .github/workflows/ci.yml, not in the gate job, and
+# no workflow runs it on the release tag.
 #
-# mutation: delete the dogfood_store_check call in release-check.sh; case 2 then prints GATE R PASS and this falsifier fails.
+# mutation: delete the dogfood_store_check call in release-check.sh; case 2 then dies with "unbound variable" and this falsifier fails.
 set -euo pipefail
 
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"

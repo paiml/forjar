@@ -141,6 +141,11 @@ while IFS= read -r f || [ -n "$f" ]; do
     # Gate D runs the fenced `forjar` invocations in README.md. Gate C cannot
     # see it: it reads the binary, the CSV and its one fixture.
     README.md) gate_d=true ;;
+    # The Gate R falsifier (forjar#1327) runs as a step of dogfood-surface, and
+    # that job runs only when the selection is not `none`. Neither script is read
+    # by gate C or gate D; gate C alone is selected so the job, and with it the
+    # falsifier, runs without also paying for gate D.
+    scripts/dogfood/release-check.sh|scripts/dogfood/test-gate-r-store.sh) gate_c=true ;;
     # Cannot reach either gate. `tests/` outside the fixtures above is not
     # compiled into the release binary and is read by neither script;
     # `scripts/` outside scripts/dogfood/ is read by neither; `docs/` and

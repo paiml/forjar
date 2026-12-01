@@ -337,3 +337,78 @@ fn previous_and_after_carry_their_own_labels() {
     r.assert_says("2 of them after this HEAD");
     r.assert_never_says("feat-later", "a PR merged after HEAD has no receipt row");
 }
+
+/// The head-bound store receipt `fixture` wrote for PR #77 at its head.
+fn store_receipt_file(fx: &Fixture) -> std::path::PathBuf {
+    fx.store
+        .join(format!("quorum/paiml/forjar/{PR}/{}.json", fx.head))
+}
+
+// forjar#1327: arm 5 ANDs the committed receipt with the head-bound store
+// receipt. These pin the store half, which the committed-file cases above
+// never reach.
+
+#[test]
+fn a_committed_receipt_with_no_store_receipt_is_red() {
+    // The committed receipt is a valid quorum by itself; the store receipt for
+    // this head is what is missing.
+    let fx = fixture(false, Some(good_receipt()));
+    std::fs::remove_file(store_receipt_file(&fx)).expect("the fixture wrote it");
+    let r = run(&fx, &fx.gh_reporting_the_pr());
+    r.assert_not_green(&format!(
+        "PR #{PR} has a valid committed receipt but no store receipt for head {}",
+        fx.head
+    ));
+    r.assert_says(&format!("#{PR} {} receipt=ok store=missing", slug()));
+}
+
+#[test]
+fn a_store_receipt_that_carries_a_waiver_is_red() {
+    // The store gate refuses waiver text before it reads any floor, so the
+    // token is its refusal (`missing`), and the reason it names is the waiver.
+    let fx = fixture(false, Some(good_receipt()));
+    let file = store_receipt_file(&fx);
+    let body = std::fs::read_to_string(&file).expect("the store receipt");
+    let waived = body.replacen(
+        "\"evidence\"",
+        "\"waived\":{\"reason\":\"no credits\"},\"evidence\"",
+        1,
+    );
+    assert_ne!(
+        waived, body,
+        "the store receipt has an evidence key to waive over"
+    );
+    std::fs::write(&file, waived).expect("rewrite the store receipt");
+    let r = run(&fx, &fx.gh_reporting_the_pr());
+    r.assert_not_green(
+        "a waiver in the store receipt is an unrefuted claim, not a quorum, and \
+         arm 5 must never pass it",
+    );
+    r.assert_says("waiver/override text");
+    r.assert_says(&format!("#{PR} {} receipt=ok store=missing", slug()));
+}
+
+#[test]
+fn a_thin_store_receipt_is_red() {
+    // Each edit leaves the store gate's own judging intact (three PASS verdicts,
+    // three distinct allowlisted models) and breaks one shared floor instead.
+    for (from, to, says) in [
+        (
+            "\"claims_refuted\":2",
+            "\"claims_refuted\":0",
+            "did not hunt",
+        ),
+        ("\"judges\":3", "\"judges\":2", "below the floor of 3"),
+    ] {
+        let fx = fixture(false, Some(good_receipt()));
+        let file = store_receipt_file(&fx);
+        let body = std::fs::read_to_string(&file).expect("the store receipt");
+        let thin = body.replacen(from, to, 1);
+        assert_ne!(thin, body, "the store receipt carries {from}");
+        std::fs::write(&file, thin).expect("rewrite the store receipt");
+        let r = run(&fx, &fx.gh_reporting_the_pr());
+        r.assert_not_green(says);
+        r.assert_says(&format!("#{PR} {} receipt=ok store=thin", slug()));
+        r.assert_says(says);
+    }
+}

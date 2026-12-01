@@ -118,6 +118,25 @@ fn the_fixtures_and_the_shared_resolver_are_not_harmless() {
     );
 }
 
+/// The Gate R falsifier (forjar#1327) runs as a step of `dogfood-surface`, and
+/// that job is skipped whenever the selection is `none`. A PR touching only the
+/// two scripts it runs must therefore select something, or the falsifier never
+/// runs on it. Neither script is read by gate C or gate D.
+#[test]
+fn the_gate_r_falsifier_scripts_are_not_harmless() {
+    assert_gates(
+        &["scripts/dogfood/release-check.sh"],
+        "C",
+        "arm 5 of release-check.sh is what the Gate R falsifier measures, and the \
+         falsifier step only runs when dogfood-surface is selected",
+    );
+    assert_gates(
+        &["scripts/dogfood/test-gate-r-store.sh"],
+        "C",
+        "the Gate R falsifier itself must run on the PR that changes it",
+    );
+}
+
 /// One token of a gate script's source, as a repository path, if it names one.
 fn gate_path(tok: &str) -> Option<String> {
     if tok.len() <= 5 {
