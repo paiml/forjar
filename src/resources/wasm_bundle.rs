@@ -10,6 +10,7 @@
 //! - Supports size budget checking via `WasmSizeBudget`
 //! - Sets appropriate cache-control headers for CDN deployment
 
+use crate::core::shell_escape::sh_squote;
 use crate::core::types::Resource;
 
 /// Generate check script for a WASM bundle resource.
@@ -17,17 +18,18 @@ use crate::core::types::Resource;
 /// Checks: .wasm file exists, has correct magic bytes, is within size budget.
 pub fn check_script(resource: &Resource) -> String {
     let path = resource.path.as_deref().unwrap_or("/dev/null");
+    let pq = sh_squote(path);
 
     let mut script = String::from("set -euo pipefail\n__fj_diverged=0\n");
 
     // Check if the WASM file exists
     script.push_str(&format!(
-        "if [ ! -f '{path}' ]; then\n  echo 'wasm=missing'\n  exit 1\nfi\n"
+        "if [ ! -f {pq} ]; then\n  echo 'wasm=missing'\n  exit 1\nfi\n"
     ));
 
     // Validate WASM magic bytes: \0asm (00 61 73 6d)
     script.push_str(&format!(
-        "MAGIC=$(od -A n -t x1 -N 4 '{path}' | tr -d ' ')\n\
+        "MAGIC=$(od -A n -t x1 -N 4 {pq} | tr -d ' ')\n\
          if [ \"$MAGIC\" != '0061736d' ]; then\n\
          \x20 echo 'wasm=invalid'\n\
          \x20 exit 1\n\
@@ -36,7 +38,7 @@ pub fn check_script(resource: &Resource) -> String {
 
     // Report current state
     script.push_str(&format!(
-        "SIZE=$(stat -c %s '{path}' 2>/dev/null || stat -f %z '{path}')\n\
+        "SIZE=$(stat -c %s {pq} 2>/dev/null || stat -f %z {pq})\n\
          echo \"wasm=present size=$SIZE\"\n"
     ));
     script.push_str("exit \"$__fj_diverged\"\n");
@@ -50,6 +52,7 @@ pub fn check_script(resource: &Resource) -> String {
 /// copies from source. If `content` is set, writes inline.
 pub fn apply_script(resource: &Resource) -> String {
     let path = resource.path.as_deref().unwrap_or("/dev/null");
+    let pq = sh_squote(path);
     let mut script = String::from("set -euo pipefail\n");
 
     // Ensure target directory exists
@@ -57,13 +60,15 @@ pub fn apply_script(resource: &Resource) -> String {
         .parent()
         .map(|p| p.to_string_lossy().to_string())
         .unwrap_or_default();
+    let dq = sh_squote(&dir);
     if !dir.is_empty() {
-        script.push_str(&format!("mkdir -p '{dir}'\n"));
+        script.push_str(&format!("mkdir -p {dq}\n"));
     }
 
     // Deploy: source copy or inline content
     if let Some(ref source) = resource.source {
-        script.push_str(&format!("cp -r '{source}' '{path}'\n"));
+        let sq = sh_squote(source);
+        script.push_str(&format!("cp -r {sq} {pq}\n"));
     } else if let Some(ref content) = resource.content {
         // For inline content (config files alongside WASM). NOT `sh_squote`:
         // that strips control characters, which is right for a shell word and
@@ -71,26 +76,26 @@ pub fn apply_script(resource: &Resource) -> String {
         // idiom though — `'\''` is rejected by forjar's own I8 gate (#350);
         // see `core::shell_escape::sh_squote` for why.
         let escaped = content.replace('\'', "'\"'\"'");
-        script.push_str(&format!("printf '%s' '{escaped}' > '{path}'\n"));
+        script.push_str(&format!("printf '%s' '{escaped}' > {pq}\n"));
     }
 
     // Set permissions
     if let Some(ref mode) = resource.mode {
-        script.push_str(&format!("chmod {mode} '{path}'\n"));
+        script.push_str(&format!("chmod {mode} {pq}\n"));
     }
     if let Some(ref owner) = resource.owner {
         let group = resource.group.as_deref().unwrap_or(owner);
-        script.push_str(&format!("chown {owner}:{group} '{path}'\n"));
+        script.push_str(&format!("chown {owner}:{group} {pq}\n"));
     }
 
     // Validate WASM binary after deployment
     script.push_str(&format!(
-        "if [ -f '{path}' ]; then\n\
-         \x20 MAGIC=$(od -A n -t x1 -N 4 '{path}' | tr -d ' ')\n\
+        "if [ -f {pq} ]; then\n\
+         \x20 MAGIC=$(od -A n -t x1 -N 4 {pq} | tr -d ' ')\n\
          \x20 if [ \"$MAGIC\" != '0061736d' ]; then\n\
          \x20\x20\x20 echo 'WARNING: deployed file is not a valid WASM binary'\n\
          \x20 fi\n\
-         \x20 SIZE=$(stat -c %s '{path}' 2>/dev/null || stat -f %z '{path}')\n\
+         \x20 SIZE=$(stat -c %s {pq} 2>/dev/null || stat -f %z {pq})\n\
          \x20 echo \"wasm_bundle={path} size=$SIZE deployed\"\n\
          fi\n"
     ));
@@ -154,6 +159,18 @@ mod tests {
         let script = apply_script(&r);
         assert!(script.contains("chmod 644"));
         assert!(script.contains("chown www-data:www-data"));
+    }
+
+    /// #1446: a quote in the path stays inside one shell word in both scripts.
+    #[test]
+    fn wasm_path_with_apostrophe_is_quoted() {
+        let yaml = "type: wasm_bundle\npath: /opt/it's/a.wasm\nsource: /src/it's.wasm";
+        let r: Resource = serde_yaml_ng::from_str(yaml).unwrap();
+        let want = "'/opt/it'\"'\"'s/a.wasm'";
+        let apply = apply_script(&r);
+        assert!(apply.contains(want), "apply path not quoted: {apply}");
+        let check = check_script(&r);
+        assert!(check.contains(want), "check path not quoted: {check}");
     }
 
     #[test]
