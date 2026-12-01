@@ -32,7 +32,24 @@ pub fn check_script(resource: &Resource) -> String {
             "missing:absent",
             "exists:present",
         ),
-        "symlink" => verdict::single(&format!("test -L {p}"), "exists:symlink", "missing:symlink"),
+        // #1443: `test -L` passes a link to ANY target. Compare the declared
+        // target; a link that exists but points elsewhere is diverged.
+        "symlink" => {
+            let target = resource.target.as_deref().unwrap_or("/dev/null");
+            format!(
+                "if test -L {p} && [ \"$(readlink {p})\" = {t} ]; then\n\
+                 \x20 echo 'exists:symlink'\n\
+                 \x20 exit 0\n\
+                 fi\n\
+                 if [ -L {p} ]; then\n\
+                 \x20 echo 'diverged:symlink target='\"$(readlink {p})\"\n\
+                 \x20 exit 1\n\
+                 fi\n\
+                 echo 'missing:symlink'\n\
+                 exit 1\n",
+                t = sh_squote(target)
+            )
+        }
         "file" => verdict::check_script_from(&file_assertions(resource, &p)),
         // `other` is the config-derived state string; escape the label. An
         // unrecognised state is not a pass — forjar cannot show the resource

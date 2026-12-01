@@ -495,3 +495,25 @@ fn fj634_a_directory_at_the_path_is_refused_not_filled() {
         "file moved into the directory"
     );
 }
+
+#[test]
+fn symlink_check_compares_target() {
+    // #1443: `test -L` passes a link that points anywhere. The declared target
+    // must be compared, and a link to the wrong place is diverged, not present.
+    let mut r = make_file_resource("/usr/local/bin/tool", None);
+    r.state = Some("symlink".to_string());
+    r.target = Some("/opt/tool/bin/tool".to_string());
+    let script = check_script(&r);
+    assert!(
+        script.contains("readlink"),
+        "must read the link target:\n{script}"
+    );
+    assert!(
+        script.contains("'/opt/tool/bin/tool'"),
+        "must compare the declared target:\n{script}"
+    );
+    assert!(
+        script.contains("diverged:symlink"),
+        "wrong target must be diverged:\n{script}"
+    );
+}
