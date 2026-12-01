@@ -236,6 +236,14 @@ impl ReplayGuard {
         self.seen.is_empty()
     }
 
+    /// Drop `signature` so a retry of a delivery that was not accepted is
+    /// admitted again. No-op when it is not retained.
+    pub fn forget(&mut self, signature: &str) {
+        if self.seen.remove(signature) {
+            self.order.retain(|(_, s)| s != signature);
+        }
+    }
+
     /// Whether `signature` is currently retained. Lets a caller distinguish
     /// "refused as a duplicate" from "expired and admissible again".
     #[must_use]

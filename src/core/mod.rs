@@ -69,6 +69,8 @@ pub mod task;
 #[cfg(test)]
 mod tests_webhook_http;
 #[cfg(test)]
+mod tests_webhook_retry;
+#[cfg(test)]
 mod tests_webhook_server;
 #[cfg(test)]
 mod tests_webhook_sig;
