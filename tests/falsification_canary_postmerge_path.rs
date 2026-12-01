@@ -123,6 +123,24 @@ fn gh_json(s: &str, head_ref: &str, head: &str) -> String {
 
 /// What each release gate says, as (arm5 green, arm5 text, gate E green, gate E text).
 /// `mutate` rewrites (file, from, to) in the fixtures' working trees first.
+/// `rc::run` with `QUORUM_STORE` pointed at `store`: arm 5 reads the same
+/// head-bound store receipts gate E does.
+fn run_with_store(fx: &rc::Fixture, gh: &str, store: &std::path::Path) -> rc::Run {
+    let out = std::process::Command::new("bash")
+        .arg(fx.root.join("scripts/dogfood/release-check.sh"))
+        .current_dir(&fx.root)
+        .env("GH", gh)
+        .env("QUORUM_STORE", store)
+        .output()
+        .expect("bash must run");
+    let mut text = String::from_utf8_lossy(&out.stdout).into_owned();
+    text.push_str(&String::from_utf8_lossy(&out.stderr));
+    rc::Run {
+        code: out.status.code().unwrap_or(-1),
+        text,
+    }
+}
+
 fn both(missed: bool, old: bool, mutate: &[(&str, &str, &str)]) -> (bool, String, bool, String) {
     both_nul(missed, old, mutate, "")
 }
@@ -157,13 +175,23 @@ fn both_nul(
             }
         }
     }
-    let rr = rc::run(
+    // Arm 5 is ANDed with the head-bound store receipt (forjar#1327): it reads
+    // the same store, keyed by the PR's headRefOid, which is the landed commit.
+    let r_head = cf::git(&r.root, &["rev-parse", "HEAD"]);
+    let r_store = tempfile::tempdir().expect("store");
+    ge::write(
+        r_store.path(),
+        &format!("quorum/paiml/forjar/{}/{r_head}.json", rc::PR),
+        &ge::good_store_receipt(&r_head),
+    );
+    let rr = run_with_store(
         &r,
         &rc::stub_gh(
             r.root.parent().expect("dir"),
             "gh-s",
-            &gh_json(&s, rc::HEAD_REF, &cf::git(&r.root, &["rev-parse", "HEAD"])),
+            &gh_json(&s, rc::HEAD_REF, &r_head),
         ),
+        r_store.path(),
     );
     let gr = ge::run(
         &g,

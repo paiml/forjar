@@ -283,9 +283,9 @@ fi
 # window UNMEASURED, and UNMEASURED is a FAIL naming the tool — never a PASS
 # over "no PRs found".
 # PMAT-1173: read through the paged reader (lib/prpage.sh); a read that cannot finish is UNMEASURED.
-dogfood_pr_fetch "$prev_tag" HEAD number,mergedAt,mergeCommit,headRefName
+dogfood_pr_fetch "$prev_tag" HEAD number,mergedAt,mergeCommit,headRefName,headRefOid
 jrc=0
-pr_rows="$(printf '%s' "$DOGFOOD_PR_RAW" | jq -r '.[] | "\(.number) \(.mergeCommit.oid // "-") \(.headRefName // "-")"')" || jrc=$?
+pr_rows="$(printf '%s' "$DOGFOOD_PR_RAW" | jq -r '.[] | "\(.number) \(.mergeCommit.oid // "-") \(.headRefName // "-") \(.headRefOid // "-")"')" || jrc=$?
 if [ "$jrc" -ne 0 ]; then
   fail "cannot parse what ${GH} pr list returned as JSON (jq exit ${jrc}): ${DOGFOOD_PR_RAW} — UNMEASURED"
 fi
@@ -297,7 +297,7 @@ n_returned="$(count_lines "$pr_rows")"
 prs=""
 pr_meta=""
 n_after=0
-while read -r pr oid headref; do
+while read -r pr oid headref head; do
   if [ -z "$pr" ]; then
     continue
   fi
@@ -310,7 +310,7 @@ while read -r pr oid headref; do
   # PMAT-1174: membership is the one rule in lib/window.sh, never a PR number.
   dogfood_pr_member_of "$pr" "$oid" "$prev_tag" HEAD
   case "$DOGFOOD_PR_MEMBER" in
-    member) prs="${prs}${pr}"$'\n'; pr_meta="${pr_meta}${pr} ${oid} ${headref}"$'\n' ;;
+    member) prs="${prs}${pr}"$'\n'; pr_meta="${pr_meta}${pr} ${oid} ${headref} ${head}"$'\n' ;;
     previous) echo "  #${pr} ${oid} is inside ${prev_tag} (the previous release) — not counted" >&2 ;;
     after) n_after=$((n_after + 1)) ;;
     *) fail "dogfood_pr_member_of left DOGFOOD_PR_MEMBER='${DOGFOOD_PR_MEMBER:-}' for PR #${pr}: its place in this release is UNMEASURED" ;;
@@ -374,7 +374,15 @@ receipt_status() {
 
 report=""
 any_bad=0
-while read -r pr oid headref; do
+# forjar#1327: the head-bound store receipt (forjar#876, gate E) is ANDed with
+# the committed check above, never instead of it. Unset QUORUM_STORE is
+# UNMEASURED, once, and only when there is a PR to judge.
+# shellcheck source=scripts/dogfood/lib/store.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib/store.sh"
+if [ -n "$pr_meta" ]; then
+  dogfood_store_require
+fi
+while read -r pr oid headref head; do
   [ -n "$pr" ] || continue
   slug="${headref//\//-}"
   path=".quorum/${slug}.json"
@@ -384,8 +392,16 @@ while read -r pr oid headref; do
   else
     status="$(receipt_status "$blob" "$oid" "${oid}^1" "$oid" HEAD)"
   fi
-  report="${report}#${pr} ${slug} receipt=${status}"$'\n'
-  if [ "$status" != "ok" ]; then
+  store="-"
+  if [ "$status" = "ok" ]; then
+    dogfood_store_check "$pr" "$head" "$oid"
+    store="$DOGFOOD_STORE_TOKEN"
+    if [ "$store" != "ok" ]; then
+      echo "  #${pr}: store receipt ${store}: ${DOGFOOD_STORE_WHY}" >&2
+    fi
+  fi
+  report="${report}#${pr} ${slug} receipt=${status} store=${store}"$'\n'
+  if [ "$status" != "ok" ] || { [ "$store" != "ok" ] && [ "$store" != "-" ]; }; then
     any_bad=1
   fi
 done <<EOF
@@ -396,7 +412,7 @@ if [ -n "$report" ]; then
   printf '%s' "$report"
 fi
 if [ "$any_bad" -eq 1 ]; then
-  fail "one or more PR(s) merged since ${prev_tag} have a missing, waived or thin (< 3 lanes, judges or refuters per claim, no refuted claim, or no evidence) quorum receipt at .quorum/<branch>.json — see the receipt=... rows above; those changes are in the release with no record that their claims survived refutation, and a waiver is never a pass"
+  fail "one or more PR(s) merged since ${prev_tag} have a missing, waived or thin (< 3 lanes, judges or refuters per claim, no refuted claim, or no evidence) quorum receipt at .quorum/<branch>.json, or a missing, waived or thin head-bound store receipt (store=...) — see the receipt=... rows above; those changes are in the release with no record that their claims survived refutation, and a waiver is never a pass"
 fi
 
 # ------------------------------------------------- Arm 6: the CRUX reconciliation

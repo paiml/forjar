@@ -18,7 +18,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 mod gh;
+mod store;
 pub(crate) use gh::*;
+pub(crate) use store::*;
 
 /// The fixture's own version, and therefore the tag the script looks for.
 pub(crate) const VERSION: &str = "0.0.2";
@@ -115,21 +117,8 @@ pub(crate) struct Fixture {
     /// The commit that landed after `PREV_TAG` — the merge commit the stubbed
     /// `gh` claims for PR #77, and an ancestor of HEAD.
     pub(crate) head: String,
-}
-
-impl Fixture {
-    /// `gh` answering with one merged PR whose merge commit is in this
-    /// release, on the branch [`HEAD_REF`].
-    pub(crate) fn gh_reporting_the_pr(&self) -> String {
-        stub_gh(
-            self.root.parent().expect("tempdir"),
-            "gh-one-pr",
-            &format!(
-                r#"[{{"number":{PR},"mergedAt":"2026-09-05T00:00:00Z","mergeCommit":{{"oid":"{}"}},"headRefName":"{HEAD_REF}"}}]"#,
-                self.head
-            ),
-        )
-    }
+    /// `QUORUM_STORE` for every run: holds the head-bound store receipts.
+    pub(crate) store: PathBuf,
 }
 
 pub(crate) struct Run {
@@ -168,6 +157,7 @@ pub(crate) fn run(fx: &Fixture, gh: &str) -> Run {
         .arg(fx.root.join("scripts/dogfood/release-check.sh"))
         .current_dir(&fx.root)
         .env("GH", gh)
+        .env("QUORUM_STORE", &fx.store)
         .output()
         .expect("bash must run");
     let mut text = String::from_utf8_lossy(&out.stdout).into_owned();
@@ -235,9 +225,13 @@ pub(crate) fn fixture(tag_on_origin: bool, receipt: Option<&str>) -> Fixture {
         "scripts/dogfood/lib/tags.sh must exist — release-check.sh and crux-reconcile.sh source it",
     );
     write(&root, "scripts/dogfood/lib/tags.sh", &tags_lib);
+    // Arm 5 sources lib/store.sh and its gate, committed at the base (MERGE^1).
     for rel in [
         "scripts/dogfood/lib/window.sh",
         "scripts/dogfood/lib/prpage.sh",
+        "scripts/dogfood/lib/store.sh",
+        "scripts/quorum-store-gate.sh",
+        "scripts/quorum-models.json",
     ] {
         let body = std::fs::read_to_string(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(rel))
             .unwrap_or_else(|e| panic!("release-check.sh sources {rel}: {e}"));
@@ -267,6 +261,9 @@ pub(crate) fn fixture(tag_on_origin: bool, receipt: Option<&str>) -> Fixture {
             "add",
             "scripts/dogfood/release-check.sh",
             "scripts/dogfood/crux-reconcile.sh",
+            "scripts/dogfood/lib/store.sh",
+            "scripts/quorum-store-gate.sh",
+            "scripts/quorum-models.json",
             "Cargo.toml",
             "CHANGELOG.md",
             &format!("docs/audits/crux-{VERSION}.md"),
@@ -281,7 +278,10 @@ pub(crate) fn fixture(tag_on_origin: bool, receipt: Option<&str>) -> Fixture {
         write(&root, &format!(".quorum/{}.json", slug()), body);
         git(&root, &["add", &format!(".quorum/{}.json", slug())]);
     }
-    commit_at(&root, "squash-merged work (#77)", "2026-09-10T00:00:00Z");
+    // The store gate needs a mapped Co-Authored-By on the landed commit.
+    let msg =
+        "squash-merged work (#77)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>";
+    commit_at(&root, msg, "2026-09-10T00:00:00Z");
     let head = stdout_of(&git(&root, &["rev-parse", "HEAD"]));
 
     if tag_on_origin {
@@ -308,10 +308,13 @@ pub(crate) fn fixture(tag_on_origin: bool, receipt: Option<&str>) -> Fixture {
         git(&root, &["tag", "-d", TAG]);
     }
 
+    let store = dir.path().join("store");
+    store_receipt_at(&store, &head);
     Fixture {
         _dir: dir,
         root,
         head,
+        store,
     }
 }
 
@@ -351,6 +354,9 @@ pub(crate) fn published_fixture() -> Fixture {
         "scripts/dogfood/lib/tags.sh",
         "scripts/dogfood/lib/window.sh",
         "scripts/dogfood/lib/prpage.sh",
+        "scripts/dogfood/lib/store.sh",
+        "scripts/quorum-store-gate.sh",
+        "scripts/quorum-models.json",
         "scripts/dogfood/crux-reconcile.sh",
     ] {
         let body = std::fs::read_to_string(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(rel))
@@ -373,7 +379,14 @@ pub(crate) fn published_fixture() -> Fixture {
     write(&root, "shipped.txt", "work that reached this release\n");
     write(&root, &format!(".quorum/{}.json", slug()), good_receipt());
     git(&root, &["add", "-A"]);
-    git(&root, &["commit", "-qm", "squash-merged work (#77)"]);
+    git(
+        &root,
+        &[
+            "commit",
+            "-qm",
+            "squash-merged work (#77)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>",
+        ],
+    );
     let head = stdout_of(&git(&root, &["rev-parse", "HEAD"]));
     git(&root, &["tag", PREV_TAG]);
 
@@ -394,10 +407,13 @@ pub(crate) fn published_fixture() -> Fixture {
     );
     git(&root, &["fetch", "-q", "origin"]);
 
+    let store = dir.path().join("store");
+    store_receipt_at(&store, &head);
     Fixture {
         _dir: dir,
         root,
         head,
+        store,
     }
 }
 
@@ -436,6 +452,7 @@ pub(crate) fn run_published(fx: &Fixture, gh: &str, bin: &Path) -> Run {
         .arg(fx.root.join("scripts/dogfood/release-check.sh"))
         .current_dir(&fx.root)
         .env("GH", gh)
+        .env("QUORUM_STORE", &fx.store)
         .env("PATH", path)
         .output()
         .expect("bash must run");
