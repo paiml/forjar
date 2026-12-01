@@ -160,4 +160,46 @@ resources:
         assert_eq!(format!("{}", InvariantStatus::Violated), "VIOLATED");
         assert_eq!(format!("{}", InvariantStatus::Unknown), "UNKNOWN");
     }
+
+    fn owner_root_config(policy: &str) -> String {
+        format!(
+            r#"
+version: "1.0"
+name: test
+machines:
+  local:
+    hostname: local
+    addr: 127.0.0.1
+resources:
+  cfg:
+    type: file
+    machine: local
+    path: /etc/app.conf
+    owner: root
+policies:
+  - type: {policy}
+    message: "owner rule"
+    condition_field: owner
+    condition_value: root
+"#
+        )
+    }
+
+    #[test]
+    fn deny_owner_root_invariant_is_violated() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = dir.path().join("state");
+        std::fs::create_dir_all(&state).unwrap();
+        let p = write_config(dir.path(), &owner_root_config("deny"));
+        assert!(cmd_invariants(&p, &state, false).is_err());
+    }
+
+    #[test]
+    fn assert_owner_root_invariant_is_satisfied_when_owner_matches() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = dir.path().join("state");
+        std::fs::create_dir_all(&state).unwrap();
+        let p = write_config(dir.path(), &owner_root_config("assert"));
+        assert!(cmd_invariants(&p, &state, false).is_ok());
+    }
 }
