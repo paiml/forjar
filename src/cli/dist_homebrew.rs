@@ -82,6 +82,13 @@ fn build_caveats(dist: &DistConfig) -> String {
     )
 }
 
+/// Escape text for a Ruby double-quoted string literal: backslash, quote and `#{`.
+fn ruby_str(s: &str) -> String {
+    s.replace('\\', "\\\\")
+        .replace('"', "\\\"")
+        .replace("#{", "\\#{")
+}
+
 /// Generate a Homebrew formula with real version + checksums resolved
 /// from the pinned release (PMAT-080, spec F-3608/F-3610).
 pub fn generate_homebrew(dist: &DistConfig, release: &ResolvedRelease) -> Result<String, String> {
@@ -91,6 +98,7 @@ pub fn generate_homebrew(dist: &DistConfig, release: &ResolvedRelease) -> Result
     } else {
         &dist.description
     };
+    let desc = ruby_str(desc);
     let platform_blocks = build_platform_blocks(dist, release)?;
     let deps = build_deps(dist);
     let caveats = build_caveats(dist);
@@ -113,8 +121,8 @@ class {class_name} < Formula
   end
 end
 "##,
-        homepage = dist.homepage,
-        license = dist.license,
+        homepage = ruby_str(&dist.homepage),
+        license = ruby_str(&dist.license),
         version = release.version,
         binary = dist.binary,
     ))
@@ -208,5 +216,13 @@ bbbb2222bbbb2222bbbb2222bbbb2222bbbb2222bbbb2222bbbb2222bbbb2222  tool-2.0.0-aar
     #[test]
     fn build_caveats_empty_without_homebrew_config() {
         assert_eq!(build_caveats(&sample_dist()), "");
+    }
+
+    #[test]
+    fn formula_escapes_quotes_in_description() {
+        let mut dist = sample_dist();
+        dist.description = r#"A "fast" tool"#.into();
+        let formula = generate_homebrew(&dist, &sample_release()).unwrap();
+        assert!(formula.contains(r#"desc "A \"fast\" tool""#));
     }
 }
