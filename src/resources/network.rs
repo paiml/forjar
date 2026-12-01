@@ -62,18 +62,20 @@ pub fn check_script(resource: &Resource) -> String {
     let port = resource.port.as_deref().unwrap_or("0");
     let protocol = resource.protocol.as_deref().unwrap_or("tcp");
     let action = safe_action(resource);
-    let grep = sh_squote(&format!("{action}.*{port}/{protocol}"));
+    // ufw prints `8080/tcp ALLOW IN ...`: the port comes before the action.
+    let grep = sh_squote(&format!("{port}/{protocol}.*{action}"));
     // #1421: `state: absent` converges when no matching rule exists. The check
     // used to ignore `state` and always demand the rule.
+    // #1420: ufw prints `ALLOW IN`, so the action match is case-insensitive.
     let verdict = if resource.state.as_deref() == Some("absent") {
         verdict::single(
-            &format!("! ufw status numbered 2>/dev/null | grep -q {grep}"),
+            &format!("! ufw status numbered 2>/dev/null | grep -qi {grep}"),
             &format!("missing:{port}"),
             &format!("exists:{port}"),
         )
     } else {
         verdict::single(
-            &format!("ufw status numbered 2>/dev/null | grep -q {grep}"),
+            &format!("ufw status numbered 2>/dev/null | grep -qi {grep}"),
             &format!("exists:{port}"),
             &format!("missing:{port}"),
         )
