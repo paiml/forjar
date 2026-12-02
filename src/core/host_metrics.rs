@@ -1,8 +1,8 @@
 //! M23b (USF 12a, section 4f): per-host forjar metric files and the thresholds that gate them.
 //!
-//! Each host gets one Prometheus-text file (`forjar_<host>.prom`), rewritten by atomic rename on every plan or
-//! apply. A breach is a line a caller turns into a non-zero exit; a metric file that cannot be written is an error
-//! (never silence). No listening port, no daemon.
+//! This module renders one host's Prometheus-text metric file (`forjar_<host>.prom`). Writing that file by atomic
+//! rename on plan or apply is not wired yet (follow-up work). When it is, a metric file that cannot be written must
+//! be an error (never silence). No listening port, no daemon.
 
 use std::path::{Path, PathBuf};
 
@@ -17,7 +17,7 @@ pub struct HostMetrics {
     pub last_success_unix: u64,
 }
 
-/// Thresholds from the forjar config; checked on every plan and apply and by `forjar check`.
+/// Thresholds from the forjar config. Not yet checked by plan, apply or `forjar check` (follow-up work).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Thresholds {
     pub max_apply_duration_s: f64,
