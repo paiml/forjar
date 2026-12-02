@@ -71,13 +71,12 @@ jobs:
       # Routing: the reusable workflow's jobs run on the `runs_on` input below, the X64
       # clean-room pool (the gate roll-up job runs on the light gate seat, see the pin above).
       # The aarch64 smoke is nightly.yml `arm64-smoke` (forjar#1090).
-      # ORDER 146: pull_request runs go to the general pool (tier2); push and tag keep clean-room (release).
-      # KNOWN GAP, not closed by this PR: the pinned reusable `provenance` job (id-token: write, attestations: write,
-      # continue-on-error) takes this same runs_on, so same-repo PR runs mint their attestation on tier2. Closing it
-      # needs a per-job runs_on input in paiml/.github sovereign-ci.yml, or an operator ruling that PR attestations
-      # may run on tier2.
+      # ORDER 146: this reusable caller stays on clean-room for every event, PRs included. The reusable's jobs share
+      # one runs_on input: the pinned `provenance` job (id-token: write, attestations: write) must stay on clean-room,
+      # and the `lint` job runs `docker version`, which the tier2 pool does not provide. The guard pins this literal
+      # (REUSABLE_RUNS_ON). Moving PR checks here needs a per-job runs_on in paiml/.github sovereign-ci.yml first.
       # The only PR-only spot labels are the plain PR jobs in this file when PR_SPOT_OPTIN=1 (tests/falsification_pr_spot_labels/).
-      runs_on: ${{ github.event_name == 'pull_request' && '["self-hosted","tier2","X64"]' || '["self-hosted","clean-room","X64"]' }}
+      runs_on: '["self-hosted","clean-room","X64"]'
       # PMAT-155 Phase 2 nextest pilot (build-performance.md §4.3 + §7 Phase 2).
       # forjar = medium workload, healthy --lib suite. cargo-nextest is baked into
       # sovereign-ci:stable (infra Dockerfile). Pilot only — keep until F11 test-job

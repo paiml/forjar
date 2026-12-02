@@ -38,8 +38,8 @@ done
 ci="$W/ci.yml"
 rl=$(grep -n '^ *runs_on:' "$ci" | head -n 1 || true)
 case "$rl" in
-  *'github.event_name'*pull_request*tier2*clean-room*) ;;
-  *) echo "FAIL caller-runs_on $ci: want pull_request->tier2, else clean-room; got: $rl"; fail=1 ;;
+  *"runs_on: '[\"self-hosted\",\"clean-room\",\"X64\"]'"*) ;;
+  *) echo "FAIL caller-runs_on $ci: want the pinned clean-room literal (provenance + docker lint); got: $rl"; fail=1 ;;
 esac
 
 # job minimum of clean-room runner lines (comments excluded)
