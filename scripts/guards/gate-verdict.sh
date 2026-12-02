@@ -1,8 +1,9 @@
 #!/bin/sh
 # gate-verdict.sh -- GATE-TRUTH-001 A (ORDER 143). Prints exactly one verdict on stdout:
-#   PASS    every needed job succeeded
-#   DEFECT  a needed job failed and LOG names file:line for a path in CHANGED (the PR diff)
-#   INFRA   anything else: a skipped, cancelled or missing job, or a failure with no located cause
+#   PASS    every counted job succeeded (at least one). `skipped` jobs are if:-gated and
+#           not counted, so they never turn a green PR into INFRA
+#   DEFECT  a counted job failed and LOG names file:line for a path in CHANGED (the PR diff)
+#   INFRA   anything else: a cancelled or missing job, no counted job, or a failure with no located cause
 # usage: gate-verdict.sh RESULTS LOG CHANGED
 #   RESULTS  lines `job=result`, the needs.<job>.result values
 #   LOG      the failed-step log of this run
@@ -20,6 +21,8 @@ ok=0
 failed=0
 while IFS='=' read -r job res; do
   [ -n "$job" ] || continue
+  # an if:-gated job that did not run is not a needed result; it cannot be a defect
+  [ "$res" = skipped ] && continue
   total=$((total + 1))
   case $res in
     success) ok=$((ok + 1)) ;;

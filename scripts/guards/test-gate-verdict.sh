@@ -44,9 +44,13 @@ check infra-cancelled-job INFRA 2 \
   "authorize=success
 no-pull-request-target=cancelled" "" "src/lib.rs"
 
-check infra-skipped-lane INFRA 2 \
+check pass-skipped-gated-job PASS 0 \
   "authorize=skipped
 no-pull-request-target=success" "" "src/lib.rs"
+
+check infra-all-jobs-skipped INFRA 2 \
+  "authorize=skipped
+no-pull-request-target=skipped" "" "src/lib.rs"
 
 check infra-no-results INFRA 2 "" "" "src/lib.rs"
 
