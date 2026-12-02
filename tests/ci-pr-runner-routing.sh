@@ -1,31 +1,37 @@
 #!/bin/sh
 # ORDER 146: PR checks run on the general pool (tier2); clean-room is kept for
 # release, tag, publish and sign jobs. Fails red on any violation.
-#   1. A pull_request-triggered workflow has an unconditional clean-room runner
-#      (runs-on or matrix runner), except the spot-labels guard (kept by design).
-#   2. The sovereign-ci caller in ci.yml must route pull_request runs to tier2
-#      through `with: runs_on`, and keep clean-room for every other event.
-#   3. release.yml keeps every clean-room runner it had on main (16 lines).
+#   1. Every runs-on / runner value in a pull_request-triggered workflow is
+#      evaluated: a clean-room arm is allowed only when guarded by
+#      `github.event_name != 'pull_request' && fromJSON(...)`. No job is
+#      exempt by name; expression arms are not exempt.
+#   2. The sovereign-ci caller in ci.yml routes pull_request runs to tier2
+#      through `with: runs_on` and keeps clean-room for every other event.
+#   3. Release jobs keep clean-room by name (build-binaries: every runner line).
+# Usage: ci-pr-runner-routing.sh [workflows-dir]   (fixtures: tests/fixtures/ci-routing/)
 set -eu
 
 W="${1:-.github/workflows}"
 fail=0
 
+# Strip the one allowed guarded arm, then look for clean-room in what is left.
+guard='github.event_name != .pull_request. && fromJSON\\([^)]*\\)'
 for f in "$W"/*.yml; do
-  if grep -q '^  pull_request:' "$f"; then
-    bad=$(awk '
-      /^jobs:/ { injobs = 1; next }
-      injobs && /^  [A-Za-z0-9_-]+:$/ { job = $1; sub(/:$/, "", job) }
-      /^[[:space:]]*#/ { next }
-      (/runs-on: *\[self-hosted, clean-room/ || /runner: *\[self-hosted, clean-room/) && job != "spot-labels-guard" {
-        print NR ": " job ": " $0
-      }
-    ' "$f")
-    if [ -n "$bad" ]; then
-      echo "FAIL pr-clean-room $f"
-      echo "$bad"
-      fail=1
-    fi
+  grep -q '^  pull_request:' "$f" || continue
+  bad=$(awk -v g="$guard" '
+    /^jobs:/ { injobs = 1; next }
+    injobs && /^  [A-Za-z0-9_-]+:$/ { job = $1; sub(/:$/, "", job) }
+    /^[[:space:]]*#/ { next }
+    /runs-on:|runner:/ {
+      line = $0
+      gsub(g, "", line)
+      if (line ~ /clean-room/) print NR ": " job ": " $0
+    }
+  ' "$f")
+  if [ -n "$bad" ]; then
+    echo "FAIL pr-clean-room $f"
+    echo "$bad"
+    fail=1
   fi
 done
 
@@ -36,11 +42,22 @@ case "$rl" in
   *) echo "FAIL caller-runs_on $ci: want pull_request->tier2, else clean-room; got: $rl"; fail=1 ;;
 esac
 
-rel_count=$(grep -c 'clean-room' "$W/release.yml" || true)
-if [ "$rel_count" -lt 16 ]; then
-  echo "FAIL release-keeps-clean-room $W/release.yml: $rel_count clean-room lines, baseline 16"
-  fail=1
-fi
+# job minimum of clean-room runner lines (comments excluded)
+rel="$W/release.yml"
+for jm in verify:1 create-release:1 build-binaries:4 checksums:1 dist-artifacts:1 publish-release:1; do
+  j=${jm%%:*}; min=${jm##*:}
+  n=$(awk -v j="$j" '
+    /^jobs:/ { injobs = 1; next }
+    injobs && /^  [A-Za-z0-9_-]+:$/ { job = $1; sub(/:$/, "", job) }
+    /^[[:space:]]*#/ { next }
+    job == j && /runs-on:|runner:/ && /clean-room/ { c++ }
+    END { print c + 0 }
+  ' "$rel")
+  if [ "$n" -lt "$min" ]; then
+    echo "FAIL release-keeps-clean-room $rel: job $j has $n clean-room runner lines, need $min"
+    fail=1
+  fi
+done
 
 if [ "$fail" -eq 0 ]; then
   echo "PASS ci-pr-runner-routing"

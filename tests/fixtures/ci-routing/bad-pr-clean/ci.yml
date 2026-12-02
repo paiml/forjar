@@ -1,0 +1,11 @@
+name: ci
+on:
+  pull_request:
+jobs:
+  a:
+    runs-on: [self-hosted, tier2, X64]
+  spot-labels-guard:
+    runs-on: [self-hosted, clean-room, X64]
+  sovereign-ci:
+    with:
+      runs_on: ${{ github.event_name == 'pull_request' && '["self-hosted","tier2","X64"]' || '["self-hosted","clean-room","X64"]' }}
