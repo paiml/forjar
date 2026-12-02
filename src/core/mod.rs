@@ -14,6 +14,7 @@ pub mod ephemeral;
 pub mod error;
 pub mod executor;
 pub mod gitenv;
+pub mod host_metrics;
 pub mod inode_pressure;
 pub mod key_source;
 pub mod metric_collector;

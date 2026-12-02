@@ -200,6 +200,26 @@ fn scan_users(machine: &types::Machine, machine_name: &str, verbose: bool) -> (S
     (yaml, count)
 }
 
+/// Split one crontab line into (schedule, command) (#1407). The five schedule
+/// fields are separated by any run of spaces or tabs; the rest of the line is the
+/// command. None when the line has fewer than five fields or no command.
+pub(crate) fn split_cron_line(line: &str) -> Option<(String, String)> {
+    let mut rest = line.trim_start();
+    let mut fields: Vec<&str> = Vec::with_capacity(5);
+    for _ in 0..5 {
+        let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
+        if end == 0 {
+            return None;
+        }
+        fields.push(&rest[..end]);
+        rest = rest[end..].trim_start();
+    }
+    if rest.is_empty() {
+        return None;
+    }
+    Some((fields.join(" "), rest.to_string()))
+}
+
 fn scan_cron(machine: &types::Machine, machine_name: &str, verbose: bool) -> (String, usize) {
     let mut yaml = String::new();
     let mut count = 0;
@@ -211,10 +231,7 @@ fn scan_cron(machine: &types::Machine, machine_name: &str, verbose: bool) -> (St
         Ok(output) => {
             let jobs: Vec<&str> = output.stdout.lines().filter(|l| !l.is_empty()).collect();
             for (i, job) in jobs.iter().enumerate() {
-                let parts: Vec<&str> = job.splitn(6, ' ').collect();
-                if parts.len() >= 6 {
-                    let schedule = parts[..5].join(" ");
-                    let command = parts[5];
+                if let Some((schedule, command)) = split_cron_line(job) {
                     let id = format!("cron-job-{}", i + 1);
                     yaml.push_str(&format!("  {id}:\n"));
                     yaml.push_str("    type: cron\n");
