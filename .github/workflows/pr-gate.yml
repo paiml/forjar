@@ -44,3 +44,41 @@ jobs:
           fi
       - name: guard and its fixture test
         run: sh scripts/guards/test-no-pull-request-target-guard.sh && sh scripts/guards/no-pull-request-target-guard.sh .github/workflows "$RUNNER_TEMP/allow.txt"
+
+  # GATE-TRUTH-001 A (ORDER 143): the one three-state verdict for this gate. It runs whatever the
+  # needs results are, and prints exactly one of PASS, DEFECT (a file:line in the PR diff) or
+  # INFRA (anything else). Only PASS is green. The INFRA rerun and the owner page are not in this job.
+  verdict:
+    if: always() && github.event.pull_request.head.repo.full_name == github.repository
+    needs: [authorize, no-pull-request-target]
+    runs-on: [self-hosted, gate-light]
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: the verdict script and its fixture test
+        run: sh scripts/guards/test-gate-verdict.sh
+      - name: needs results, failed-step log, changed paths
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.run_id }}
+          BASE_REF: ${{ github.base_ref }}
+          NEEDS_AUTHORIZE: ${{ needs.authorize.result }}
+          NEEDS_NO_PRT: ${{ needs.no-pull-request-target.result }}
+        run: |
+          printf 'authorize=%s\nno-pull-request-target=%s\n' "$NEEDS_AUTHORIZE" "$NEEDS_NO_PRT" > "$RUNNER_TEMP/results.txt"
+          # a log that cannot be read is empty: INFRA, never a false DEFECT
+          gh run view "$RUN_ID" --log-failed > "$RUNNER_TEMP/failed.log" 2>/dev/null || : > "$RUNNER_TEMP/failed.log"
+          git diff --name-only "origin/${BASE_REF}...HEAD" > "$RUNNER_TEMP/changed.txt" 2>/dev/null || : > "$RUNNER_TEMP/changed.txt"
+      - name: verdict (PASS, DEFECT or INFRA)
+        env:
+          RUNNER_TEMP: ${{ runner.temp }}
+        run: |
+          verdict=$(sh scripts/guards/gate-verdict.sh "$RUNNER_TEMP/results.txt" "$RUNNER_TEMP/failed.log" "$RUNNER_TEMP/changed.txt") && rc=0 || rc=$?
+          echo "GATE-VERDICT: ${verdict:-INFRA}" >> "$GITHUB_STEP_SUMMARY"
+          echo "GATE-VERDICT: ${verdict:-INFRA}"
+          exit "$rc"
