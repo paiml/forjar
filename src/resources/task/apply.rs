@@ -114,6 +114,18 @@ fn batch_script(resource: &Resource) -> String {
 /// 2. Starts the command in background with nohup
 /// 3. Writes PID file for lifecycle tracking
 /// 4. Runs initial health check if configured
+/// #1450: a health-check timeout such as `5s`, `2m` or `1h` in seconds. A value
+/// with no unit or an unknown unit returns `None`, so the caller keeps its default.
+fn health_timeout_secs(t: &str) -> Option<u64> {
+    let (num, mult) = match t.as_bytes().last()? {
+        b's' => (&t[..t.len() - 1], 1),
+        b'm' => (&t[..t.len() - 1], 60),
+        b'h' => (&t[..t.len() - 1], 3600),
+        _ => return None,
+    };
+    num.parse::<u64>().ok()?.checked_mul(mult)
+}
+
 fn service_script(resource: &Resource) -> String {
     let command = resource.command.as_deref().unwrap_or("true");
     let rid = service_rid(resource);
@@ -146,8 +158,8 @@ fn service_script(resource: &Resource) -> String {
         let timeout = hc
             .timeout
             .as_deref()
-            .and_then(|t| t.strip_suffix('s'))
-            .unwrap_or("5");
+            .and_then(health_timeout_secs)
+            .unwrap_or(5);
         let retries = hc.retries.unwrap_or(3);
         script.push_str(&format!(
             "sleep 1\nfor _i in $(seq 1 {retries}); do\n\
