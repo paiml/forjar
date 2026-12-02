@@ -1,4 +1,4 @@
-//! M23b (USF 12a, section 4f): per-host forjar metric files and the thresholds that gate them.
+//! M23b (USF 12a, section 4f): per-host forjar metric files and the thresholds they will be checked against.
 //!
 //! This module renders one host's Prometheus-text metric file (`forjar_<host>.prom`). Writing that file by atomic
 //! rename on plan or apply is not wired yet (follow-up work). When it is, a metric file that cannot be written must
@@ -17,7 +17,7 @@ pub struct HostMetrics {
     pub last_success_unix: u64,
 }
 
-/// Thresholds from the forjar config. Not yet checked by plan, apply or `forjar check` (follow-up work).
+/// Thresholds for a host's metrics. No config reads them yet; plan, apply and `forjar check` do not check them (follow-up work).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Thresholds {
     pub max_apply_duration_s: f64,
