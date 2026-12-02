@@ -125,3 +125,11 @@ fn brownfield_service_yaml_has_name() {
     let yaml = generate_config("m1", &resources);
     assert!(yaml.contains("\n    name: nginx\n"), "service has no name:\n{yaml}");
 }
+
+/// #1404: a mistyped --scan type is an error that names the value, not an empty import.
+#[test]
+fn brownfield_unknown_scan_type_is_error() {
+    let err = cmd_import_brownfield("m", &["pakage".to_string()], None, false)
+        .expect_err("unknown scan type must fail");
+    assert!(err.contains("pakage"), "error does not name the value: {err}");
+}

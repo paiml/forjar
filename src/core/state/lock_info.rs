@@ -198,3 +198,37 @@ fn new_id() -> String {
         &h[20..32]
     )
 }
+
+#[cfg(test)]
+mod describe_tests {
+    use super::*;
+
+    #[test]
+    fn describe_pins_field_format() {
+        let info = LockInfo {
+            id: "abc".into(),
+            host: "box1".into(),
+            boot_id: "b".into(),
+            pid: 42,
+            starttime: "7".into(),
+            command: "forjar apply".into(),
+            started_at: "2026-12-01T00:00:00Z".into(),
+        };
+        assert_eq!(
+            info.describe(),
+            "id=abc host=box1 pid=42 command=[forjar apply] started_at=2026-12-01T00:00:00Z"
+        );
+    }
+
+    #[test]
+    fn describe_unknown_fallback_for_empty_fields() {
+        let info = LockInfo {
+            pid: 9,
+            ..Default::default()
+        };
+        assert_eq!(
+            info.describe(),
+            "id=unknown host=unknown pid=9 command=[unknown] started_at=unknown"
+        );
+    }
+}
