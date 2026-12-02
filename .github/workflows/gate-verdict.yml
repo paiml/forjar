@@ -58,7 +58,7 @@ jobs:
         id: verdict
         run: |
           if [ "$(cat "$RUNNER_TEMP/state")" != DECIDE ]; then exit 0; fi
-          # the script's results contract: a job conclusion per line; a skipped job is INFRA
+          # the script's results contract: a job conclusion per line; a skipped or neutral job is not counted; a cancelled or missing job is INFRA
           verdict=$(sh scripts/guards/gate-verdict.sh "$RUNNER_TEMP/results.txt" "$RUNNER_TEMP/failed.log" "$RUNNER_TEMP/changed.txt") && rc=0 || rc=$?
           verdict=${verdict:-INFRA}
           echo "GATE-VERDICT: $verdict (PR #$PR_NUMBER, $SHA)" >> "$GITHUB_STEP_SUMMARY"

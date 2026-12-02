@@ -48,6 +48,10 @@ check pass-skipped-gated-job PASS 0 \
   "authorize=skipped
 no-pull-request-target=success" "" "src/lib.rs"
 
+check pass-neutral-job PASS 0 \
+  "authorize=success
+no-pull-request-target=neutral" "" "src/lib.rs"
+
 check infra-all-jobs-skipped INFRA 2 \
   "authorize=skipped
 no-pull-request-target=skipped" "" "src/lib.rs"
