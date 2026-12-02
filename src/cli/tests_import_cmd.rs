@@ -245,3 +245,13 @@ fn import_cron_command_is_yaml_safe() {
     let v: serde_yaml_ng::Value = serde_yaml_ng::from_str(&doc).expect("generated YAML parses");
     assert_eq!(v["command"].as_str(), Some(command));
 }
+
+/// #1407: cron fields split on any run of spaces or tabs; the rest is the command.
+#[test]
+fn import_cron_splits_on_repeated_whitespace() {
+    let got = split_cron_line("0  5 * * *\t/usr/bin/backup --all");
+    assert_eq!(
+        got,
+        Some(("0 5 * * *".to_string(), "/usr/bin/backup --all".to_string()))
+    );
+}
