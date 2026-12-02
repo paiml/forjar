@@ -205,7 +205,9 @@ fn push_mounted_lines(lines: &mut Vec<String>, resource: &Resource) {
     lines.push(format!(
         "if ! grep -qxF {q_line} /etc/fstab 2>/dev/null; then\n  \
          _fj_tmp=$(mktemp)\n  \
-         awk {awk_drop} /etc/fstab > \"$_fj_tmp\" 2>/dev/null || true\n  \
+         if [ -f /etc/fstab ] && ! awk {awk_drop} /etc/fstab > \"$_fj_tmp\"; then\n    \
+         rm -f \"$_fj_tmp\"; echo 'forjar: awk failed, /etc/fstab unchanged' >&2; exit 1\n  \
+         fi\n  \
          printf '%s\\n' {q_line} >> \"$_fj_tmp\"\n  \
          cat \"$_fj_tmp\" > /etc/fstab\n  \
          rm -f \"$_fj_tmp\"\n\
@@ -268,8 +270,11 @@ pub fn apply_script(resource: &Resource) -> String {
             lines.push(format!(
                 "if [ -f /etc/fstab ]; then\n  \
                  _fj_tmp=$(mktemp)\n  \
-                 awk {awk_drop} /etc/fstab > \"$_fj_tmp\" 2>/dev/null || true\n  \
+                 if awk {awk_drop} /etc/fstab > \"$_fj_tmp\"; then\n    \
                  cat \"$_fj_tmp\" > /etc/fstab\n  \
+                 else\n    \
+                 rm -f \"$_fj_tmp\"; echo 'forjar: awk failed, /etc/fstab unchanged' >&2; exit 1\n  \
+                 fi\n  \
                  rm -f \"$_fj_tmp\"\n\
                  fi"
             ));
