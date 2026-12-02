@@ -20,6 +20,7 @@ jobs:
     permissions:
       contents: read
       actions: write
+      statuses: write
     env:
       GH_TOKEN: ${{ github.token }}
       REPO: ${{ github.repository }}
@@ -44,6 +45,10 @@ jobs:
           if grep -q '=pending$' "$RUNNER_TEMP/results.txt" || [ ! -s "$RUNNER_TEMP/results.txt" ]; then
             echo "GATE-VERDICT: waiting (pending or no check runs on $SHA)"
             echo WAIT > "$RUNNER_TEMP/state"
+            # WAIT is not a pass: the PR head carries a pending gate-verdict status until a verdict lands
+            sid=$(gh api -X POST "repos/$REPO/statuses/$SHA" -f state=pending -f context=gate-verdict \
+              -f description="waiting for CI and PR Gate" --jq .id) || sid=""
+            [ -n "$sid" ] || { echo "GATE-VERDICT: pending status post returned no object"; exit 1; }
             exit 0
           fi
           echo DECIDE > "$RUNNER_TEMP/state"
@@ -64,10 +69,18 @@ jobs:
           echo "GATE-VERDICT: $verdict (PR #$PR_NUMBER, $SHA)" >> "$GITHUB_STEP_SUMMARY"
           echo "GATE-VERDICT: $verdict (PR #$PR_NUMBER, $SHA)"
           echo "verdict=$verdict" >> "$GITHUB_OUTPUT"
-          if [ "$verdict" = PASS ]; then exit 0; fi
-          # INFRA is re-run once: only the first attempt of the triggering run, so a second INFRA stops
+          # INFRA on the first attempt is re-run once: the status stays pending until that run decides
           if [ "$verdict" = INFRA ] && [ "$RUN_ATTEMPT" -eq 1 ]; then
+            sid=$(gh api -X POST "repos/$REPO/statuses/$SHA" -f state=pending -f context=gate-verdict \
+              -f description="INFRA, re-running once" --jq .id) || sid=""
+            [ -n "$sid" ] || { echo "GATE-VERDICT: pending status post returned no object"; exit 1; }
             gh run rerun "$RUN_ID" --repo "$REPO" --failed && echo "GATE-VERDICT: INFRA, re-running run $RUN_ID once"
             exit 0
           fi
+          # PASS, DEFECT and a second INFRA post the final status on the PR head SHA and fail unless PASS
+          if [ "$verdict" = PASS ]; then state=success; else state=failure; fi
+          sid=$(gh api -X POST "repos/$REPO/statuses/$SHA" -f state="$state" -f context=gate-verdict \
+            -f description="GATE-VERDICT: $verdict" --jq .id) || sid=""
+          [ -n "$sid" ] || { echo "GATE-VERDICT: final status post returned no object"; exit 1; }
+          if [ "$verdict" = PASS ]; then exit 0; fi
           exit "$rc"
