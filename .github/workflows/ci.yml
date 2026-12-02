@@ -73,8 +73,9 @@ jobs:
       # The aarch64 smoke is nightly.yml `arm64-smoke` (forjar#1090).
       # ORDER 146: this reusable caller stays on clean-room for every event, PRs included. The reusable's jobs share
       # one runs_on input: the pinned `provenance` job (id-token: write, attestations: write) must stay on clean-room,
-      # and the `lint` job runs `docker version`, which failed with no docker socket on a tier2 runner (run 46901181454). The guard pins this literal
-      # (REUSABLE_RUNS_ON). Moving PR checks here needs a per-job runs_on in paiml/.github sovereign-ci.yml first.
+      # and the `lint` job runs `docker version`, which failed with no docker socket on a tier2 runner (run 46901181454). The guards pin this literal:
+      # tests/falsification_pr_spot_labels/model.rs (REUSABLE_RUNS_ON), tests/falsification_ci_reusable_jobs_route_to_x64.rs,
+      # tests/ci-pr-runner-routing.sh. Moving PR checks here needs a per-job runs_on in paiml/.github sovereign-ci.yml first.
       # The only PR-only spot labels are the plain PR jobs in this file when PR_SPOT_OPTIN=1 (tests/falsification_pr_spot_labels/).
       runs_on: '["self-hosted","clean-room","X64"]'
       # PMAT-155 Phase 2 nextest pilot (build-performance.md §4.3 + §7 Phase 2).
