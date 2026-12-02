@@ -225,7 +225,7 @@ fn scan_cron(machine: &types::Machine, machine_name: &str, verbose: bool) -> (St
                     yaml.push_str(&format!("    machine: {machine_name}\n"));
                     yaml.push_str(&format!("    name: imported-cron-{}\n", i + 1));
                     yaml.push_str(&format!("    schedule: \"{schedule}\"\n"));
-                    yaml.push_str(&format!("    command: {}\n", cron_command_yaml(command)));
+                    yaml.push_str(&format!("    command: {}\n", cron_command_yaml(&command)));
                     yaml.push_str("    owner: root\n\n");
                     count += 1;
                 }
