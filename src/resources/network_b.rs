@@ -473,4 +473,35 @@ mod tests {
             "check script must emit missing token"
         );
     }
+
+    /// #1421: absent must pass the check when no rule is installed.
+    #[test]
+    fn fj1421_check_absent_is_converged_without_rule() {
+        let dir = std::env::temp_dir().join(format!("forjar-fj1421-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("create fake bin dir");
+        let ufw = dir.join("ufw");
+        std::fs::write(&ufw, "#!/bin/sh\necho 'Status: active'\n").expect("write fake ufw");
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&ufw, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        }
+        let mut r = make_network_resource("22", "allow");
+        r.state = Some("absent".to_string());
+        let path = format!(
+            "{}:{}",
+            dir.display(),
+            std::env::var("PATH").unwrap_or_default()
+        );
+        let out = std::process::Command::new("sh")
+            .arg("-c")
+            .arg(check_script(&r))
+            .env("PATH", path)
+            .output()
+            .expect("sh is available");
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(
+            out.status.success(),
+            "absent rule not installed must pass check"
+        );
+    }
 }

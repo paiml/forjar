@@ -63,14 +63,22 @@ pub fn check_script(resource: &Resource) -> String {
     let protocol = resource.protocol.as_deref().unwrap_or("tcp");
     let action = safe_action(resource);
     let grep = sh_squote(&format!("{action}.*{port}/{protocol}"));
-    format!(
-        "{UFW_CHECK_GUARD}\n{}",
+    // #1421: `state: absent` is converged when no matching rule is installed.
+    let found = format!("ufw status numbered 2>/dev/null | grep -q {grep}");
+    let verdict = if resource.state.as_deref() == Some("absent") {
         verdict::single(
-            &format!("ufw status numbered 2>/dev/null | grep -q {grep}"),
+            &format!("! {found}"),
+            &format!("missing:{port}"),
+            &format!("exists:{port}"),
+        )
+    } else {
+        verdict::single(
+            &found,
             &format!("exists:{port}"),
             &format!("missing:{port}"),
         )
-    )
+    };
+    format!("{UFW_CHECK_GUARD}\n{verdict}")
 }
 
 /// Generate shell script to add/remove a firewall rule.
