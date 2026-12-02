@@ -39,10 +39,11 @@ pub fn cmd_import_brownfield(
             ResourceType::Service,
         ]
     } else {
+        // #1404: an unknown type is an error that names it, never a silent skip.
         scan_types
             .iter()
-            .filter_map(|t| parse_resource_type(t))
-            .collect()
+            .map(|t| parse_resource_type(t).ok_or_else(|| format!("unknown scan type '{t}'")))
+            .collect::<Result<_, _>>()?
     };
 
     let mut resources = Vec::new();

@@ -115,3 +115,11 @@ fn parse_dpkg_skips_removed_packages() {
     let content = "Package: curl\nStatus: install ok installed\n\nPackage: gone\nStatus: deinstall ok config-files\n";
     assert_eq!(parse_dpkg_packages(content), vec!["curl".to_string()]);
 }
+
+/// #1404: a mistyped --scan type is an error that names the value, not an empty import.
+#[test]
+fn brownfield_unknown_scan_type_is_error() {
+    let err = cmd_import_brownfield("m", &["pakage".to_string()], None, false)
+        .expect_err("unknown scan type must fail");
+    assert!(err.contains("pakage"), "error does not name the value: {err}");
+}
