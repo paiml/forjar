@@ -107,13 +107,6 @@ fn batch_script(resource: &Resource) -> String {
     script
 }
 
-/// FJ-2700/E21: Service mode — background process with PID file and health check.
-///
-/// Generates a script that:
-/// 1. Checks if already running via PID file
-/// 2. Starts the command in background with nohup
-/// 3. Writes PID file for lifecycle tracking
-/// 4. Runs initial health check if configured
 /// #1450: a health-check timeout such as `5s`, `2m` or `1h` in seconds. A value
 /// with no unit or an unknown unit returns `None`, so the caller keeps its default.
 fn health_timeout_secs(t: &str) -> Option<u64> {
@@ -126,6 +119,13 @@ fn health_timeout_secs(t: &str) -> Option<u64> {
     num.parse::<u64>().ok()?.checked_mul(mult)
 }
 
+/// FJ-2700/E21: Service mode — background process with PID file and health check.
+///
+/// Generates a script that:
+/// 1. Checks if already running via PID file
+/// 2. Starts the command in background with nohup
+/// 3. Writes PID file for lifecycle tracking
+/// 4. Runs initial health check if configured
 fn service_script(resource: &Resource) -> String {
     let command = resource.command.as_deref().unwrap_or("true");
     let rid = service_rid(resource);
