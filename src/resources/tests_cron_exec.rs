@@ -387,3 +387,28 @@ fn the_err_trap_file_is_removed() {
     let left = std::fs::read_dir(&tmp).unwrap().count();
     assert_eq!(left, 0, "the ERR temp file leaked");
 }
+
+/// #1427: `state: absent` must check converged when the job is not installed.
+/// The check used to assert the marker exists and ignored `state`, so a removed
+/// cron job never passed `forjar check`.
+#[test]
+fn fj1427_check_absent_is_converged_without_marker() {
+    let fx = FakeCrontab::new("fj1427a");
+    fx.seed("MAILTO=me\n");
+    let out = fx.run(&check_script(&absent("backup")));
+    assert!(
+        out.status.success(),
+        "absent job with no marker must pass check: stdout={:?} stderr={:?}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+/// #1427: the converse. A job that is still installed must fail an absent check.
+#[test]
+fn fj1427_check_absent_fails_while_the_job_is_installed() {
+    let fx = FakeCrontab::new("fj1427b");
+    fx.seed("# forjar:backup\n# forjar-cmd:backup\n0 3 * * * /usr/local/bin/backup.sh\n");
+    let out = fx.run(&check_script(&absent("backup")));
+    assert!(!out.status.success(), "installed job passed absent check");
+}

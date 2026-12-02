@@ -143,11 +143,21 @@ pub fn check_script(resource: &Resource) -> String {
     let marker = sh_squote(&format!("# forjar:{name}"));
     // forjar#362: -x, not a bare -F. A substring match reported `exists:backup`
     // for a crontab holding only `# forjar:backup-db`.
-    let verdict = verdict::single(
-        &format!("printf '%s\\n' \"$EXISTING\" | grep -qFx {marker}"),
-        &format!("exists:{name}"),
-        &format!("missing:{name}"),
-    );
+    // #1427: `state: absent` is converged when the marker is NOT installed.
+    let found = format!("printf '%s\\n' \"$EXISTING\" | grep -qFx {marker}");
+    let verdict = if resource.state.as_deref() == Some("absent") {
+        verdict::single(
+            &format!("! {found}"),
+            &format!("missing:{name}"),
+            &format!("exists:{name}"),
+        )
+    } else {
+        verdict::single(
+            &found,
+            &format!("exists:{name}"),
+            &format!("missing:{name}"),
+        )
+    };
     let read = read_existing(&u, "EXISTING=''");
     let guard = crontab_check_guard(&u);
     format!("{guard}\n{SUDO_PREAMBLE}\n{read}\n{verdict}")
