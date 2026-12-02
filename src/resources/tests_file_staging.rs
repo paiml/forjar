@@ -46,3 +46,34 @@ fn fj634_an_unreadable_source_leaves_no_staged_file() {
     assert!(!has_staged_residue(dir.path()), "staged file left behind");
     assert_eq!(std::fs::read_to_string(&target).unwrap(), "old\n");
 }
+
+/// Lambda crisis-decider outage: `cp -p` copied the old file's 0555 onto the
+/// staged copy, so the content write failed with EACCES before the declared
+/// `chmod` ran. A declared mode gets the owner-write bit restored on the staged
+/// copy; the declared `chmod` then sets the final mode.
+#[test]
+fn fj_outage_declared_mode_staged_copy_is_owner_writable() {
+    let mut r = make_file_resource("/etc/conf", Some("x\n"));
+    r.state = Some("file".to_string());
+    r.mode = Some("0555".to_string());
+    let script = apply_script(&r);
+    assert!(
+        script.contains(
+            "cp -p '/etc/conf' '/etc/conf.forjar-new.'$$ && chmod u+w '/etc/conf.forjar-new.'$$"
+        ),
+        "declared-mode staged copy must be owner-writable:\n{script}"
+    );
+}
+
+/// An undeclared mode keeps the old file's exact mode: no write bit is added.
+#[test]
+fn fj_outage_undeclared_mode_is_not_altered() {
+    let mut r = make_file_resource("/etc/conf", Some("x\n"));
+    r.state = Some("file".to_string());
+    r.mode = None;
+    let script = apply_script(&r);
+    assert!(
+        !script.contains("chmod u+w"),
+        "undeclared mode must not gain a write bit:\n{script}"
+    );
+}

@@ -3,6 +3,8 @@
 //! Implements a Nix-inspired content-addressed store model where every build
 //! output is placed under a deterministic path derived from its inputs.
 
+#[cfg(feature = "db")]
+pub mod apply_history;
 pub mod base_image;
 pub mod build_runtime;
 pub mod cache;
@@ -69,6 +71,8 @@ pub mod sync_exec;
 pub mod validate;
 pub mod verify;
 
+#[cfg(all(test, feature = "db"))]
+mod tests_apply_history;
 #[cfg(test)]
 mod tests_bash_provability;
 #[cfg(test)]
