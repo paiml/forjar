@@ -124,3 +124,11 @@ fn brownfield_file_ids_unique_across_dirs() {
     let ids: Vec<String> = res.iter().map(|r| r.id.clone()).collect();
     assert_eq!(ids, vec!["file-a-x-conf".to_string(), "file-b-x-conf".to_string()]);
 }
+
+/// #1404: a mistyped --scan type is an error that names the value, not an empty import.
+#[test]
+fn brownfield_unknown_scan_type_is_error() {
+    let err = cmd_import_brownfield("m", &["pakage".to_string()], None, false)
+        .expect_err("unknown scan type must fail");
+    assert!(err.contains("pakage"), "error does not name the value: {err}");
+}
