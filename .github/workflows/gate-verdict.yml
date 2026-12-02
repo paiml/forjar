@@ -1,0 +1,73 @@
+# GATE-TRUTH-001 A (ORDER 143): the PR gate's one three-state verdict, PASS, DEFECT or INFRA.
+# It runs on workflow_run so that CI and PR Gate are both finished before it reads anything:
+# `gh run view --log-failed` on a run still in progress cannot read its logs (the failure that
+# made DEFECT never print). The default branch's copy of this file and its scripts run here,
+# never code from the PR: the PR is read only as data (check-run conclusions, changed paths).
+name: Gate Verdict
+
+on:
+  workflow_run:
+    workflows: ["CI", "PR Gate"]
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  verdict:
+    if: github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: [self-hosted, gate-light]
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      SHA: ${{ github.event.workflow_run.head_sha }}
+      RUN_ID: ${{ github.event.workflow_run.id }}
+      RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+      BASE_REF: ${{ github.event.workflow_run.pull_requests[0].base.ref }}
+      PR_NUMBER: ${{ github.event.workflow_run.pull_requests[0].number }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: the verdict script and its fixture test
+        run: sh scripts/guards/test-gate-verdict.sh
+      - name: wait for every needed check, then collect results, failed logs, changed paths
+        run: |
+          # every check run on the PR head except this verdict; one still pending means a later
+          # workflow_run completion decides, so this run exits without a verdict
+          gh api --paginate "repos/$REPO/commits/$SHA/check-runs?per_page=100" \
+            -q '.check_runs[] | select(.name != "verdict") | "\(.name)=\(if .status == "completed" then .conclusion else "pending" end)"' \
+            > "$RUNNER_TEMP/results.txt" || : > "$RUNNER_TEMP/results.txt"
+          if grep -q '=pending$' "$RUNNER_TEMP/results.txt" || [ ! -s "$RUNNER_TEMP/results.txt" ]; then
+            echo "GATE-VERDICT: waiting (pending or no check runs on $SHA)"
+            echo WAIT > "$RUNNER_TEMP/state"
+            exit 0
+          fi
+          echo DECIDE > "$RUNNER_TEMP/state"
+          # failed-step logs of the finished CI and PR Gate runs on this commit; unreadable = empty = INFRA
+          : > "$RUNNER_TEMP/failed.log"
+          for wf in CI "PR Gate"; do
+            id=$(gh run list --repo "$REPO" --commit "$SHA" --workflow "$wf" --limit 1 --json databaseId -q '.[0].databaseId' 2>/dev/null || true)
+            if [ -n "$id" ]; then gh run view "$id" --repo "$REPO" --log-failed >> "$RUNNER_TEMP/failed.log" 2>/dev/null || true; fi
+          done
+          git diff --name-only "origin/${BASE_REF}...$SHA" > "$RUNNER_TEMP/changed.txt" 2>/dev/null || : > "$RUNNER_TEMP/changed.txt"
+      - name: verdict (PASS, DEFECT or INFRA)
+        id: verdict
+        run: |
+          if [ "$(cat "$RUNNER_TEMP/state")" != DECIDE ]; then exit 0; fi
+          # the script's results contract: a job conclusion per line; a skipped job is INFRA
+          verdict=$(sh scripts/guards/gate-verdict.sh "$RUNNER_TEMP/results.txt" "$RUNNER_TEMP/failed.log" "$RUNNER_TEMP/changed.txt") && rc=0 || rc=$?
+          verdict=${verdict:-INFRA}
+          echo "GATE-VERDICT: $verdict (PR #$PR_NUMBER, $SHA)" >> "$GITHUB_STEP_SUMMARY"
+          echo "GATE-VERDICT: $verdict (PR #$PR_NUMBER, $SHA)"
+          echo "verdict=$verdict" >> "$GITHUB_OUTPUT"
+          if [ "$verdict" = PASS ]; then exit 0; fi
+          # INFRA is re-run once: only the first attempt of the triggering run, so a second INFRA stops
+          if [ "$verdict" = INFRA ] && [ "$RUN_ATTEMPT" -eq 1 ]; then
+            gh run rerun "$RUN_ID" --repo "$REPO" --failed && echo "GATE-VERDICT: INFRA, re-running run $RUN_ID once"
+            exit 0
+          fi
+          exit "$rc"
