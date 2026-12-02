@@ -43,7 +43,7 @@
 //! worse failure than not checking.
 
 use super::failure_text;
-use crate::core::types::{Machine, Resource};
+use crate::core::types::{Machine, Resource, ResourceType, TaskMode};
 use crate::transport;
 
 /// Declared `output_artifacts` that do not exist after a successful apply.
@@ -193,10 +193,38 @@ pub fn verify_against_host(resource: &Resource, machine: &Machine) -> Option<Str
         // itself on stderr — `test: /opt/x: No such file or directory` —
         // reported only `task=pending`. Both streams now, bounded, from the one
         // constructor.
-        Ok(out) => Some(failure_text::host_verdict(&out)),
+        Ok(out) => {
+            let verdict = failure_text::host_verdict(&out);
+            Some(match unobservable_task_note(resource) {
+                Some(note) => format!("{note}\n{verdict}"),
+                None => verdict,
+            })
+        }
         // Could not observe. Do not invent a verdict in either direction.
         Err(_) => None,
     }
+}
+
+/// The check a task runs when nothing observable is declared, named for the
+/// operator. Its verdict is `task=pending` by design (absence of evidence is
+/// not convergence), but the report used to print that verdict with no words
+/// saying WHICH check ran or why it cannot pass.
+fn unobservable_task_note(resource: &Resource) -> Option<&'static str> {
+    let is_task = matches!(resource.resource_type, ResourceType::Task);
+    let service = resource.task_mode.as_ref() == Some(&TaskMode::Service);
+    if !is_task
+        || service
+        || resource.phony
+        || resource.completion_check.is_some()
+        || !resource.output_artifacts.is_empty()
+    {
+        return None;
+    }
+    Some(
+        "check ran: always-diverged. This task declares no completion_check and no \
+         output_artifacts, so forjar has nothing to observe; add a completion_check \
+         that proves the declared state.",
+    )
 }
 
 /// Every post-apply question, asked in one place.
@@ -231,7 +259,27 @@ pub(crate) fn post_apply_failure(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::core::types::ResourceType;
+
+    #[test]
+    fn a_task_with_no_check_names_the_check_that_ran() {
+        let bare = Resource {
+            resource_type: ResourceType::Task,
+            ..Default::default()
+        };
+        let note = unobservable_task_note(&bare).expect("names the check");
+        assert!(note.contains("always-diverged"), "{note}");
+        assert!(note.contains("completion_check"), "{note}");
+    }
+
+    #[test]
+    fn a_task_with_a_completion_check_gets_no_note() {
+        let checked = Resource {
+            resource_type: ResourceType::Task,
+            completion_check: Some("true".into()),
+            ..Default::default()
+        };
+        assert!(unobservable_task_note(&checked).is_none());
+    }
 
     fn local() -> Machine {
         serde_yaml_ng::from_str("hostname: localhost\naddr: localhost\n").unwrap()
