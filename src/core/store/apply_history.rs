@@ -4,6 +4,8 @@
 
 use rusqlite::{params, Connection};
 
+use crate::core::error::ForjarError;
+
 /// Schema for the append-only history. UPDATE and DELETE are refused by
 /// triggers; `action` is limited to apply or rollback (a rollback is a new row).
 pub const APPLY_HISTORY_SQL: &str = "
@@ -39,14 +41,14 @@ pub struct ApplyRow {
     pub who: String,
 }
 
-pub fn ensure(conn: &Connection) -> Result<(), String> {
+pub fn ensure(conn: &Connection) -> Result<(), ForjarError> {
     conn.execute_batch(APPLY_HISTORY_SQL)
-        .map_err(|e| e.to_string())
+        .map_err(|e| ForjarError::other(e.to_string()))
 }
 
 /// Append one row and return its id. The CHECK constraint refuses any
 /// action other than apply or rollback.
-pub fn record(conn: &Connection, row: &ApplyRow) -> Result<i64, String> {
+pub fn record(conn: &Connection, row: &ApplyRow) -> Result<i64, ForjarError> {
     conn.execute(
         "INSERT INTO apply_history (ts, host, resource, action, hash_before, hash_after, result, duration_ms, who)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
@@ -62,18 +64,22 @@ pub fn record(conn: &Connection, row: &ApplyRow) -> Result<i64, String> {
             row.who
         ],
     )
-    .map_err(|e| e.to_string())?;
+    .map_err(|e| ForjarError::other(e.to_string()))?;
     Ok(conn.last_insert_rowid())
 }
 
 /// Newest rows first for one host, at most `limit`.
-pub fn last_for_host(conn: &Connection, host: &str, limit: u32) -> Result<Vec<ApplyRow>, String> {
+pub fn last_for_host(
+    conn: &Connection,
+    host: &str,
+    limit: u32,
+) -> Result<Vec<ApplyRow>, ForjarError> {
     let mut stmt = conn
         .prepare(
             "SELECT ts, host, resource, action, hash_before, hash_after, result, duration_ms, who
              FROM apply_history WHERE host = ?1 ORDER BY id DESC LIMIT ?2",
         )
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| ForjarError::other(e.to_string()))?;
     let rows = stmt
         .query_map(params![host, limit], |r| {
             Ok(ApplyRow {
@@ -88,7 +94,7 @@ pub fn last_for_host(conn: &Connection, host: &str, limit: u32) -> Result<Vec<Ap
                 who: r.get(8)?,
             })
         })
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| ForjarError::other(e.to_string()))?;
     rows.collect::<Result<Vec<_>, _>>()
-        .map_err(|e| e.to_string())
+        .map_err(|e| ForjarError::other(e.to_string()))
 }
