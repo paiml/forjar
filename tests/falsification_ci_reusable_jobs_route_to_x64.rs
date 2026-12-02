@@ -1,5 +1,5 @@
 //! forjar#1199: the routing of the reusable workflow's jobs is the parsed
-//! `jobs.ci.with.runs_on` value, never a comment. PR runs get the X64 tier2 pool; push, tag and dispatch keep the X64 clean-room pool (ORDER 146).
+//! `jobs.ci.with.runs_on` value, never a comment. The caller pins the X64 clean-room pool for every event, PRs included (ORDER 146: provenance and docker lint need it).
 //!
 //! mutation: change `X64` to `ARM64` in ci.yml's `runs_on` -> the first test goes RED.
 
