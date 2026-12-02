@@ -236,3 +236,13 @@ mod tests {
 
     // ── Show command tests ─────────────────────────────────────
 }
+
+/// #1407: cron fields split on any run of spaces or tabs; the rest is the command.
+#[test]
+fn import_cron_splits_on_repeated_whitespace() {
+    let got = split_cron_line("0  5 * * *\t/usr/bin/backup --all");
+    assert_eq!(
+        got,
+        Some(("0 5 * * *".to_string(), "/usr/bin/backup --all".to_string()))
+    );
+}
