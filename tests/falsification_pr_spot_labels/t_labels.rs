@@ -142,6 +142,28 @@ fn r5_pool_labels_and_hosted_runners_pass() {
 }
 
 #[test]
+fn r7_tier2_docker_is_a_pool_and_plain_tier2_or_docker_is_not() {
+    // ORDER 146 ruling (usf-cop 2026-12-02): a PR job that needs docker runs on the general
+    // pool as [self-hosted, tier2, docker]. Plain tier2 and a bare docker label stay refused.
+    let d = with_x(
+        "tier2-docker",
+        &secret_job("pull_request", "[self-hosted, tier2, docker]"),
+    );
+    assert!(
+        judge(&d, &expected_canary()).is_ok(),
+        "tier2+docker refused"
+    );
+    for (n, ro) in [
+        ("tier2-only", "[self-hosted, tier2]"),
+        ("docker-only", "[self-hosted, docker]"),
+        ("docker-x64", "[self-hosted, docker, X64]"),
+    ] {
+        let d = with_x(n, &secret_job("pull_request", ro));
+        assert!(judge(&d, &expected_canary()).is_err(), "{n} accepted");
+    }
+}
+
+#[test]
 fn r5_pool_table_is_self_consistent() {
     assert!(POOL_LABELS.iter().all(|l| *l == l.to_lowercase()));
     assert!(POOL_LABELS
