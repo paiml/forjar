@@ -72,7 +72,8 @@ jobs:
       # clean-room pool (the gate roll-up job runs on the light gate seat, see the pin above).
       # The aarch64 smoke is nightly.yml `arm64-smoke` (forjar#1090).
       # The reusable workflow signs provenance (id-token: write) on this runs_on, so it always stays on clean-room; only the plain PR jobs defined in this file take the PR-only spot labels when PR_SPOT_OPTIN=1. Guard: tests/falsification_pr_spot_labels/ (judges the parsed YAML).
-      runs_on: '["self-hosted","clean-room","X64"]'
+      # ORDER 146: pull_request runs go to the general pool (tier2); push, tag and dispatch keep clean-room (signing, release).
+      runs_on: ${{ github.event_name == 'pull_request' && '["self-hosted","tier2","X64"]' || '["self-hosted","clean-room","X64"]' }}
       # PMAT-155 Phase 2 nextest pilot (build-performance.md §4.3 + §7 Phase 2).
       # forjar = medium workload, healthy --lib suite. cargo-nextest is baked into
       # sovereign-ci:stable (infra Dockerfile). Pilot only — keep until F11 test-job
@@ -390,7 +391,7 @@ jobs:
     timeout-minutes: 30
     if: needs.classify.outputs.roadmaps == 'true'
     needs: classify
-    runs-on: [self-hosted, clean-room, X64]
+    runs-on: [self-hosted, tier2, X64]
     permissions:
       contents: read
     env:
