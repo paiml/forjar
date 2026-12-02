@@ -75,6 +75,8 @@ pub fn check_script(resource: &Resource) -> String {
 /// Generate shell script to create/modify/remove a user.
 pub fn apply_script(resource: &Resource) -> String {
     let username = resource.name.as_deref().unwrap_or("unknown");
+    // #1429: every declared value is one shell word; none may end a quoted span.
+    let un = sh_squote(username);
     let state = resource.state.as_deref().unwrap_or("present");
 
     match state {
@@ -82,8 +84,8 @@ pub fn apply_script(resource: &Resource) -> String {
             "set -euo pipefail\n\
              SUDO=\"\"\n\
              [ \"$(id -u)\" -ne 0 ] && SUDO=\"sudo\"\n\
-             if id '{username}' >/dev/null 2>&1; then\n\
-               $SUDO userdel -r '{username}' 2>/dev/null || $SUDO userdel '{username}'\n\
+             if id {un} >/dev/null 2>&1; then\n\
+               $SUDO userdel -r {un} 2>/dev/null || $SUDO userdel {un}\n\
              fi"
         ),
         _ => {
@@ -95,8 +97,9 @@ pub fn apply_script(resource: &Resource) -> String {
 
             // Ensure supplementary groups exist
             for g in &resource.groups {
+                let gq = sh_squote(g);
                 lines.push(format!(
-                    "getent group '{g}' >/dev/null 2>&1 || $SUDO groupadd '{g}'"
+                    "getent group {gq} >/dev/null 2>&1 || $SUDO groupadd {gq}"
                 ));
             }
 
@@ -109,13 +112,13 @@ pub fn apply_script(resource: &Resource) -> String {
             }
 
             if let Some(ref shell) = resource.shell {
-                create_args.push(format!("--shell '{shell}'"));
-                modify_args.push(format!("--shell '{shell}'"));
+                create_args.push(format!("--shell {}", sh_squote(shell)));
+                modify_args.push(format!("--shell {}", sh_squote(shell)));
             }
 
             if let Some(ref home) = resource.home {
-                create_args.push(format!("--home-dir '{home}' --create-home"));
-                modify_args.push(format!("--home '{home}'"));
+                create_args.push(format!("--home-dir {} --create-home", sh_squote(home)));
+                modify_args.push(format!("--home {}", sh_squote(home)));
             } else if !resource.system_user {
                 create_args.push("--create-home".to_string());
             }
@@ -126,22 +129,29 @@ pub fn apply_script(resource: &Resource) -> String {
             }
 
             if let Some(ref group) = resource.group {
-                create_args.push(format!("--gid '{group}'"));
-                modify_args.push(format!("--gid '{group}'"));
+                create_args.push(format!("--gid {}", sh_squote(group)));
+                modify_args.push(format!("--gid {}", sh_squote(group)));
             }
 
             if !resource.groups.is_empty() {
                 let groups_str = resource.groups.join(",");
-                create_args.push(format!("--groups '{groups_str}'"));
-                modify_args.push(format!("--groups '{groups_str}'"));
+                create_args.push(format!("--groups {}", sh_squote(&groups_str)));
+                modify_args.push(format!("--groups {}", sh_squote(&groups_str)));
             }
 
-            let create_cmd = format!("$SUDO useradd {} '{}'", create_args.join(" "), username);
-            let modify_cmd = format!("$SUDO usermod {} '{}'", modify_args.join(" "), username);
-
-            lines.push(format!(
-                "if ! id '{username}' >/dev/null 2>&1; then\n  {create_cmd}\nelse\n  {modify_cmd}\nfi"
-            ));
+            let create_cmd = format!("$SUDO useradd {} {}", create_args.join(" "), un);
+            // #1428: `usermod` with no options exits non-zero and aborts the script
+            // under `set -e`, so an attribute-less existing user gets no usermod line.
+            if modify_args.is_empty() {
+                lines.push(format!(
+                    "if ! id {un} >/dev/null 2>&1; then\n  {create_cmd}\nfi"
+                ));
+            } else {
+                let modify_cmd = format!("$SUDO usermod {} {}", modify_args.join(" "), un);
+                lines.push(format!(
+                    "if ! id {un} >/dev/null 2>&1; then\n  {create_cmd}\nelse\n  {modify_cmd}\nfi"
+                ));
+            }
 
             // SSH authorized keys
             if !resource.ssh_authorized_keys.is_empty() {
@@ -151,8 +161,9 @@ pub fn apply_script(resource: &Resource) -> String {
                     .map(|h| h.to_string())
                     .unwrap_or_else(|| format!("/home/{username}"));
 
-                lines.push(format!("$SUDO mkdir -p '{home_dir}'/.ssh"));
-                lines.push(format!("$SUDO chmod 700 '{home_dir}'/.ssh"));
+                let hdq = sh_squote(&home_dir);
+                lines.push(format!("$SUDO mkdir -p {hdq}/.ssh"));
+                lines.push(format!("$SUDO chmod 700 {hdq}/.ssh"));
 
                 let keys = resource
                     .ssh_authorized_keys
@@ -173,14 +184,14 @@ pub fn apply_script(resource: &Resource) -> String {
                 // `sh_write_file` has no delimiter to hit and is byte-exact.
                 lines.push(sh_write_file("/tmp/forjar-authkeys", keys.as_bytes()));
                 lines.push(format!(
-                    "$SUDO mv /tmp/forjar-authkeys '{}'/.ssh/authorized_keys\n\
-                     $SUDO chmod 600 '{}'/.ssh/authorized_keys\n\
-                     $SUDO chown -R '{}':'{}' '{}'/.ssh",
-                    home_dir,
-                    home_dir,
-                    username,
-                    resource.group.as_deref().unwrap_or(username),
-                    home_dir
+                    "$SUDO mv /tmp/forjar-authkeys {}/.ssh/authorized_keys\n\
+                     $SUDO chmod 600 {}/.ssh/authorized_keys\n\
+                     $SUDO chown -R {}:{} {}/.ssh",
+                    hdq,
+                    hdq,
+                    un,
+                    sh_squote(resource.group.as_deref().unwrap_or(username)),
+                    hdq
                 ));
             }
 
@@ -192,14 +203,16 @@ pub fn apply_script(resource: &Resource) -> String {
 /// Generate shell to query user state (for BLAKE3 hashing).
 pub fn state_query_script(resource: &Resource) -> String {
     let username = resource.name.as_deref().unwrap_or("unknown");
+    let un = sh_squote(username);
+    let userline = sh_squote(&format!("user={username}"));
     format!(
-        "id '{username}' >/dev/null 2>&1 && {{\n  \
-         echo \"user={username}\"\n  \
-         echo \"uid=$(id -u '{username}')\"\n  \
-         echo \"gid=$(id -g '{username}')\"\n  \
-         echo \"groups=$(id -Gn '{username}' | tr ' ' ',')\"\n  \
-         echo \"shell=$(getent passwd '{username}' | cut -d: -f7)\"\n  \
-         echo \"home=$(getent passwd '{username}' | cut -d: -f6)\"\n\
+        "id {un} >/dev/null 2>&1 && {{\n  \
+         echo {userline}\n  \
+         echo \"uid=$(id -u {un})\"\n  \
+         echo \"gid=$(id -g {un})\"\n  \
+         echo \"groups=$(id -Gn {un} | tr ' ' ',')\"\n  \
+         echo \"shell=$(getent passwd {un} | cut -d: -f7)\"\n  \
+         echo \"home=$(getent passwd {un} | cut -d: -f6)\"\n\
          }} || echo 'user=MISSING'"
     )
 }
