@@ -1,12 +1,12 @@
 #!/bin/sh
-# ORDER 146: PR checks run on the general pool (tier2); clean-room is kept for
-# release, tag, publish and sign jobs. Fails red on any violation.
+# ORDER 146: PR checks in lint.yml run on the general pool (tier2); clean-room is kept
+# for release, tag, publish and sign jobs. Fails red on any violation.
 #   1. Every runs-on / runner value in a pull_request-triggered workflow is
 #      evaluated: a clean-room arm is allowed only when guarded by
 #      `github.event_name != 'pull_request' && fromJSON(...)`. No job is
 #      exempt by name; expression arms are not exempt.
-#   2. The sovereign-ci caller in ci.yml routes pull_request runs to tier2
-#      through `with: runs_on` and keeps clean-room for every other event.
+#   2. The sovereign-ci caller in ci.yml keeps the pinned clean-room literal for
+#      every event: its provenance job and docker lint need clean-room (see ci.yml).
 #   3. Release jobs keep clean-room by name (build-binaries: every runner line).
 # Usage: ci-pr-runner-routing.sh [workflows-dir]   (fixtures: tests/fixtures/ci-routing/)
 set -eu
