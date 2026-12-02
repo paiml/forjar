@@ -5,7 +5,7 @@
 
 use serde_yaml_ng::Value;
 
-const WANT: &str = r#"${{ github.event_name == 'pull_request' && '["self-hosted","tier2","X64"]' || '["self-hosted","clean-room","X64"]' }}"#;
+const WANT: &str = r#"["self-hosted","clean-room","X64"]"#;
 
 /// The `jobs.ci.with.runs_on` string of a workflow text, if present.
 fn runs_on(text: &str) -> Option<String> {
