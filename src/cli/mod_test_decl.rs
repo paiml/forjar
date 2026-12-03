@@ -263,6 +263,8 @@ mod tests_destroy;
 #[cfg(test)]
 mod tests_destroy_1;
 #[cfg(test)]
+mod tests_destroy_multi;
+#[cfg(test)]
 mod tests_diff_cmd;
 #[cfg(test)]
 mod tests_dispatch_store;
