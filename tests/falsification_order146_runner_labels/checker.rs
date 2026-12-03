@@ -57,30 +57,34 @@ pub(crate) fn check_sovereign(file: &str, key: &str, job: &Node, d: &mut Vec<Str
     }
 }
 
-/// A pull_request job. Its `runs-on` is evaluated only to refuse what cannot be checked (anchors,
-/// tags, null labels, unevaluable expressions); pool routing for PR jobs is not checked (ORDER 146
-/// routing was reverted in #1664). A `uses:` job is followed as described in `check_pr_uses`.
+/// The PR-class triggers. Each one is its own event: a job is checked for every event its workflow
+/// runs on, and no `if:` skips it, because an `if:` the checker reads may be false on one event and
+/// true on the other.
+pub(crate) const PR_EVENTS: &[&str] = &["pull_request", "pull_request_target"];
+
+/// A job of a PR-class workflow, run for `event`. Its `runs-on` is evaluated only to refuse what
+/// cannot be checked (anchors, tags, null labels, unevaluable expressions); pool routing for PR
+/// jobs is not checked (ORDER 146 routing was reverted in #1664). A `uses:` job is followed as
+/// described in `check_pr_uses`.
 pub(crate) fn check_pr_job(
     file: &str,
     key: &str,
     job: &Node,
     all: &[(String, Node)],
+    event: &str,
     visited: &mut Vec<String>,
     d: &mut Vec<String>,
 ) {
-    if never_on_pr(job) {
-        return;
-    }
-    let ctx = format!("pull_request job {file} {key}");
+    let ctx = format!("{event} job {file} {key}");
     if let Some(uses) = job.get("uses") {
-        check_pr_uses(&ctx, file, key, job, uses, all, visited, d);
+        check_pr_uses(&ctx, file, key, job, uses, all, event, visited, d);
         return;
     }
-    job_outcomes(&ctx, job, "pull_request", d);
+    job_outcomes(&ctx, job, event, d);
 }
 
-/// A `uses:` job on a pull_request run: local callees are followed, sovereign-ci is its own rule,
-/// any other remote must be allowlisted.
+/// A `uses:` job on a PR-class run: local callees are followed, sovereign-ci is its own rule, any
+/// other remote must be allowlisted.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn check_pr_uses(
     ctx: &str,
@@ -89,6 +93,7 @@ pub(crate) fn check_pr_uses(
     job: &Node,
     uses: &Node,
     all: &[(String, Node)],
+    event: &str,
     visited: &mut Vec<String>,
     d: &mut Vec<String>,
 ) {
@@ -105,7 +110,7 @@ pub(crate) fn check_pr_uses(
         return;
     }
     if u.starts_with("./") {
-        check_local_callee(ctx, u, all, visited, d);
+        check_local_callee(ctx, u, all, event, visited, d);
     } else {
         let path = u.split('@').next().unwrap_or_default();
         if path == SOVEREIGN_CI {
@@ -124,6 +129,7 @@ pub(crate) fn check_local_callee(
     ctx: &str,
     u: &str,
     all: &[(String, Node)],
+    event: &str,
     visited: &mut Vec<String>,
     d: &mut Vec<String>,
 ) {
@@ -141,7 +147,7 @@ pub(crate) fn check_local_callee(
     visited.push(cfile.clone());
     if let Some(Node::Map { entries, .. }) = croot.get("jobs") {
         for e in entries {
-            check_pr_job(cfile, &e.key, &e.value, all, visited, d);
+            check_pr_job(cfile, &e.key, &e.value, all, event, visited, d);
         }
     }
 }
@@ -163,9 +169,10 @@ pub(crate) fn check_workflow(file: &str, root: &Node, all: &[(String, Node)], d:
         d.push(format!("{file}: top level is not a mapping"));
         return;
     };
-    let pr = triggers(root.get("on"))
-        .iter()
-        .any(|t| t == "pull_request" || t == "pull_request_target");
+    let prs: Vec<String> = triggers(root.get("on"))
+        .into_iter()
+        .filter(|t| PR_EVENTS.contains(&t.as_str()))
+        .collect();
     // A missing or non-mapping `jobs` is a defect, and the release-job check still runs below
     // (with no jobs), so every missing release job is named.
     let entries: &[Entry] = match root.get("jobs") {
@@ -180,8 +187,8 @@ pub(crate) fn check_workflow(file: &str, root: &Node, all: &[(String, Node)], d:
             d.push(format!("{file} {}: job is not a mapping", e.key));
             continue;
         }
-        if pr {
-            check_pr_job(file, &e.key, &e.value, all, &mut Vec::new(), d);
+        for ev in &prs {
+            check_pr_job(file, &e.key, &e.value, all, ev, &mut Vec::new(), d);
         }
         if RELEASE_JOBS.iter().any(|(f, j)| *f == file && *j == e.key) {
             check_release(file, &e.key, &e.value, d);

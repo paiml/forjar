@@ -287,33 +287,6 @@ fn local_callee_path_is_matched_exactly() {
     );
 }
 
-// forjar#1666. GitHub compares strings in an expression case-insensitively, so an upper-case
-// `event_name` literal matches a pull_request run: the job runs on a PR and is checked.
-#[test]
-fn pr_guard_with_upper_case_event_name_still_runs_on_pr() {
-    let mut f = good();
-    edit(
-        &mut f,
-        "lint.yml",
-        "  clippy:",
-        "  remote:\n    if: github.event_name == 'PULL_REQUEST'\n    uses: someone/else/.github/workflows/w.yml@v1\n  clippy:",
-    );
-    assert_fail(&f, "calls an unlisted remote reusable workflow");
-}
-
-// forjar#1666. A lower-case inequality still excludes pull_request, as before the case fold.
-#[test]
-fn pr_guard_with_lower_case_inequality_still_skips_the_job() {
-    let mut f = good();
-    edit(
-        &mut f,
-        "lint.yml",
-        "  clippy:",
-        "  remote:\n    if: github.event_name != 'pull_request'\n    uses: someone/else/.github/workflows/w.yml@v1\n  clippy:",
-    );
-    assert_pass(&f);
-}
-
 // forjar#1666. The macOS exemption covers a BUILD leg only (BUILD_LEGS). A publish job in
 // RELEASE_JOBS keeps clean-room even when its runs-on names the macOS host.
 #[test]
