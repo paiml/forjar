@@ -202,4 +202,15 @@ policies:
         let p = write_config(dir.path(), &owner_root_config("assert"));
         assert!(cmd_invariants(&p, &state, false).is_ok());
     }
+
+    #[test]
+    fn require_with_condition_field_is_not_a_deny_invariant() {
+        // The evaluator ignores condition_field for require (violates_require
+        // reads only `field`), so an owner == root condition must not report.
+        let dir = tempfile::tempdir().unwrap();
+        let state = dir.path().join("state");
+        std::fs::create_dir_all(&state).unwrap();
+        let p = write_config(dir.path(), &owner_root_config("require"));
+        assert!(cmd_invariants(&p, &state, false).is_ok());
+    }
 }
