@@ -1149,6 +1149,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "forjar-arbiter"
+version = "0.1.0"
+
+[[package]]
 name = "forjar-contracts"
 version = "0.31.2"
 dependencies = [
