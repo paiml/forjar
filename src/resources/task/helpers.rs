@@ -80,6 +80,17 @@ pub(crate) fn heredoc_delimiter(base: &str, body: &str) -> String {
     delim
 }
 
+/// A command as one shell word for `bash -c`, wrapped in single quotes.
+///
+/// #1449: the callers used to write `bash -c '{command}'`, so an apostrophe in
+/// the command closed the quoting early. Each `'` becomes `'"'"'` (close, a
+/// double-quoted apostrophe, reopen). Unlike `sh_squote` this keeps newlines,
+/// because a multi-line command is a real script and stripping them would join
+/// its lines.
+pub(super) fn bash_c_word(command: &str) -> String {
+    format!("'{}'", command.replace('\'', "'\"'\"'"))
+}
+
 /// Run `command` under `timeout` without losing strictness or eating stdin.
 ///
 /// Refs #390-E, and this one silently corrupted results. `timeout N bash <<'D'`
