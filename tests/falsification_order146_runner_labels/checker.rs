@@ -62,41 +62,50 @@ pub(crate) fn check_sovereign(file: &str, key: &str, job: &Node, d: &mut Vec<Str
 /// true on the other.
 pub(crate) const PR_EVENTS: &[&str] = &["pull_request", "pull_request_target"];
 
-/// A job of a PR-class workflow, run for `event`. Its `runs-on` is evaluated only to refuse what
+/// The job a PR-class check is running on: its workflow file, job key and the event it runs for.
+pub(crate) struct JobRef<'a> {
+    pub(crate) file: &'a str,
+    pub(crate) key: &'a str,
+    pub(crate) event: &'a str,
+}
+
+impl JobRef<'_> {
+    /// The message prefix naming this job and event.
+    pub(crate) fn ctx(&self) -> String {
+        format!("{} job {} {}", self.event, self.file, self.key)
+    }
+}
+
+/// A job of a PR-class workflow, run for `at.event`. Its `runs-on` is evaluated only to refuse what
 /// cannot be checked (anchors, tags, null labels, unevaluable expressions); pool routing for PR
 /// jobs is not checked (ORDER 146 routing was reverted in #1664). A `uses:` job is followed as
 /// described in `check_pr_uses`.
 pub(crate) fn check_pr_job(
-    file: &str,
-    key: &str,
+    at: &JobRef,
     job: &Node,
     all: &[(String, Node)],
-    event: &str,
     visited: &mut Vec<String>,
     d: &mut Vec<String>,
 ) {
-    let ctx = format!("{event} job {file} {key}");
+    let ctx = at.ctx();
     if let Some(uses) = job.get("uses") {
-        check_pr_uses(&ctx, file, key, job, uses, all, event, visited, d);
+        check_pr_uses(at, job, uses, all, visited, d);
         return;
     }
-    job_outcomes(&ctx, job, event, d);
+    job_outcomes(&ctx, job, at.event, d);
 }
 
 /// A `uses:` job on a PR-class run: local callees are followed, sovereign-ci is its own rule, any
 /// other remote must be allowlisted.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn check_pr_uses(
-    ctx: &str,
-    file: &str,
-    key: &str,
+    at: &JobRef,
     job: &Node,
     uses: &Node,
     all: &[(String, Node)],
-    event: &str,
     visited: &mut Vec<String>,
     d: &mut Vec<String>,
 ) {
+    let ctx = at.ctx();
     let Some(u) = uses.text() else {
         d.push(format!(
             "{ctx} uses is not a plain string (cannot be checked)"
@@ -110,11 +119,11 @@ pub(crate) fn check_pr_uses(
         return;
     }
     if u.starts_with("./") {
-        check_local_callee(ctx, u, all, event, visited, d);
+        check_local_callee(&ctx, u, all, at.event, visited, d);
     } else {
         let path = u.split('@').next().unwrap_or_default();
         if path == SOVEREIGN_CI {
-            check_sovereign(file, key, job, d);
+            check_sovereign(at.file, at.key, job, d);
         } else if !REMOTE_REUSABLE_ALLOWLIST.contains(&path) {
             d.push(format!(
                 "{ctx} calls an unlisted remote reusable workflow: {path}"
@@ -147,7 +156,12 @@ pub(crate) fn check_local_callee(
     visited.push(cfile.clone());
     if let Some(Node::Map { entries, .. }) = croot.get("jobs") {
         for e in entries {
-            check_pr_job(cfile, &e.key, &e.value, all, event, visited, d);
+            let at = JobRef {
+                file: cfile,
+                key: &e.key,
+                event,
+            };
+            check_pr_job(&at, &e.value, all, visited, d);
         }
     }
 }
@@ -188,7 +202,12 @@ pub(crate) fn check_workflow(file: &str, root: &Node, all: &[(String, Node)], d:
             continue;
         }
         for ev in &prs {
-            check_pr_job(file, &e.key, &e.value, all, ev, &mut Vec::new(), d);
+            let at = JobRef {
+                file,
+                key: &e.key,
+                event: ev,
+            };
+            check_pr_job(&at, &e.value, all, &mut Vec::new(), d);
         }
         if RELEASE_JOBS.iter().any(|(f, j)| *f == file && *j == e.key) {
             check_release(file, &e.key, &e.value, d);
