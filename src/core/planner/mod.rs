@@ -1,8 +1,9 @@
 //! FJ-004: Plan generation — diff desired state against lock state.
 
 use super::conditions;
-use super::resolver;
+mod plan_helpers;
 use super::types::*;
+use plan_helpers::{passes_tag_filter, resolve_or_fallback};
 
 /// Generate an execution plan by comparing desired config to lock state.
 pub fn plan(
@@ -124,31 +125,6 @@ pub fn plan_with_probes(
     }
 }
 
-/// Check if a resource passes the tag filter.
-fn passes_tag_filter(resource: &Resource, tag_filter: Option<&str>) -> bool {
-    match tag_filter {
-        Some(tag) => resource.tags.iter().any(|t| t == tag),
-        None => true,
-    }
-}
-
-/// Resolve resource templates, falling back to unresolved resource on error.
-///
-/// FJ-154 / #19: Resolve with the SAME `SecretsConfig` the executor uses
-/// (`resolve_resource_templates_with_secrets(.., &config.secrets)`), so the
-/// planner-computed desired hash matches the executor-stored hash. Resolving
-/// with the default (env) provider here made every secret-bearing resource
-/// replan as a spurious Update forever, violating f(f(x)) = f(x).
-fn resolve_or_fallback(resource_id: &str, resource: &Resource, config: &ForjarConfig) -> Resource {
-    resolver::resolve_or_fallback(
-        resource_id,
-        resource,
-        &config.params,
-        &config.machines,
-        &config.secrets,
-    )
-}
-
 /// Check if a resource passes arch and when-condition filters for a machine.
 pub(crate) fn passes_machine_filters(
     resource: &Resource,
@@ -211,6 +187,7 @@ fn default_state(resource_type: &ResourceType) -> &'static str {
         | ResourceType::TmpReaper
         | ResourceType::CloudInstance
         | ResourceType::S3Bucket
+        | ResourceType::SqsQueue
         | ResourceType::AmiBake
         | ResourceType::Ec2SpotSeat => "present",
     }
@@ -436,6 +413,7 @@ fn describe_action(resource_id: &str, resource: &Resource, action: &PlanAction) 
             | ResourceType::TmpReaper
             | ResourceType::CloudInstance
             | ResourceType::S3Bucket
+            | ResourceType::SqsQueue
             | ResourceType::AmiBake
             | ResourceType::Ec2SpotSeat => format!("{resource_id}: create"),
         },

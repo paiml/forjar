@@ -85,6 +85,7 @@ fn handlers(resource_type: &ResourceType) -> Option<ScriptHandlers> {
         | ResourceType::TmpReaper
         | ResourceType::CloudInstance
         | ResourceType::S3Bucket
+        | ResourceType::SqsQueue
         | ResourceType::AmiBake
         | ResourceType::Ec2SpotSeat => handlers_fleet(resource_type),
 
@@ -129,6 +130,7 @@ fn handlers_host(resource_type: &ResourceType) -> Option<ScriptHandlers> {
         | ResourceType::TmpReaper
         | ResourceType::CloudInstance
         | ResourceType::S3Bucket
+        | ResourceType::SqsQueue
         | ResourceType::Ec2SpotSeat
         | ResourceType::Recipe => return None,
     };
@@ -165,6 +167,7 @@ fn handlers_workload(resource_type: &ResourceType) -> Option<ScriptHandlers> {
         | ResourceType::TmpReaper
         | ResourceType::CloudInstance
         | ResourceType::S3Bucket
+        | ResourceType::SqsQueue
         | ResourceType::AmiBake
         | ResourceType::Ec2SpotSeat
         | ResourceType::Recipe => return None,
@@ -185,6 +188,7 @@ fn handlers_fleet(resource_type: &ResourceType) -> Option<ScriptHandlers> {
         ResourceType::TmpReaper => from_module!(resources::tmp_reaper),
         ResourceType::CloudInstance => from_module!(resources::cloud_instance),
         ResourceType::S3Bucket => from_module!(resources::s3_bucket),
+        ResourceType::SqsQueue => from_module!(resources::sqs_queue),
         ResourceType::Ec2SpotSeat => from_module!(resources::ec2_spot_seat),
 
         // Routed to a sibling group by `handlers`.

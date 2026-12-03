@@ -60,6 +60,8 @@ fn classify_create(rtype: &ResourceType) -> ProofObligation {
         ResourceType::CloudInstance => ProofObligation::Idempotent,
         // Apply re-asserts every declared property and is a no-op when AWS already agrees.
         ResourceType::S3Bucket => ProofObligation::Idempotent,
+        // Create-or-converge on the queue; `state: absent` is the only delete path.
+        ResourceType::SqsQueue => ProofObligation::Idempotent,
         ResourceType::AmiBake => ProofObligation::Idempotent,
         // Launch adopts by client token, caps refuse, teardown reads back 0: idempotent.
         ResourceType::Ec2SpotSeat => ProofObligation::Idempotent,
@@ -100,6 +102,8 @@ fn classify_destroy(rtype: &ResourceType) -> ProofObligation {
         ResourceType::Build => ProofObligation::Convergent,
         ResourceType::GithubRelease => ProofObligation::Convergent,
         ResourceType::S3Bucket => ProofObligation::Destructive,
+        // Destroy deletes the queue and every message in it.
+        ResourceType::SqsQueue => ProofObligation::Destructive,
         ResourceType::AmiBake => ProofObligation::Destructive,
         ResourceType::Ec2SpotSeat => ProofObligation::Destructive,
         ResourceType::OverlayInterface
