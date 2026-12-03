@@ -830,3 +830,10 @@ The same neutral layer and enforcement chain can declare the software factory it
 | Spot capacity | shell keeper, override file | `compute_pool` (section 8.3) | C-10 to C-12 |
 
 One YAML then describes the factory: agents, loops, queues, merge queue, pools. forjar plans it, checks it with the same seven stages, and replays it locally.
+
+### 13.1 Further decisions (Noah 3 Dec 06:39 Madrid, binding)
+
+6. Merge identity: a NEW dedicated GitHub App with merge-only permissions, on the branch-protection bypass list of the 8 key repos; its key readable by the `merge` identity only, rotated; C-14 checked at runtime. Created in M08 (needs Noah's GitHub sudo approval on his phone).
+7. Live tests run in the CURRENT AWS account, isolated by tags (`forjar:stack`, `forjar:env=sandbox`) and resource-name prefixes; spot caps and quota are shared, so sandbox applies are refused when they would breach the spot cap (C-10).
+8. Secrets in AWS SSM Parameter Store (SecureString); forjar references parameter names only; each function's identity gets read on its own parameters only.
+9. FJ-USF-001 (agents, loops, checkouts, API budgets as forjar resources) is designed now in parallel; its build waits until W and M ship.
