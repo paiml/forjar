@@ -15,6 +15,8 @@ mod tests_generation_b;
 #[cfg(test)]
 mod tests_helpers_state_b;
 #[cfg(test)]
+mod tests_helpers_state_c;
+#[cfg(test)]
 mod tests_helpers_time_b;
 #[cfg(test)]
 mod tests_sbom_undo_b;
