@@ -205,7 +205,7 @@ resources:
         trace: $.traceparent
         retry: [{errors: [task_failed], interval_s: 1, max_attempts: 3, backoff: 2.0, jitter: full}]
         catch: [{errors: [all], next: to_dlq}]
-      to_dlq: {task: queue_send, queue: $.item.dead_letter, ordering_key: $.item.order_by, dedup_id: $.delivery, end: true}
+      to_dlq: {task: queue_send, queue: $.item.dead_letter, ordering_key: $.item.order_by, dedup_id: $.delivery, terminal_dead_letter: true, end: true}   # derives fj:isTerminalDeadLetterSend (N08)
       drop: {succeed: true}
 
   receiver-id:
@@ -290,7 +290,7 @@ resources:
     mq_identity: merge-id                    # App token with the merge role
     mq_merge_as: app                         # never the PR author
     mq_required_checks: [ci/test, ci/lint, ci/comply]
-    mq_entry: {label: merge-queue, min_approvals: 1}
+    mq_entry: {label: merge-queue, min_approvals: 1, receipt: prah-quorum, trailer: Pmat-Ticket}   # section 18, N23, C-25
     mq_priorities: [hotfix, normal]
     mq_hotfix_actors: [arbiter-cop, noahgift]  # 13 item 4: only these may set hotfix
     mq_batch_max: 8
@@ -554,7 +554,7 @@ One YAML per contract in `contracts/neutral/`. Stated on the neutral model; chec
 - Core: pure state machine `(state, command, now) -> (state, events)` with injected clock: ack timeout, long poll, delivery count, dead-letter, ordering-key lock, dedup window, retention, replay.
 - Fronts: SQS JSON protocol subset (`SendMessage`, `SendMessageBatch`, `ReceiveMessage`, `DeleteMessage`, `ChangeMessageVisibility`, `GetQueueAttributes`, `GetQueueUrl`, `StartMessageMoveTask`, `ListMessageMoveTasks`). Pub/Sub and NATS fronts optional later; the neutral `QueueApi` trait is the contract.
 - Unknown actions error. JSONL journal under `state/local/queues/`.
-- Every local listener (Runtime API emulator, SQS front, HTTP mode) binds 127.0.0.1 only; a non-loopback bind address is refused at start. Nothing listens on the lab network (lane ruling, 3 Dec).
+- Every local listener (Runtime API emulator, SQS front, HTTP mode) binds 127.0.0.1 only; a non-loopback bind address is refused at start. The webhook path opens no inbound port on the lab network, and nothing on the lab network is reachable from the internet (lane ruling, 3 Dec); lab-internal services of the K set (JetStream, Ingress) stay on the lab network only.
 - One conformance suite: local core, and gated against SQS, JetStream, Pub/Sub.
 
 ### 5.3 Local workflow runner (ours)
@@ -565,7 +565,7 @@ One YAML per contract in `contracts/neutral/`. Stated on the neutral model; chec
 ### 5.4 Tracing (decision 10)
 - W3C trace context everywhere; trace ids generated in the time-prefixed form X-Ray accepts.
 - `traceparent` in the envelope and as a message attribute; on aws `AWSTraceHeader` is set from the same id.
-- Lambda function: OpenTelemetry Collector as a Lambda extension (pinned layer version), exporting to X-Ray.
+- Lambda function: OpenTelemetry Collector as a Lambda extension (pinned layer version), exporting outbound to X-Ray. Decision 10 places the collector on the lab host for lab-side spans; functions cannot reach it (it accepts nothing from outside the host), so in the account the extension is the collector and both export to the same X-Ray store (one trace id, C-08). Author to confirm this reading of decision 10.
 - Lab host: OpenTelemetry Collector receiving OTLP on 127.0.0.1 only from the consumer, merge queue and forjar (all on the same host), forwarding outbound to X-Ray. No OTLP port on the lab network. Result: one trace, one store, in AWS.
 - Local: the same collector config with file and OTLP outputs. gcp later: exporter swapped to Cloud Trace.
 - forjar itself: 128-bit ids, `traceparent`, `ureq` instead of the `curl` spawn.
@@ -705,11 +705,11 @@ What this does and does not fix:
 | 2 Render | Each rendering: ASL, IAM JSON, launch template, fleet request, Kubernetes manifests, Workflows source | A01 to A06, K01 to K06, G01, G02; C-13 renderer tests | Render fails; no plan sealed | Hand-edited renderings (wildcard action, privileged pod, tag image) rejected; a renderer mutation that drops a catch is caught | `forjar plan --rendered --provider <p> --shapes` |
 | 3 Build | Function binaries, merge queue code, runner image, forjar handlers | C-01, C-02, C-04, C-05, C-06, C-07, C-09, C-10, C-11, C-12, C-14, C-15, C-16, C-17, C-18 as property tests (seeded from fixtures) and Kani harnesses; mutation testing | Build gate fails on a failing contract test or a surviving mutant in contract-bound code | Seeded mutants must die: skip signature compare, drop dedup, off-by-one on cap, fast-forward to an untested commit, skip head check | `make contracts` |
 | 4 Pre-apply | Plan diff as RDF; sealed rendered graphs | N and provider shapes on the after-state; diff shapes (no removed dead-letter, no widened grant, no pointer to an unchecked revision, no removed required check) | `forjar apply` refuses; no skip flag | A plan removing a dead-letter queue or a required check is refused | `forjar apply --dry-run` |
-| 5 Post-apply | Observed graph from API read-back | Same N and provider shapes; C-09 | Apply fails, pointer not moved or moved back, andon raised | Out-of-band change (wildcard policy, App removed from bypass list) detected on next read | `forjar drift --shapes` |
+| 5 Post-apply | Observed graph from API read-back | Same N and provider shapes; C-09 | Apply fails, pointer not moved or moved back, andon raised for that resource and its dependents | Out-of-band change (wildcard policy, App removed from bypass list) detected on next read | `forjar drift --shapes` |
 | 6 Canary | The deployed thing, before the pointer moves | Pipeline: C-02, C-03, C-06, C-07, C-08, C-13. Merge queue on a sandbox repo: C-14, C-16, C-17. Pool: C-10, C-11, C-12. | Promotion blocked, rollback taken | Broken candidates must not promote: signature check off; seeded failing PR at each batch position; canary 7 of 8 | `forjar canary --provider local` |
 | 7 Runtime | OpenTelemetry spans from the collector, continuously | C-01, C-03, C-04, C-05, C-08, C-10, C-12, C-14, C-15, C-17, C-18 as span monitors | Violation writes the andon (kill-switch file) scoped to the violating resource and its dependents (section 15 item 4): their applies refuse, and if the resource is a merge queue that repo stops merging, until a human clears it | Replaying a recorded violating span set trips the andon | `forjar watch-contracts --from spans.jsonl` |
 
-Coverage: C-01: 3, 7. C-02: 3, 6. C-03: 6, 7. C-04: 3, 7. C-05: 3, 7. C-06: 3, 6. C-07: 3, 6. C-08: 6, 7. C-09: 3, 5. C-10: 3, 6, 7. C-11: 3, 6. C-12: 3, 6, 7. C-13: 2, 6. C-14: 3, 6, 7. C-15: 3, 7. C-16: 3, 6. C-17: 3, 6, 7. C-18: 3, 7. A CI check fails if a contract has no stage binding or a stage has no falsifier fixture. Every stage has a local command against the `local` provider.
+Coverage: C-01: 3, 7. C-02: 3, 6. C-03: 6, 7. C-04: 3, 7. C-05: 3, 7. C-06: 3, 6. C-07: 3, 6. C-08: 6, 7. C-09: 3, 5. C-10: 3, 6, 7. C-11: 3, 6. C-12: 3, 6, 7. C-13: 2, 6. C-14: 3, 6, 7. C-15: 3, 7. C-16: 3, 6. C-17: 3, 6, 7. C-18: 3, 7. C-19 to C-24: 3, 6 (bound in R-01 to R-06). C-25: 1, 3, 7 (bound in M03). A CI check fails if a contract has no stage binding or a stage has no falsifier fixture. Every stage has a local command against the `local` provider.
 
 ## 10. (f) PR plan
 
@@ -757,7 +757,7 @@ Each PR under 400 changed lines, files under 500 lines, 95% coverage, clippy cle
 |---|---|---|
 | M01 [N] | `merge_queue` type; N18 to N22; measure T and f per repo and record them | one bad fixture per shape |
 | M02 | Model GitHub for tests (refs, PRs, checks, events) | model self-tests |
-| M03 | `examples/merge-queue`: queue state fold from events; priority then FIFO; hotfix actor check (N22) | C-15, C-17 property tests; hotfix by a non-listed actor queues as normal |
+| M03 | `examples/merge-queue`: queue state fold from events; priority then FIFO; hotfix actor check (N22) | C-15, C-17 property tests; hotfix by a non-listed actor queues as normal; a PR without the prah receipt or `Pmat-Ticket:` trailer is refused entry (N23, C-25) |
 | M03b | Journal rebuild from GitHub (labels, open PRs, refs) on the model | deleted or corrupt journal rebuilds to the same queue state |
 | M04 | Batch commit builder and App-token git operations (against the M02 model and its fake token; the real App arrives in M08, before any live run) | tested SHA equals pushed SHA on the model |
 | M05 | Train workflow in neutral form: form, test, green (on the M02 model and its fake token) | C-14; local replay |
@@ -780,7 +780,7 @@ Each PR under 400 changed lines, files under 500 lines, 95% coverage, clippy cle
 | S07 [N] | Contracts C-10 to C-12 | property tests on the local runner |
 | S08 [N] | Lifecycle workflow in neutral form; runner-probe; callback completion from the consumer | happy path, 7 of 8 rolls back, interruption during canary |
 | S09 | SDK adapter for the existing `Ec2Api` trait | existing lifecycle tests pass on both adapters |
-| S10 | Shadow run beside the keeper, cutover, keeper removal | decision-log parity (to be measured) |
+| S10 | Shadow run beside the keeper, cutover, keeper removal | parity on recorded keeper decision logs (fake): every recorded decision reproduced; then the live shadow parity (to be measured) |
 
 ### 10.4 Kubernetes set (second provider; lab hardware first)
 
@@ -791,7 +791,7 @@ Each PR under 400 changed lines, files under 500 lines, 95% coverage, clippy cle
 | K03 | `service_identity`: ServiceAccount, Role, RoleBinding; IRSA and Workload Identity | grant table golden |
 | K04 | `function`: Deployment, Service, NetworkPolicy, collector sidecar | rendered pod passes K shapes |
 | K05 | `log_sink` and collector rendering | config golden |
-| K06 | `queue` on JetStream; dead-letter republisher | conformance suite (gated) |
+| K06 | `queue` on JetStream; dead-letter republisher | republisher property tests on the local queue core; conformance suite (gated) |
 | K07 | Workflow runner as a pod with durable journal | kill-and-resume replay |
 | K08 | Runner controller: `workflow_job` event to ephemeral runner pod | one pod per job, deleted after |
 | K09 | `compute_pool` for lab nodes and spot or preemptible node pools | caps and floor on fakes |
@@ -807,7 +807,7 @@ Each PR under 400 changed lines, files under 500 lines, 95% coverage, clippy cle
 | G02 | `service_identity`; G01 shape | no primitive roles |
 | G03 | `image_registry` on Artifact Registry | settings golden |
 | G04 | `function` on Cloud Run | pointer-last |
-| G05 | `queue` on Pub/Sub | conformance suite (gated) |
+| G05 | `queue` on Pub/Sub | adapter request builders on fakes; conformance suite (gated) |
 | G06 | Workflows renderer including callbacks | C-13 scenarios |
 | G07 | `log_sink`; collector export to Cloud Trace | one trace id |
 | G08 | `compute_pool`: instance template, regional MIG, Spot; G02 shape | caps on fakes |
@@ -837,7 +837,7 @@ Client crates for Kubernetes and Google Cloud: choice and fit not measured.
 | Standard work | One neutral YAML, one plan, one apply, one local loop; one train and one lifecycle workflow on every provider; `make` targets as entry points |
 | Genchi genbutsu | Drift and post-apply from API reads; production executions replay locally; T and f measured before tuning batches |
 | Kaizen | Each incident becomes a shape or contract with a falsifier |
-| Andon | Dead-letter depth, failed runs, rollback steps, span violations raise the kill switch; "not measured" counts as failure |
+| Andon | Dead-letter depth, failed runs, rollback steps, span violations raise the kill switch for the violating resource and its dependents (15 item 4); "not measured" counts as failure |
 | Heijunka (levelling) | Batching and speculation depth cap smooth CI load across 8 repos |
 
 Practices applied: least privilege per function, workflow, pool and merge identity; no wildcards; secrets by name; dead-letter on every queue; long polling; ack timeout at six times handler time; ordered queues with content-independent dedup; immutable revisions with a release pointer; concurrency limits on public endpoints; explicit log retention; tracing on; encryption at rest; hardened metadata service; no public IPs; immutable tags and digest references; diversified interruptible capacity with a stable floor; interruption handled by event; idempotency tokens; non-root pods, limits, default-deny network policy; pinned toolchains and extension layers.
@@ -952,7 +952,7 @@ Contracts:
 
 | Id | Proves |
 |---|---|
-| C-19 chunk never overwritten | Publish is no-overwrite; an existing key is never replaced (W5a) |
+| C-19 chunk never overwritten | Publish is no-overwrite; an existing key is never replaced (USF W5a) |
 | C-20 lease covers render | No chunk is rendered by two workers at once; a worker whose lease was taken stops and removes its staging file |
 | C-21 skip by key | A chunk whose key, frame count and digest are in the store is not rendered again |
 | C-22 GPU tolerance gate | A GPU chunk is published only when sampled frames are within the signed per-pixel tolerance of the CPU reference |
@@ -969,7 +969,7 @@ Consequences for this spec:
 
 | Item | Rule |
 |---|---|
-| Merge queue entry | A PR enters only with a valid prah three-lane quorum receipt (`.quorum/<branch>.json`: at least 3 lanes, no lane on the author's model, no waiver) and a `Pmat-Ticket:` trailer. New shape N22. |
+| Merge queue entry | A PR enters only with a valid prah three-lane quorum receipt (`.quorum/<branch>.json`: at least 3 lanes, no lane on the author's model, no waiver) and a `Pmat-Ticket:` trailer. New shape N23 (N22 is the hotfix-actor shape). |
 | Contract | C-25: no PR is merged without the receipt and trailer that gate E later checks; the merge queue and the release gate read the same predicate. |
 | Who merges | The merge App (decision 6), never a prah worker; prah orchestrators keep re-running gates but do not push to main. |
 | FJ-USF-001 | The `agent` resource's harness is prah: version pin, hooks, slot cap, quorum lane models and routing are declared and drift-checked (prah `verify.sh` as read-back). |
