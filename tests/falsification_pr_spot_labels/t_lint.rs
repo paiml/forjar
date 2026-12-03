@@ -87,6 +87,14 @@ fn lint_opt_in_in_another_job_or_file_fails() {
         "    runs-on: ${{ vars.BURST_OPTIN == '1' && (github.event_name == 'pull_request')",
     );
     lint_red("lint-clippy", &m, "opt-in variable");
+    // A job that canonical() does not name, in the same file: the opt-in is refused there too.
+    // (lint.yml's only jobs are allowlisted, so a dedicated probe job is appended to the mutant.)
+    let probe = format!(
+        "{}\n  probe-opt-in:\n    runs-on: ${{{{ (github.event_name == 'pull_request' && vars.BURST_OPTIN == '1') && fromJSON('[\"self-hosted\",\"burst-x64\"]') || (github.event_name != 'pull_request' && fromJSON('[\"self-hosted\",\"clean-room\"]')) }}}}\n    steps:\n      - run: \"true\"\n",
+        lint_text().trim_end()
+    );
+    assert!(probe.contains("probe-opt-in:"), "probe job not appended");
+    lint_red("lint-probe-job", &probe, "opt-in variable");
     let d = scratch("lint-elsewhere", &ci_text());
     fs::write(d.join("other.yml"), lint_text()).unwrap();
     assert!(

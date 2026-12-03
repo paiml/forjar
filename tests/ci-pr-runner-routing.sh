@@ -19,9 +19,11 @@ if [ "${1:-}" = --selftest ]; then
   for d in "$root"/*/; do
     name=$(basename "$d")
     case "$name" in
-      good | good-multiline) want=PASS ;;
+      good | good-multiline | good-job-if-nonpr) want=PASS ;;
       bad-release-noclean) want="FAIL release-keeps-clean-room" ;;
       bad-pr-clean | bad-expr-clean | pr-on-inline | pr-on-flow | pr-target | multiline-clean) want="FAIL pr-clean-room" ;;
+      bad-pr-same-indent-list | bad-pr-comment-runs-on | bad-pr-block-list-trigger) want="FAIL pr-clean-room" ;;
+      bad-pr-target-guard-arm | bad-pr-target-job-if | bad-job-if-or) want="FAIL pr-clean-room" ;;
       *) echo "SELFTEST $name: unknown fixture (add it to the case list)"; st=1; continue ;;
     esac
     rc=0
@@ -52,34 +54,53 @@ fail=0
 # (inline or flow list) or as a block key under on:.
 is_pr_triggered() {
   grep -Eq '^on:.*(pull_request|pull_request_target)' "$1" && return 0
-  grep -Eq '^  (pull_request|pull_request_target):' "$1"
+  grep -Eq '^  (pull_request|pull_request_target):' "$1" && return 0
+  grep -Eq '^  - *(pull_request|pull_request_target)([[:space:]]|$)' "$1"
+}
+
+# A workflow that runs on pull_request_target: there `github.event_name != 'pull_request'` is TRUE on PR
+# runs, so neither the guard arm nor a job-level if: of that form is an exemption.
+is_pr_target() {
+  grep -Eq '^on:.*pull_request_target' "$1" && return 0
+  grep -Eq '^  pull_request_target:' "$1" && return 0
+  grep -Eq '^  - *pull_request_target([[:space:]]|$)' "$1"
 }
 
 # Strip the one allowed guarded arm, then look for clean-room in what is left.
 guard='github.event_name != .pull_request. && fromJSON\\([^)]*\\)'
 for f in "$W"/*.yml; do
   is_pr_triggered "$f" || continue
-  bad=$(awk -v g="$guard" '
+  prt=0
+  is_pr_target "$f" && prt=1
+  bad=$(awk -v g="$guard" -v prt="$prt" '
     function indent(s) { match(s, /[^ ]/); return RSTART - 1 }
+    # drop a trailing YAML comment from one line
+    function strip(s) { sub(/[[:space:]]+#.*$/, "", s); return s }
     # judge one logical runs-on value (a single line, or a line plus its block list)
     function emit(   t) {
       t = ro
-      gsub(g, "", t)
-      if (t ~ /clean-room/) print rostart ": " job ": " ro
+      if (!prt) gsub(g, "", t)
+      if (t ~ /clean-room/) { nh++; hits[nh] = rostart ": " job ": " ro; hjob[nh] = job }
       inro = 0; ro = ""
     }
     /^jobs:/ { injobs = 1; next }
-    injobs && /^  [A-Za-z0-9_-]+:$/ { job = $1; sub(/:$/, "", job) }
     /^[[:space:]]*#/ { next }
-    inro && /^[[:space:]]*-[[:space:]]/ && indent($0) > roind { ro = ro " " $0; next }
+    # list items at the same indent as runs-on: belong to it
+    inro && /^[[:space:]]*-[[:space:]]/ && indent($0) >= roind { ro = ro " " strip($0); next }
     inro { emit() }
+    injobs && /^  [A-Za-z0-9_-]+:$/ { job = $1; sub(/:$/, "", job) }
+    # a job whose own if: is exactly the non-PR guard never runs on a PR: exempt (never in pull_request_target)
+    injobs && !prt && /^    if:[[:space:]]*github\.event_name != .pull_request.[[:space:]]*(#.*)?$/ { exempt[job] = 1 }
     /(runs-on|runner):/ {
       rostart = NR
-      ro = $0
-      if ($0 ~ /(runs-on|runner):[[:space:]]*$/) { inro = 1; roind = indent($0); next }
+      ro = strip($0)
+      if ($0 ~ /(runs-on|runner):[[:space:]]*(#.*)?$/) { inro = 1; roind = indent($0); next }
       emit()
     }
-    END { if (inro) emit() }
+    END {
+      if (inro) emit()
+      for (i = 1; i <= nh; i++) if (!exempt[hjob[i]]) print hits[i]
+    }
   ' "$f")
   if [ -n "$bad" ]; then
     echo "FAIL pr-clean-room $f"
