@@ -2,8 +2,9 @@
 //!
 //! Evaluates promotion gates for a target environment and reports results.
 
-use crate::core::promotion::{evaluate_gates, GateResult};
-use std::path::Path;
+use crate::core::promotion::{evaluate_gates, GateResult, PromotionResult};
+use crate::core::promotion_events::{log_promotion, log_promotion_failure, PromotionParams};
+use std::path::{Path, PathBuf};
 
 /// Run promote command: parse config, find promotion config, evaluate gates.
 pub fn cmd_promote(
@@ -41,6 +42,10 @@ pub fn cmd_promote(
 
     let result = evaluate_gates(file, target, promotion);
 
+    if !dry_run {
+        record_promotion(file, target, &result)?;
+    }
+
     if json {
         print_json(
             &result.from,
@@ -72,6 +77,29 @@ pub fn cmd_promote(
     }
 
     Ok(())
+}
+
+/// #1453: append the promotion outcome to `<state>/<target>/events.jsonl`,
+/// where `<state>` sits beside the config file (as trigger_exec does).
+fn record_promotion(file: &Path, target: &str, result: &PromotionResult) -> Result<(), String> {
+    let state_dir = match file.parent() {
+        Some(p) if !p.as_os_str().is_empty() => p.join("state"),
+        _ => PathBuf::from("state"),
+    };
+    let params = PromotionParams {
+        state_dir: &state_dir,
+        target_env: target,
+        source: &result.from,
+        target,
+        gates_passed: u32::try_from(result.passed_count()).unwrap_or(u32::MAX),
+        gates_total: u32::try_from(result.gates.len()).unwrap_or(u32::MAX),
+        rollout_strategy: None,
+    };
+    if result.all_passed {
+        log_promotion(&params)
+    } else {
+        log_promotion_failure(&params)
+    }
 }
 
 fn print_table(
@@ -225,5 +253,57 @@ environments:
         let result = cmd_promote(&cfg, "staging", false, true, false);
         assert!(result.is_err());
         assert!(result.unwrap_err().contains("no promotion config"));
+    }
+
+    fn promotion_fixture(dir: &std::path::Path) -> std::path::PathBuf {
+        let cfg = dir.join("forjar.yaml");
+        std::fs::write(
+            &cfg,
+            r#"
+version: "1.0"
+name: test
+machines:
+  m1:
+    hostname: m1
+    addr: 127.0.0.1
+resources:
+  pkg:
+    type: package
+    machine: m1
+    provider: apt
+    packages: [curl]
+environments:
+  dev:
+    description: "Development"
+  prod:
+    description: "Production"
+    promotion:
+      from: dev
+      gates:
+        - script: "true"
+"#,
+        )
+        .unwrap();
+        cfg
+    }
+
+    /// #1453: a real promote writes promotion_completed to state/<env>/events.jsonl.
+    #[test]
+    fn promote_appends_promotion_completed_event() {
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = promotion_fixture(dir.path());
+        cmd_promote(&cfg, "prod", false, false, false).unwrap();
+        let log = dir.path().join("state/prod/events.jsonl");
+        let text = std::fs::read_to_string(&log).expect("events.jsonl written");
+        assert!(text.contains("promotion_completed"), "log: {text}");
+    }
+
+    /// #1453: a dry run writes no event.
+    #[test]
+    fn promote_dry_run_writes_no_event() {
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = promotion_fixture(dir.path());
+        cmd_promote(&cfg, "prod", false, true, false).unwrap();
+        assert!(!dir.path().join("state/prod/events.jsonl").exists());
     }
 }

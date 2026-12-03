@@ -4,6 +4,19 @@ use crate::core::types;
 use crate::transport;
 use std::path::Path;
 
+/// #1410: keep only packages whose dpkg status starts with `ii` (installed).
+/// Input lines are `<status-abbrev> <package>`; the package name is returned.
+pub(crate) fn installed_package_names(out: &str) -> Vec<String> {
+    out.lines()
+        .filter_map(|line| {
+            let mut parts = line.split_whitespace();
+            let status = parts.next()?;
+            let name = parts.next()?;
+            (status.starts_with("ii")).then(|| name.to_string())
+        })
+        .collect()
+}
+
 fn scan_packages(
     machine: &types::Machine,
     machine_name: &str,
@@ -17,10 +30,11 @@ fn scan_packages(
     }
 
     // Smart mode: only manually installed packages (not auto-installed deps)
+    // #1410: the status column keeps removed (`rc`) packages out of the scan.
     let script = if smart {
         "apt-mark showmanual 2>/dev/null | sort"
     } else {
-        "dpkg-query -W -f='${Package}\\n' 2>/dev/null | sort | head -100"
+        "dpkg-query -W -f='${db:Status-Abbrev} ${Package}\\n' 2>/dev/null | sort | head -100"
     };
 
     // Smart mode: get base system packages to exclude
@@ -32,9 +46,14 @@ fn scan_packages(
 
     match transport::exec_script(machine, script) {
         Ok(output) => {
-            let packages: Vec<&str> = output
-                .stdout
-                .lines()
+            let names: Vec<String> = if smart {
+                output.stdout.lines().map(String::from).collect()
+            } else {
+                installed_package_names(&output.stdout)
+            };
+            let packages: Vec<&str> = names
+                .iter()
+                .map(String::as_str)
                 .filter(|l| !l.is_empty())
                 .filter(|l| !smart || !base_packages.contains(*l))
                 .take(if smart { 200 } else { 50 })
@@ -181,6 +200,26 @@ fn scan_users(machine: &types::Machine, machine_name: &str, verbose: bool) -> (S
     (yaml, count)
 }
 
+/// Split one crontab line into (schedule, command) (#1407). The five schedule
+/// fields are separated by any run of spaces or tabs; the rest of the line is the
+/// command. None when the line has fewer than five fields or no command.
+pub(crate) fn split_cron_line(line: &str) -> Option<(String, String)> {
+    let mut rest = line.trim_start();
+    let mut fields: Vec<&str> = Vec::with_capacity(5);
+    for _ in 0..5 {
+        let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
+        if end == 0 {
+            return None;
+        }
+        fields.push(&rest[..end]);
+        rest = rest[end..].trim_start();
+    }
+    if rest.is_empty() {
+        return None;
+    }
+    Some((fields.join(" "), rest.to_string()))
+}
+
 fn scan_cron(machine: &types::Machine, machine_name: &str, verbose: bool) -> (String, usize) {
     let mut yaml = String::new();
     let mut count = 0;
@@ -192,10 +231,7 @@ fn scan_cron(machine: &types::Machine, machine_name: &str, verbose: bool) -> (St
         Ok(output) => {
             let jobs: Vec<&str> = output.stdout.lines().filter(|l| !l.is_empty()).collect();
             for (i, job) in jobs.iter().enumerate() {
-                let parts: Vec<&str> = job.splitn(6, ' ').collect();
-                if parts.len() >= 6 {
-                    let schedule = parts[..5].join(" ");
-                    let command = parts[5];
+                if let Some((schedule, command)) = split_cron_line(job) {
                     let id = format!("cron-job-{}", i + 1);
                     yaml.push_str(&format!("  {id}:\n"));
                     yaml.push_str("    type: cron\n");

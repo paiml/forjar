@@ -281,3 +281,7 @@ fn get_operator_identity() -> String {
         .unwrap_or_else(|_| "unknown".to_string());
     format!("{user}@{host}")
 }
+
+#[cfg(test)]
+#[path = "machine_tests_failed_dep.rs"]
+mod tests_failed_dep;

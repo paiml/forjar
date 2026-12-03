@@ -18,6 +18,13 @@ use crate::core::types::Resource;
 /// Checks: .wasm file exists, has correct magic bytes, is within size budget.
 pub fn check_script(resource: &Resource) -> String {
     let path = resource.path.as_deref().unwrap_or("/dev/null");
+    // #1445: absent converges when the bundle is gone.
+    if resource.state.as_deref() == Some("absent") {
+        return format!(
+            "set -euo pipefail\nif [ -e {q} ]; then\n  echo 'wasm=present'\n  exit 1\nfi\necho 'wasm=absent'\n",
+            q = sh_squote(path)
+        );
+    }
     let pq = sh_squote(path);
 
     let mut script = String::from("set -euo pipefail\n__fj_diverged=0\n");
@@ -52,6 +59,10 @@ pub fn check_script(resource: &Resource) -> String {
 /// copies from source. If `content` is set, writes inline.
 pub fn apply_script(resource: &Resource) -> String {
     let path = resource.path.as_deref().unwrap_or("/dev/null");
+    // #1445: state: absent removes the bundle and deploys nothing.
+    if resource.state.as_deref() == Some("absent") {
+        return format!("set -euo pipefail\nrm -f {}\n", sh_squote(path));
+    }
     let pq = sh_squote(path);
     let mut script = String::from("set -euo pipefail\n");
 
@@ -171,6 +182,32 @@ mod tests {
         assert!(apply.contains(want), "apply path not quoted: {apply}");
         let check = check_script(&r);
         assert!(check.contains(want), "check path not quoted: {check}");
+    }
+
+    /// #1445: state: absent removes the bundle and deploys nothing.
+    #[test]
+    fn wasm_absent_check_passes_only_when_gone() {
+        let yaml = "type: wasm_bundle\npath: /opt/app/bundle.wasm\nstate: absent";
+        let r: Resource = serde_yaml_ng::from_str(yaml).unwrap();
+        let script = check_script(&r);
+        assert!(
+            script.contains("if [ -e '/opt/app/bundle.wasm' ]; then"),
+            "{script}"
+        );
+        assert!(!script.contains("wasm=missing"), "{script}");
+    }
+
+    #[test]
+    fn wasm_absent_removes_and_does_not_deploy() {
+        let yaml =
+            "type: wasm_bundle\npath: /opt/app/bundle.wasm\nsource: dist/app.wasm\nstate: absent";
+        let r: Resource = serde_yaml_ng::from_str(yaml).unwrap();
+        let apply = apply_script(&r);
+        assert!(
+            apply.contains("rm -f '/opt/app/bundle.wasm'"),
+            "apply: {apply}"
+        );
+        assert!(!apply.contains("cp -r"), "absent must not deploy: {apply}");
     }
 
     #[test]
