@@ -172,7 +172,11 @@ echo "$*" >> "${GH_LOG:-/dev/null}"
 case "$*" in
   *"--method POST"*statuses*)
     for a in "$@"; do case $a in state=*) echo "${a#state=}" ;; esac; done ;;
-  *"run rerun"*) exit 0 ;;
+  *"run rerun"*) [ "${STUB_RERUN_FAIL:-0}" = 1 ] && exit 1; exit 0 ;;
+  *"run view"*) [ "${STUB_LOGVIEW_FAIL:-0}" = 1 ] && exit 1; exit 0 ;;
+  *"actions/runs?"*) [ "${STUB_RUNS_FAIL:-0}" = 1 ] && exit 1; cat "${STUB_RUNS_TSV:-/dev/null}" ;;
+  *"check-runs"*) [ "${STUB_CHECKS_FAIL:-0}" = 1 ] && exit 1; cat "${STUB_CHECKS_TSV:-/dev/null}" ;;
+  *"actions/runs/"*) echo "${STUB_RUN_STATUS:-completed}" ;;
   *commits/*pulls*) [ "${STUB_PULLS_FAIL:-0}" = 1 ] && exit 1; printf '%s\n' "${STUB_PULLS-}" ;;
   *) [ "${STUB_DEFAULT_FAIL:-0}" = 1 ] && exit 1; printf '%s\n' "${STUB_DEFAULT-}" ;;
 esac
@@ -282,8 +286,60 @@ post_case post-empty-diff-pass-stays-PASS DECIDE "$ALL_OK" "" "" "CI	success	1
 PR Gate	success	1" "CI	1	1	completed	success	1
 PR Gate	2	2	completed	success	1" 0 success
 
+# a refused rerun of an INFRA run whose status is already queued is WAIT for that run, not a failure: exit 0, posted error
+export STUB_RERUN_FAIL=1 STUB_RUN_STATUS=queued
+post_case post-refused-rerun-queued-WAITs-exit-0 DECIDE "$DEF_FAIL" "runner lost: connection reset" "src/lib.rs" "CI	success	1
+PR Gate	failure	1" "CI	1	1	completed	success	1
+PR Gate	2	2	completed	failure	1" 0 error
+unset STUB_RERUN_FAIL STUB_RUN_STATUS
+
+# collect (gate-verdict-collect.sh) in a git checkout: a head with no PR, diffed against the default branch
+COLLECT_SH=$(cd "$(dirname "$SCRIPT")" && pwd)/gate-verdict-collect.sh
+RUNS_OK="CI	1	1	completed	success	1
+PR Gate	2	2	completed	success	1"
+CHECKS_OK="1	authorize	completed	success
+2	no-pull-request-target	completed	success"
+# collect_case NAME WANT_STATE EVENT_BASE RUNS_TSV CHECKS_TSV
+collect_case() {
+  n=$((n + 1))
+  c="$W/collect-$n"; mkdir -p "$c"
+  printf '%s\n' "$4" > "$c/runs.in"
+  printf '%s\n' "$5" > "$c/checks.in"
+  (cd "$G" && RUNNER_TEMP="$c" REPO=paiml/forjar SHA="$HEAD_SHA" BASE_REF="$3" \
+    STUB_RUNS_TSV="$c/runs.in" STUB_CHECKS_TSV="$c/checks.in" \
+    sh "$COLLECT_SH" > "$c/out" 2>&1); rc=$?
+  got=$(cat "$c/state" 2>/dev/null)
+  if [ "$rc" -eq 0 ] && [ "$got" = "$2" ]; then
+    printf 'PASS  %s (state %s)\n' "$1" "$got"
+  else
+    red=$((red + 1)); printf 'FAIL  %s: want state %s exit 0, got state "%s" exit %s\n' "$1" "$2" "$got" "$rc"
+  fi
+}
+export STUB_PULLS="" STUB_DEFAULT=main
+collect_case collect-both-completed-DECIDE DECIDE main "$RUNS_OK" "$CHECKS_OK"
+collect_case collect-pr-gate-running-WAIT WAIT main "CI	1	1	completed	success	1
+PR Gate	2	2	in_progress	none	1" "$CHECKS_OK"
+collect_case collect-headless-default-branch-DECIDE DECIDE "" "$RUNS_OK" "$CHECKS_OK"
+export STUB_PULLS_FAIL=1
+collect_case collect-base-read-failed-UNMEASURED UNMEASURED "" "$RUNS_OK" "$CHECKS_OK"
+unset STUB_PULLS_FAIL
+collect_case collect-unreadable-diff-UNMEASURED UNMEASURED no-such-branch "$RUNS_OK" "$CHECKS_OK"
+
+# end to end: a failed base read leaves UNMEASURED in the state file, and the verdict step posts error and exits 1
+n=$((n + 1))
+c="$W/e2e"; mkdir -p "$c"; printf '%s\n' "$RUNS_OK" > "$c/runs.in"; printf '%s\n' "$CHECKS_OK" > "$c/checks.in"; : > "$c/gh.log"
+(cd "$G" && RUNNER_TEMP="$c" REPO=paiml/forjar SHA="$HEAD_SHA" BASE_REF="" STUB_PULLS_FAIL=1 STUB_DEFAULT=main \
+  STUB_RUNS_TSV="$c/runs.in" STUB_CHECKS_TSV="$c/checks.in" sh "$COLLECT_SH" > "$c/collect.out" 2>&1)
+RUNNER_TEMP="$c" REPO=paiml/forjar SHA="$HEAD_SHA" PR_NUMBER=1 GH_LOG="$c/gh.log" \
+  GITHUB_STEP_SUMMARY="$c/summary" GITHUB_OUTPUT="$c/output" sh "$POST_SH" > "$c/post.out" 2>&1; rc=$?
+if [ "$rc" -eq 1 ] && grep -q 'statuses.* -f state=error ' "$c/gh.log"; then
+  printf 'PASS  e2e-base-read-failed-posts-error-exit-1 (state %s)\n' "$(cat "$c/state")"
+else
+  red=$((red + 1)); printf 'FAIL  e2e-base-read-failed-posts-error-exit-1: exit %s, state "%s"\n' "$rc" "$(cat "$c/state" 2>/dev/null)"
+fi
+
 # the workflow file runs the helpers; the verdict step and its POST text live in the post script
-wf_row gate-verdict-base-helper 'scripts/guards/gate-verdict-base.sh'
+wf_row gate-verdict-collect-step 'run: sh scripts/guards/gate-verdict-collect.sh'
 wf_row gate-verdict-post-helper 'scripts/guards/gate-verdict-post.sh'
 # defect 5: the header and the step name say four states, not three
 wf_row header-says-four-states "the PR gate's one verdict, PASS, DEFECT, INFRA or UNMEASURED"
