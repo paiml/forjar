@@ -65,6 +65,8 @@ mod tests_docker;
 #[cfg(test)]
 mod tests_docker_b;
 #[cfg(test)]
+mod tests_docker_c;
+#[cfg(test)]
 mod tests_file;
 #[cfg(test)]
 mod tests_file_b;

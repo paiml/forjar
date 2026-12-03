@@ -32,7 +32,8 @@ fn repodigest_check(image: &str) -> String {
 
 /// Shell fragment: `docker ps -a` filtered to `name` (anchored), printing the matched names.
 /// Its exit status is docker's own: a daemon error is a failed call, never an empty listing.
-/// The filter is a regex, so callers compare the printed output for exact equality.
+/// The filter is a regex (`web.1` also lists `webx1`), so callers match a whole printed
+/// line with `grep -Fx`, never the whole output.
 fn ps_named(name: &str) -> String {
     format!(
         "docker ps -a --filter {} --format {}",
@@ -70,7 +71,7 @@ pub fn check_script(resource: &Resource) -> String {
             return verdict::check_script_from(&[
                 answered,
                 verdict::assert_that(
-                    &format!("[ \"$({} 2>/dev/null)\" != {n} ]", ps_named(name)),
+                    &format!("! {} 2>/dev/null | grep -Fxq -- {n}", ps_named(name)),
                     &format!("absent:{name}"),
                     &format!("present:{name}"),
                 ),
@@ -82,7 +83,7 @@ pub fn check_script(resource: &Resource) -> String {
             return verdict::check_script_from(&[
                 answered,
                 verdict::assert_that(
-                    &format!("[ \"$({} 2>/dev/null)\" = {n} ]", ps_named(name)),
+                    &format!("{} 2>/dev/null | grep -Fxq -- {n}", ps_named(name)),
                     &format!("exists:{name}"),
                     &format!("missing:{name}"),
                 ),
@@ -154,7 +155,7 @@ pub fn apply_script(resource: &Resource) -> String {
         "stopped" => format!(
             "set -euo pipefail\n\
              out=\"$({})\"\n\
-             [ \"$out\" = {n} ] || {{ echo {} >&2; exit 1; }}\n\
+             printf '%s\\n' \"$out\" | grep -Fx -- {n} >/dev/null || {{ echo {} >&2; exit 1; }}\n\
              docker stop {n}",
             ps_named(name),
             sh_squote(&format!("no such container, cannot stop: {name}"))

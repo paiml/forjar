@@ -1,7 +1,7 @@
 use super::docker::*;
 use crate::core::types::{MachineTarget, Resource, ResourceType};
 
-fn make_docker_resource(name: &str, image: &str) -> Resource {
+pub(super) fn make_docker_resource(name: &str, image: &str) -> Resource {
     Resource {
         phony: false,
         resource_type: ResourceType::Docker,
@@ -417,102 +417,4 @@ fn test_docker_apply_stop_then_run() {
         script.contains("'myapp:v2'"),
         "run must reference image: {script}"
     );
-}
-
-/// Run the generated script for `state` with a fake `docker` on PATH.
-/// Returns (exit 0?, stdout).
-fn run_with_fake_docker(
-    state: &str,
-    fake_docker_body: &str,
-    script: fn(&Resource) -> String,
-) -> (bool, String) {
-    use std::os::unix::fs::PermissionsExt;
-    let dir = tempfile::tempdir().unwrap();
-    let p = dir.path().join("docker");
-    std::fs::write(&p, format!("#!/bin/sh\n{fake_docker_body}\n")).unwrap();
-    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let mut r = make_docker_resource("web", "nginx:1");
-    r.state = Some(state.to_string());
-    let path = format!(
-        "{}:{}",
-        dir.path().display(),
-        std::env::var("PATH").unwrap_or_default()
-    );
-    let out = std::process::Command::new("sh")
-        .arg("-c")
-        .arg(script(&r))
-        .env("PATH", path)
-        .output()
-        .unwrap();
-    (
-        out.status.success(),
-        String::from_utf8_lossy(&out.stdout).to_string(),
-    )
-}
-
-/// Run a check script with a fake `docker` on PATH; true when it exits 0.
-fn docker_check_passes(state: &str, fake_docker_body: &str) -> bool {
-    run_with_fake_docker(state, fake_docker_body, check_script).0
-}
-
-/// Run the apply script with a fake `docker` on PATH; true when it exits 0.
-fn docker_apply_succeeds(state: &str, fake_docker_body: &str) -> bool {
-    run_with_fake_docker(state, fake_docker_body, apply_script).0
-}
-
-/// #1426 / forjar#1538: absent passes only when docker answered and lists no such container.
-#[test]
-fn docker_check_absent_passes_when_docker_answers_with_nothing() {
-    assert!(docker_check_passes("absent", "exit 0"));
-}
-
-/// A daemon error is not an absent container: every docker call failing must fail the check.
-#[test]
-fn docker_check_absent_fails_when_docker_errors_on_every_call() {
-    assert!(!docker_check_passes("absent", "exit 1"));
-}
-
-/// A listed container is present, so absent fails.
-#[test]
-fn docker_check_absent_fails_when_container_is_listed() {
-    assert!(!docker_check_passes("absent", "echo web"));
-}
-
-/// A missing container is not stopped: the check fails and its words never say running.
-#[test]
-fn docker_check_stopped_fails_on_missing_container_not_running() {
-    let body = "case \"$1\" in inspect) exit 1;; esac";
-    let (ok, out) = run_with_fake_docker("stopped", body, check_script);
-    assert!(!ok, "missing container must not be stopped: {out}");
-    assert!(
-        out.contains("missing:web"),
-        "must name the missing container: {out}"
-    );
-    assert!(!out.contains("running:"), "must not say running: {out}");
-}
-
-/// #1426: state stopped is converged when .State.Running is false.
-#[test]
-fn docker_check_stopped_passes_on_false() {
-    let body = "case \"$1\" in ps) echo web;; inspect) echo false;; esac";
-    assert!(docker_check_passes("stopped", body));
-}
-
-/// Apply for stopped on a missing container fails clearly instead of reporting success.
-#[test]
-fn docker_apply_stopped_missing_container_exits_nonzero() {
-    assert!(!docker_apply_succeeds("stopped", "exit 0"));
-}
-
-/// Apply for stopped on a container that exists succeeds, including when already stopped.
-#[test]
-fn docker_apply_stopped_existing_container_succeeds() {
-    let body = "case \"$1\" in ps) echo web;; stop) exit 0;; esac";
-    assert!(docker_apply_succeeds("stopped", body));
-}
-
-/// A daemon error on the apply path is a failure, not a silent success.
-#[test]
-fn docker_apply_stopped_daemon_error_exits_nonzero() {
-    assert!(!docker_apply_succeeds("stopped", "exit 1"));
 }
