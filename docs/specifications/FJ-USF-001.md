@@ -970,4 +970,12 @@ Only what the rulings do not already answer.
 | Q6 | Yes. A verified-move class up to 1,500 lines, for track A only. All other PRs keep 400 lines. |
 | B13 (narrowed) | The verifier `host-b` is a locked cloud instance with no login path that signs through a managed key, not a lab box. The same binary and key move to the serverless platform when W lands. |
 
-Q2 to Q5 and Q7 to Q9 are open.
+| Q2 | Local coding workers are removed until a model passes the parity mark. Local work stays on classify, summarise and triage. |
+| Q3 | The pin is the newest patch of the previous minor line. |
+| Q4 | Review lanes run on `host-b`, each with its own user, signing key and model credential. The author session only requests a review. |
+| Q5 | An andon covering every agent clears itself from `host-b` once the condition is measured gone for two ticks. Break-glass andons are cleared only by the owner. |
+| Q7 | The shell judge is not retired in this spec. Shell and Rust predicates both run, ANDed. |
+| Q8 | The companion spec is scrubbed in text only (S02). `main` is not rewritten. |
+| Q9 | Signature checks use OpenSSH in verifier v0; a pure-Rust crate later if it passes `cargo deny`. |
+
+No open questions remain (09:15 Madrid).
