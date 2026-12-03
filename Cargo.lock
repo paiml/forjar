@@ -1176,6 +1176,9 @@ dependencies = [
 [[package]]
 name = "forjar-local"
 version = "1.34.3"
+dependencies = [
+ "proptest",
+]
 
 [[package]]
 name = "form_urlencoded"
