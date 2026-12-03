@@ -37,6 +37,10 @@ pub struct SqsSpec {
     #[serde(rename = "sqs_sse", skip_serializing_if = "Option::is_none")]
     pub sse: Option<bool>,
     /// Queue tags.
-    #[serde(rename = "sqs_tags", skip_serializing_if = "BTreeMap::is_empty")]
+    #[serde(
+        rename = "sqs_tags",
+        default,
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
     pub tags: BTreeMap<String, String>,
 }
