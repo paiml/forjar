@@ -51,7 +51,11 @@ fn destroy_single_resource(
 }
 
 /// Clean up state lock files for the given machines.
-fn cleanup_state_files(state_dir: &Path, machines: &[String], machine_filter: Option<&str>) {
+pub(super) fn cleanup_state_files(
+    state_dir: &Path,
+    machines: &[String],
+    machine_filter: Option<&str>,
+) {
     for machine_name in machines {
         if let Some(filter) = machine_filter {
             if machine_name != filter {
@@ -310,9 +314,10 @@ pub(crate) fn cmd_destroy(
     // destroyed — recording the file's config unchanged would pair empty locks
     // with resources still declared, and a later `undo` landing here would
     // re-create everything the destroy removed (the quorum review's poisoned
-    // rollback). So the recorded config drops exactly the resources this run
-    // destroyed; a resource that failed to destroy, or was outside -m, stays.
-    let produced = config_without(&config, &succeeded_resources, &held_before);
+    // rollback). So the recorded config drops what this run destroyed; a
+    // resource that failed to destroy on a machine this run tried stays, and
+    // one on a machine outside -m stays only where that machine's lock holds it.
+    let produced = config_without(&config, &succeeded_resources, &held_before, machine_filter);
     super::apply_snapshot::maybe_record_generation(&produced, state_dir, false, verbose);
 
     println!();

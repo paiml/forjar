@@ -7,17 +7,20 @@ use std::path::Path;
 
 /// forjar#449: `config` with each destroyed resource narrowed to the machines
 /// it still exists on, and dropped once it exists on none (see the generation
-/// note in [`cmd_destroy`](super::destroy::cmd_destroy)). A generation must not declare a resource on a
-/// machine this run destroyed it on, or `undo` to it re-creates it there.
+/// note in [`cmd_destroy`](super::destroy::cmd_destroy)). A generation must not
+/// declare a resource on a machine this run destroyed it on, or `undo` to it
+/// re-creates it there. `machine_filter` is the `-m` filter: the machines this
+/// run tried are the ones it passes.
 pub(super) fn config_without(
     config: &types::ForjarConfig,
     destroyed: &std::collections::HashMap<String, Vec<String>>,
     held: &std::collections::HashMap<String, std::collections::HashSet<String>>,
+    machine_filter: Option<&str>,
 ) -> types::ForjarConfig {
     let mut produced = config.clone();
     for (id, res) in &config.resources {
         let targets = destroy_target_machines(res, None);
-        let remaining = machines_remaining(id, res, destroyed, held);
+        let remaining = machines_remaining(id, res, destroyed, held, machine_filter);
         if remaining.is_empty() {
             produced.resources.shift_remove(id);
         } else if remaining.len() != targets.len() {
@@ -37,37 +40,43 @@ pub(super) fn machine_target(mut machines: Vec<String>) -> types::MachineTarget 
     types::MachineTarget::Multiple(machines)
 }
 
-/// The machines `id` still exists on after this run: every target that held
-/// `id` before this run and that this run did not destroy it on. A failed
-/// destroy leaves the resource on its machine. A target whose lock was read and
-/// lacked `id` (an earlier run destroyed it there) does not hold it now. A
-/// target with no readable lock (absent lock file or state dir) counts as
-/// holding it, so a resource is only dropped on proof that it is gone.
+/// The machines `id` still exists on after this run. The rule:
+/// 1. A machine this run tried (it passes the `-m` filter) keeps `id` when the
+///    destroy there did not succeed, whatever its lock says; it loses `id` when
+///    the destroy succeeded.
+/// 2. A machine this run did not try (outside `-m`) keeps `id` only when its
+///    lock was read and holds it. A lock that lacks `id`, or no lock file at
+///    all (the state records nothing there), drops it. A lock that cannot be
+///    read is assumed to hold it (see [`held_before_run`]), so it is kept.
 fn machines_remaining(
     id: &str,
     res: &types::Resource,
     destroyed: &std::collections::HashMap<String, Vec<String>>,
     held: &std::collections::HashMap<String, std::collections::HashSet<String>>,
+    machine_filter: Option<&str>,
 ) -> Vec<String> {
+    let tried = destroy_target_machines(res, machine_filter);
     destroy_target_machines(res, None)
         .into_iter()
-        .filter(|machine| held.get(*machine).is_none_or(|ids| ids.contains(id)))
         .filter(|machine| {
-            !destroyed
-                .get(*machine)
-                .is_some_and(|ids| ids.iter().any(|d| d == id))
+            if tried.contains(machine) {
+                !destroyed
+                    .get(*machine)
+                    .is_some_and(|ids| ids.iter().any(|d| d == id))
+            } else {
+                held.get(*machine).is_some_and(|ids| ids.contains(id))
+            }
         })
         .map(str::to_string)
         .collect()
 }
 
-/// Which resource ids each configured machine's lock holds before this run,
-/// across every machine (the `-m` filter does not apply: a machine outside it
-/// still counts toward what the generation records). A machine with no lock
-/// file has no entry, and `machines_remaining` counts it as holding everything.
-/// If any lock cannot be read, every machine a resource targets is assumed to
-/// hold it: the pre-fix behaviour, so an unreadable lock never drops a resource
-/// from the recorded config.
+/// Which resource ids each targeted machine's lock holds before this run, across
+/// every machine (the `-m` filter does not apply). A machine with no lock file
+/// has no entry, which `machines_remaining` reads as holding nothing on a
+/// machine this run did not try. If any lock cannot be read, every machine a
+/// resource targets is assumed to hold it: the pre-fix behaviour, so an
+/// unreadable lock never drops a resource from the recorded config.
 pub(super) fn held_before_run(
     config: &types::ForjarConfig,
     state_dir: &Path,
