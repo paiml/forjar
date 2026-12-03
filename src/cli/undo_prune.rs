@@ -144,6 +144,19 @@ mod tests {
     }
 
     #[test]
+    fn narrowed_config_keeps_only_machines_where_resource_is_gone() {
+        let yaml = concat!(
+            "version: \"1.0\"\nname: x\n",
+            "machines:\n  m: { hostname: h, addr: 127.0.0.1 }\n  n: { hostname: h2, addr: 127.0.0.2 }\n",
+            "resources:\n",
+            "  a: { type: file, machine: [m, n], path: /tmp/a }\n"
+        );
+        let cfg: ForjarConfig = serde_yaml_ng::from_str(yaml).unwrap();
+        let n = narrowed_config(&cfg, &["a".to_string()]);
+        assert_eq!(n.resources["a"].machine.to_vec(), vec!["n"]);
+    }
+
+    #[test]
     fn nothing_absent_is_a_noop_without_touching_the_host() {
         let cur = HashMap::from([("m".to_string(), lock(&["a"]))]);
         let cfg = ForjarConfig::default();
