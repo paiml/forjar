@@ -252,6 +252,9 @@ pub(crate) fn cmd_destroy(
     // FJ-2005: Load locks to capture pre-hash for destroy log
     let locks = super::helpers_state::load_machine_locks(&config, state_dir, machine_filter)
         .unwrap_or_default();
+    // forjar#1590 defect 1: what each machine holds BEFORE this run, across
+    // every machine (not just `-m`'s), read before cleanup deletes the locks.
+    let held_before = held_before_run(&config, state_dir);
     let destroy_log_path = state_dir.join("destroy-log.jsonl");
     let mut destroyed = 0u32;
     let mut failed = 0u32;
@@ -307,7 +310,7 @@ pub(crate) fn cmd_destroy(
     // re-create everything the destroy removed (the quorum review's poisoned
     // rollback). So the recorded config drops exactly the resources this run
     // destroyed; a resource that failed to destroy, or was outside -m, stays.
-    let produced = config_without(&config, &succeeded_resources);
+    let produced = config_without(&config, &succeeded_resources, &held_before);
     super::apply_snapshot::maybe_record_generation(&produced, state_dir, false, verbose);
 
     println!();
@@ -327,11 +330,12 @@ pub(crate) fn cmd_destroy(
 pub(super) fn config_without(
     config: &types::ForjarConfig,
     destroyed: &std::collections::HashMap<String, Vec<String>>,
+    held: &std::collections::HashMap<String, std::collections::HashSet<String>>,
 ) -> types::ForjarConfig {
     let mut produced = config.clone();
     for (id, res) in &config.resources {
         let targets = destroy_target_machines(res, None);
-        let remaining = machines_remaining(id, res, destroyed);
+        let remaining = machines_remaining(id, res, destroyed, held);
         if remaining.is_empty() {
             produced.resources.shift_remove(id);
         } else if remaining.len() != targets.len() {
@@ -351,15 +355,19 @@ pub(super) fn machine_target(mut machines: Vec<String>) -> types::MachineTarget 
     types::MachineTarget::Multiple(machines)
 }
 
-/// The machines `id` still exists on after this run: every target it was not
-/// destroyed on. A failed destroy leaves the resource on its machine.
+/// The machines `id` still exists on after this run: every target whose lock
+/// held `id` before this run and that this run did not destroy it on. A failed
+/// destroy leaves the resource on its machine. A machine whose lock already
+/// lacked `id` (an earlier run destroyed it there) does not hold it now.
 fn machines_remaining(
     id: &str,
     res: &types::Resource,
     destroyed: &std::collections::HashMap<String, Vec<String>>,
+    held: &std::collections::HashMap<String, std::collections::HashSet<String>>,
 ) -> Vec<String> {
     destroy_target_machines(res, None)
         .into_iter()
+        .filter(|machine| held.get(*machine).is_some_and(|ids| ids.contains(id)))
         .filter(|machine| {
             !destroyed
                 .get(*machine)
@@ -367,6 +375,37 @@ fn machines_remaining(
         })
         .map(str::to_string)
         .collect()
+}
+
+/// Which resource ids each configured machine's lock holds before this run,
+/// across every machine (the `-m` filter does not apply: a machine outside it
+/// still counts toward what the generation records). A missing lock means the
+/// machine holds nothing. If any lock cannot be read, every machine a resource
+/// targets is assumed to hold it: the pre-fix behaviour, so an unreadable lock
+/// never drops a resource from the recorded config.
+fn held_before_run(
+    config: &types::ForjarConfig,
+    state_dir: &Path,
+) -> std::collections::HashMap<String, std::collections::HashSet<String>> {
+    match super::helpers_state::load_machine_locks(config, state_dir, None) {
+        Ok(locks) => locks
+            .into_iter()
+            .map(|(machine, lock)| (machine, lock.resources.keys().cloned().collect()))
+            .collect(),
+        Err(_) => {
+            let mut assumed: std::collections::HashMap<String, std::collections::HashSet<String>> =
+                std::collections::HashMap::new();
+            for (id, res) in &config.resources {
+                for machine in destroy_target_machines(res, None) {
+                    assumed
+                        .entry(machine.to_string())
+                        .or_default()
+                        .insert(id.clone());
+                }
+            }
+            assumed
+        }
+    }
 }
 
 /// Rollback to a previous config revision from git history.
