@@ -223,7 +223,18 @@ fn push_atomic_replace_lines(lines: &mut Vec<String>, path: &str, resource: &Res
         ))
     ));
     lines.push(format!("rm -f {fixed}"));
-    lines.push(format!("if [ -f {p} ]; then cp -p {p} {fixed}; fi"));
+    // Outage (lambda crisis-decider): `cp -p` gives the staged copy the old
+    // file's 0555, and the content write then fails with EACCES. A declared
+    // mode is applied by a `chmod` that runs after the write, so the write bit
+    // is restored here. An undeclared mode keeps the old exact mode.
+    let writable = if resource.mode.is_some() {
+        format!(" && chmod u+w {fixed}")
+    } else {
+        String::new()
+    };
+    lines.push(format!(
+        "if [ -f {p} ]; then cp -p {p} {fixed}{writable}; fi"
+    ));
     push_file_content_lines(lines, &staged, resource);
     push_ownership_lines(lines, &staged, resource);
     for line in &mut lines[start..] {
