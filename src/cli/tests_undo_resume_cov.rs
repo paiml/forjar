@@ -398,3 +398,36 @@ fn init_progress_extracts_resource_ids() {
     assert!(progress.resources.contains_key("app"));
     assert!(progress.resources.contains_key("old"));
 }
+
+/// forjar#1590 defect 3: the target's lock fails its own `.b3` seal. The replay's
+/// integrity gate would refuse, but only after the destroy had already run.
+/// Undo must refuse first: `current` stays on generation 1 and the host is untouched.
+#[test]
+fn undo_refuses_before_any_destroy_when_target_lock_fails_its_b3_seal() {
+    let cfg_dir = tempfile::tempdir().unwrap();
+    let state_dir = tempfile::tempdir().unwrap();
+    let cfg_path = cfg_dir.path().join("forjar.yaml");
+    std::fs::write(&cfg_path, WEB_CONFIG).unwrap();
+
+    setup_generations(state_dir.path(), 2);
+    let gen0 = state_dir.path().join("generations").join("0");
+    record_lock(&gen0, "web");
+    // A sidecar that seals different bytes: the lock changed after it was sealed.
+    std::fs::write(gen0.join("web").join("state.lock.yaml.b3"), "0".repeat(64)).unwrap();
+
+    let err = super::undo::cmd_undo(&cfg_path, state_dir.path(), 1, None, false, true).unwrap_err();
+    assert!(
+        err.contains("generation 0") && err.contains("integrity"),
+        "expected an integrity refusal naming generation 0, got: {err}"
+    );
+    let current = std::fs::read_link(state_dir.path().join("generations").join("current")).unwrap();
+    assert_eq!(
+        current,
+        std::path::Path::new("1"),
+        "undo moved current before refusing"
+    );
+    assert!(
+        !state_dir.path().join("web").exists(),
+        "undo wrote host state before refusing"
+    );
+}
