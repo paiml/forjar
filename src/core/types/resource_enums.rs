@@ -64,6 +64,8 @@ pub enum ResourceType {
     CloudInstance,
     /// PMAT-1242: one declared private S3 bucket (check asks AWS, never the lock).
     S3Bucket,
+    /// FJ-SERVERLESS-001 W05: one declared IAM role (aws CLI; declaration only in W05a).
+    IamRole,
     /// W04: one SQS queue (check asks AWS, never the lock).
     SqsQueue,
     /// #1266: one fleet AMI baked from a stock base (declaration only in slice 1).
@@ -99,6 +101,7 @@ impl fmt::Display for ResourceType {
             Self::TmpReaper => write!(f, "tmp_reaper"),
             Self::CloudInstance => write!(f, "cloud_instance"),
             Self::S3Bucket => write!(f, "s3_bucket"),
+            Self::IamRole => write!(f, "iam_role"),
             Self::SqsQueue => write!(f, "sqs_queue"),
             Self::AmiBake => write!(f, "ami_bake"),
             Self::Ec2SpotSeat => write!(f, "ec2_spot_seat"),
@@ -234,6 +237,7 @@ mod tests {
             (ResourceType::TmpReaper, "tmp_reaper"),
             (ResourceType::CloudInstance, "cloud_instance"),
             (ResourceType::S3Bucket, "s3_bucket"),
+            (ResourceType::IamRole, "iam_role"),
             (ResourceType::SqsQueue, "sqs_queue"),
             (ResourceType::AmiBake, "ami_bake"),
             (ResourceType::Ec2SpotSeat, "ec2_spot_seat"),

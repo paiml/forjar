@@ -79,6 +79,7 @@ fn classify_destroy(resource: &Resource) -> Reversibility {
         // Queued messages are lost on delete.
         ResourceType::SqsQueue => Reversibility::Irreversible,
         ResourceType::AmiBake => Reversibility::Irreversible,
+        ResourceType::IamRole => Reversibility::Reversible,
         // A spot box is stateless and lifetime-bounded; teardown ships evidence first.
         ResourceType::Ec2SpotSeat => Reversibility::Reversible,
     }

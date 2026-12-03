@@ -1202,6 +1202,46 @@ resources:
 | `s3_versioning` | bool | `true` | Versioning `Enabled`; `false` leaves it unmanaged (S3 can only suspend versioning, never remove it) |
 | `s3_noncurrent_expire_days` | u32 | -- | Expire non-current object versions after this many days (1..=36500); unset leaves lifecycle unmanaged |
 
+## IAM Role
+
+Declare one AWS IAM role as state (FJ-SERVERLESS-001 W05). This slice validates the declaration only; the aws CLI scripts that apply it land in W05b. Wildcards are never accepted: no `*` in any action, resource or managed policy ARN. At this version every `iam_role` is refused at parse time until the validator (W05a part 2) lands.
+
+```yaml
+resources:
+  jobs-runner:
+    type: iam_role
+    machine: localhost
+    iam_role: jobs-runner
+    iam_path: /service/
+    iam_description: Runs the jobs
+    iam_trust:
+      - lambda.amazonaws.com
+    iam_inline_policies:
+      - name: read-jobs
+        statements:
+          - effect: Allow
+            actions: [sqs:ReceiveMessage]
+            resources: [arn:aws:sqs:us-east-1:123456789012:jobs]
+    iam_managed_policy_arns:
+      - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+    iam_max_session_duration: 3600
+    iam_tags:
+      team: infra
+```
+
+### IAM Role Fields
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `iam_role` | string | required | Role name: 1-64 chars of letters, digits and `+=,.@_-` |
+| `iam_path` | string | `/` | IAM path, `/` or `/segment/` |
+| `iam_description` | string | -- | Printable ASCII, at most 1000 chars |
+| `iam_trust` | list | required | Service principals, each `<service>.amazonaws.com` |
+| `iam_inline_policies` | list | `[]` | Each entry has a `name` and `statements`; a statement has `effect` (`Allow` or `Deny`), `actions` (`service:Action`) and `resources` (`arn:aws:` ARNs) |
+| `iam_managed_policy_arns` | list | `[]` | IAM policy ARNs, e.g. `arn:aws:iam::aws:policy/...` |
+| `iam_max_session_duration` | u32 | -- | Seconds, 3600..=43200 |
+| `iam_tags` | map | `{}` | At most 50 tags; keys up to 128 chars, values up to 256 |
+| `state` | string | `present` | `present` or `absent` |
 ## SQS Queue
 
 Declare one Amazon SQS queue as state (W04). The generated scripts shell out to the `aws` CLI, as `s3_bucket` does. This PR declares and validates the fields; check, apply and state query refuse by name until the aws script lands.

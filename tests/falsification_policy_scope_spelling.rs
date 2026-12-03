@@ -44,6 +44,7 @@ const MULTI_WORD: &[(ResourceType, &str)] = &[
     (ResourceType::S3Bucket, "s3_bucket"),
     (ResourceType::SqsQueue, "sqs_queue"),
     (ResourceType::AmiBake, "ami_bake"),
+    (ResourceType::IamRole, "iam_role"),
     (ResourceType::Ec2SpotSeat, "ec2_spot_seat"),
 ];
 
@@ -159,6 +160,7 @@ fn display_is_the_serde_spelling_for_every_variant() {
         ResourceType::S3Bucket,
         ResourceType::SqsQueue,
         ResourceType::AmiBake,
+        ResourceType::IamRole,
         ResourceType::Ec2SpotSeat,
     ];
     for rt in &all {

@@ -4,6 +4,8 @@
 //! (by `@sha256` digest) and `tags` reuse the existing `Resource` fields; the
 //! rest live here, `#[serde(flatten)]`-ed so the YAML stays flat.
 
+use super::iam_role_types::IamSpec;
+
 /// Declaration fields for a `cloud_instance` resource (all optional at the
 /// serde layer; `resources::cloud_instance::spec_of` refuses a bad declaration).
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -196,4 +198,7 @@ pub struct CloudSpec {
         skip_serializing_if = "Option::is_none"
     )]
     pub instance_profile: Option<String>,
+    /// W05a: `iam_role` declaration fields. Flattened, so the YAML keys stay top level.
+    #[serde(flatten)]
+    pub iam: IamSpec,
 }

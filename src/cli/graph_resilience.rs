@@ -18,6 +18,7 @@ fn type_cost(rt: &types::ResourceType) -> u32 {
         R::S3Bucket => 3,
         R::SqsQueue => 3,
         R::AmiBake => 3,
+        R::IamRole => 3,
         R::Ec2SpotSeat => 3,
         // Archival installs a script + two units; the move itself is the timer's.
         R::Service
