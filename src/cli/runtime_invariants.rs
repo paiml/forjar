@@ -6,7 +6,7 @@
 
 use super::helpers::*;
 use crate::core::parser::{matches_scope, resource_has_field};
-use crate::core::types::PolicyRule;
+use crate::core::types::{PolicyRule, PolicyRuleType};
 use std::path::Path;
 
 /// An invariant to monitor at runtime.
@@ -101,7 +101,13 @@ fn collect_policy_invariants(
                 category: "policy".to_string(),
                 expression: format!("all resources have field '{field}'"),
                 scope: "global".to_string(),
-                status: check_field_invariant(config, policy, field),
+                // Only a require rule is a presence check; other rule types that
+                // name a field (limit) keep main's Satisfied reading.
+                status: if policy.rule_type == PolicyRuleType::Require {
+                    check_field_invariant(config, policy, field)
+                } else {
+                    InvariantStatus::Satisfied
+                },
             });
         }
         if let (Some(ref cf), Some(ref cv)) = (&policy.condition_field, &policy.condition_value) {
