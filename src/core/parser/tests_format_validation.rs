@@ -392,3 +392,52 @@ resources:
     let errors = validate_formats(&config);
     assert!(errors.iter().any(|e| e.message.contains("port")));
 }
+
+#[test]
+fn format_health_timeout_fractional_accepted() {
+    let yaml = r#"
+version: "1.0"
+name: hc
+machines:
+  m:
+    hostname: m
+    addr: 127.0.0.1
+resources:
+  api:
+    type: task
+    machine: m
+    task_mode: service
+    command: "python server.py"
+    health_check:
+      command: "curl -sf http://localhost:8080/health"
+      timeout: "1.5s"
+"#;
+    let config: ForjarConfig = serde_yaml_ng::from_str(yaml).unwrap();
+    let errors = validate_formats(&config);
+    assert!(errors.is_empty(), "1.5s must load: {errors:?}");
+}
+
+#[test]
+fn format_health_timeout_unparseable_rejected() {
+    let yaml = r#"
+version: "1.0"
+name: hc
+machines:
+  m:
+    hostname: m
+    addr: 127.0.0.1
+resources:
+  api:
+    type: task
+    machine: m
+    task_mode: service
+    command: "python server.py"
+    health_check:
+      command: "curl -sf http://localhost:8080/health"
+      timeout: "5x"
+"#;
+    let config: ForjarConfig = serde_yaml_ng::from_str(yaml).unwrap();
+    let errors = validate_formats(&config);
+    assert_eq!(errors.len(), 1, "expected one error: {errors:?}");
+    assert!(errors[0].message.contains("health_check.timeout"));
+}
