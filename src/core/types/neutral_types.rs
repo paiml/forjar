@@ -236,3 +236,11 @@ pub fn not_implemented_until(rt: &ResourceType) -> Option<String> {
          (FJ-SERVERLESS-001); the declaration parses and validates"
     ))
 }
+
+/// The YAML key prefixes owned by the five neutral types.
+pub const NEUTRAL_KEY_PREFIXES: &[&str] = &["fn_", "queue_", "wf_", "identity_", "log_"];
+
+/// Whether a key belongs to one of the neutral spec structs.
+pub fn is_neutral_key(key: &str) -> bool {
+    NEUTRAL_KEY_PREFIXES.iter().any(|p| key.starts_with(p))
+}
