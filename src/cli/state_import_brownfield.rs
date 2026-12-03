@@ -167,7 +167,7 @@ fn discover_config_files(resources: &mut Vec<DiscoveredResource>, _machine: &str
     }
 }
 
-fn discover_dir_files(resources: &mut Vec<DiscoveredResource>, dir: &Path) {
+pub(crate) fn discover_dir_files(resources: &mut Vec<DiscoveredResource>, dir: &Path) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
@@ -182,8 +182,14 @@ fn discover_dir_files(resources: &mut Vec<DiscoveredResource>, dir: &Path) {
         if let Ok(meta) = path.metadata() {
             props.insert("size".to_string(), meta.len().to_string());
         }
+        // #1405: the parent directory names the id, so one basename in two directories
+        // (/etc/nginx/mime.types, /etc/apache2/mime.types) keeps two distinct keys.
+        let parent = dir
+            .file_name()
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "root".to_string());
         resources.push(DiscoveredResource {
-            id: format!("file-{}", name.replace('.', "-")),
+            id: format!("file-{parent}-{name}").replace('.', "-"),
             resource_type: "file".to_string(),
             properties: props,
             source: "filesystem".to_string(),
@@ -218,6 +224,13 @@ fn emit_resource_yaml(yaml: &mut String, machine: &str, r: &DiscoveredResource) 
     }
     if let Some(path) = r.properties.get("path") {
         yaml.push_str(&format!("    path: {path}\n"));
+    }
+    // #1406: validation rejects a service with no name; the unit is its name.
+    if r.resource_type == "service" {
+        if let Some(unit) = r.properties.get("unit") {
+            let name = unit.strip_suffix(".service").unwrap_or(unit);
+            yaml.push_str(&format!("    name: {name}\n"));
+        }
     }
     yaml.push_str(&format!("    tags: [imported, {}]\n", r.source));
 }

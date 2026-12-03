@@ -212,6 +212,51 @@ mod tests {
     }
 
     #[test]
+    fn absent_is_per_machine_when_machines_hold_disjoint_resources() {
+        // Carried over from the #1572 test: `c` lives only on n, so it is gone there.
+        let mut cur = HashMap::new();
+        cur.insert("m".to_string(), lock(&["a", "b"]));
+        cur.insert("n".to_string(), lock(&["c"]));
+        let mut tgt = HashMap::new();
+        tgt.insert("m".to_string(), lock(&["a"]));
+        assert_eq!(
+            absent_from_target(&cur, &tgt),
+            pairs(&[("b", &["m"]), ("c", &["n"])])
+        );
+    }
+
+    #[test]
+    fn narrowed_config_keeps_only_gone_and_drops_edges_into_kept() {
+        // Carried over from the #1572 test: a single-machine config.
+        let yaml = concat!(
+            "version: \"1.0\"\nname: x\n",
+            "machines: { m: { hostname: h, addr: 127.0.0.1 } }\n",
+            "resources:\n",
+            "  a: { type: file, machine: m, path: /tmp/a }\n",
+            "  b: { type: file, machine: m, path: /tmp/b, depends_on: [a] }\n"
+        );
+        let cfg: ForjarConfig = serde_yaml_ng::from_str(yaml).unwrap();
+        let n = narrowed_config(&cfg, &pairs(&[("b", &["m"])]));
+        assert_eq!(n.resources.keys().collect::<Vec<_>>(), vec!["b"]);
+        assert!(n.resources["b"].depends_on.is_empty());
+        assert_eq!(n.resources["b"].machine, MachineTarget::Single("m".into()));
+    }
+
+    #[test]
+    fn narrowed_config_keeps_only_machines_where_resource_is_gone() {
+        // Carried over from the #1572 test: a multi-machine resource gone on n only.
+        let yaml = concat!(
+            "version: \"1.0\"\nname: x\n",
+            "machines:\n  m: { hostname: h, addr: 127.0.0.1 }\n  n: { hostname: h2, addr: 127.0.0.2 }\n",
+            "resources:\n",
+            "  a: { type: file, machine: [m, n], path: /tmp/a }\n"
+        );
+        let cfg: ForjarConfig = serde_yaml_ng::from_str(yaml).unwrap();
+        let n = narrowed_config(&cfg, &pairs(&[("a", &["n"])]));
+        assert_eq!(n.resources["a"].machine.to_vec(), vec!["n"]);
+    }
+
+    #[test]
     fn nothing_absent_is_a_noop_without_touching_the_host() {
         let cur = HashMap::from([("m".to_string(), lock(&["a"]))]);
         let cfg = ForjarConfig::default();
