@@ -117,3 +117,39 @@ fn three_way_form_pr_unset_is_tier2_and_push_is_clean_room() {
         "{push:?}"
     );
 }
+
+/// GitHub evaluates an `if:` that mixes plain text with `${{ }}` as string interpolation, and a
+/// non-empty string is truthy: this job runs on pull_request, so it must be checked (agy lane, 1670).
+#[test]
+fn mixed_plain_and_expression_never_on_pr_guard_is_checked() {
+    let f = guarded(
+        "pr.yml",
+        PR_ON,
+        "github.event_name != 'pull_request' && ${{ needs.classify.outputs.code == 'true' }}",
+    );
+    assert_fail(&f, CAN_REACH);
+}
+
+/// Two `${{ }}` blocks interpolate to a non-empty string on pull_request: the job is checked.
+#[test]
+fn two_expression_blocks_never_on_pr_guard_is_checked() {
+    let f = guarded(
+        "pr.yml",
+        PR_ON,
+        "${{ github.event_name != 'pull_request' && needs.a.outputs.x == '1' }} && ${{ needs.b.outputs.y == '2' }}",
+    );
+    assert_fail(&f, CAN_REACH);
+}
+
+/// A PR-excluded job keeps its structural runs-on refusals: only the PR label check is skipped.
+#[test]
+fn never_on_pr_guard_still_refuses_unevaluable_runs_on() {
+    let mut f = good();
+    f.push((
+        "pr.yml",
+        format!(
+            "on:\n{PR_ON}jobs:\n  guard:\n    if: github.event_name != 'pull_request'\n    runs-on: ${{{{ fromJSON('[\"self-hosted\"]') }}}} extra\n    steps:\n      - run: echo ok\n"
+        ),
+    ));
+    assert_fail(&f, "not one whole expression");
+}

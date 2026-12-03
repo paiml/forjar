@@ -92,25 +92,37 @@ pub(crate) fn check_pr_job(
         check_pr_uses(at, job, uses, all, visited, d);
         return;
     }
+    // Structural runs-on refusals apply to every job; `if_excludes_pr` skips only the PR label check.
+    let pr = job_outcomes(&ctx, job, at.event, d);
     if !at.target && if_excludes_pr(job) {
         return;
     }
-    let pr = job_outcomes(&ctx, job, at.event, d);
     check_pr_labels(&ctx, &pr, d);
 }
 
 /// The comparison that excludes pull_request events, spelled exactly as GitHub writes it.
 pub(crate) const PR_EXCLUDE: &str = "github.event_name != 'pull_request'";
 
-/// True when the job's `if:` provably excludes pull_request events: the whole `if:` (plain or in
-/// `${{ }}`) or its first top-level `&&` conjunct is `PR_EXCLUDE`. Anything else is checked.
+/// True when the job's `if:` provably excludes pull_request events: the whole `if:` is either one
+/// bare expression with no `${{` or `}}` anywhere, or exactly one `${{ ... }}` around the whole
+/// value with no further `${{` or `}}` inside; and its first top-level `&&` conjunct is
+/// `PR_EXCLUDE`. A mixed or multi-block `if:` is string interpolation on GitHub (a non-empty string
+/// is truthy), so it always runs on pull_request and is checked.
 pub(crate) fn if_excludes_pr(job: &Node) -> bool {
     let Some(text) = job.get("if").and_then(Node::text) else {
         return false;
     };
-    let mut expr = text.trim();
-    if let Some(inner) = expr.strip_prefix("${{").and_then(|r| r.strip_suffix("}}")) {
-        expr = inner.trim();
+    let whole = text.trim();
+    let expr = if whole.starts_with("${{") {
+        match whole.strip_prefix("${{").and_then(|r| r.strip_suffix("}}")) {
+            Some(inner) => inner.trim(),
+            None => return false,
+        }
+    } else {
+        whole
+    };
+    if expr.contains("${{") || expr.contains("}}") {
+        return false;
     }
     top_level_conjuncts(expr).is_some_and(|c| c.first() == Some(&PR_EXCLUDE))
 }
