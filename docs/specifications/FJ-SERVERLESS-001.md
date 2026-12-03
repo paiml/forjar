@@ -187,6 +187,9 @@ resources:
     wf_log_sink: router-logs
     wf_tracing: true
     wf_release_channel: live
+    wf_routes:                               # the routing table: one row per consumer; fan_out maps over the rows whose events match
+      - {consumer: agents,    queue: agents,    dead_letter: agents-dlq,    order_by: "repository#pr_number", events: [pull_request, pull_request_review, check_run, check_suite, workflow_run, workflow_job, issue_comment]}
+      - {consumer: mq-events, queue: mq-events, dead_letter: mq-events-dlq, order_by: repository,            events: [pull_request, pull_request_review, check_run, check_suite, push]}
     wf_start_at: route
     wf_steps:
       route:
@@ -195,17 +198,18 @@ resources:
             next: fan_out
         default: drop
       fan_out:
-        map: {over: $.consumers, step: to_consumer}   # consumers resolved from the routing table
+        map: {over: 1consumers, step: to_consumer}   # 1consumers = wf_routes rows whose events include 1event
         end: true
       to_consumer:
         task: queue_send
         queue: $.item.queue
+        timeout_s: 10
         ordering_key: $.item.order_by          # set per consumer by the routing table: agents = repository + "#" + pr_number (13 item 1); mq-events = repository
         dedup_id: $.delivery
         trace: $.traceparent
         retry: [{errors: [task_failed], interval_s: 1, max_attempts: 3, backoff: 2.0, jitter: full}]
         catch: [{errors: [all], next: to_dlq}]
-      to_dlq: {task: queue_send, queue: $.item.dead_letter, ordering_key: $.item.order_by, dedup_id: $.delivery, terminal_dead_letter: true, end: true}   # derives fj:isTerminalDeadLetterSend (N08)
+      to_dlq: {task: queue_send, timeout_s: 10, queue: $.item.dead_letter, ordering_key: $.item.order_by, dedup_id: $.delivery, terminal_dead_letter: true, end: true}   # derives fj:isTerminalDeadLetterSend (N08)
       drop: {succeed: true}
 
   receiver-id:
@@ -290,7 +294,7 @@ resources:
     mq_identity: merge-id                    # App token with the merge role
     mq_merge_as: app                         # never the PR author
     mq_required_checks: [ci/test, ci/lint, ci/comply]
-    mq_entry: {label: merge-queue, min_approvals: 1, receipt: prah-quorum, trailer: Pmat-Ticket}   # section 18, N23, C-25
+    mq_entry: {label: merge-queue, min_approvals: 1, receipt: prah-quorum, receipt_bound_to: head_sha, trailer: Pmat-Ticket}   # section 18, N23, C-25
     mq_priorities: [hotfix, normal]
     mq_hotfix_actors: [arbiter-cop, noahgift]  # 13 item 4: only these may set hotfix
     mq_batch_max: 8
@@ -334,7 +338,7 @@ resources:
 Generator rules:
 - **One binary, every provider.** Entry chosen by environment: Lambda Runtime API loop when `AWS_LAMBDA_RUNTIME_API` is set, otherwise HTTP on `PORT`. Handler code is shared.
 - **Artifact per provider.** aws: deterministic zip with the single entry `bootstrap`, runtime `provided.al2023`, target `x86_64-unknown-linux-musl` or `aarch64-unknown-linux-musl`, ELF arch and static linkage checked. kubernetes and gcp: scratch OCI image of the same binary, by digest.
-- **Trimmed envelope (decision 9).** The receiver forwards `{delivery, event, action, repository, installation, sender, pr_number, head_sha, base_ref, check ids, traceparent, body_sha256, received_at}`. Consumers refetch only what they need, with conditional requests. The receiver verifies `X-Hub-Signature-256` with a constant-time compare BEFORE parsing or queueing anything (no valid signature: 401, nothing queued), rejects bodies over `max_body_kb`, and answers 2xx only after the router start is acknowledged (a durable enqueue); any earlier failure answers 5xx so GitHub records a failed delivery for W26 to re-request. Replay: the FIFO dedup window (5 minutes) is only the first filter. GitHub signatures carry no timestamp, so the lab puller keeps a seen-delivery journal (delivery ids only, no expiry, compacted, on the lab host) and drops any id it has already applied; C-06 "replayed ids dropped" binds to that journal, not to the FIFO window.
+- **Trimmed envelope (decision 9).** The receiver forwards `{delivery, event, action, repository, installation, sender, pr_number, head_sha, base_ref, check ids, traceparent, body_sha256, received_at}`. Consumers refetch only what they need, with conditional requests. The receiver verifies `X-Hub-Signature-256` with a constant-time compare BEFORE parsing or queueing anything (no valid signature: 401, nothing queued), rejects bodies over `max_body_kb`, and answers 2xx only after the router start is acknowledged (a durable enqueue); any earlier failure answers 5xx so GitHub records a failed delivery for W26 to re-request. Replay: the FIFO dedup window (5 minutes) is only the first filter. GitHub signatures carry no timestamp, so the lab puller keeps a seen-delivery journal (delivery id and body_sha256, no expiry, compacted, on the lab host) and drops an event whose delivery id OR signed body digest was already seen and drops any id it has already applied; C-06 "replayed ids dropped" binds to that journal, not to the FIFO window.
 - **Workflow.** Neutral step set equals what every renderer and our runner support: task, choice, pass, wait, succeed, fail, map, retry, catch; typed tasks `queue_send`, `function_invoke`, `workflow_start`, `wait_for_callback`, `pool_scale`, `pool_set_release`, `provider_call`.
 - **Identity.** Grants are the normal path; raw provider policy is an override and goes through the wildcard shapes. `tracing` is the one built-in grant target: the provider's trace sink (X-Ray on aws), write only. Every other grant target is a declared resource or a `secret:` name.
 
@@ -343,7 +347,7 @@ Generator rules:
 | Neutral | aws rendering |
 |---|---|
 | `function` | `lambda_function` (`lambda_runtime: provided.al2023`, `lambda_handler: bootstrap`, `lambda_arch`, `lambda_tracing: active`, `lambda_alias`, `lambda_keep_versions`, `lambda_reserved_concurrency`, collector extension layer) |
-| `fn_endpoint` | `lambda_url` (`url_auth: none`, `url_verify: github_hmac_sha256`, `url_qualifier: live`) |
+| `fn_endpoint` | `lambda_url`: `public: true` renders `url_auth: none` with `url_verify: github_hmac_sha256` (N01); `public: false` renders `url_auth: AWS_IAM` and is never unauthenticated; `url_qualifier: live` |
 | `queue` | `sqs_queue` (`sqs_fifo`, `sqs_dedup`, `sqs_visibility_timeout_s`, `sqs_receive_wait_s`, `sqs_sse`, `sqs_dlq`, `sqs_max_receive`, redrive allow policy) |
 | `workflow` | `state_machine` (`express` for `short`, `standard` for `durable`; Amazon States Language as canonical JSON; version plus alias) |
 | workflow trigger | `event_rule` |
@@ -492,6 +496,11 @@ fj:N21_MqEventFedNoPolling a sh:NodeShape ; sh:targetClass fj:MergeQueue ;
 fj:N22_MqHotfixActorsBounded a sh:NodeShape ; sh:targetClass fj:MergeQueue ;
   sh:property [ sh:path fj:priorities ; sh:in ( "hotfix" "normal" ) ] ;
   sh:property [ sh:path fj:hotfixActors ; sh:minCount 1 ; sh:in ( "arbiter-cop" "noahgift" ) ] .
+
+fj:N23_MqEntryReceiptBound a sh:NodeShape ; sh:targetClass fj:MergeQueue ;
+  sh:property [ sh:path fj:entryReceipt ; sh:hasValue "prah-quorum" ] ;
+  sh:property [ sh:path fj:entryReceiptBoundTo ; sh:hasValue "head_sha" ] ;
+  sh:property [ sh:path fj:entryTrailer ; sh:hasValue "Pmat-Ticket" ] .
 ```
 
 ### 3.4 Provider-specific shapes
@@ -554,7 +563,7 @@ One YAML per contract in `contracts/neutral/`. Stated on the neutral model; chec
 - Core: pure state machine `(state, command, now) -> (state, events)` with injected clock: ack timeout, long poll, delivery count, dead-letter, ordering-key lock, dedup window, retention, replay.
 - Fronts: SQS JSON protocol subset (`SendMessage`, `SendMessageBatch`, `ReceiveMessage`, `DeleteMessage`, `ChangeMessageVisibility`, `GetQueueAttributes`, `GetQueueUrl`, `StartMessageMoveTask`, `ListMessageMoveTasks`). Pub/Sub and NATS fronts optional later; the neutral `QueueApi` trait is the contract.
 - Unknown actions error. JSONL journal under `state/local/queues/`.
-- Every local listener (Runtime API emulator, SQS front, HTTP mode) binds 127.0.0.1 only; a non-loopback bind address is refused at start. The webhook path opens no inbound port on the lab network, and nothing on the lab network is reachable from the internet (lane ruling, 3 Dec); lab-internal services of the K set (JetStream, Ingress) stay on the lab network only.
+- Every local listener (Runtime API emulator, SQS front, HTTP mode) binds 127.0.0.1 only; a non-loopback bind address is refused at start. The webhook path opens no inbound port on the lab network, and nothing on the lab network is reachable from the internet (lane ruling, 3 Dec). W and M open no listener on the lab network at all; whether the K set may (JetStream, Ingress) is decided at the go after M10 (risk 17).
 - One conformance suite: local core, and gated against SQS, JetStream, Pub/Sub.
 
 ### 5.3 Local workflow runner (ours)
@@ -701,7 +710,7 @@ What this does and does not fix:
 
 | Stage | Artifact checked | Shapes or contracts | What blocks | Falsifier | Local command |
 |---|---|---|---|---|---|
-| 1 Author | Neutral YAML as author graph; neutral plan graph; Cargo metadata agreement; no `cargo lambda deploy` | N01 to N22 | `forjar validate`, `forjar plan` exit non-zero | One bad YAML per shape rejected with its id; a disagreeing `[package.metadata.lambda]` rejected | `forjar validate --shapes` |
+| 1 Author | Neutral YAML as author graph; neutral plan graph; Cargo metadata agreement; no `cargo lambda deploy` | N01 to N23 | `forjar validate`, `forjar plan` exit non-zero | One bad YAML per shape rejected with its id; a disagreeing `[package.metadata.lambda]` rejected | `forjar validate --shapes` |
 | 2 Render | Each rendering: ASL, IAM JSON, launch template, fleet request, Kubernetes manifests, Workflows source | A01 to A06, K01 to K06, G01, G02; C-13 renderer tests | Render fails; no plan sealed | Hand-edited renderings (wildcard action, privileged pod, tag image) rejected; a renderer mutation that drops a catch is caught | `forjar plan --rendered --provider <p> --shapes` |
 | 3 Build | Function binaries, merge queue code, runner image, forjar handlers | C-01, C-02, C-04, C-05, C-06, C-07, C-09, C-10, C-11, C-12, C-14, C-15, C-16, C-17, C-18 as property tests (seeded from fixtures) and Kani harnesses; mutation testing | Build gate fails on a failing contract test or a surviving mutant in contract-bound code | Seeded mutants must die: skip signature compare, drop dedup, off-by-one on cap, fast-forward to an untested commit, skip head check | `make contracts` |
 | 4 Pre-apply | Plan diff as RDF; sealed rendered graphs | N and provider shapes on the after-state; diff shapes (no removed dead-letter, no widened grant, no pointer to an unchecked revision, no removed required check) | `forjar apply` refuses; no skip flag | A plan removing a dead-letter queue or a required check is refused | `forjar apply --dry-run` |
@@ -755,7 +764,7 @@ Each PR under 400 changed lines, files under 500 lines, 95% coverage, clippy cle
 
 | PR | Change | Test |
 |---|---|---|
-| M01 [N] | `merge_queue` type; N18 to N22; measure T and f per repo and record them | one bad fixture per shape |
+| M01 [N] | `merge_queue` type; N18 to N23; measure T and f per repo and record them | one bad fixture per shape |
 | M02 | Model GitHub for tests (refs, PRs, checks, events) | model self-tests |
 | M03 | `examples/merge-queue`: queue state fold from events; priority then FIFO; hotfix actor check (N22) | C-15, C-17 property tests; hotfix by a non-listed actor queues as normal; a PR without the prah receipt or `Pmat-Ticket:` trailer is refused entry (N23, C-25) |
 | M03b | Journal rebuild from GitHub (labels, open PRs, refs) on the model | deleted or corrupt journal rebuilds to the same queue state |
@@ -860,7 +869,7 @@ Practices applied: least privilege per function, workflow, pool and merge identi
 14. **Runtime monitors and andon blast radius.** Sampling or a collector outage hides or fakes violations; one false positive stops applies and merges of the violating resource and its dependents (15 item 4). Collector down counts as "not measured" and blocks only the merge queue's runtime check; a logged human clear is required.
 15. **cargo-lambda reuse.** Whether `cargo-lambda-watch` is usable as a library and passes `cargo deny`: not measured. Fallback is our own emulator. Zig or zigbuild regressions are contained by pins.
 16. **Collector as a Lambda extension.** Cold-start and memory cost not measured; the 5 s receiver timeout and GitHub's 10 s limit leave little room.
-17. **Lab credentials and network.** Short-lived, queue-scoped credentials for the lab puller. No public IP on pool units needs a NAT path or private endpoints; cost not measured.
+17. **Lab credentials and network.** Short-lived, queue-scoped credentials for the lab puller. Decided for W and M: lab-host identities (puller-id, merge-id, and the lab collector writing `tracing`) assume their roles by IAM Roles Anywhere with a lab-CA certificate and 1-hour sessions; no long-lived access key exists. Any lab-network listener for the K set (JetStream, Ingress) is decided at the go after M10, not in this rev. No public IP on pool units needs a NAT path or private endpoints; cost not measured.
 18. **Keeper cutover.** Unlisted behaviour; shadow mode with decision-log comparison; no parity target yet.
 19. **Unverified provider behaviour.** Function URL with weighted alias, short-workflow history via logs only, gcp preemption notice length, lab Kubernetes state.
 
@@ -933,7 +942,7 @@ Timing (binding): the render farm keeps its phase 1 queue (directories on the la
 
 | RENDER-FARM-001 primitive | Neutral resource | aws | lab |
 |---|---|---|---|
-| Queue of chunks, leased, heartbeat | `queue` (lease = ack timeout; heartbeat = lease extension; failed chunk to dead-letter after N attempts) | SQS (standard; chunk key as dedup) | our local queue on the RAID |
+| Queue of chunks, leased, heartbeat | `queue` (lease = ack timeout; heartbeat = lease extension; failed chunk to dead-letter after N attempts) | SQS FIFO (chunk key as dedup id; A03) | our local queue on the RAID |
 | Workers pulling by capability (`cpu`, `gpu`), GPU slots first | `compute_pool` with capabilities; spot units run the render worker beside CI seats (USF v1.6) | EC2 Fleet | fixed lab hosts (lambda RTX 4090, gx10 GB10, intel) |
 | rmedia binary in the image; binary sha in the chunk key | `image_registry` by digest from the pin file | ECR | lab registry (K01 decision) |
 | Assemble after all chunks | `workflow` (map over chunks, wait, join) | Step Functions | our runner |
@@ -969,7 +978,7 @@ Consequences for this spec:
 
 | Item | Rule |
 |---|---|
-| Merge queue entry | A PR enters only with a valid prah three-lane quorum receipt (`.quorum/<branch>.json`: at least 3 lanes, no lane on the author's model, no waiver) and a `Pmat-Ticket:` trailer. New shape N23 (N22 is the hotfix-actor shape). |
+| Merge queue entry | A PR enters only with a valid prah three-lane quorum receipt (`.quorum/<branch>.json`: at least 3 lanes, no lane on the author's model, no waiver, valid only when its recorded head SHA equals the PR head the train tests (a later push voids it)) and a `Pmat-Ticket:` trailer. New shape N23 (N22 is the hotfix-actor shape). |
 | Contract | C-25: no PR is merged without the receipt and trailer that gate E later checks; the merge queue and the release gate read the same predicate. |
 | Who merges | The merge App (decision 6), never a prah worker; prah orchestrators keep re-running gates but do not push to main. |
 | FJ-USF-001 | The `agent` resource's harness is prah: version pin, hooks, slot cap, quorum lane models and routing are declared and drift-checked (prah `verify.sh` as read-back). |
