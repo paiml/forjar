@@ -62,15 +62,28 @@ pub fn check_script(resource: &Resource) -> String {
     let port = resource.port.as_deref().unwrap_or("0");
     let protocol = resource.protocol.as_deref().unwrap_or("tcp");
     let action = safe_action(resource);
-    let grep = sh_squote(&format!("{action}.*{port}/{protocol}"));
-    format!(
-        "{UFW_CHECK_GUARD}\n{}",
+    // ufw prints `8080/tcp ALLOW IN ...`: the port comes before the action.
+    // PR review: anchor the port token (as state_query does) so 22/tcp never matches 2222/tcp.
+    let grep = sh_squote(&format!(
+        "(^|[[:space:]]){port}/{protocol}([[:space:]]|$).*{action}"
+    ));
+    // #1421: `state: absent` converges when no matching rule exists. The check
+    // used to ignore `state` and always demand the rule.
+    // #1420: ufw prints `ALLOW IN`, so the action match is case-insensitive.
+    let verdict = if resource.state.as_deref() == Some("absent") {
         verdict::single(
-            &format!("ufw status numbered 2>/dev/null | grep -q {grep}"),
+            &format!("! ufw status numbered 2>/dev/null | grep -qiE {grep}"),
+            &format!("missing:{port}"),
+            &format!("exists:{port}"),
+        )
+    } else {
+        verdict::single(
+            &format!("ufw status numbered 2>/dev/null | grep -qiE {grep}"),
             &format!("exists:{port}"),
             &format!("missing:{port}"),
         )
-    )
+    };
+    format!("{UFW_CHECK_GUARD}\n{verdict}")
 }
 
 /// Generate shell script to add/remove a firewall rule.
@@ -110,9 +123,12 @@ pub fn apply_script(resource: &Resource) -> String {
 /// Generate shell to query firewall state (for BLAKE3 hashing).
 pub fn state_query_script(resource: &Resource) -> String {
     let port = resource.port.as_deref().unwrap_or("0");
+    let protocol = resource.protocol.as_deref().unwrap_or("tcp");
+    // #1422: match the whole `port/protocol` token, so port 22 ignores 2222/tcp.
+    let token = sh_squote(&format!("(^|[[:space:]]){port}/{protocol}([[:space:]]|$)"));
     format!(
-        "{UFW_GUARD}\nufw status verbose 2>/dev/null | grep {} || echo {}",
-        sh_squote(port),
+        "{UFW_GUARD}\nufw status verbose 2>/dev/null | grep -E {} || echo {}",
+        token,
         sh_squote(&format!("rule=MISSING:{port}"))
     )
 }
