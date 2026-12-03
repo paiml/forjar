@@ -1,0 +1,10 @@
+[package]
+name = "forjar-agent"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/paiml/forjar"
+description = "Quorum and lane engine for forjar agents (phase 1: engine port, not yet populated)"
+publish = false
+
+[dependencies]
