@@ -270,11 +270,18 @@ fn a_gate_the_lane_did_not_select_says_so_by_name() {
              change and a `--skip`."
         );
     }
-    assert!(
-        ci.contains("NOT-SELECTED — this change can move neither gate C nor gate D"),
-        "PMAT-542: the gate job does not say, in its own summary, that the \
-         surface job was NOT-SELECTED rather than passing:\n"
-    );
+    // Since the gate cut in #1592 the summary lives in the dogfood-surface
+    // job's echo lines, not the gate job. Pin the wording those lines print.
+    for summary in [
+        "GATE C NOT-SELECTED this change touches nothing gate C reads",
+        "GATE D NOT-SELECTED this change touches nothing gate D reads",
+    ] {
+        assert!(
+            ci.contains(summary),
+            "PMAT-542: the dogfood-surface job does not say, in its own summary, \
+             that the gate was NOT-SELECTED rather than passing: `{summary}`"
+        );
+    }
 }
 
 /// `dogfood-surface` is main-only since the gate cut in #1592: it is not a PR
