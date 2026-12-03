@@ -4,6 +4,19 @@ use crate::core::types;
 use crate::transport;
 use std::path::Path;
 
+/// #1410: keep only packages whose dpkg status starts with `ii` (installed).
+/// Input lines are `<status-abbrev> <package>`; the package name is returned.
+pub(crate) fn installed_package_names(out: &str) -> Vec<String> {
+    out.lines()
+        .filter_map(|line| {
+            let mut parts = line.split_whitespace();
+            let status = parts.next()?;
+            let name = parts.next()?;
+            (status.starts_with("ii")).then(|| name.to_string())
+        })
+        .collect()
+}
+
 fn scan_packages(
     machine: &types::Machine,
     machine_name: &str,
@@ -17,10 +30,11 @@ fn scan_packages(
     }
 
     // Smart mode: only manually installed packages (not auto-installed deps)
+    // #1410: the status column keeps removed (`rc`) packages out of the scan.
     let script = if smart {
         "apt-mark showmanual 2>/dev/null | sort"
     } else {
-        "dpkg-query -W -f='${Package}\\n' 2>/dev/null | sort | head -100"
+        "dpkg-query -W -f='${db:Status-Abbrev} ${Package}\\n' 2>/dev/null | sort | head -100"
     };
 
     // Smart mode: get base system packages to exclude
@@ -32,9 +46,14 @@ fn scan_packages(
 
     match transport::exec_script(machine, script) {
         Ok(output) => {
-            let packages: Vec<&str> = output
-                .stdout
-                .lines()
+            let names: Vec<String> = if smart {
+                output.stdout.lines().map(String::from).collect()
+            } else {
+                installed_package_names(&output.stdout)
+            };
+            let packages: Vec<&str> = names
+                .iter()
+                .map(String::as_str)
                 .filter(|l| !l.is_empty())
                 .filter(|l| !smart || !base_packages.contains(*l))
                 .take(if smart { 200 } else { 50 })
