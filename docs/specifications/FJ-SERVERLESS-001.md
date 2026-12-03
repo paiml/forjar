@@ -871,3 +871,16 @@ Contracts:
 | C-24 assemble once | Assembly runs once per job, after every chunk is complete, with no re-encode |
 
 PRs: R-01 to R-06 after M10 and after 5 Dec: neutral render job type and shapes; queue adapter behind the existing trait; worker capability probe binding; assemble workflow; contracts C-19 to C-24 with property tests; shadow run against the RAID queue, then cutover.
+
+## 18. paiml-implement (prah, RAH-001) and the merge queue (Noah 3 Dec 06:43 Madrid)
+
+prah is the agent harness, a separate private repo that forjar provisions on fleet hosts pinned to a tag; it is not merged into forjar. Measured 3 Dec: forjar has no prah dependency in `Cargo.toml`; forjar holds 189 `.quorum/` receipts written through prah's quorum-review skill; forjar's release gate E requires an unwaived receipt for every merged PR.
+
+Consequences for this spec:
+
+| Item | Rule |
+|---|---|
+| Merge queue entry | A PR enters only with a valid prah three-lane quorum receipt (`.quorum/<branch>.json`: at least 3 lanes, no lane on the author's model, no waiver) and a `Pmat-Ticket:` trailer. New shape N22. |
+| Contract | C-25: no PR is merged without the receipt and trailer that gate E later checks; the merge queue and the release gate read the same predicate. |
+| Who merges | The merge App (decision 6), never a prah worker; prah orchestrators keep re-running gates but do not push to main. |
+| FJ-USF-001 | The `agent` resource's harness is prah: version pin, hooks, slot cap, quorum lane models and routing are declared and drift-checked (prah `verify.sh` as read-back). |
