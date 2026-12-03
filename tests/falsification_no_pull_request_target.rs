@@ -266,8 +266,47 @@ fn the_pr_gate_job_runs_the_guard_for_every_same_repo_pr() {
     );
 }
 
+/// Why a job cannot block a push to `main`, or `Ok` when it can.
+///
+/// Since the gate cut in #1592, the falsifier job is main-only and is not a
+/// PR blocker. On `main` it must run on every push: its `if` may filter on the
+/// event only as `github.event_name != 'pull_request'`, and it may not be
+/// `continue-on-error`. Either shape would let a red falsifier pass on `main`
+/// without a word. Shared by the real-file test and the refusal rows below.
+fn refuses_to_block_on_main(job: &serde_yaml_ng::Value) -> Result<(), String> {
+    match job.get("if") {
+        None | Some(serde_yaml_ng::Value::Bool(true)) => {}
+        Some(serde_yaml_ng::Value::Bool(false)) => {
+            return Err("`if: false` skips the job on every push".into());
+        }
+        Some(cond) => {
+            let cond = cond.as_str().unwrap_or_default().trim().to_string();
+            if cond == "false" {
+                return Err("`if: false` skips the job on every push".into());
+            }
+            let without_pr_filter = cond.replace("github.event_name != 'pull_request'", "");
+            if without_pr_filter.contains("github.event_name") {
+                return Err(format!(
+                    "`if` filters on the event beyond the main-only rule: {cond}"
+                ));
+            }
+        }
+    }
+    let continue_on_error = job.get("continue-on-error");
+    if continue_on_error == Some(&serde_yaml_ng::Value::Bool(true))
+        || continue_on_error.and_then(|v| v.as_str()) == Some("true")
+    {
+        return Err("`continue-on-error` lets a red falsifier pass on main".into());
+    }
+    Ok(())
+}
+
 #[test]
-fn ci_runs_this_falsifier_in_a_required_job() {
+fn ci_runs_this_falsifier_on_main() {
+    // The dogfood-guards job is main-only since the gate cut (#1592).
+    // On pull requests the no-pull-request-target job in pr-gate.yml runs the
+    // guard instead; the test near :240 holds that wiring. Here we hold the
+    // main side: the job runs the falsifier and cannot be skipped or waived.
     let text = fs::read_to_string(repo().join(".github/workflows/ci.yml")).expect("read");
     let doc: serde_yaml_ng::Value = serde_yaml_ng::from_str(&text).expect("parse");
     let job = doc
@@ -285,16 +324,38 @@ fn ci_runs_this_falsifier_in_a_required_job() {
         runs.contains("--test falsification_no_pull_request_target "),
         "ci.yml dogfood-guards must run --test falsification_no_pull_request_target"
     );
-    let gate_needs = doc
-        .get("jobs")
-        .and_then(|j| j.get("gate"))
-        .and_then(|g| g.get("needs"))
-        .and_then(|n| n.as_sequence())
-        .expect("ci.yml gate.needs");
+    if let Err(why) = refuses_to_block_on_main(job) {
+        panic!("ci.yml dogfood-guards cannot block a push to main: {why}");
+    }
+}
+
+#[test]
+fn a_main_only_job_is_accepted() {
+    let job: serde_yaml_ng::Value = serde_yaml_ng::from_str(
+        "if: github.event_name != 'pull_request' && (needs.classify.outputs.code == 'true')\n\
+         runs-on: x\nsteps: []\n",
+    )
+    .expect("job text");
+    assert_eq!(refuses_to_block_on_main(&job), Ok(()));
+}
+
+#[test]
+fn a_job_with_if_false_is_refused() {
+    let job: serde_yaml_ng::Value =
+        serde_yaml_ng::from_str("if: false\nruns-on: x\nsteps: []\n").expect("job text");
     assert!(
-        gate_needs
-            .iter()
-            .any(|n| n.as_str() == Some("dogfood-guards")),
-        "the required gate job must need dogfood-guards"
+        refuses_to_block_on_main(&job).is_err(),
+        "a job with `if: false` must be refused"
+    );
+}
+
+#[test]
+fn a_job_with_continue_on_error_is_refused() {
+    let job: serde_yaml_ng::Value =
+        serde_yaml_ng::from_str("continue-on-error: true\nruns-on: x\nsteps: []\n")
+            .expect("job text");
+    assert!(
+        refuses_to_block_on_main(&job).is_err(),
+        "a job with `continue-on-error: true` must be refused"
     );
 }

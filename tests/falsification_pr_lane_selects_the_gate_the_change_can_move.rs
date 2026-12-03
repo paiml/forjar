@@ -277,16 +277,24 @@ fn a_gate_the_lane_did_not_select_says_so_by_name() {
     );
 }
 
-/// A skipped `dogfood-surface` is refused whenever the selection says it should
-/// have run — the same treatment PMAT-237 gives a skipped heavy job.
+/// `dogfood-surface` is main-only since the gate cut in #1592: it is not a PR
+/// blocker, but on every push to main it must run when the selection says so.
+/// Its job-level `if` must keep the main-only filter and must not be waived.
 #[test]
 fn a_surface_skip_is_refused_when_the_selection_says_it_should_have_run() {
     let ci = workflow(".github/workflows/ci.yml");
+    let doc: serde_yaml_ng::Value = serde_yaml_ng::from_str(&ci).expect("ci.yml parses");
+    let job = &doc["jobs"]["dogfood-surface"];
+    let cond = job["if"].as_str().unwrap_or_default();
     assert!(
-        ci.contains("dogfood-surface was skipped while the selection says"),
-        "PMAT-542: ci.yml's gate accepts a skipped dogfood-surface without \
-         re-reading the selection. Trusting the skip is how a saving becomes a \
-         hole, and this job skips on its OWN condition rather than on the class."
+        cond.starts_with("github.event_name != 'pull_request' &&"),
+        "PMAT-542: dogfood-surface must run on every push to main when the \
+         selection says so: `if: {cond}`"
+    );
+    assert!(
+        job["continue-on-error"].as_bool() != Some(true),
+        "PMAT-542: dogfood-surface has continue-on-error, so a red surface \
+         cannot fail main"
     );
     assert!(
         ci.contains("the gate selection is empty"),
