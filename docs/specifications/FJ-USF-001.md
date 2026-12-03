@@ -1110,6 +1110,15 @@ Owed as rev 3: an arbiter fate table with measured line counts and the arbiter l
 | Arbiter port scope | All arbiter crates move to forjar, as ruled in 16.1: 122,626 lines measured, at least 307 PRs at the 400-line rule, 87 Rust files over forjar's 500-line limit to split. |
 | Trust mechanism | Each review lane signs its verdict with a key the author cannot hold. A verifier off the agent host checks the signatures before merge. It is built before any port PR merges. |
 
+### 16.4 Rulings on review blockers D03, D08, D09 (3 Dec 2026, 07:58 Madrid)
+
+| Question | Ruling |
+|---|---|
+| Verifier location (D03) | A second lab box the agents cannot log in to, provisioned by forjar, now. It moves to the serverless platform when the W work lands. |
+| Break glass (D09) | The owner alone, with a static shell shim on the host: no forjar binary, no agent session. Every use raises an andon and is logged. |
+| Review lanes (D08) | Three non-author lanes: Fable 5.2, Gemini, and a Sonnet agent. One PR adds Fable 5.2 to `scripts/quorum-models.json`, judged by the base gate. |
+| Rev 3 author | A fresh Fable 5.2 planning agent, from the adversarial review and these rulings. |
+
 ## 17. Adversarial review (Fable 5.2, 3 Dec 2026)
 
 Coverage: every line of this file at head `a57aafd`, all 339 rows of the arbiter fate table, 22 [R] claims (17 confirmed, 3 refuted, 2 stale or partial). Verdict: **FAIL**, 48 defects, 10 blockers. The reviewer shares a model with the commits that added 16.1 and 16.2, so by forjar's store-gate rule it does not count as a non-author lane.
