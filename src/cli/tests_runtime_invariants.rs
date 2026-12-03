@@ -376,6 +376,19 @@ policies:
     }
 
     #[test]
+    fn assert_invariant_keeps_its_policy_assert_id() {
+        // #1469: an assert rule is labelled policy-assert-, never policy-deny-.
+        let config = policy_config(
+            "  - type: assert\n    message: m\n    condition_field: owner\n    condition_value: root\n",
+            "  cfg:\n    type: file\n    machine: local\n    path: /etc/app.conf\n    owner: root\n",
+        );
+        let mut invariants = Vec::new();
+        collect_policy_invariants(&config, &mut invariants);
+        let ids: Vec<&str> = invariants.iter().map(|i| i.id.as_str()).collect();
+        assert_eq!(ids, vec!["policy-assert-owner"]);
+    }
+
+    #[test]
     fn require_with_condition_field_is_not_a_deny_invariant() {
         // The evaluator ignores condition_field for require (violates_require
         // reads only `field`), so an owner == root condition must not report.
