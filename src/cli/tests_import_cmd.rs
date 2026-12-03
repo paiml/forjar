@@ -237,6 +237,14 @@ mod tests {
     // ── Show command tests ─────────────────────────────────────
 }
 
+/// #1409: the same file name under two directories must not yield one resource key twice.
+#[test]
+fn import_file_ids_unique() {
+    let paths = vec!["/etc/a/x.conf".to_string(), "/etc/b/x.conf".to_string()];
+    let ids = file_resource_ids(&paths);
+    assert_eq!(ids, vec!["file-x".to_string(), "file-x-2".to_string()]);
+}
+
 /// #1410: a removed package with leftover config files (`rc`) is not imported.
 #[test]
 fn import_packages_keeps_installed_only() {
