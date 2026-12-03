@@ -263,6 +263,9 @@ fn parse(file: &str, text: &str, defects: &mut Vec<String>) -> Option<Node> {
         }
     }
     defects.append(&mut b.defects);
+    if b.root.is_none() {
+        defects.push(format!("{file}: no YAML document (empty or comment-only)"));
+    }
     b.root
 }
 
@@ -507,6 +510,20 @@ fn labels_from_str(s: &str) -> Result<Vec<String>, String> {
         .collect())
 }
 
+/// The labels of a sequence of plain scalars, lowercased. `None` if any item is not a plain
+/// scalar (a nested node, an expression, or a node carrying an anchor, alias or tag).
+fn plain_labels(items: &[Node]) -> Option<Vec<String>> {
+    items
+        .iter()
+        .map(|i| match i {
+            Node::Scalar { text, .. } if !i.props() && !text.contains("${{") => {
+                Some(text.to_lowercase())
+            }
+            _ => None,
+        })
+        .collect()
+}
+
 /// Every label set a `runs-on` text can resolve to on `event`. `vars.*` tests are enumerated both
 /// ways (a repository variable may be set or not), so a fallback reachable on a PR is seen.
 fn outcomes(text: &str, event: &str) -> Result<Vec<Vec<String>>, String> {
@@ -570,13 +587,18 @@ fn matrix_outcomes(job: &Node, event: &str, ctx: &str, d: &mut Vec<String>) -> V
     let mut out = Vec::new();
     for it in items {
         match it.get("runner") {
-            Some(Node::Seq { items, .. }) => out.push(
-                items
-                    .iter()
-                    .filter_map(|i| i.text())
-                    .map(str::to_lowercase)
-                    .collect(),
-            ),
+            Some(runner) if runner.props() => d.push(format!(
+                "{ctx} matrix runner carries an anchor, alias or tag (refused)"
+            )),
+            Some(Node::Seq { items, .. }) if items.iter().any(Node::props) => d.push(format!(
+                "{ctx} matrix runner carries an anchor, alias or tag (refused)"
+            )),
+            Some(Node::Seq { items, .. }) => match plain_labels(items) {
+                Some(labels) => out.push(labels),
+                None => d.push(format!(
+                    "{ctx} matrix runner has a label that cannot be checked"
+                )),
+            },
             Some(Node::Scalar { text, .. }) => match outcomes(text, event) {
                 Ok(o) => out.extend(o),
                 Err(e) => d.push(format!("{ctx} matrix runner cannot be evaluated ({e})")),
@@ -603,17 +625,19 @@ fn job_outcomes(ctx: &str, job: &Node, event: &str, d: &mut Vec<String>) -> Vec<
     }
     match ro {
         Node::Seq { items, .. } => {
-            let mut labels = Vec::new();
-            for i in items {
-                match i.text() {
-                    Some(t) if !t.contains("${{") => labels.push(t.to_lowercase()),
-                    _ => {
-                        d.push(format!("{ctx} runs-on has a label that cannot be checked"));
-                        return Vec::new();
-                    }
+            if items.iter().any(Node::props) {
+                d.push(format!(
+                    "{ctx} runs-on item carries an anchor, alias or tag (refused)"
+                ));
+                return Vec::new();
+            }
+            match plain_labels(items) {
+                Some(labels) => vec![labels],
+                None => {
+                    d.push(format!("{ctx} runs-on has a label that cannot be checked"));
+                    Vec::new()
                 }
             }
-            vec![labels]
         }
         Node::Scalar { text, .. } if text.trim() == "${{ matrix.runner }}" => {
             matrix_outcomes(job, event, ctx, d)
@@ -699,6 +723,13 @@ fn check_sovereign(file: &str, key: &str, job: &Node, d: &mut Vec<String>) {
         d.push(format!("{ctx} runs_on is not a string"));
         return;
     };
+    // An expression inside the value is evaluated by the caller, not by this checker: refuse it.
+    if text.contains("${{") {
+        d.push(format!(
+            "{ctx} runs_on contains an expression (cannot be checked)"
+        ));
+        return;
+    }
     match outcomes(text, "pull_request") {
         Err(e) => d.push(format!("{ctx} runs_on cannot be evaluated ({e})")),
         Ok(outs) if outs.is_empty() => d.push(format!("{ctx} runs_on names no labels")),
@@ -766,6 +797,12 @@ fn check_pr_uses(
         ));
         return;
     };
+    if u.contains("${{") {
+        d.push(format!(
+            "{ctx} uses contains an expression (cannot be checked)"
+        ));
+        return;
+    }
     if u.starts_with("./") {
         check_local_callee(ctx, u, all, visited, d);
     } else {
@@ -840,9 +877,14 @@ fn check_workflow(file: &str, root: &Node, all: &[(String, Node)], d: &mut Vec<S
     let pr = triggers(root.get("on"))
         .iter()
         .any(|t| t == "pull_request" || t == "pull_request_target");
-    let Some(Node::Map { entries, .. }) = root.get("jobs") else {
-        d.push(format!("{file}: jobs is not a mapping"));
-        return;
+    // A missing or non-mapping `jobs` is a defect, and the release-job check still runs below
+    // (with no jobs), so every missing release job is named.
+    let entries: &[Entry] = match root.get("jobs") {
+        Some(Node::Map { entries, .. }) => entries,
+        _ => {
+            d.push(format!("{file}: jobs is missing or not a mapping"));
+            &[]
+        }
     };
     for e in entries {
         if !matches!(e.value, Node::Map { .. }) {
@@ -876,7 +918,7 @@ pub fn check_files(files: &[(&str, &str)]) -> Vec<String> {
         check_workflow(file, root, &parsed, &mut d);
     }
     for f in RELEASE_FILES {
-        if !files.iter().any(|(n, _)| n == f) {
+        if !parsed.iter().any(|(n, _)| n == f) {
             d.push(format!("release workflow missing: {f}"));
         }
     }
@@ -1295,4 +1337,79 @@ fn unreadable_directory_entry_is_a_defect() {
     assert!(paths.is_empty());
     assert_eq!(d.len(), 1, "{d:#?}");
     assert!(d[0].contains("cannot read an entry"));
+}
+
+// Lane b842 (agy) findings, pinned one per case.
+
+#[test]
+fn empty_release_yml_fails() {
+    let mut f = good();
+    f[3].1 = String::new();
+    assert_fail(&f, "no YAML document");
+}
+
+#[test]
+fn comment_only_workflow_fails() {
+    let mut f = good();
+    f[1].1 = "# nothing to run here\n".into();
+    assert_fail(&f, "no YAML document");
+}
+
+#[test]
+fn release_yml_without_jobs_names_every_missing_release_job() {
+    let mut f = good();
+    f[3].1 = "on:\n  push:\n    tags: ['v*']\n".into();
+    assert_fail(&f, "release job missing: release.yml verify");
+}
+
+#[test]
+fn runs_on_item_with_tag_fails() {
+    let mut f = good();
+    edit(&mut f, "lint.yml", TIER2_EXPR, "[self-hosted, !!str tier2]");
+    assert_fail(&f, "runs-on item carries an anchor, alias or tag (refused)");
+}
+
+#[test]
+fn runs_on_item_alias_fails() {
+    let mut f = good();
+    f[2].1 = "on:\n  pull_request:\njobs:\n  base:\n    name: &t tier2\n    runs-on: [self-hosted, gate-light]\n    steps:\n      - run: echo ok\n  audit:\n    runs-on: [self-hosted, *t]\n    steps:\n      - run: echo ok\n".into();
+    assert_fail(&f, "runs-on item carries an anchor, alias or tag (refused)");
+}
+
+#[test]
+fn matrix_runner_item_with_tag_fails() {
+    let mut f = good();
+    f[3].1 = release_yml("${{ matrix.runner }}\n    strategy:\n      matrix:\n        include:\n          - runner: [self-hosted, !!str clean-room, X64]", CLEAN);
+    assert_fail(
+        &f,
+        "matrix runner carries an anchor, alias or tag (refused)",
+    );
+}
+
+#[test]
+fn matrix_runner_nested_item_fails() {
+    let mut f = good();
+    f[3].1 = release_yml("${{ matrix.runner }}\n    strategy:\n      matrix:\n        include:\n          - runner: [self-hosted, [clean-room, X64]]", CLEAN);
+    assert_fail(&f, "matrix runner has a label that cannot be checked");
+}
+
+#[test]
+fn sovereign_runs_on_with_expression_fails() {
+    let mut f = good();
+    f.push(("other.yml", "on:\n  pull_request:\njobs:\n  call:\n    uses: paiml/.github/.github/workflows/sovereign-ci.yml@8adbee1d\n    with:\n      runs_on: '[\"self-hosted\",\"tier2\",\"${{ inputs.pool }}\"]'\n".into()));
+    assert_fail(&f, "runs_on contains an expression (cannot be checked)");
+}
+
+#[test]
+fn uses_with_expression_fails() {
+    let mut f = good();
+    f.push(("other.yml", "on:\n  pull_request:\njobs:\n  call:\n    uses: 'paiml/.github/.github/workflows/sovereign-ci.yml@${{ inputs.ref }}'\n    with:\n      runs_on: '[\"self-hosted\",\"tier2\",\"X64\"]'\n".into()));
+    assert_fail(&f, "uses contains an expression (cannot be checked)");
+}
+
+#[test]
+fn sovereign_name_in_a_ref_is_not_sovereign_ci() {
+    let mut f = good();
+    f.push(("other.yml", "on:\n  pull_request:\njobs:\n  call:\n    uses: other-org/repo/.github/workflows/other.yml@sovereign-ci.yml\n    with:\n      runs_on: '[\"self-hosted\",\"tier2\",\"X64\"]'\n".into()));
+    assert_fail(&f, "calls an unlisted remote reusable workflow");
 }
