@@ -161,10 +161,11 @@ const CI_WORKFLOW_SHA: &str = "8adbee1d793df71a31867eb875829b55e04a7c02";
 /// `falsification_722_cache_key_arch.rs` treats as cargo jobs. The list is
 /// bounded in both directions: a listed job that stops being `gate-light` fails,
 /// and a `gate-light` job that is not listed fails.
-const GATE_LIGHT_JOBS: [(&str, &str); 5] = [
+const GATE_LIGHT_JOBS: [(&str, &str); 6] = [
     ("bench.yml", "classify"),
     ("ci.yml", "classify"),
     ("ci.yml", "gate"),
+    ("gate-verdict.yml", "verdict"),
     ("pr-gate.yml", "no-pull-request-target"),
     ("proofs.yml", "classify"),
 ];

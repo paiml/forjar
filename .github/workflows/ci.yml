@@ -139,7 +139,7 @@ jobs:
   # guards to this list, or accept that they are documentation.
   examples-validate:
     timeout-minutes: 60
-    if: needs.classify.outputs.code == 'true'
+    if: github.event_name != 'pull_request' && (needs.classify.outputs.code == 'true')
     needs: classify
     name: examples-validate
     # forjar#1090: X64, as every PR job. The aarch64 smoke is nightly.yml `arm64-smoke`.
@@ -233,7 +233,7 @@ jobs:
   # The gates are load-bearing in one direction only: dropping `cli` must not
   # break the library, and nothing in the default lane would ever notice if it did.
   no-default-features:
-    if: needs.classify.outputs.code == 'true'
+    if: github.event_name != 'pull_request' && (needs.classify.outputs.code == 'true')
     needs: classify
     name: no-default-features
     runs-on: ${{ (github.event_name == 'pull_request' && vars.BURST_OPTIN == '1') && fromJSON('["self-hosted","burst-x64"]') || (github.event_name == 'pull_request' && fromJSON('["self-hosted","tier2","X64","docker"]')) || (github.event_name != 'pull_request' && fromJSON('["self-hosted","clean-room","X64"]')) }}
@@ -272,7 +272,7 @@ jobs:
   # because it conflicts with that job's `--lib` target selection. So the PR lane
   # needs its own job. Deterministic and offline; ~8s of doctests once built.
   doctests:
-    if: needs.classify.outputs.code == 'true'
+    if: github.event_name != 'pull_request' && (needs.classify.outputs.code == 'true')
     needs: classify
     name: doctests
     runs-on: ${{ (github.event_name == 'pull_request' && vars.BURST_OPTIN == '1') && fromJSON('["self-hosted","burst-x64"]') || (github.event_name == 'pull_request' && fromJSON('["self-hosted","tier2","X64","docker"]')) || (github.event_name != 'pull_request' && fromJSON('["self-hosted","clean-room","X64"]')) }}
@@ -320,7 +320,7 @@ jobs:
   # refuses this job's skip whenever `gates` says it should have run.
   dogfood-surface:
     timeout-minutes: 60
-    if: needs.classify.outputs.code == 'true' && needs.classify.outputs.gates != 'none'
+    if: github.event_name != 'pull_request' && (needs.classify.outputs.code == 'true' && needs.classify.outputs.gates != 'none')
     needs: classify
     runs-on: ${{ (github.event_name == 'pull_request' && vars.PR_SPOT_OPTIN == '1') && fromJSON('["self-hosted","burst-x64","burst-public"]') || (github.event_name == 'pull_request' && fromJSON('["self-hosted","tier2","X64","docker"]')) || (github.event_name != 'pull_request' && fromJSON('["self-hosted","clean-room","X64"]')) }}
     permissions:
@@ -364,7 +364,7 @@ jobs:
 
   dogfood-guards:
     timeout-minutes: 30
-    if: needs.classify.outputs.code == 'true'
+    if: github.event_name != 'pull_request' && (needs.classify.outputs.code == 'true')
     needs: classify
     runs-on: ${{ (github.event_name == 'pull_request' && vars.BURST_OPTIN == '1') && fromJSON('["self-hosted","burst-x64"]') || (github.event_name == 'pull_request' && fromJSON('["self-hosted","tier2","X64","docker"]')) || (github.event_name != 'pull_request' && fromJSON('["self-hosted","clean-room","X64"]')) }}
     permissions:
@@ -393,7 +393,7 @@ jobs:
 
   alias-map-guard:
     timeout-minutes: 30
-    if: needs.classify.outputs.roadmaps == 'true'
+    if: github.event_name != 'pull_request' && (needs.classify.outputs.roadmaps == 'true')
     needs: classify
     runs-on: [self-hosted, tier2, X64, docker]
     permissions:
@@ -411,7 +411,8 @@ jobs:
   # The spot-label guard: a red guard blocks the gate. Runs on tier2 (general pool), never on a spot label.
   spot-labels-guard:
     timeout-minutes: 45
-    runs-on: [self-hosted, tier2, X64, docker]
+    # PR runs stay on tier2 (this PR); clean-room only when the event is not a pull_request (main).
+    runs-on: ${{ github.event_name != 'pull_request' && fromJSON('["self-hosted","clean-room","X64"]') || fromJSON('["self-hosted","tier2","X64","docker"]') }}
     permissions:
       contents: read
     # As on every other cargo job in this file: a private registry per job, because the
@@ -426,7 +427,9 @@ jobs:
   gate:
     timeout-minutes: 15
     runs-on: [self-hosted, gate-light]
-    needs: [classify, ci, lockfile, examples-validate, no-default-features, doctests, dogfood-surface, dogfood-guards, alias-map-guard, spot-labels-guard]
+    # ORDER 222 (operator, 2026-12-03 08:53Z): PR required checks are build (ci), lockfile and lint only.
+    # The rows below moved to main-only; they are not PR blockers.
+    needs: [classify, ci, lockfile]
     if: always()
     steps:
       - name: Check required jobs
@@ -509,35 +512,5 @@ jobs:
             echo "lockfile preflight failed: ${{ needs.lockfile.result }}"
             exit 1
           fi
-          ok "examples-validate" "${{ needs.examples-validate.result }}" || exit 1
-          ok "no-default-features" "${{ needs.no-default-features.result }}" || exit 1
-          ok "doctests" "${{ needs.doctests.result }}" || exit 1
-          ok "dogfood-guards" "${{ needs.dogfood-guards.result }}" || exit 1
-          ok_roadmaps "alias-map-guard" "${{ needs.alias-map-guard.result }}" || exit 1
-          if [ "${{ needs.spot-labels-guard.result }}" != "success" ]; then
-            echo "::error::spot-labels-guard: ${{ needs.spot-labels-guard.result }}"
-            exit 1
-          fi
-          # PMAT-542: dogfood-surface skips on its OWN condition, which is
-          # `gates != none` rather than the class. Re-read the selection here
-          # for the same reason `ok` re-reads the class: a skip is a claim until
-          # the thing that decided it says so.
-          case "${{ needs.dogfood-surface.result }}" in
-            success) echo "dogfood-surface: ran gates $GATES" ;;
-            skipped)
-              if [ "$CODE" != "true" ]; then
-                echo "dogfood-surface: skipped — the change touches nothing it reads"
-              elif [ "$GATES" = "none" ]; then
-                echo "dogfood-surface: NOT-SELECTED — this change can move neither gate C nor gate D; both are measured in full by make dogfood-release before the tag"
-              else
-                echo "::error::dogfood-surface was skipped while the selection says $GATES"
-                exit 1
-              fi
-              ;;
-            *)
-              echo "::error::dogfood-surface: ${{ needs.dogfood-surface.result }}"
-              exit 1
-              ;;
-          esac
           echo "All required jobs passed"
 

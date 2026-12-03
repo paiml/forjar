@@ -156,12 +156,12 @@ fn test_mount_absent_cleanup() {
         "absent must generate umount: {script}"
     );
     assert!(
-        script.contains("sed -i"),
-        "absent must use sed to remove fstab entry: {script}"
+        script.contains("awk"),
+        "absent must use awk on the exact mount point to remove fstab entry: {script}"
     );
     assert!(
         script.contains("/mnt/old-share"),
-        "sed pattern must reference the mount path: {script}"
+        "awk filter must reference the mount path: {script}"
     );
     assert!(
         script.contains("fstab"),
@@ -222,7 +222,7 @@ fn test_fj153_absent_no_source_defaults() {
     r.source = None;
     let script = apply_script(&r);
     assert!(script.contains("umount"));
-    assert!(script.contains("sed -i"));
+    assert!(script.contains("awk"));
     assert!(!script.contains("mount -t"));
 }
 
@@ -247,4 +247,92 @@ fn test_mount_bind_type() {
         script.contains("/data/volumes/app1 /srv/container-data none rbind 0 0"),
         "fstab entry must have correct format for bind mount: {script}"
     );
+}
+
+/// #1423: `absent` removed every fstab line containing the target, so removing
+/// `/mnt/x` also deleted `/mnt/x2` and `/mnt/x/sub`. Runs the generated script
+/// against a temp fstab (the literal `/etc/fstab` is swapped for it).
+#[test]
+fn mount_absent_keeps_sibling_fstab_lines() {
+    let mut r = make_mount_resource();
+    r.path = Some("/mnt/fj1423-data".to_string());
+    r.state = Some("absent".to_string());
+    let script = apply_script(&r).replace("/etc/fstab", "FSTAB_UNDER_TEST");
+    let dir = std::env::temp_dir().join(format!("forjar-fstab-1423-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("dir");
+    let fstab = dir.join("fstab");
+    std::fs::write(
+        &fstab,
+        "/dev/sdb1 /mnt/fj1423-data ext4 defaults 0 0\n\
+         /dev/sdc1 /mnt/fj1423-data2 ext4 defaults 0 0\n\
+         /dev/sdd1 /mnt/fj1423-data/sub ext4 defaults 0 0\n",
+    )
+    .expect("write fstab");
+    let script = script.replace("FSTAB_UNDER_TEST", &fstab.display().to_string());
+    let out = std::process::Command::new("bash")
+        .arg("-c")
+        .arg(&script)
+        .output()
+        .expect("bash");
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let left = std::fs::read_to_string(&fstab).expect("read fstab");
+    assert!(
+        !left.contains("/mnt/fj1423-data ext4"),
+        "target line must go: {left}"
+    );
+    assert!(
+        left.contains("/mnt/fj1423-data2 ext4"),
+        "sibling must stay: {left}"
+    );
+    assert!(
+        left.contains("/mnt/fj1423-data/sub ext4"),
+        "child must stay: {left}"
+    );
+}
+
+/// Review on #1523: a failing `awk` must not rewrite fstab. The old script
+/// ran `awk ... || true; cat tmp > /etc/fstab`, so a failed awk truncated the
+/// file to empty. Fails closed: the fstab is untouched and the apply errors.
+#[test]
+fn mount_absent_awk_failure_does_not_truncate_fstab() {
+    let mut r = make_mount_resource();
+    r.path = Some("/mnt/fj1523-data".to_string());
+    r.state = Some("absent".to_string());
+    let script = apply_script(&r).replace("/etc/fstab", "FSTAB_UNDER_TEST");
+    let base = std::env::temp_dir().join(format!("forjar-fstab-1523-{}", std::process::id()));
+    let bin = base.join("bin");
+    std::fs::create_dir_all(&bin).expect("bin dir");
+    let fake_awk = bin.join("awk");
+    std::fs::write(&fake_awk, "#!/bin/sh\nexit 2\n").expect("write fake awk");
+    std::process::Command::new("chmod")
+        .arg("+x")
+        .arg(&fake_awk)
+        .status()
+        .expect("chmod");
+    let fstab = base.join("fstab");
+    let original = "/dev/sdb1 /mnt/fj1523-data ext4 defaults 0 0\n\
+                    /dev/sdc1 /mnt/fj1523-data2 ext4 defaults 0 0\n";
+    std::fs::write(&fstab, original).expect("write fstab");
+    let script = script.replace("FSTAB_UNDER_TEST", &fstab.display().to_string());
+    let path = format!(
+        "{}:{}",
+        bin.display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    let out = std::process::Command::new("bash")
+        .arg("-c")
+        .arg(&script)
+        .env("PATH", path)
+        .output()
+        .expect("bash");
+    assert!(
+        !out.status.success(),
+        "a failed awk must fail the apply, not pass silently"
+    );
+    let left = std::fs::read_to_string(&fstab).expect("read fstab");
+    assert_eq!(left, original, "fstab must be untouched when awk fails");
 }
