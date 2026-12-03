@@ -455,3 +455,38 @@ fn simple_glob_match_unbalanced_brace_is_literal() {
     assert!(!simple_glob_match("{a", "a"));
     assert!(simple_glob_match("a}", "a}"));
 }
+
+// forjar#1590 defect 2: an unparseable target-generation lock must refuse undo
+// before any prune runs, not be read as "this machine holds nothing".
+
+#[test]
+fn load_generation_locks_strict_refuses_unparseable_lock() {
+    let dir = tempfile::tempdir().unwrap();
+    let m1 = dir.path().join("m1");
+    std::fs::create_dir_all(&m1).unwrap();
+    std::fs::write(m1.join("state.lock.yaml"), "{{broken yaml").unwrap();
+
+    let err = load_generation_locks_strict(dir.path(), None).unwrap_err();
+    assert!(err.contains("m1"), "the refusal names the machine: {err}");
+}
+
+#[test]
+fn load_generation_locks_strict_skips_missing_lock() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("m1")).unwrap();
+
+    let locks = load_generation_locks_strict(dir.path(), None).unwrap();
+    assert!(locks.is_empty());
+}
+
+#[test]
+fn load_generation_locks_strict_loads_valid_lock() {
+    let dir = tempfile::tempdir().unwrap();
+    let m1 = dir.path().join("m1");
+    std::fs::create_dir_all(&m1).unwrap();
+    let yaml = serde_yaml_ng::to_string(&make_lock("m1")).unwrap();
+    std::fs::write(m1.join("state.lock.yaml"), &yaml).unwrap();
+
+    let locks = load_generation_locks_strict(dir.path(), None).unwrap();
+    assert!(locks.contains_key("m1"));
+}
