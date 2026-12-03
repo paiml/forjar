@@ -322,7 +322,7 @@ pub(crate) fn cmd_destroy(
 
 /// forjar#449: `config` minus every resource this destroy removed (see the
 /// generation note in [`cmd_destroy`]).
-fn config_without(
+pub(super) fn config_without(
     config: &types::ForjarConfig,
     destroyed: &std::collections::HashMap<String, Vec<String>>,
 ) -> types::ForjarConfig {

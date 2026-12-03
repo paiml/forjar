@@ -477,4 +477,18 @@ resources:
         assert_eq!(destroy_target_machines(&resource, None), vec!["a", "b"]);
         assert_eq!(destroy_target_machines(&resource, Some("b")), vec!["b"]);
     }
+
+    #[test]
+    fn config_without_keeps_resource_destroyed_on_only_some_machines() {
+        let mut config = minimal_config("t", vec![("f", "x")]);
+        config.resources.get_mut("f").unwrap().machine =
+            types::MachineTarget::Multiple(vec!["a".into(), "b".into()]);
+        let mut destroyed = std::collections::HashMap::new();
+        destroyed.insert("a".to_string(), vec!["f".to_string()]);
+        // Destroyed on a only: b still holds f, so it stays recorded.
+        assert!(config_without(&config, &destroyed).resources.contains_key("f"));
+        destroyed.insert("b".to_string(), vec!["f".to_string()]);
+        // Destroyed on every machine it targets: it leaves the recorded config.
+        assert!(!config_without(&config, &destroyed).resources.contains_key("f"));
+    }
 }
