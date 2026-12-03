@@ -320,40 +320,48 @@ pub(crate) fn cmd_destroy(
     Ok(())
 }
 
-/// forjar#449: `config` minus every resource this destroy removed (see the
-/// generation note in [`cmd_destroy`]).
+/// forjar#449: `config` with each destroyed resource narrowed to the machines
+/// it still exists on, and dropped once it exists on none (see the generation
+/// note in [`cmd_destroy`]). A generation must not declare a resource on a
+/// machine this run destroyed it on, or `undo` to it re-creates it there.
 pub(super) fn config_without(
     config: &types::ForjarConfig,
     destroyed: &std::collections::HashMap<String, Vec<String>>,
 ) -> types::ForjarConfig {
     let mut produced = config.clone();
-    let gone: Vec<String> = config
-        .resources
-        .iter()
-        .filter(|(id, res)| destroyed_on_every_machine(id, res, destroyed))
-        .map(|(id, _)| id.clone())
-        .collect();
-    for id in &gone {
-        produced.resources.shift_remove(id);
+    for (id, res) in &config.resources {
+        let targets = destroy_target_machines(res, None);
+        let remaining = machines_remaining(id, res, destroyed);
+        if remaining.is_empty() {
+            produced.resources.shift_remove(id);
+        } else if remaining.len() != targets.len() {
+            if let Some(entry) = produced.resources.get_mut(id) {
+                entry.machine = match remaining.len() {
+                    1 => types::MachineTarget::Single(remaining[0].clone()),
+                    _ => types::MachineTarget::Multiple(remaining),
+                };
+            }
+        }
     }
     produced
 }
 
-/// True only when `id` was destroyed on every machine its resource targets.
-/// A partial multi-machine destroy leaves the resource on the machines that
-/// failed, so it stays in the recorded config.
-fn destroyed_on_every_machine(
+/// The machines `id` still exists on after this run: every target it was not
+/// destroyed on. A failed destroy leaves the resource on its machine.
+fn machines_remaining(
     id: &str,
     res: &types::Resource,
     destroyed: &std::collections::HashMap<String, Vec<String>>,
-) -> bool {
-    let targets = destroy_target_machines(res, None);
-    !targets.is_empty()
-        && targets.iter().all(|machine| {
-            destroyed
+) -> Vec<String> {
+    destroy_target_machines(res, None)
+        .into_iter()
+        .filter(|machine| {
+            !destroyed
                 .get(*machine)
                 .is_some_and(|ids| ids.iter().any(|d| d == id))
         })
+        .map(str::to_string)
+        .collect()
 }
 
 /// Rollback to a previous config revision from git history.
