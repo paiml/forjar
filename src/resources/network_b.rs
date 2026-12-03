@@ -4,11 +4,11 @@ use super::network::*;
 use crate::core::types::Resource;
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::core::types::{MachineTarget, ResourceType};
 
-    fn make_network_resource(port: &str, action: &str) -> Resource {
+    pub(crate) fn make_network_resource(port: &str, action: &str) -> Resource {
         Resource {
             phony: false,
             resource_type: ResourceType::Network,
@@ -305,10 +305,11 @@ mod tests {
 
     #[test]
     fn test_fj132_check_script_action_in_pattern() {
-        // check_script should include the action in its grep pattern
+        // check_script matches the action in the rule row, after the port:
+        // ufw prints `443/tcp DENY IN ...` (#1420, was `deny.*443/tcp`).
         let r = make_network_resource("443", "deny");
         let script = check_script(&r);
-        assert!(script.contains("deny.*443/tcp"));
+        assert!(script.contains("443/tcp.*deny"));
     }
 
     #[test]
@@ -334,7 +335,9 @@ mod tests {
     fn test_fj132_state_query_port_in_pattern() {
         let r = make_network_resource("8443", "allow");
         let script = state_query_script(&r);
-        assert!(script.contains("grep '8443'"));
+        // #1422: the query matches the whole port/protocol token, not the bare port.
+        assert!(script.contains("8443/tcp"));
+        assert!(!script.contains("grep '8443'"));
     }
 
     #[test]

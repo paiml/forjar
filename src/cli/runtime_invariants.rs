@@ -5,8 +5,9 @@
 //! open on prod" are expressed as policy rules and verified against state.
 
 use super::helpers::*;
-use crate::core::parser::{matches_scope, resource_field_value};
-use crate::core::types::{PolicyRule, PolicyRuleType};
+use crate::core::parser::violating_pairs;
+use crate::core::types::PolicyRuleType;
+use std::collections::BTreeSet;
 use std::path::Path;
 
 /// An invariant to monitor at runtime.
@@ -90,45 +91,63 @@ fn build_report(invariants: Vec<Invariant>) -> InvariantReport {
     }
 }
 
-fn collect_policy_invariants(
+/// One invariant per policy rule. The status is the evaluator's own verdict for
+/// that rule (`violating_pairs`): every rule type reads the same predicate the
+/// apply gate and `forjar policy` read, so the two cannot disagree (#1468).
+pub(crate) fn collect_policy_invariants(
     config: &crate::core::types::ForjarConfig,
     invariants: &mut Vec<Invariant>,
 ) {
-    for policy in &config.policies {
-        if let Some(ref field) = policy.field {
-            invariants.push(Invariant {
+    let violated: BTreeSet<usize> = violating_pairs(config)
+        .into_iter()
+        .map(|(index, _)| index)
+        .collect();
+    for (index, policy) in config.policies.iter().enumerate() {
+        let status = if violated.contains(&index) {
+            InvariantStatus::Violated
+        } else {
+            InvariantStatus::Satisfied
+        };
+        match (&policy.rule_type, &policy.field, &policy.condition_field) {
+            (PolicyRuleType::Require, Some(field), _) => invariants.push(Invariant {
                 id: format!("policy-require-{field}"),
                 category: "policy".to_string(),
                 expression: format!("all resources have field '{field}'"),
                 scope: "global".to_string(),
-                status: check_field_invariant(config, field),
-            });
-        }
-        if let (Some(ref cf), Some(ref cv)) = (&policy.condition_field, &policy.condition_value) {
-            let (id, category, expression, status) = match policy.rule_type {
-                PolicyRuleType::Assert => (
-                    format!("policy-assert-{cf}"),
-                    "policy",
-                    format!("every resource has {cf} == '{cv}'"),
-                    check_assert_condition(config, policy, cf, cv),
-                ),
-                PolicyRuleType::Deny | PolicyRuleType::Warn => (
-                    format!("policy-deny-{cf}"),
-                    "security",
-                    format!("no resource has {cf} == '{cv}'"),
-                    check_deny_condition(config, policy, cf, cv),
-                ),
-                // The evaluator reads condition_field only for deny, warn and
-                // assert; require and limit ignore it, so no condition invariant.
-                PolicyRuleType::Require | PolicyRuleType::Limit => continue,
-            };
-            invariants.push(Invariant {
-                id,
-                category: category.to_string(),
-                expression,
+                status,
+            }),
+            (PolicyRuleType::Limit, Some(field), _) => invariants.push(Invariant {
+                id: format!("policy-limit-{field}"),
+                category: "policy".to_string(),
+                expression: format!("resources keep '{field}' within min/max count"),
                 scope: "global".to_string(),
                 status,
-            });
+            }),
+            // The evaluator reads condition_field only for deny, warn and assert;
+            // require and limit ignore it, so they emit no condition invariant.
+            (_, _, Some(cf))
+                if policy.condition_value.is_some()
+                    && !matches!(
+                        policy.rule_type,
+                        PolicyRuleType::Require | PolicyRuleType::Limit
+                    ) =>
+            {
+                let cv = policy.condition_value.as_deref().unwrap_or_default();
+                let (category, expression) = match policy.rule_type {
+                    PolicyRuleType::Assert => {
+                        ("policy", format!("every resource has {cf} == '{cv}'"))
+                    }
+                    _ => ("security", format!("no resource has {cf} == '{cv}'")),
+                };
+                invariants.push(Invariant {
+                    id: format!("policy-deny-{cf}"),
+                    category: category.to_string(),
+                    expression,
+                    scope: "global".to_string(),
+                    status,
+                });
+            }
+            _ => {}
         }
     }
 }
@@ -204,58 +223,6 @@ fn collect_state_invariants(
                 InvariantStatus::Unknown
             },
         });
-    }
-}
-
-fn check_field_invariant(
-    config: &crate::core::types::ForjarConfig,
-    field: &str,
-) -> InvariantStatus {
-    let all_have = config.resources.values().all(|r| match field {
-        "tags" => !r.tags.is_empty(),
-        "depends_on" => !r.depends_on.is_empty(),
-        "name" => r.name.is_some(),
-        "path" => r.path.is_some(),
-        _ => true,
-    });
-    if all_have {
-        InvariantStatus::Satisfied
-    } else {
-        InvariantStatus::Violated
-    }
-}
-
-fn check_deny_condition(
-    config: &crate::core::types::ForjarConfig,
-    rule: &PolicyRule,
-    field: &str,
-    value: &str,
-) -> InvariantStatus {
-    // Same reading and scope as the evaluator: a match in scope is the violation.
-    let any_match = config.resources.values().any(|r| {
-        matches_scope(rule, r) && resource_field_value(r, field).as_deref() == Some(value)
-    });
-    if any_match {
-        InvariantStatus::Violated
-    } else {
-        InvariantStatus::Satisfied
-    }
-}
-
-/// `assert`: every in-scope resource must carry the expected value; any mismatch violates.
-fn check_assert_condition(
-    config: &crate::core::types::ForjarConfig,
-    rule: &PolicyRule,
-    field: &str,
-    expected: &str,
-) -> InvariantStatus {
-    let any_mismatch = config.resources.values().any(|r| {
-        matches_scope(rule, r) && resource_field_value(r, field).as_deref() != Some(expected)
-    });
-    if any_mismatch {
-        InvariantStatus::Violated
-    } else {
-        InvariantStatus::Satisfied
     }
 }
 
