@@ -110,15 +110,16 @@ mod tests {
     fn infra_import_brownfield_no_matching_types_ok() {
         let dir = tempfile::tempdir().unwrap();
         let out = dir.path().join("imported.yaml");
-        // "bogus" scan type parses to nothing → no discovery, still writes config.
+        // #1404: an unknown scan type is an error that names it; nothing is written.
         let r = dispatch_data_cmd(Commands::ImportBrownfield(ImportBrownfieldArgs {
             machine: "localhost".to_string(),
             scan_types: vec!["bogus".to_string()],
             output: Some(out.clone()),
             json: true,
         }));
-        assert!(r.is_ok(), "brownfield import: {r:?}");
-        assert!(out.exists(), "generated config should be written");
+        let err = r.expect_err("unknown scan type must fail");
+        assert!(err.contains("bogus"), "error does not name the value: {err}");
+        assert!(!out.exists(), "no config should be written for a bad scan type");
     }
 
     #[test]

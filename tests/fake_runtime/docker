@@ -1,0 +1,9 @@
+#!/bin/sh
+# Test stand-in for `docker`: each "container" is a directory under $FJ_ROOT,
+# and /fjroot in a script means that directory. Two machines can then hold the
+# same resource path without sharing bytes.
+case "$1" in
+  inspect) echo true ;;
+  exec) sed "s#/fjroot#${FJ_ROOT:?}/$3#g" | bash ;;
+  *) echo "fake docker: unsupported verb $1" >&2; exit 1 ;;
+esac
