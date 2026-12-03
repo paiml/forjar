@@ -132,12 +132,9 @@ fn scan_files(machine: &types::Machine, machine_name: &str, verbose: bool) -> (S
     match transport::exec_script(machine, script) {
         Ok(output) => {
             let files: Vec<&str> = output.stdout.lines().filter(|l| !l.is_empty()).collect();
-            for file_path in &files {
-                let basename = std::path::Path::new(file_path)
-                    .file_stem()
-                    .and_then(|s| s.to_str())
-                    .unwrap_or("config");
-                let id = format!("file-{}", basename.replace('.', "-"));
+            let owned: Vec<String> = files.iter().map(|s| s.to_string()).collect();
+            let ids = file_resource_ids(&owned);
+            for (file_path, id) in files.iter().zip(ids) {
                 yaml.push_str(&format!("  {id}:\n"));
                 yaml.push_str("    type: file\n");
                 yaml.push_str(&format!("    machine: {machine_name}\n"));
@@ -159,6 +156,29 @@ fn scan_files(machine: &types::Machine, machine_name: &str, verbose: bool) -> (S
         }
     }
     (yaml, count)
+}
+
+/// One resource id per file path (#1409). The id is `file-<stem>`; a stem already
+/// taken by an earlier path gets `-2`, `-3`, ... so no key is emitted twice.
+pub(crate) fn file_resource_ids(paths: &[String]) -> Vec<String> {
+    let mut used = std::collections::HashSet::new();
+    paths
+        .iter()
+        .map(|p| {
+            let stem = Path::new(p)
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("config");
+            let base = format!("file-{}", stem.replace('.', "-"));
+            let mut id = base.clone();
+            let mut n = 2;
+            while !used.insert(id.clone()) {
+                id = format!("{base}-{n}");
+                n += 1;
+            }
+            id
+        })
+        .collect()
 }
 
 fn scan_users(machine: &types::Machine, machine_name: &str, verbose: bool) -> (String, usize) {

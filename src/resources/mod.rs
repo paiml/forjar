@@ -87,6 +87,8 @@ mod tests_mount_b;
 #[cfg(test)]
 mod tests_mount_options;
 #[cfg(test)]
+mod tests_network_ufw;
+#[cfg(test)]
 mod tests_package;
 #[cfg(test)]
 mod tests_package_b;
