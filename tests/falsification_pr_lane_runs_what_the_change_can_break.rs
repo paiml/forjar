@@ -422,8 +422,7 @@ fn ci_wires_alias_map_guard_for_roadmap_changes() {
     );
     assert_eq!(
         job["runs-on"],
-        serde_yaml_ng::from_str::<serde_yaml_ng::Value>("[self-hosted, tier2, X64, docker]")
-            .unwrap()
+        serde_yaml_ng::from_str::<serde_yaml_ng::Value>("[self-hosted, clean-room, X64]").unwrap()
     );
     assert_eq!(job["permissions"]["contents"].as_str(), Some("read"));
     assert!(job["env"]["CARGO_HOME"].as_str().is_some());

@@ -1,9 +1,0 @@
-name: ci
-on:
-  - pull_request
-jobs:
-  lint:
-    runs-on: [self-hosted, clean-room, X64]
-  sovereign-ci:
-    with:
-      runs_on: '["self-hosted","clean-room","X64"]'

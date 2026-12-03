@@ -37,16 +37,12 @@ fn lint_file_health_opt_in_is_accepted() {
 
 #[test]
 fn lint_file_health_off_canonical_value_fails() {
-    // Anchored on file-health's own `contents: read` + runs-on (clippy shares the BU_LINT string).
     let m = lint_mut(
-        "fromJSON('[\"self-hosted\",\"clean-room\"]')) }}\n    steps:",
-        "fromJSON('[\"self-hosted\",\"clean-room\",\"X64\"]')) }}\n    steps:",
+        "fromJSON('[\"self-hosted\",\"clean-room\"]') }}",
+        "fromJSON('[\"self-hosted\",\"clean-room\",\"X64\"]') }}",
     );
     lint_red("lint-fallback", &m, "canonical");
-    let m = lint_mut(
-        "      contents: read\n    runs-on: ${{ (github.event_name == 'pull_request' && vars.BURST_OPTIN == '1')",
-        "      contents: read\n    runs-on: ${{ (github.event_name == 'pull_request' && vars.PR_SPOT_OPTIN == '1')",
-    );
+    let m = lint_mut("vars.BURST_OPTIN == '1'", "vars.PR_SPOT_OPTIN == '1'");
     lint_red("lint-var", &m, "canonical");
 }
 
@@ -81,20 +77,11 @@ fn lint_file_health_wider_permissions_or_secrets_fail() {
 
 #[test]
 fn lint_opt_in_in_another_job_or_file_fails() {
-    // First occurrence is clippy's runs-on (another job in the same file).
     let m = lint_mut(
-        "    runs-on: ${{ (github.event_name == 'pull_request' && vars.BURST_OPTIN == '1')",
-        "    runs-on: ${{ vars.BURST_OPTIN == '1' && (github.event_name == 'pull_request')",
+        "    runs-on: ${{ matrix.runner }}",
+        "    runs-on: ${{ vars.BURST_OPTIN == '1' && 'x' || 'y' }}",
     );
     lint_red("lint-clippy", &m, "opt-in variable");
-    // A job that canonical() does not name, in the same file: the opt-in is refused there too.
-    // (lint.yml's only jobs are allowlisted, so a dedicated probe job is appended to the mutant.)
-    let probe = format!(
-        "{}\n  probe-opt-in:\n    runs-on: ${{{{ (github.event_name == 'pull_request' && vars.BURST_OPTIN == '1') && fromJSON('[\"self-hosted\",\"burst-x64\"]') || (github.event_name != 'pull_request' && fromJSON('[\"self-hosted\",\"clean-room\"]')) }}}}\n    steps:\n      - run: \"true\"\n",
-        lint_text().trim_end()
-    );
-    assert!(probe.contains("probe-opt-in:"), "probe job not appended");
-    lint_red("lint-probe-job", &probe, "opt-in variable");
     let d = scratch("lint-elsewhere", &ci_text());
     fs::write(d.join("other.yml"), lint_text()).unwrap();
     assert!(

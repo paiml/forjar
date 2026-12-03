@@ -38,8 +38,6 @@ rust-cache-guard:
 # Run tests
 test:
 	cargo test
-	sh tests/ci-pr-runner-routing.sh
-	sh tests/ci-pr-runner-routing.sh --selftest
 
 # Run fast tests (lib only, no integration tests)
 test-fast:

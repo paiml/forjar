@@ -1,5 +1,5 @@
 //! forjar#1199: the routing of the reusable workflow's jobs is the parsed
-//! `jobs.ci.with.runs_on` value, never a comment. The caller pins the X64 clean-room pool for every event, PRs included (ORDER 146: provenance and docker lint need it).
+//! `jobs.ci.with.runs_on` value, never a comment. It is the X64 clean-room pool.
 //!
 //! mutation: change `X64` to `ARM64` in ci.yml's `runs_on` -> the first test goes RED.
 
@@ -23,12 +23,7 @@ fn the_reusable_workflow_runs_on_the_x64_clean_room_pool() {
 
 #[test]
 fn the_predicate_refuses_other_routes_and_a_missing_value() {
-    let wf = |v: &str| {
-        format!(
-            "jobs:\n  ci:\n    with:\n      runs_on: \"{}\"\n",
-            v.replace('"', "\\\"")
-        )
-    };
+    let wf = |v: &str| format!("jobs:\n  ci:\n    with:\n      runs_on: '{v}'\n");
     assert_eq!(runs_on(&wf(WANT)).as_deref(), Some(WANT));
     assert_ne!(
         runs_on(&wf(r#"["self-hosted","clean-room","ARM64"]"#)).as_deref(),
