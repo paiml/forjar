@@ -66,16 +66,28 @@ pub enum Path {
     Inv(String),
 }
 
+/// Value nodes are a SET (SHACL 2.3.1): keep the first occurrence of each, in order.
+fn dedup(vals: Vec<Term>) -> Vec<Term> {
+    let mut out: Vec<Term> = Vec::with_capacity(vals.len());
+    for v in vals {
+        if !out.contains(&v) {
+            out.push(v);
+        }
+    }
+    out
+}
+
 impl Path {
     fn eval(&self, g: &Graph, from: &Term) -> Vec<Term> {
-        match (self, from) {
+        let vals = match (self, from) {
             (Path::Pred(p), Term::Iri(s)) => g.objects(s, p),
             (Path::Seq(ps), _) => ps.iter().fold(vec![from.clone()], |cur, p| {
-                cur.iter().flat_map(|t| p.eval(g, t)).collect()
+                dedup(cur.iter().flat_map(|t| p.eval(g, t)).collect())
             }),
             (Path::Inv(p), _) => g.subjects(p, from),
             _ => vec![],
-        }
+        };
+        dedup(vals)
     }
 
     fn label(&self) -> String {

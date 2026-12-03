@@ -157,6 +157,65 @@ fn datatype_pass_and_fail() {
 }
 
 #[test]
+fn duplicate_triple_counts_one_value() {
+    // Value nodes are a set: the same triple twice is one value.
+    let dup = "<e:q> <e:p> <e:v> .\n<e:q> <e:p> <e:v> .";
+    conforms(dup, vec![prop("p", vec![Constraint::MaxCount(1)])]);
+    violates(
+        dup,
+        vec![prop("p", vec![Constraint::MinCount(2)])],
+        "sh:minCount",
+    );
+}
+
+#[test]
+fn sequence_reaching_one_value_twice_counts_once() {
+    // Two intermediate nodes reach the same value: one value, one sh:in violation.
+    let seq = || {
+        Constraint::Property(
+            Path::Seq(vec![pred("a"), pred("b")]),
+            vec![Constraint::MaxCount(1), Constraint::In(vec![iri("other")])],
+        )
+    };
+    let extra =
+        "<e:q> <e:a> <e:m1> .\n<e:q> <e:a> <e:m2> .\n<e:m1> <e:b> <e:v> .\n<e:m2> <e:b> <e:v> .";
+    conforms(
+        extra,
+        vec![Constraint::Property(
+            Path::Seq(vec![pred("a"), pred("b")]),
+            vec![Constraint::MaxCount(1)],
+        )],
+    );
+    let v = validate(&graph(extra), &[shape(vec![seq()])]);
+    assert_eq!(
+        v.iter().filter(|x| x.component == "sh:in").count(),
+        1,
+        "expected one sh:in violation, got {v:?}"
+    );
+}
+
+#[test]
+fn target_class_ignores_nodes_outside_the_class() {
+    // <e:z> breaks the constraint but is not an e:Queue, so it is not targeted.
+    let v = validate(
+        &graph("<e:z> <e:p> <e:v> .\n<e:z> <e:other> <e:w> ."),
+        &[shape(vec![prop("missing", vec![Constraint::MinCount(1)])])],
+    );
+    assert_eq!(v.iter().filter(|x| x.focus == "e:z").count(), 0);
+    assert_eq!(v.iter().filter(|x| x.focus == "e:q").count(), 1);
+}
+
+#[test]
+fn datatype_lexical_form_is_not_checked_today() {
+    // Deferred to W11b (sh:datatype lexical-form check). This pins today's behaviour:
+    // an ill-formed literal conforms because only the datatype IRI is compared.
+    conforms(
+        "<e:q> <e:p> \"abc\"^^<xsd:integer> .",
+        vec![prop("p", vec![Constraint::Datatype("xsd:integer".into())])],
+    );
+}
+
+#[test]
 fn malformed_ntriples_is_a_typed_validation_error() {
     // forjar#417: a parse failure must carry its class (Validation, exit 3),
     // not cross the boundary as an untyped String.
