@@ -26,6 +26,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 mod checker;
+mod eval;
 mod expr;
 mod fixtures;
 mod parse;
@@ -34,6 +35,7 @@ mod tests_b;
 mod tests_c;
 
 pub(crate) use checker::*;
+pub(crate) use eval::*;
 pub(crate) use expr::*;
 pub(crate) use fixtures::*;
 pub(crate) use parse::*;
