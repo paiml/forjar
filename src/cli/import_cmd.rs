@@ -220,6 +220,12 @@ fn scan_users(machine: &types::Machine, machine_name: &str, verbose: bool) -> (S
     (yaml, count)
 }
 
+/// The imported cron command as a quoted YAML scalar (#1408). A JSON string is a
+/// valid YAML double-quoted scalar, so `: ` and ` #` in the command stay literal.
+pub(crate) fn cron_command_yaml(command: &str) -> String {
+    serde_json::to_string(command).unwrap_or_else(|_| format!("\"{command}\""))
+}
+
 /// Split one crontab line into (schedule, command) (#1407). The five schedule
 /// fields are separated by any run of spaces or tabs; the rest of the line is the
 /// command. None when the line has fewer than five fields or no command.
@@ -258,7 +264,7 @@ fn scan_cron(machine: &types::Machine, machine_name: &str, verbose: bool) -> (St
                     yaml.push_str(&format!("    machine: {machine_name}\n"));
                     yaml.push_str(&format!("    name: imported-cron-{}\n", i + 1));
                     yaml.push_str(&format!("    schedule: \"{schedule}\"\n"));
-                    yaml.push_str(&format!("    command: {command}\n"));
+                    yaml.push_str(&format!("    command: {}\n", cron_command_yaml(&command)));
                     yaml.push_str("    owner: root\n\n");
                     count += 1;
                 }

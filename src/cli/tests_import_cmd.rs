@@ -237,6 +237,15 @@ mod tests {
     // ── Show command tests ─────────────────────────────────────
 }
 
+/// #1408: an imported cron command containing `: ` or ` #` survives the YAML round trip.
+#[test]
+fn import_cron_command_is_yaml_safe() {
+    let command = "echo a: b # c";
+    let doc = format!("command: {}\n", cron_command_yaml(command));
+    let v: serde_yaml_ng::Value = serde_yaml_ng::from_str(&doc).expect("generated YAML parses");
+    assert_eq!(v["command"].as_str(), Some(command));
+}
+
 /// #1409: the same file name under two directories must not yield one resource key twice.
 #[test]
 fn import_file_ids_unique() {

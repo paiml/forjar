@@ -159,27 +159,51 @@ pub(crate) fn write_destroy_log_entry(
     }
 }
 
-/// Decides which machine a resource is destroyed on, and whether `-m` selects it
-/// at all. A `Multiple` target is destroyed on its first machine; `None` means
-/// skip this resource entirely — either it names no machine, or the machine
-/// filter excludes it. Lifted out of the destroy loop so the loop body reads as
-/// "pick a machine, then destroy on it".
-fn destroy_target_machine<'a>(
+/// Destroys one resource on one machine and logs it on success. Returns whether
+/// the destroy succeeded; a machine missing from the config counts as a failure.
+fn destroy_on_machine(
+    config: &types::ForjarConfig,
+    resource_id: &str,
+    resource: &types::Resource,
+    machine_name: &str,
+    locks: &std::collections::HashMap<String, types::StateLock>,
+    destroy_log_path: &Path,
+) -> bool {
+    let Some(machine) = config.machines.get(machine_name) else {
+        eprintln!("  SKIP {resource_id}: machine '{machine_name}' not found");
+        return false;
+    };
+    if !destroy_single_resource(resource_id, resource, machine) {
+        return false;
+    }
+    // FJ-2005: Write pre-state to destroy-log.jsonl
+    write_destroy_log_entry(
+        destroy_log_path,
+        resource_id,
+        resource,
+        machine_name,
+        locks,
+        declared_if_secret(config, resource_id),
+    );
+    true
+}
+
+/// Decides which machines a resource is destroyed on, narrowed by `-m`. A
+/// `Multiple` target is destroyed on every one of its machines (the filter keeps
+/// only the matching one); an empty list means skip this resource entirely,
+/// either because the filter excludes it or it names no machine.
+pub(super) fn destroy_target_machines<'a>(
     resource: &'a types::Resource,
     machine_filter: Option<&str>,
-) -> Option<&'a str> {
-    let machine_name = match &resource.machine {
-        types::MachineTarget::Single(m) => m.as_str(),
-        types::MachineTarget::Multiple(ms) => ms.first()?.as_str(),
+) -> Vec<&'a str> {
+    let names: Vec<&str> = match &resource.machine {
+        types::MachineTarget::Single(m) => vec![m.as_str()],
+        types::MachineTarget::Multiple(ms) => ms.iter().map(String::as_str).collect(),
     };
-
-    if let Some(filter) = machine_filter {
-        if machine_name != filter {
-            return None;
-        }
-    }
-
-    Some(machine_name)
+    names
+        .into_iter()
+        .filter(|name| machine_filter.is_none_or(|filter| *name == filter))
+        .collect()
 }
 
 pub(crate) fn cmd_destroy(
@@ -240,36 +264,24 @@ pub(crate) fn cmd_destroy(
             None => continue,
         };
 
-        let Some(machine_name) = destroy_target_machine(resource, machine_filter) else {
-            continue;
-        };
-
-        let machine = match config.machines.get(machine_name) {
-            Some(m) => m,
-            None => {
-                eprintln!("  SKIP {resource_id}: machine '{machine_name}' not found");
-                failed += 1;
-                continue;
-            }
-        };
-
-        if destroy_single_resource(resource_id, resource, machine) {
-            destroyed += 1;
-            succeeded_resources
-                .entry(machine_name.to_string())
-                .or_default()
-                .push(resource_id.clone());
-            // FJ-2005: Write pre-state to destroy-log.jsonl
-            write_destroy_log_entry(
-                &destroy_log_path,
+        for machine_name in destroy_target_machines(resource, machine_filter) {
+            let ok = destroy_on_machine(
+                &config,
                 resource_id,
                 resource,
                 machine_name,
                 &locks,
-                declared_if_secret(&config, resource_id),
+                &destroy_log_path,
             );
-        } else {
-            failed += 1;
+            if ok {
+                destroyed += 1;
+                succeeded_resources
+                    .entry(machine_name.to_string())
+                    .or_default()
+                    .push(resource_id.clone());
+            } else {
+                failed += 1;
+            }
         }
     }
 
@@ -308,17 +320,53 @@ pub(crate) fn cmd_destroy(
     Ok(())
 }
 
-/// forjar#449: `config` minus every resource this destroy removed (see the
-/// generation note in [`cmd_destroy`]).
-fn config_without(
+/// forjar#449: `config` with each destroyed resource narrowed to the machines
+/// it still exists on, and dropped once it exists on none (see the generation
+/// note in [`cmd_destroy`]). A generation must not declare a resource on a
+/// machine this run destroyed it on, or `undo` to it re-creates it there.
+pub(super) fn config_without(
     config: &types::ForjarConfig,
     destroyed: &std::collections::HashMap<String, Vec<String>>,
 ) -> types::ForjarConfig {
     let mut produced = config.clone();
-    for id in destroyed.values().flatten() {
-        produced.resources.shift_remove(id);
+    for (id, res) in &config.resources {
+        let targets = destroy_target_machines(res, None);
+        let remaining = machines_remaining(id, res, destroyed);
+        if remaining.is_empty() {
+            produced.resources.shift_remove(id);
+        } else if remaining.len() != targets.len() {
+            if let Some(entry) = produced.resources.get_mut(id) {
+                entry.machine = machine_target(remaining);
+            }
+        }
     }
     produced
+}
+
+/// The target naming exactly `machines`, which must not be empty.
+pub(super) fn machine_target(mut machines: Vec<String>) -> types::MachineTarget {
+    if machines.len() == 1 {
+        return types::MachineTarget::Single(machines.remove(0));
+    }
+    types::MachineTarget::Multiple(machines)
+}
+
+/// The machines `id` still exists on after this run: every target it was not
+/// destroyed on. A failed destroy leaves the resource on its machine.
+fn machines_remaining(
+    id: &str,
+    res: &types::Resource,
+    destroyed: &std::collections::HashMap<String, Vec<String>>,
+) -> Vec<String> {
+    destroy_target_machines(res, None)
+        .into_iter()
+        .filter(|machine| {
+            !destroyed
+                .get(*machine)
+                .is_some_and(|ids| ids.iter().any(|d| d == id))
+        })
+        .map(str::to_string)
+        .collect()
 }
 
 /// Rollback to a previous config revision from git history.

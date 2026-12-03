@@ -10,6 +10,11 @@ const DENY: &[&str] = &[
     "/home/noah",
     "/mnt/nvme-raid0",
     "gh-app-token",
+    "pmat-cop",
+    "aprender-cd",
+    "infra-6a",
+    "forjar-cop",
+    "arbiter-cop",
 ];
 
 fn scan(dir: &Path, hits: &mut Vec<String>) {
