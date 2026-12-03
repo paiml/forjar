@@ -83,6 +83,8 @@ mod tests_github_release_verified;
 #[cfg(test)]
 mod tests_gpu;
 #[cfg(test)]
+mod tests_gpu_rocm;
+#[cfg(test)]
 mod tests_mount;
 #[cfg(test)]
 mod tests_mount_b;
