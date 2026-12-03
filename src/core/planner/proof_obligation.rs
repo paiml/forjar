@@ -61,6 +61,7 @@ fn classify_create(rtype: &ResourceType) -> ProofObligation {
         // Apply re-asserts every declared property and is a no-op when AWS already agrees.
         ResourceType::S3Bucket => ProofObligation::Idempotent,
         ResourceType::AmiBake => ProofObligation::Idempotent,
+        ResourceType::IamRole => ProofObligation::Idempotent,
         // Launch adopts by client token, caps refuse, teardown reads back 0: idempotent.
         ResourceType::Ec2SpotSeat => ProofObligation::Idempotent,
         // Convergent: repeated passes drive coverage toward the declared
@@ -101,6 +102,8 @@ fn classify_destroy(rtype: &ResourceType) -> ProofObligation {
         ResourceType::GithubRelease => ProofObligation::Convergent,
         ResourceType::S3Bucket => ProofObligation::Destructive,
         ResourceType::AmiBake => ProofObligation::Destructive,
+        // Removing a role breaks whatever assumes it: destroy is destructive.
+        ResourceType::IamRole => ProofObligation::Destructive,
         ResourceType::Ec2SpotSeat => ProofObligation::Destructive,
         ResourceType::OverlayInterface
         | ResourceType::DiskBudget

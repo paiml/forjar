@@ -212,6 +212,7 @@ fn default_state(resource_type: &ResourceType) -> &'static str {
         | ResourceType::CloudInstance
         | ResourceType::S3Bucket
         | ResourceType::AmiBake
+        | ResourceType::IamRole
         | ResourceType::Ec2SpotSeat => "present",
     }
 }
@@ -437,6 +438,7 @@ fn describe_action(resource_id: &str, resource: &Resource, action: &PlanAction) 
             | ResourceType::CloudInstance
             | ResourceType::S3Bucket
             | ResourceType::AmiBake
+            | ResourceType::IamRole
             | ResourceType::Ec2SpotSeat => format!("{resource_id}: create"),
         },
         PlanAction::Update => format!("{resource_id}: update (state changed)"),

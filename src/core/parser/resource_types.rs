@@ -56,6 +56,10 @@ pub(super) fn validate_resource_type(
         ResourceType::NasArchive => validate_nas_archive(id, resource, errors),
         ResourceType::CloudInstance => validate_cloud_instance(id, resource, errors),
         ResourceType::S3Bucket => validate_s3_bucket(id, resource, errors),
+        // W05a part 1 declares the type only; refuse every iam_role until its validator lands (W05a part 2), so nothing unvalidated parses.
+        ResourceType::IamRole => errors.push(ValidationError {
+            message: format!("resource '{id}' (iam_role): not yet validated (W05a part 2)"),
+        }),
         ResourceType::AmiBake => validate_ami_bake(id, resource, errors),
         ResourceType::Ec2SpotSeat => validate_ec2_spot_seat(id, resource, errors),
     }

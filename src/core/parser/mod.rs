@@ -43,6 +43,8 @@ mod tests_expansion;
 #[cfg(test)]
 mod tests_format_validation;
 #[cfg(test)]
+mod tests_iam_role_declared;
+#[cfg(test)]
 mod tests_includes;
 #[cfg(test)]
 mod tests_known_fields_completeness;

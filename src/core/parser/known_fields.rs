@@ -199,6 +199,15 @@ pub(crate) const RESOURCE_FIELDS: &[&str] = &[
     "spot_runner_labels",
     "spot_jit_source",
     "spot_evidence_dest",
+    // FJ-SERVERLESS-001 W05 iam_role
+    "iam_role",
+    "iam_path",
+    "iam_description",
+    "iam_trust",
+    "iam_inline_policies",
+    "iam_managed_policy_arns",
+    "iam_max_session_duration",
+    "iam_tags",
     // PMAT-1242 s3_bucket
     "s3_bucket",
     "s3_region",
