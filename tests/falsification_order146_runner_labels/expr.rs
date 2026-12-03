@@ -161,6 +161,15 @@ pub(crate) fn unquote(t: &str) -> Option<&str> {
     t.strip_prefix('\'').and_then(|s| s.strip_suffix('\''))
 }
 
+/// `==` and `!=` as GitHub Actions evaluates them: two strings compare with ASCII case folded;
+/// numbers and booleans compare as they are.
+pub(crate) fn val_eq(a: &Val, b: &Val) -> bool {
+    match (a, b) {
+        (Val::Str(x), Val::Str(y)) => x.eq_ignore_ascii_case(y),
+        _ => a == b,
+    }
+}
+
 pub(crate) fn eval(e: &Ex, env: &HashMap<String, Val>) -> Result<Val, String> {
     Ok(match e {
         Ex::Lit(v) => v.clone(),
@@ -168,8 +177,8 @@ pub(crate) fn eval(e: &Ex, env: &HashMap<String, Val>) -> Result<Val, String> {
             .get(n)
             .cloned()
             .ok_or_else(|| format!("unknown value {n}"))?,
-        Ex::Eq(a, b) => Val::Bool(eval(a, env)? == eval(b, env)?),
-        Ex::Ne(a, b) => Val::Bool(eval(a, env)? != eval(b, env)?),
+        Ex::Eq(a, b) => Val::Bool(val_eq(&eval(a, env)?, &eval(b, env)?)),
+        Ex::Ne(a, b) => Val::Bool(!val_eq(&eval(a, env)?, &eval(b, env)?)),
         Ex::And(a, b) => {
             let l = eval(a, env)?;
             if l.truthy() {

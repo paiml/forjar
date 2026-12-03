@@ -149,7 +149,9 @@ pub(crate) fn check_local_callee(
 pub(crate) fn check_release(file: &str, key: &str, job: &Node, d: &mut Vec<String>) {
     let ctx = format!("release job {file} {key}");
     for labels in job_outcomes(&ctx, job, "push", d) {
-        let darwin = labels.iter().any(|l| l == MACOS_LABEL);
+        // The macOS exemption is for a BUILD leg only (BUILD_LEGS, matched by file and job name).
+        let build_leg = BUILD_LEGS.contains(&(file, key));
+        let darwin = build_leg && labels.iter().any(|l| l == MACOS_LABEL);
         if !darwin && !labels.iter().any(|l| l == CLEAN_ROOM) {
             d.push(format!("release job lost clean-room: {file} {key}"));
         }

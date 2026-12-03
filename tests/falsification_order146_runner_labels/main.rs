@@ -8,7 +8,8 @@
 //!   pull_request is skipped;
 //! - a pull_request call to sovereign-ci.yml passes its runner input without clean-room, except
 //!   `SIGNING_CALLERS`: its provenance job signs on that input, so it stays on clean-room;
-//! - the release, tag, publish and sign jobs in `RELEASE_JOBS` keep clean-room on push;
+//! - the release, tag, publish and sign jobs in `RELEASE_JOBS` keep clean-room on push, except a
+//!   macOS leg of a BUILD job (`BUILD_LEGS`) may run on the macOS host;
 //! - a local reusable callee is followed; a remote one must be in `REMOTE_REUSABLE_ALLOWLIST`;
 //! - duplicate keys (exact everywhere; case-insensitive at a schema position only), every `<<`
 //!   merge key, a schema key in another case at a schema position (root, `on`, each trigger, each

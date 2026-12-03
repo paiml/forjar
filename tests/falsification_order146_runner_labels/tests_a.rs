@@ -131,7 +131,7 @@ fn unlisted_remote_reusable_on_pr_fails() {
 }
 
 #[test]
-fn job_that_never_runs_on_pr_is_not_checked_for_pr_routing() {
+fn job_that_never_runs_on_pr_is_skipped() {
     let mut f = good();
     edit(&mut f, "lint.yml", "  clippy:", "  guard:\n    if: github.event_name != 'pull_request'\n    runs-on: [self-hosted, clean-room, X64]\n    steps:\n      - run: echo ok\n  clippy:");
     assert_pass(&f);
