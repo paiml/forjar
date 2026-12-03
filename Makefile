@@ -38,6 +38,8 @@ rust-cache-guard:
 # Run tests
 test:
 	cargo test
+	sh tests/ci-pr-runner-routing.sh
+	sh tests/ci-pr-runner-routing.sh --selftest
 
 # Run fast tests (lib only, no integration tests)
 test-fast:
@@ -50,7 +52,7 @@ bench:
 # Run benchmarks and update benchmarks/RESULTS.md
 bench-update:
 	cargo run --release --bin forjar -- bench --iterations 1000 --json \
-		| python3 scripts/bench_update.py > benchmarks/RESULTS.md
+		| bash scripts/bench_update.sh > benchmarks/RESULTS.md
 
 # Build debug binary
 build:

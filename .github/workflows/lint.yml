@@ -32,21 +32,21 @@ env:
 jobs:
   clippy:
     timeout-minutes: 60
+    permissions:
+      contents: read
     strategy:
       matrix:
         # PMAT-547: the Linux leg names the fleet, not a GitHub-hosted label.
-        # Spelled as `include:` rather than a nested list under `os:` so the
-        # runner of each leg is one unambiguous value a reader can check.
+        # The runner is the one canonical runs-on value (the same string as
+        # file-health below); the matrix varies only the feature set.
         #
         # Windows excluded: openssl-sys vendored build requires Perl/NASM
         # which is unreliable on GH runners. Sovereign-ci handles lint on Linux.
         #
         include:
-          - runner: [self-hosted, clean-room]
-            features: ""
-          - runner: [self-hosted, clean-room]
-            features: encryption
-    runs-on: ${{ matrix.runner }}
+          - features: ""
+          - features: encryption
+    runs-on: ${{ (github.event_name == 'pull_request' && vars.BURST_OPTIN == '1') && fromJSON('["self-hosted","burst-x64"]') || (github.event_name == 'pull_request' && fromJSON('["self-hosted","tier2","X64","docker"]')) || (github.event_name != 'pull_request' && fromJSON('["self-hosted","clean-room"]')) }}
     # infra#430, as on the fleet jobs above: the clean-room runners share one
     # ~/.cargo and an hourly reaper deletes registry/src under live builds. The
     # macOS legs of this matrix get a private registry too; the mac is one
@@ -148,7 +148,7 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: read
-    runs-on: ${{ (github.event_name == 'pull_request' && vars.BURST_OPTIN == '1') && fromJSON('["self-hosted","burst-x64"]') || fromJSON('["self-hosted","clean-room"]') }}
+    runs-on: ${{ (github.event_name == 'pull_request' && vars.BURST_OPTIN == '1') && fromJSON('["self-hosted","burst-x64"]') || (github.event_name == 'pull_request' && fromJSON('["self-hosted","tier2","X64","docker"]')) || (github.event_name != 'pull_request' && fromJSON('["self-hosted","clean-room"]')) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
