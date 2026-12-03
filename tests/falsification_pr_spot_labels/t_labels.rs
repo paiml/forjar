@@ -144,10 +144,10 @@ fn r5_pool_labels_and_hosted_runners_pass() {
 #[test]
 fn r7_tier2_docker_is_a_pool_and_plain_tier2_or_docker_is_not() {
     // ORDER 146 ruling (usf-cop 2026-12-02): a PR job that needs docker runs on the general
-    // pool as [self-hosted, tier2, docker]. Plain tier2 and a bare docker label stay refused.
+    // pool as [self-hosted, tier2, X64, docker]. Plain tier2 and a bare docker label stay refused.
     let d = with_x(
         "tier2-docker",
-        &secret_job("pull_request", "[self-hosted, tier2, docker]"),
+        &secret_job("pull_request", "[self-hosted, tier2, X64, docker]"),
     );
     assert!(
         judge(&d, &expected_canary()).is_ok(),

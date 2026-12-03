@@ -2,11 +2,11 @@
 
 use crate::*;
 
-pub(crate) const PS: &str = "${{ (github.event_name == 'pull_request' && vars.PR_SPOT_OPTIN == '1') && fromJSON('[\"self-hosted\",\"burst-x64\",\"burst-public\"]') || (github.event_name == 'pull_request' && fromJSON('[\"self-hosted\",\"tier2\",\"docker\"]')) || (github.event_name != 'pull_request' && fromJSON('[\"self-hosted\",\"clean-room\",\"X64\"]')) }}";
-pub(crate) const BU: &str = "${{ (github.event_name == 'pull_request' && vars.BURST_OPTIN == '1') && fromJSON('[\"self-hosted\",\"burst-x64\"]') || (github.event_name == 'pull_request' && fromJSON('[\"self-hosted\",\"tier2\",\"docker\"]')) || (github.event_name != 'pull_request' && fromJSON('[\"self-hosted\",\"clean-room\",\"X64\"]')) }}";
+pub(crate) const PS: &str = "${{ (github.event_name == 'pull_request' && vars.PR_SPOT_OPTIN == '1') && fromJSON('[\"self-hosted\",\"burst-x64\",\"burst-public\"]') || (github.event_name == 'pull_request' && fromJSON('[\"self-hosted\",\"tier2\",\"X64\",\"docker\"]')) || (github.event_name != 'pull_request' && fromJSON('[\"self-hosted\",\"clean-room\",\"X64\"]')) }}";
+pub(crate) const BU: &str = "${{ (github.event_name == 'pull_request' && vars.BURST_OPTIN == '1') && fromJSON('[\"self-hosted\",\"burst-x64\"]') || (github.event_name == 'pull_request' && fromJSON('[\"self-hosted\",\"tier2\",\"X64\",\"docker\"]')) || (github.event_name != 'pull_request' && fromJSON('[\"self-hosted\",\"clean-room\",\"X64\"]')) }}";
 /// `lint.yml` `file-health` and `clippy` (one canonical runs-on): same opt-in as `BU`, and the
 /// unchanged clean-room fallback for non-PR events is `[self-hosted, clean-room]`.
-pub(crate) const BU_LINT: &str = "${{ (github.event_name == 'pull_request' && vars.BURST_OPTIN == '1') && fromJSON('[\"self-hosted\",\"burst-x64\"]') || (github.event_name == 'pull_request' && fromJSON('[\"self-hosted\",\"tier2\",\"docker\"]')) || (github.event_name != 'pull_request' && fromJSON('[\"self-hosted\",\"clean-room\"]')) }}";
+pub(crate) const BU_LINT: &str = "${{ (github.event_name == 'pull_request' && vars.BURST_OPTIN == '1') && fromJSON('[\"self-hosted\",\"burst-x64\"]') || (github.event_name == 'pull_request' && fromJSON('[\"self-hosted\",\"tier2\",\"X64\",\"docker\"]')) || (github.event_name != 'pull_request' && fromJSON('[\"self-hosted\",\"clean-room\"]')) }}";
 pub(crate) const REUSABLE_RUNS_ON: &str = "[\"self-hosted\",\"clean-room\",\"X64\"]";
 
 pub(crate) fn canonical(file: &str, job: &str) -> Option<&'static str> {

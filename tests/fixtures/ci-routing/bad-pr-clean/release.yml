@@ -3,7 +3,7 @@ on:
   push:
 jobs:
   verify:
-    runs-on: [self-hosted, tier2, X64]
+    runs-on: [self-hosted, clean-room, X64]
   create-release:
     runs-on: [self-hosted, clean-room, X64]
   build-binaries:

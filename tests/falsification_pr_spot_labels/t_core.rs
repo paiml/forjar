@@ -114,7 +114,7 @@ fn canary_label_in_another_file_or_name_fails() {
 
 // ---- spot job template ----
 
-pub(crate) const SPOT_JOB: &str = "on: pull_request\njobs:\n  lockfile:\n    runs-on: ${{ (github.event_name == 'pull_request' && vars.PR_SPOT_OPTIN == '1') && fromJSON('[\"self-hosted\",\"burst-x64\",\"burst-public\"]') || (github.event_name == 'pull_request' && fromJSON('[\"self-hosted\",\"tier2\",\"docker\"]')) || (github.event_name != 'pull_request' && fromJSON('[\"self-hosted\",\"clean-room\",\"X64\"]')) }}\n    permissions:\n      contents: read\n    steps: []\n";
+pub(crate) const SPOT_JOB: &str = "on: pull_request\njobs:\n  lockfile:\n    runs-on: ${{ (github.event_name == 'pull_request' && vars.PR_SPOT_OPTIN == '1') && fromJSON('[\"self-hosted\",\"burst-x64\",\"burst-public\"]') || (github.event_name == 'pull_request' && fromJSON('[\"self-hosted\",\"tier2\",\"X64\",\"docker\"]')) || (github.event_name != 'pull_request' && fromJSON('[\"self-hosted\",\"clean-room\",\"X64\"]')) }}\n    permissions:\n      contents: read\n    steps: []\n";
 
 #[test]
 fn spot_job_template_passes() {
@@ -287,7 +287,7 @@ fn r3_opt_in_variable_anywhere_else_fails() {
     red(
         "r3-ro-var",
         &real_mut(
-            "runs-on: [self-hosted, tier2, docker]",
+            "runs-on: [self-hosted, tier2, X64, docker]",
             "runs-on: ${{ vars.POOL }}",
         ),
     );
