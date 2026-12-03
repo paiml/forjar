@@ -1,6 +1,8 @@
 use super::*;
 
 pub(crate) const CLEAN_ROOM: &str = "clean-room";
+/// Labels that name no pool: a PR leg made only of these cannot run anywhere specific.
+pub(crate) const GENERIC: &[&str] = &["self-hosted", "x64", "arm64", "linux"];
 /// The one sovereign-ci reusable workflow the tree calls (ci.yml), with its `@ref` removed.
 pub(crate) const SOVEREIGN_CI: &str = "paiml/.github/.github/workflows/sovereign-ci.yml";
 /// Reusable calls whose provenance job signs on the runner input they pass, on same-repo PRs too.

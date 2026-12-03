@@ -6,8 +6,10 @@ use crate::*;
 
 /// Pool labels this repository's workflows already use (the every-job-runs-on test pins them). A
 /// self-hosted job leaves the spot seats only by carrying one of these. Compared lower-case.
-pub(crate) const POOL_LABELS: [&str; 10] = [
+pub(crate) const POOL_LABELS: [&str; 11] = [
     "clean-room",
+    // the general pool pull_request jobs run on (ORDER 146): never a spot seat
+    "tier2",
     "build",
     "intel",
     "gx10",

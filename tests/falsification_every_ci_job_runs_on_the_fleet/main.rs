@@ -435,6 +435,8 @@ fn the_platforms_the_fleet_cannot_serve_are_exactly_these() {
 fn a_fleet_job_names_a_pool_and_not_just_self_hosted() {
     let pools = [
         "clean-room",
+        // the general pool that pull_request jobs run on (ORDER 146): a pool name, not bare self-hosted
+        "tier2",
         "build",
         "intel",
         "gx10",
