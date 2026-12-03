@@ -168,7 +168,6 @@ fn destroy_on_machine(
     machine_name: &str,
     locks: &std::collections::HashMap<String, types::StateLock>,
     destroy_log_path: &Path,
-    succeeded: &mut std::collections::HashMap<String, Vec<String>>,
 ) -> bool {
     let Some(machine) = config.machines.get(machine_name) else {
         eprintln!("  SKIP {resource_id}: machine '{machine_name}' not found");
@@ -177,10 +176,6 @@ fn destroy_on_machine(
     if !destroy_single_resource(resource_id, resource, machine) {
         return false;
     }
-    succeeded
-        .entry(machine_name.to_string())
-        .or_default()
-        .push(resource_id.to_string());
     // FJ-2005: Write pre-state to destroy-log.jsonl
     write_destroy_log_entry(
         destroy_log_path,
@@ -277,10 +272,13 @@ pub(crate) fn cmd_destroy(
                 machine_name,
                 &locks,
                 &destroy_log_path,
-                &mut succeeded_resources,
             );
             if ok {
                 destroyed += 1;
+                succeeded_resources
+                    .entry(machine_name.to_string())
+                    .or_default()
+                    .push(resource_id.clone());
             } else {
                 failed += 1;
             }
