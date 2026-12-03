@@ -99,7 +99,9 @@ pub fn apply_script(resource: &Resource) -> String {
         script.push_str(&format!("chown {owner}:{group} {pq}\n"));
     } else if let Some(ref group) = resource.group {
         // #1447: a group with no owner is still applied (file.rs does the same).
-        script.push_str(&format!("chgrp {group} {pq}\n"));
+        // #1616: the group is a shell word, so it is quoted like the path.
+        let gq = sh_squote(group);
+        script.push_str(&format!("chgrp {gq} {pq}\n"));
     }
 
     // Validate WASM binary after deployment
@@ -182,8 +184,20 @@ mod tests {
         let r: Resource = serde_yaml_ng::from_str(yaml).unwrap();
         let script = apply_script(&r);
         assert!(
-            script.contains("chgrp www-data '/opt/app/bundle.wasm'"),
+            script.contains("chgrp 'www-data' '/opt/app/bundle.wasm'"),
             "group without owner must be applied: {script}"
+        );
+    }
+
+    /// #1616: a group with no owner is one shell word, even with metacharacters.
+    #[test]
+    fn wasm_group_without_owner_is_quoted() {
+        let yaml = "type: wasm_bundle\npath: /opt/app/bundle.wasm\ngroup: 'www data;id'";
+        let r: Resource = serde_yaml_ng::from_str(yaml).unwrap();
+        let script = apply_script(&r);
+        assert!(
+            script.contains("chgrp 'www data;id' '/opt/app/bundle.wasm'"),
+            "group must be one shell word: {script}"
         );
     }
 
