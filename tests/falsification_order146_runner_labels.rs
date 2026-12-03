@@ -11,8 +11,10 @@
 //!   `SIGNING_CALLERS`: its provenance job signs on that input, so it stays on clean-room;
 //! - the release, tag, publish and sign jobs in `RELEASE_JOBS` keep clean-room on push;
 //! - a local reusable callee is followed; a remote one must be in `REMOTE_REUSABLE_ALLOWLIST`;
-//! - duplicate keys, anchors, aliases and tags on `runs-on` or `with`, an expression the checker
-//!   cannot evaluate, a missing release job, a parse error and an unreadable entry all FAIL.
+//! - duplicate keys (case-insensitively, repeated `<<` included), a key that differs from a schema
+//!   key only in case, anchors, aliases and tags on `runs-on` or `with`, a null `runs-on` in any
+//!   spelling, a scalar `runs-on` (one label, never split), an expression the checker cannot
+//!   evaluate, a missing release job, a parse error and an unreadable entry all FAIL.
 //!
 //! mutation: change `tier2` to `clean-room` in lint.yml's clippy `runs-on` -> the lint test is RED.
 
@@ -48,6 +50,27 @@ const RELEASE_FILES: &[&str] = &["release.yml", "binary-release.yml", "nightly.y
 const REMOTE_REUSABLE_ALLOWLIST: &[&str] = &["paiml/.github/.github/workflows/pr-gate.yml"];
 /// Release legs on the macOS build host. Darwin has no clean-room pool; ORDER 146 leaves them.
 const MACOS_LABEL: &str = "macos";
+/// Keys the checker reads. GitHub's schema matches these case-insensitively, so a spelling that
+/// differs only in case is refused (`check_keys`), never looked up.
+const SCHEMA_KEYS: &[&str] = &[
+    "on",
+    "jobs",
+    "runs-on",
+    "uses",
+    "with",
+    "if",
+    "strategy",
+    "matrix",
+    "include",
+    "runner",
+    "runs_on",
+    "pull_request",
+    "pull_request_target",
+    "push",
+    "workflow_call",
+    "workflow_dispatch",
+    "schedule",
+];
 
 // ---------------------------------------------------------------------------------------------
 // Parsed tree (aliases and merge keys resolved; duplicate keys recorded)
@@ -145,13 +168,30 @@ impl Builder<'_> {
         self.add(node);
     }
 
-    /// A repeated key FAILS, naming both lines. Runs before merge keys are resolved.
+    /// A key that differs from a schema key only in case is refused. Nothing is looked up by a
+    /// case-variant spelling, so `get` stays exact.
+    fn check_keys(&mut self, entries: &[Entry]) {
+        for e in entries {
+            if let Some(canon) = SCHEMA_KEYS
+                .iter()
+                .find(|k| **k != e.key && k.eq_ignore_ascii_case(&e.key))
+            {
+                self.defects.push(format!(
+                    "{} line {}: non-canonical key case (refused): {} for {canon}",
+                    self.file, e.line, e.key
+                ));
+            }
+        }
+    }
+
+    /// A repeated key FAILS, naming both lines, compared case-insensitively (`<<` included).
+    /// Runs before merge keys are resolved.
     fn check_duplicates(&mut self, entries: &[Entry]) {
         for (i, e) in entries.iter().enumerate() {
-            if e.key == "<<" {
-                continue;
-            }
-            if let Some(first) = entries[..i].iter().find(|p| p.key == e.key) {
+            if let Some(first) = entries[..i]
+                .iter()
+                .find(|p| p.key.eq_ignore_ascii_case(&e.key))
+            {
                 self.defects.push(format!(
                     "{} lines {} and {}: duplicate key {}",
                     self.file, first.line, e.line, e.key
@@ -227,6 +267,7 @@ impl Builder<'_> {
                     ..
                 }) = self.stack.pop()
                 {
+                    self.check_keys(&entries);
                     self.check_duplicates(&entries);
                     let entries = self.resolve_merges(entries);
                     self.finish(Node::Map { entries, props }, anchor);
@@ -493,21 +534,38 @@ fn idents(e: &Ex, out: &mut Vec<String>) {
     }
 }
 
-/// Labels named by a string: a JSON list, or whitespace/comma separated. `~` names none.
-fn labels_from_str(s: &str) -> Result<Vec<String>, String> {
+/// YAML null in any spelling, and the empty scalar. Null names no runner, so it is refused.
+fn is_null_spelling(s: &str) -> bool {
     let t = s.trim();
-    if t == "~" {
-        return Ok(Vec::new());
+    t.is_empty() || t == "~" || t.eq_ignore_ascii_case("null")
+}
+
+/// A scalar `runs-on` (or an expression's string result) is ONE label: never split on whitespace
+/// or commas. A null spelling is refused.
+fn scalar_label(s: &str) -> Result<Vec<String>, String> {
+    if is_null_spelling(s) {
+        return Err("null runs-on (refused)".into());
     }
-    if t.starts_with('[') {
-        return serde_json::from_str::<Vec<String>>(t)
-            .map(|v| v.iter().map(|l| l.to_lowercase()).collect())
-            .map_err(|e| format!("not a JSON list: {e}"));
+    Ok(vec![s.trim().to_lowercase()])
+}
+
+/// The labels of a JSON list of strings (the sovereign-ci `runs_on` input, passed as a string).
+fn json_labels(s: &str) -> Result<Vec<String>, String> {
+    let t = s.trim();
+    if !t.starts_with('[') {
+        return Err("is not a JSON list (refused)".into());
     }
-    Ok(t.split(|c: char| c.is_whitespace() || c == ',')
-        .filter(|x| !x.is_empty())
-        .map(str::to_lowercase)
-        .collect())
+    let v: Vec<String> =
+        serde_json::from_str(t).map_err(|e| format!("is an invalid JSON list (refused): {e}"))?;
+    if v.iter().any(|l| is_null_spelling(l)) {
+        return Err("has a null label (refused)".into());
+    }
+    Ok(v.iter().map(|l| l.to_lowercase()).collect())
+}
+
+/// True when a sequence holds a null item in any spelling.
+fn has_null_item(items: &[Node]) -> bool {
+    items.iter().any(|i| i.text().is_some_and(is_null_spelling))
 }
 
 /// The labels of a sequence of plain scalars, lowercased. `None` if any item is not a plain
@@ -532,7 +590,7 @@ fn outcomes(text: &str, event: &str) -> Result<Vec<Vec<String>>, String> {
         .strip_prefix("${{")
         .and_then(|x| x.strip_suffix("}}"));
     let Some(expr) = inner else {
-        return Ok(vec![labels_from_str(text)?]);
+        return Ok(vec![scalar_label(text)?]);
     };
     let mut p = Px {
         t: lex(expr.trim())?,
@@ -562,8 +620,13 @@ fn outcomes(text: &str, event: &str) -> Result<Vec<Vec<String>>, String> {
             );
         }
         let labels = match eval(&e, &env)? {
-            Val::Str(s) => labels_from_str(&s)?,
-            Val::Arr(a) => a.iter().map(|l| l.to_lowercase()).collect(),
+            Val::Str(s) => scalar_label(&s)?,
+            Val::Arr(a) => {
+                if a.iter().any(|l| is_null_spelling(l)) {
+                    return Err("null label (refused)".into());
+                }
+                a.iter().map(|l| l.to_lowercase()).collect()
+            }
             // A boolean or null is not a label set: refuse it rather than check nothing.
             Val::Bool(_) | Val::Null => return Err("not a label list".into()),
         };
@@ -593,6 +656,9 @@ fn matrix_outcomes(job: &Node, event: &str, ctx: &str, d: &mut Vec<String>) -> V
             Some(Node::Seq { items, .. }) if items.iter().any(Node::props) => d.push(format!(
                 "{ctx} matrix runner carries an anchor, alias or tag (refused)"
             )),
+            Some(Node::Seq { items, .. }) if has_null_item(items) => {
+                d.push(format!("{ctx} matrix runner has a null label (refused)"))
+            }
             Some(Node::Seq { items, .. }) => match plain_labels(items) {
                 Some(labels) => out.push(labels),
                 None => d.push(format!(
@@ -629,6 +695,10 @@ fn job_outcomes(ctx: &str, job: &Node, event: &str, d: &mut Vec<String>) -> Vec<
                 d.push(format!(
                     "{ctx} runs-on item carries an anchor, alias or tag (refused)"
                 ));
+                return Vec::new();
+            }
+            if has_null_item(items) {
+                d.push(format!("{ctx} runs-on has a null label (refused)"));
                 return Vec::new();
             }
             match plain_labels(items) {
@@ -730,13 +800,11 @@ fn check_sovereign(file: &str, key: &str, job: &Node, d: &mut Vec<String>) {
         ));
         return;
     }
-    match outcomes(text, "pull_request") {
-        Err(e) => d.push(format!("{ctx} runs_on cannot be evaluated ({e})")),
-        Ok(outs) if outs.is_empty() => d.push(format!("{ctx} runs_on names no labels")),
-        Ok(outs) => {
-            if outs.iter().any(|l| l.iter().any(|x| x == CLEAN_ROOM))
-                && !SIGNING_CALLERS.contains(&(file, key))
-            {
+    match json_labels(text) {
+        Err(e) => d.push(format!("{ctx} runs_on {e}")),
+        Ok(labels) if labels.is_empty() => d.push(format!("{ctx} runs_on names no labels")),
+        Ok(labels) => {
+            if labels.iter().any(|x| x == CLEAN_ROOM) && !SIGNING_CALLERS.contains(&(file, key)) {
                 d.push(format!(
                     "{ctx} passes clean-room (only signing callers may)"
                 ));
@@ -1412,4 +1480,96 @@ fn sovereign_name_in_a_ref_is_not_sovereign_ci() {
     let mut f = good();
     f.push(("other.yml", "on:\n  pull_request:\njobs:\n  call:\n    uses: other-org/repo/.github/workflows/other.yml@sovereign-ci.yml\n    with:\n      runs_on: '[\"self-hosted\",\"tier2\",\"X64\"]'\n".into()));
     assert_fail(&f, "calls an unlisted remote reusable workflow");
+}
+
+// usf-cop r2 agy finding (paiml/bashrs#842, lane b842): AGY5 classes, each pinned RED -> GREEN.
+
+// AGY5 class 1: a key that matches a schema key only case-insensitively is refused, never looked up.
+#[test]
+fn non_canonical_key_case_is_refused() {
+    let variants = [
+        "On:\n  pull_request:\njobs:\n  clippy:\n    runs-on: [self-hosted, tier2]\n    steps:\n      - run: echo ok\n",
+        "on:\n  pull_request:\nJOBS:\n  clippy:\n    runs-on: [self-hosted, tier2]\n    steps:\n      - run: echo ok\n",
+        "on:\n  pull_request:\njobs:\n  clippy:\n    Runs-On: [self-hosted, tier2]\n    steps:\n      - run: echo ok\n",
+        "on:\n  pull_request:\njobs:\n  clippy:\n    Uses: ./.github/workflows/audit.yml\n",
+    ];
+    for v in variants {
+        let mut f = good();
+        f[1].1 = v.into();
+        assert_fail(&f, "non-canonical key case (refused)");
+    }
+}
+
+// AGY5 class 1: duplicate detection compares keys case-insensitively.
+#[test]
+fn duplicate_key_compares_case_insensitively() {
+    let mut f = good();
+    f[1].1 = "on:\n  pull_request:\njobs:\n  clippy:\n    runs-on: [self-hosted, tier2]\n    Runs-On: [self-hosted, clean-room]\n    steps:\n      - run: echo ok\n".into();
+    assert_fail(&f, "duplicate key");
+}
+
+// AGY5 class 2: a repeated `<<` is a duplicate key; it is never resolved first-wins.
+#[test]
+fn repeated_merge_key_is_refused_not_first_wins() {
+    let mut f = good();
+    f[1].1 = "a: &a\n  runs-on: [self-hosted, tier2]\nb: &b\n  runs-on: [self-hosted, clean-room]\non:\n  pull_request:\njobs:\n  test:\n    <<: *a\n    <<: *b\n    steps:\n      - run: echo ok\n".into();
+    assert_fail(&f, "duplicate key <<");
+}
+
+// AGY5 class 2 guard (passes before and after): one merge that reaches clean-room on a PR fails.
+#[test]
+fn single_merge_key_reaching_clean_room_on_pr_fails() {
+    let mut f = good();
+    f[1].1 = "a: &a\n  runs-on: [self-hosted, clean-room]\non:\n  pull_request:\njobs:\n  test:\n    <<: *a\n    steps:\n      - run: echo ok\n".into();
+    assert_fail(&f, "can reach clean-room on a pull_request event");
+}
+
+// AGY5 class 3: a scalar runs-on is ONE label. Whitespace and commas do not split it, so a release
+// job without an exact clean-room label fails.
+#[test]
+fn scalar_runs_on_is_one_label_on_a_release_job() {
+    for scalar in [
+        "self-hosted clean-room X64",
+        "self-hosted, clean-room",
+        "not clean-room",
+    ] {
+        let mut f = good();
+        f[3].1 = release_yml(scalar, CLEAN);
+        assert_fail(
+            &f,
+            "release job lost clean-room: release.yml build-binaries",
+        );
+    }
+}
+
+// AGY5 class 3: a sovereign-ci runs_on is a JSON list passed as a string; any other scalar is refused.
+#[test]
+fn sovereign_runs_on_that_is_not_a_json_list_is_refused() {
+    let mut f = good();
+    f.push(("other.yml", "on:\n  pull_request:\njobs:\n  call:\n    uses: paiml/.github/.github/workflows/sovereign-ci.yml@8adbee1d\n    with:\n      runs_on: 'self-hosted tier2 X64'\n".into()));
+    assert_fail(&f, "runs_on is not a JSON list (refused)");
+}
+
+// AGY5 class 3: YAML null in every spelling, as a scalar runs-on, names no runner and is refused.
+#[test]
+fn null_runs_on_is_refused_in_every_spelling() {
+    for spelling in ["~", "null", "Null", "NULL", "''", ""] {
+        let mut f = good();
+        f[1].1 = format!(
+            "on:\n  pull_request:\njobs:\n  clippy:\n    runs-on: {spelling}\n    steps:\n      - run: echo ok\n"
+        );
+        assert_fail(&f, "null runs-on (refused)");
+    }
+}
+
+// AGY5 class 3: a null list item is refused in every spelling, so it cannot satisfy a label check.
+#[test]
+fn null_list_item_is_refused_in_every_spelling() {
+    for item in ["null", "Null", "NULL", "~", "''"] {
+        let mut f = good();
+        f[1].1 = format!(
+            "on:\n  pull_request:\njobs:\n  clippy:\n    runs-on: [self-hosted, {item}]\n    steps:\n      - run: echo ok\n"
+        );
+        assert_fail(&f, "null label (refused)");
+    }
 }
