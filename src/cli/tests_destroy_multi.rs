@@ -231,24 +231,24 @@ fn untried_machine_with_an_unreadable_lock_keeps_the_resource() {
 }
 
 // A resource may target an undeclared localhost (parser/validation.rs accepts
-// it). Outside -m it is not destroyed, so it stays in the generation even with
-// no lock recorded for localhost.
+// it). Outside -m (here `-m local`) it is not tried, so it stays in the
+// generation only while localhost's lock holds it.
 #[test]
 fn undeclared_localhost_outside_m_stays_in_the_generation() {
     let mut config = minimal_config("t", vec![("f", "x"), ("g", "y")]);
     config.resources.get_mut("g").unwrap().machine =
         types::MachineTarget::Single("localhost".into());
-    let held = held(&[("local", "f")]);
+    let held = held(&[("local", "f"), ("localhost", "g")]);
     let mut destroyed = HashMap::new();
     destroyed.insert("local".to_string(), vec!["f".to_string()]);
-    let produced = config_without(&config, &destroyed, &held, None);
+    let produced = config_without(&config, &destroyed, &held, Some("local"));
     assert!(
         !produced.resources.contains_key("f"),
         "f was destroyed on its only machine, so it is dropped"
     );
     assert!(
         produced.resources.contains_key("g"),
-        "g on undeclared localhost was not destroyed, so it stays"
+        "g on undeclared localhost is outside -m and its lock holds it, so it stays"
     );
 }
 
