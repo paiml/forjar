@@ -98,8 +98,10 @@ pub fn apply_script(resource: &Resource) -> String {
         let group = resource.group.as_deref().unwrap_or(owner);
         script.push_str(&format!("chown {owner}:{group} {pq}\n"));
     } else if let Some(ref group) = resource.group {
-        // #1447: a group with no owner is still applied (file.rs does the same).
-        script.push_str(&format!("chgrp {group} {pq}\n"));
+        // #1447: a group with no owner is still applied; the group is one
+        // quoted shell word, as the path is.
+        let qg = sh_squote(group);
+        script.push_str(&format!("chgrp {qg} {pq}\n"));
     }
 
     // Validate WASM binary after deployment
@@ -184,6 +186,24 @@ mod tests {
         assert!(
             script.contains("chgrp www-data '/opt/app/bundle.wasm'"),
             "group without owner must be applied: {script}"
+        );
+        assert!(!script.contains("chown"), "no owner, so no chown: {script}");
+    }
+
+    /// A group is one shell word, whatever it contains. Without quoting, the
+    /// `;` ends the chgrp command and `touch` runs as a second command.
+    #[test]
+    fn wasm_group_with_shell_metacharacters_is_one_quoted_word() {
+        let yaml = "type: wasm_bundle\npath: /opt/app/bundle.wasm\ngroup: 'a; touch /tmp/x'";
+        let r: Resource = serde_yaml_ng::from_str(yaml).unwrap();
+        let script = apply_script(&r);
+        assert!(
+            script.contains("chgrp 'a; touch /tmp/x' '/opt/app/bundle.wasm'"),
+            "group must be one quoted word: {script}"
+        );
+        assert!(
+            !script.contains("chgrp a; touch"),
+            "a bare group must not reach the shell: {script}"
         );
     }
 
