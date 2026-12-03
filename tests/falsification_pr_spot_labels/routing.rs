@@ -59,9 +59,7 @@ pub(crate) fn leaves_spot(opt: &Value) -> Result<(), String> {
     let low: Vec<String> = ls.iter().map(|l| l.trim().to_lowercase()).collect();
     let pool = low.iter().any(|l| POOL_LABELS.contains(&l.as_str()));
     let hosted = low.len() == 1 && HOSTED_LABELS.contains(&low[0].as_str());
-    // ORDER 146 ruling (usf-cop 2026-12-02): the general pool with docker is a pool. Plain tier2 is not.
-    let tier2_docker = low.iter().any(|l| l == "tier2") && low.iter().any(|l| l == "docker");
-    if pool || hosted || tier2_docker {
+    if pool || hosted {
         Ok(())
     } else {
         Err(format!(
