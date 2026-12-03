@@ -5,8 +5,9 @@
 //! open on prod" are expressed as policy rules and verified against state.
 
 use super::helpers::*;
-use crate::core::parser::{matches_scope, resource_has_field};
-use crate::core::types::{PolicyRule, PolicyRuleType};
+use crate::core::parser::violating_pairs;
+use crate::core::types::PolicyRuleType;
+use std::collections::BTreeSet;
 use std::path::Path;
 
 /// An invariant to monitor at runtime.
@@ -90,34 +91,55 @@ fn build_report(invariants: Vec<Invariant>) -> InvariantReport {
     }
 }
 
+/// One invariant per policy rule. The status is the evaluator's own verdict for
+/// that rule (`violating_pairs`): every rule type reads the same predicate the
+/// apply gate and `forjar policy` read, so the two cannot disagree (#1468).
 pub(crate) fn collect_policy_invariants(
     config: &crate::core::types::ForjarConfig,
     invariants: &mut Vec<Invariant>,
 ) {
-    for policy in &config.policies {
-        if let Some(ref field) = policy.field {
-            invariants.push(Invariant {
+    let violated: BTreeSet<usize> = violating_pairs(config)
+        .into_iter()
+        .map(|(index, _)| index)
+        .collect();
+    for (index, policy) in config.policies.iter().enumerate() {
+        let status = if violated.contains(&index) {
+            InvariantStatus::Violated
+        } else {
+            InvariantStatus::Satisfied
+        };
+        match (&policy.rule_type, &policy.field, &policy.condition_field) {
+            (PolicyRuleType::Require, Some(field), _) => invariants.push(Invariant {
                 id: format!("policy-require-{field}"),
                 category: "policy".to_string(),
                 expression: format!("all resources have field '{field}'"),
                 scope: "global".to_string(),
-                // Only a require rule is a presence check; other rule types that
-                // name a field (limit) keep main's Satisfied reading.
-                status: if policy.rule_type == PolicyRuleType::Require {
-                    check_field_invariant(config, policy, field)
-                } else {
-                    InvariantStatus::Satisfied
-                },
-            });
-        }
-        if let (Some(ref cf), Some(ref cv)) = (&policy.condition_field, &policy.condition_value) {
-            invariants.push(Invariant {
-                id: format!("policy-deny-{cf}"),
-                category: "security".to_string(),
-                expression: format!("no resource has {cf} == '{cv}'"),
+                status,
+            }),
+            (PolicyRuleType::Limit, Some(field), _) => invariants.push(Invariant {
+                id: format!("policy-limit-{field}"),
+                category: "policy".to_string(),
+                expression: format!("resources keep '{field}' within min/max count"),
                 scope: "global".to_string(),
-                status: check_deny_condition(config, cf, cv),
-            });
+                status,
+            }),
+            (_, _, Some(cf)) if policy.condition_value.is_some() => {
+                let cv = policy.condition_value.as_deref().unwrap_or_default();
+                let (category, expression) = match policy.rule_type {
+                    PolicyRuleType::Assert => {
+                        ("policy", format!("every resource has {cf} == '{cv}'"))
+                    }
+                    _ => ("security", format!("no resource has {cf} == '{cv}'")),
+                };
+                invariants.push(Invariant {
+                    id: format!("policy-deny-{cf}"),
+                    category: category.to_string(),
+                    expression,
+                    scope: "global".to_string(),
+                    status,
+                });
+            }
+            _ => {}
         }
     }
 }
@@ -193,44 +215,6 @@ fn collect_state_invariants(
                 InvariantStatus::Unknown
             },
         });
-    }
-}
-
-fn check_field_invariant(
-    config: &crate::core::types::ForjarConfig,
-    rule: &PolicyRule,
-    field: &str,
-) -> InvariantStatus {
-    // Same predicate as the evaluator: an in-scope resource lacking the field violates.
-    let all_have = config
-        .resources
-        .values()
-        .all(|r| !matches_scope(rule, r) || resource_has_field(r, field));
-    if all_have {
-        InvariantStatus::Satisfied
-    } else {
-        InvariantStatus::Violated
-    }
-}
-
-fn check_deny_condition(
-    config: &crate::core::types::ForjarConfig,
-    field: &str,
-    value: &str,
-) -> InvariantStatus {
-    let any_match = config.resources.values().any(|r| {
-        let field_val = match field {
-            "content" => r.content.as_deref(),
-            "command" => r.command.as_deref(),
-            "path" => r.path.as_deref(),
-            _ => None,
-        };
-        field_val == Some(value)
-    });
-    if any_match {
-        InvariantStatus::Violated
-    } else {
-        InvariantStatus::Satisfied
     }
 }
 
