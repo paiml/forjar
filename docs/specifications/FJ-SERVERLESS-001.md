@@ -133,6 +133,7 @@ resources:
     machine: localhost
     queue_name: gh-agents-dlq
     queue_ordered: true
+    queue_encrypted: true
     queue_retention_s: 1209600
     queue_is_dead_letter: true
 
@@ -151,12 +152,37 @@ resources:
     queue_dead_letter: agents-dlq
     queue_max_deliveries: 5
 
+  mq-events-dlq:
+    type: queue
+    provider: aws
+    machine: localhost
+    queue_name: gh-mq-events-dlq
+    queue_ordered: true
+    queue_encrypted: true
+    queue_retention_s: 1209600
+    queue_is_dead_letter: true
+
+  mq-events:                                 # merge-queue events, ordered per repository (13 item 1)
+    type: queue
+    provider: aws
+    machine: localhost
+    queue_name: gh-mq-events
+    queue_ordered: true
+    queue_dedup: message_id
+    queue_ack_timeout_s: 180
+    queue_consumer_timeout_s: 30
+    queue_long_poll_s: 20
+    queue_retention_s: 345600
+    queue_encrypted: true
+    queue_dead_letter: mq-events-dlq
+    queue_max_deliveries: 5
+
   router:
     type: workflow
     provider: aws
     machine: localhost
     wf_name: gh-webhook-router
-    wf_class: short                          # short | durable
+    wf_class: durable                        # short | durable. durable, so an acknowledged start is a recorded execution: the receiver's 2xx rests on it
     wf_identity: router-id
     wf_log_sink: router-logs
     wf_tracing: true
@@ -226,6 +252,7 @@ resources:
     identity_for: merge
     identity_grants:
       - {to: secret:fleet/gh-merge-app-key, verbs: [read]}   # 13.1 item 6: one reader
+      - {to: mq-train, verbs: [start]}       # the lab-host controller starts trains as merge-id; mq-train is the merge_queue expansion (2.2)
       - {to: tracing, verbs: [write]}
 
   seat-id:
@@ -307,9 +334,9 @@ resources:
 Generator rules:
 - **One binary, every provider.** Entry chosen by environment: Lambda Runtime API loop when `AWS_LAMBDA_RUNTIME_API` is set, otherwise HTTP on `PORT`. Handler code is shared.
 - **Artifact per provider.** aws: deterministic zip with the single entry `bootstrap`, runtime `provided.al2023`, target `x86_64-unknown-linux-musl` or `aarch64-unknown-linux-musl`, ELF arch and static linkage checked. kubernetes and gcp: scratch OCI image of the same binary, by digest.
-- **Trimmed envelope (decision 9).** The receiver forwards `{delivery, event, action, repository, installation, sender, pr_number, head_sha, base_ref, check ids, traceparent, body_sha256, received_at}`. Consumers refetch only what they need, with conditional requests. The receiver verifies `X-Hub-Signature-256` with a constant-time compare BEFORE parsing or queueing anything (no valid signature: 401, nothing queued), rejects bodies over `max_body_kb`, and answers 2xx only after the router start is acknowledged (a durable enqueue); any earlier failure answers 5xx so GitHub records a failed delivery for W26 to re-request. Replay: the FIFO dedup window (5 minutes) is only the first filter. GitHub signatures carry no timestamp, so the lab puller keeps a seen-delivery journal (delivery id, 14 days, on the lab host) and drops any id it has already applied; C-06 "replayed ids dropped" binds to that journal, not to the FIFO window.
+- **Trimmed envelope (decision 9).** The receiver forwards `{delivery, event, action, repository, installation, sender, pr_number, head_sha, base_ref, check ids, traceparent, body_sha256, received_at}`. Consumers refetch only what they need, with conditional requests. The receiver verifies `X-Hub-Signature-256` with a constant-time compare BEFORE parsing or queueing anything (no valid signature: 401, nothing queued), rejects bodies over `max_body_kb`, and answers 2xx only after the router start is acknowledged (a durable enqueue); any earlier failure answers 5xx so GitHub records a failed delivery for W26 to re-request. Replay: the FIFO dedup window (5 minutes) is only the first filter. GitHub signatures carry no timestamp, so the lab puller keeps a seen-delivery journal (delivery ids only, no expiry, compacted, on the lab host) and drops any id it has already applied; C-06 "replayed ids dropped" binds to that journal, not to the FIFO window.
 - **Workflow.** Neutral step set equals what every renderer and our runner support: task, choice, pass, wait, succeed, fail, map, retry, catch; typed tasks `queue_send`, `function_invoke`, `workflow_start`, `wait_for_callback`, `pool_scale`, `pool_set_release`, `provider_call`.
-- **Identity.** Grants are the normal path; raw provider policy is an override and goes through the wildcard shapes.
+- **Identity.** Grants are the normal path; raw provider policy is an override and goes through the wildcard shapes. `tracing` is the one built-in grant target: the provider's trace sink (X-Ray on aws), write only. Every other grant target is a declared resource or a `secret:` name.
 
 ### 2.2 The aws rendering (produced by expansion)
 
@@ -322,7 +349,7 @@ Generator rules:
 | workflow trigger | `event_rule` |
 | `service_identity` | `iam_role` (trust by `identity_for`; inline policy with exact actions and ARNs) |
 | `log_sink` | `log_group` |
-| `merge_queue` | `sqs_queue` (events, ordered by repository) + `state_machine` (standard) + `lambda_function`s from `examples/merge-queue` + `iam_role` |
+| `merge_queue` | `sqs_queue` (events, ordered by repository) + `state_machine` (standard) + `lambda_function`s from `examples/merge-queue` + `iam_role`; the controller and its journal run on the lab host as a consumer (8.1), not in the account |
 | `image_registry` | `ecr_repository` |
 | `compute_pool` | `ec2_launch_template` (immutable versions, IMDSv2 required, hop limit 1, no public IP, ids from pin) + `ec2_fleet` (`instant`, `price-capacity-optimized`, 10 or more types, all AZs, on-demand floor 1, caps) |
 
@@ -381,7 +408,7 @@ fj:N02_QueueHasDeadLetter a sh:NodeShape ; sh:targetClass fj:Queue ;
 
 fj:N03_GrantIsSpecific a sh:NodeShape ; sh:targetClass fj:Grant ;
   sh:property [ sh:path fj:verb ; sh:minCount 1 ;
-                sh:in ( "read" "write" "send" "receive" "start" "invoke" "pull" "push" "scale" "set_release" "merge" ) ] ;
+                sh:in ( "read" "write" "send" "receive" "start" "invoke" "pull" "push" "scale" "set_release" "merge" "delete" "change_visibility" ) ] ;
   sh:property [ sh:path fj:target ; sh:minCount 1 ; sh:maxCount 1 ; sh:pattern "^[^*]+$" ] .
 
 fj:N04_FunctionTraced a sh:NodeShape ; sh:targetClass fj:Function ;
@@ -602,7 +629,7 @@ Train workflow (`wf_class: durable`, one run per batch, written once in neutral 
 
 | Step | Action |
 |---|---|
-| form | Take up to `mq_batch_max` PRs in priority then FIFO order. Build the batch commit: current base head plus each PR merged in order. Push it to `mq/<repo>/<n>` using the App token. |
+| form | Take up to `mq_batch_max` PRs in priority then FIFO order. Build the batch commit: current base head plus each PR merged in order. Push it to `mq/<repo>/<n>` using the App token (the M02 model's fake token until M08 creates the real App). |
 | speculate | Up to `mq_speculation_depth` batches in flight; batch k is built on batch k-1's commit. |
 | test | Required checks run on the exact batch commit. `wait_for_callback` per required check, with `mq_check_timeout_s`. |
 | green | Verify base head is still the batch's parent, then fast-forward the base ref to the tested commit (the merged SHA is the tested SHA). Close or mark the PRs; report. |
@@ -733,7 +760,7 @@ Each PR under 400 changed lines, files under 500 lines, 95% coverage, clippy cle
 | M03 | `examples/merge-queue`: queue state fold from events; priority then FIFO; hotfix actor check (N22) | C-15, C-17 property tests; hotfix by a non-listed actor queues as normal |
 | M03b | Journal rebuild from GitHub (labels, open PRs, refs) on the model | deleted or corrupt journal rebuilds to the same queue state |
 | M04 | Batch commit builder and App-token git operations (against the M02 model and its fake token; the real App arrives in M08, before any live run) | tested SHA equals pushed SHA on the model |
-| M05 | Train workflow in neutral form: form, test, green | C-14; local replay |
+| M05 | Train workflow in neutral form: form, test, green (on the M02 model and its fake token) | C-14; local replay |
 | M06 | Bisect (parallel prefix and binary), eject, re-queue | C-16 for every culprit position, b in 1..=16 |
 | M07 | Head-moved handling; flake retry; speculation | C-18 with injected events at every step |
 | M08 | `merge` identity, branch protection read-back, drift | App missing from bypass list is drift |
@@ -769,8 +796,8 @@ Each PR under 400 changed lines, files under 500 lines, 95% coverage, clippy cle
 | K08 | Runner controller: `workflow_job` event to ephemeral runner pod | one pod per job, deleted after |
 | K09 | `compute_pool` for lab nodes and spot or preemptible node pools | caps and floor on fakes |
 | K10 | Merge queue and lifecycle workflow on Kubernetes (same neutral files) | M and S replay scenarios |
-| K11 | Lab bring-up on gx10, intel, lambda | canary stage green |
-| K12 | EKS or GKE target | gated live smoke |
+| K11 | Lab bring-up on gx10, intel, lambda | bring-up plan and read-back on the fake API server; then canary stage green |
+| K12 | EKS or GKE target | request builders on fakes; gated live smoke |
 
 ### 10.5 Google Cloud set (third)
 
@@ -785,7 +812,7 @@ Each PR under 400 changed lines, files under 500 lines, 95% coverage, clippy cle
 | G07 | `log_sink`; collector export to Cloud Trace | one trace id |
 | G08 | `compute_pool`: instance template, regional MIG, Spot; G02 shape | caps on fakes |
 | G09 | Merge queue and lifecycle workflow on gcp | M and S scenarios |
-| G10 | Live rollout | canary stage green |
+| G10 | Live rollout | rollout gate logic on fakes; then canary stage green |
 
 Client crates for Kubernetes and Google Cloud: choice and fit not measured.
 
@@ -805,7 +832,7 @@ Client crates for Kubernetes and Google Cloud: choice and fit not measured.
 
 | Principle | Mechanism |
 |---|---|
-| Jidoka | Seven-stage chain; any failure stops the line; pointer moves last; red batch stops and bisects; runtime violation is an andon blocking applies and merges |
+| Jidoka | Seven-stage chain; any failure stops the line; pointer moves last; red batch stops and bisects; runtime violation is an andon blocking applies and merges of the violating resource and its dependents (15 item 4) |
 | Poka-yoke | Intent-only YAML; grants not raw policy; typed tasks; pin file as only image source; target guard; no skip flag; YAML is the single source with the Cargo metadata check; merge only by App identity; scaffold with shapes and contracts pre-wired |
 | Standard work | One neutral YAML, one plan, one apply, one local loop; one train and one lifecycle workflow on every provider; `make` targets as entry points |
 | Genchi genbutsu | Drift and post-apply from API reads; production executions replay locally; T and f measured before tuning batches |
@@ -830,7 +857,7 @@ Practices applied: least privilege per function, workflow, pool and merge identi
 11. **Merge authority.** The App can push to protected branches. Its key is the most valuable secret in the system: read grant to one identity, rotation, and C-14 at runtime as the detective control.
 12. **SHACL subset and derived triples.** Trust moves into planner code the shapes cannot see. Per-component tests; derived facts covered by property tests.
 13. **pv fit.** Schema targets numeric kernels with paper references. Whether behaviour contracts validate and what `pv tla` emits: not measured. Fallback: property tests with the pv YAML as index.
-14. **Runtime monitors and andon blast radius.** Sampling or a collector outage hides or fakes violations; one false positive stops all applies and merges. Collector down counts as "not measured" and blocks; a logged human clear is required.
+14. **Runtime monitors and andon blast radius.** Sampling or a collector outage hides or fakes violations; one false positive stops applies and merges of the violating resource and its dependents (15 item 4). Collector down counts as "not measured" and blocks only the merge queue's runtime check; a logged human clear is required.
 15. **cargo-lambda reuse.** Whether `cargo-lambda-watch` is usable as a library and passes `cargo deny`: not measured. Fallback is our own emulator. Zig or zigbuild regressions are contained by pins.
 16. **Collector as a Lambda extension.** Cold-start and memory cost not measured; the 5 s receiver timeout and GitHub's 10 s limit leave little room.
 17. **Lab credentials and network.** Short-lived, queue-scoped credentials for the lab puller. No public IP on pool units needs a NAT path or private endpoints; cost not measured.
