@@ -94,18 +94,37 @@ jobs:
               gh run view "$id" --repo "$REPO" --log-failed >> "$RUNNER_TEMP/failed.log" 2>/dev/null || true
             done
           fi
-          # the PR's base branch: from the event, else from the commit's pull request
+          # the PR's base branch (C22): from the event, else from the commit's pull request, else the default branch.
+          # gate-verdict-base.sh picks the first non-empty one; a head commit with no PR still has a merge base.
+          PULLS_BASE=""
           if [ -z "$BASE_REF" ]; then
-            BASE_REF=$(gh api "repos/$REPO/commits/$SHA/pulls" -q '.[0].base.ref' 2>/dev/null || true)
+            PULLS_BASE=$(gh api "repos/$REPO/commits/$SHA/pulls" -q '.[0].base.ref' 2>/dev/null || true)
           fi
+          DEFAULT_BRANCH=""
+          if [ -z "$BASE_REF" ] && [ -z "$PULLS_BASE" ]; then
+            DEFAULT_BRANCH=$(gh api "repos/$REPO" -q .default_branch 2>/dev/null || true)
+          fi
+          BASE_REF=$(sh scripts/guards/gate-verdict-base.sh "$BASE_REF" "$PULLS_BASE" "$DEFAULT_BRANCH" 2>"$RUNNER_TEMP/base.err") || BASE_REF=""
           git cat-file -e "$SHA^{commit}" 2>/dev/null || git fetch --no-tags origin "$SHA" 2>/dev/null || true
-          if ! git diff --name-only "origin/${BASE_REF}...$SHA" > "$RUNNER_TEMP/changed.txt" 2>/dev/null; then
+          if [ -z "$BASE_REF" ] || ! git diff --name-only "origin/${BASE_REF}...$SHA" > "$RUNNER_TEMP/changed.txt" 2>/dev/null; then
+            # a read gap is UNMEASURED with its reason, never INFRA (C22); the verdict step posts it as error
             : > "$RUNNER_TEMP/changed.txt"
-            echo "GATE-VERDICT: changed paths unreadable (base '${BASE_REF}', $SHA): a DEFECT can only come out as INFRA"
+            echo UNMEASURED > "$RUNNER_TEMP/state"
+            echo "GATE-VERDICT: UNMEASURED, changed paths unreadable (base '${BASE_REF}', $SHA): $(head -n 1 "$RUNNER_TEMP/base.err" 2>/dev/null)"
           fi
       - name: verdict (PASS, DEFECT or INFRA)
         id: verdict
         run: |
+          # UNMEASURED (C22): no base or no changed paths. Posted as error (still blocking, no waiver), never INFRA, never rerun
+          if [ "$(cat "$RUNNER_TEMP/state")" = UNMEASURED ]; then
+            echo "GATE-VERDICT: UNMEASURED (PR #$PR_NUMBER, $SHA)" >> "$GITHUB_STEP_SUMMARY"
+            echo "GATE-VERDICT: UNMEASURED (PR #$PR_NUMBER, $SHA)"
+            echo "verdict=UNMEASURED" >> "$GITHUB_OUTPUT"
+            posted=$(gh api --method POST "repos/$REPO/statuses/$SHA" -f state=error -f context=gate-verdict \
+              -f "description=GATE-VERDICT: UNMEASURED (PR #$PR_NUMBER)" -q .state 2>/dev/null) || posted=""
+            if [ "$posted" != error ]; then echo "GATE-VERDICT: status on $SHA not confirmed (wanted error, got '$posted')"; exit 1; fi
+            exit 1
+          fi
           if [ "$(cat "$RUNNER_TEMP/state")" != DECIDE ]; then exit 0; fi
           # the script's results contract: a job conclusion per line; a skipped or neutral job is not counted; a cancelled or missing job is INFRA
           verdict=$(sh scripts/guards/gate-verdict.sh "$RUNNER_TEMP/results.txt" "$RUNNER_TEMP/failed.log" "$RUNNER_TEMP/changed.txt" "$RUNNER_TEMP/runs-verdict.txt") && rc=0 || rc=$?
