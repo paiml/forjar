@@ -1,0 +1,5 @@
+name: ci
+on:
+  pull_request:
+jobs: [
+  pr-lint:

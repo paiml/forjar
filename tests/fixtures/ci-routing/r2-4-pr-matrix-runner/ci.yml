@@ -1,0 +1,12 @@
+name: ci
+on:
+  pull_request:
+jobs:
+  pr-lint:
+    strategy:
+      matrix:
+        runner: [self-hosted, clean-room, X64]
+    runs-on: ${{ matrix.runner }}
+  sovereign-ci:
+    with:
+      runs_on: '["self-hosted","clean-room","X64"]'

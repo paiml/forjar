@@ -1,0 +1,12 @@
+name: ci
+on:
+  pull_request:
+jobs:
+  spot-labels-guard: # main-only
+    if: github.event_name != 'pull_request'
+    runs-on: [self-hosted, clean-room, X64]
+  pr-lint: # runs on PR
+    runs-on: [self-hosted, clean-room, X64]
+  sovereign-ci:
+    with:
+      runs_on: '["self-hosted","clean-room","X64"]'

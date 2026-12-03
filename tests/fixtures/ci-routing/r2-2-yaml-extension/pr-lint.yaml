@@ -1,0 +1,6 @@
+name: pr-lint
+on:
+  pull_request:
+jobs:
+  pr-lint:
+    runs-on: [self-hosted, clean-room, X64]

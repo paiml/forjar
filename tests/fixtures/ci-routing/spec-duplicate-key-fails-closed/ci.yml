@@ -1,0 +1,10 @@
+name: ci
+on:
+  pull_request:
+jobs:
+  pr-lint:
+    runs-on: [self-hosted, clean-room, X64]
+    runs-on: [self-hosted, tier2, X64]
+  sovereign-ci:
+    with:
+      runs_on: '["self-hosted","clean-room","X64"]'

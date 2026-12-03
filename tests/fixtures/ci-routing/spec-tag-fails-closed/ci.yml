@@ -1,0 +1,6 @@
+name: ci
+on:
+  pull_request:
+jobs:
+  pr-lint:
+    runs-on: !custom [self-hosted, clean-room, X64]
