@@ -91,12 +91,15 @@ pub fn apply_script(resource: &Resource) -> String {
     }
 
     // Set permissions
+    // #1616: mode, owner and group are shell words, so each is quoted like the path.
     if let Some(ref mode) = resource.mode {
-        script.push_str(&format!("chmod {mode} {pq}\n"));
+        let mq = sh_squote(mode);
+        script.push_str(&format!("chmod {mq} {pq}\n"));
     }
     if let Some(ref owner) = resource.owner {
         let group = resource.group.as_deref().unwrap_or(owner);
-        script.push_str(&format!("chown {owner}:{group} {pq}\n"));
+        let og = sh_squote(&format!("{owner}:{group}"));
+        script.push_str(&format!("chown {og} {pq}\n"));
     } else if let Some(ref group) = resource.group {
         // #1447: a group with no owner is still applied (file.rs does the same).
         // #1616: the group is a shell word, so it is quoted like the path.
@@ -173,8 +176,20 @@ mod tests {
         let yaml = "type: wasm_bundle\npath: /opt/app/bundle.wasm\nmode: '644'\nowner: www-data";
         let r: Resource = serde_yaml_ng::from_str(yaml).unwrap();
         let script = apply_script(&r);
-        assert!(script.contains("chmod 644"));
-        assert!(script.contains("chown www-data:www-data"));
+        assert!(script.contains("chmod '644'"));
+        assert!(script.contains("chown 'www-data:www-data'"));
+    }
+
+    /// #1616: an owner or group with a space or `;` stays one shell word in chown.
+    #[test]
+    fn wasm_owner_and_group_with_metacharacters_are_quoted() {
+        let yaml = "type: wasm_bundle\npath: /opt/app/bundle.wasm\nowner: 'a b;id'\ngroup: 'c d'";
+        let r: Resource = serde_yaml_ng::from_str(yaml).unwrap();
+        let script = apply_script(&r);
+        assert!(
+            script.contains("chown 'a b;id:c d' '/opt/app/bundle.wasm'"),
+            "owner:group must be one shell word: {script}"
+        );
     }
 
     /// #1447: a declared group is applied even when no owner is set.
