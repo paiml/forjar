@@ -2,10 +2,13 @@
 
 use crate::*;
 
-pub(crate) const PS: &str = "${{ (github.event_name == 'pull_request' && vars.PR_SPOT_OPTIN == '1') && fromJSON('[\"self-hosted\",\"burst-x64\",\"burst-public\"]') || fromJSON('[\"self-hosted\",\"clean-room\",\"X64\"]') }}";
-pub(crate) const BU: &str = "${{ (github.event_name == 'pull_request' && vars.BURST_OPTIN == '1') && fromJSON('[\"self-hosted\",\"burst-x64\"]') || fromJSON('[\"self-hosted\",\"clean-room\",\"X64\"]') }}";
-/// `lint.yml` `file-health`: same opt-in as `BU`, but its unchanged fallback is `[self-hosted, clean-room]`.
-pub(crate) const BU_LINT: &str = "${{ (github.event_name == 'pull_request' && vars.BURST_OPTIN == '1') && fromJSON('[\"self-hosted\",\"burst-x64\"]') || fromJSON('[\"self-hosted\",\"clean-room\"]') }}";
+/// Three-way PR routing (ORDER 146): opt-in on a pull_request event -> burst; any other
+/// pull_request event -> tier2; every other event (push, schedule) -> clean-room.
+pub(crate) const PS: &str = "${{ (github.event_name == 'pull_request' && vars.PR_SPOT_OPTIN == '1') && fromJSON('[\"self-hosted\",\"burst-x64\",\"burst-public\"]') || (github.event_name == 'pull_request') && fromJSON('[\"self-hosted\",\"tier2\",\"X64\"]') || fromJSON('[\"self-hosted\",\"clean-room\",\"X64\"]') }}";
+pub(crate) const BU: &str = "${{ (github.event_name == 'pull_request' && vars.BURST_OPTIN == '1') && fromJSON('[\"self-hosted\",\"burst-x64\"]') || (github.event_name == 'pull_request') && fromJSON('[\"self-hosted\",\"tier2\",\"X64\"]') || fromJSON('[\"self-hosted\",\"clean-room\",\"X64\"]') }}";
+/// `lint.yml` `file-health`: same opt-in as `BU`; its tier2 arm is `[self-hosted, tier2]` and its
+/// clean-room fallback is `[self-hosted, clean-room]`.
+pub(crate) const BU_LINT: &str = "${{ (github.event_name == 'pull_request' && vars.BURST_OPTIN == '1') && fromJSON('[\"self-hosted\",\"burst-x64\"]') || (github.event_name == 'pull_request') && fromJSON('[\"self-hosted\",\"tier2\"]') || fromJSON('[\"self-hosted\",\"clean-room\"]') }}";
 pub(crate) const REUSABLE_RUNS_ON: &str = "[\"self-hosted\",\"clean-room\",\"X64\"]";
 
 pub(crate) fn canonical(file: &str, job: &str) -> Option<&'static str> {

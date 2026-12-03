@@ -4,8 +4,12 @@
 //!
 //! Rules
 //! - a job of a pull_request or pull_request_target workflow is checked for each of those events
-//!   on its own; no `if:` skips it. It is refused when its `runs-on` cannot be checked (anchors,
-//!   tags, null labels, unevaluable expressions, a non-whole `${{`, an empty label set);
+//!   on its own, except that its PR-routing check is skipped when its `if:` provably excludes PR
+//!   events (`if_excludes_pr`: `github.event_name != 'pull_request'` as the whole `if:` or its first
+//!   top-level `&&` conjunct, no top-level `||`, balanced parentheses) on a workflow with no
+//!   pull_request_target trigger. The allowlist and release checks ignore `if:` entirely. A job
+//!   is refused when its `runs-on` cannot be checked (anchors, tags, null labels, unevaluable
+//!   expressions, a non-whole `${{`, an empty label set);
 //! - a pull_request call to sovereign-ci.yml passes its runner input without clean-room, except
 //!   `SIGNING_CALLERS`: its provenance job signs on that input, so it stays on clean-room;
 //! - the release, tag, publish and sign jobs in `RELEASE_JOBS` keep clean-room on push, except a
@@ -34,6 +38,7 @@ mod parse;
 mod tests_a;
 mod tests_b;
 mod tests_c;
+mod tests_pr;
 
 pub(crate) use checker::*;
 pub(crate) use eval::*;

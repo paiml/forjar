@@ -28,6 +28,7 @@ mod t_class;
 mod t_core;
 mod t_labels;
 mod t_lint;
+mod t_tier2;
 mod t_yaml;
 mod wiring;
 

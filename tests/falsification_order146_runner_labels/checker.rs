@@ -58,15 +58,16 @@ pub(crate) fn check_sovereign(file: &str, key: &str, job: &Node, d: &mut Vec<Str
 }
 
 /// The PR-class triggers. Each one is its own event: a job is checked for every event its workflow
-/// runs on, and no `if:` skips it, because an `if:` the checker reads may be false on one event and
-/// true on the other.
+/// runs on. An `if:` skips a job only when `if_excludes_pr` proves it false on a pull_request event.
 pub(crate) const PR_EVENTS: &[&str] = &["pull_request", "pull_request_target"];
 
-/// The job a PR-class check is running on: its workflow file, job key and the event it runs for.
+/// The job a PR-class check is running on: its workflow file, job key, the event it runs for, and
+/// whether the calling workflow has a pull_request_target trigger (which disables the `if:` skip).
 pub(crate) struct JobRef<'a> {
     pub(crate) file: &'a str,
     pub(crate) key: &'a str,
     pub(crate) event: &'a str,
+    pub(crate) target: bool,
 }
 
 impl JobRef<'_> {
@@ -76,10 +77,9 @@ impl JobRef<'_> {
     }
 }
 
-/// A job of a PR-class workflow, run for `at.event`. Its `runs-on` is evaluated only to refuse what
-/// cannot be checked (anchors, tags, null labels, unevaluable expressions); pool routing for PR
-/// jobs is not checked (ORDER 146 routing was reverted in #1664). A `uses:` job is followed as
-/// described in `check_pr_uses`.
+/// A job of a PR-class workflow, run for `at.event`. Its `runs-on` must never reach clean-room
+/// (`check_pr_labels`), unless its `if:` provably excludes PR events (`if_excludes_pr`) on a workflow
+/// without pull_request_target. A `uses:` job is followed as described in `check_pr_uses`.
 pub(crate) fn check_pr_job(
     at: &JobRef,
     job: &Node,
@@ -92,7 +92,94 @@ pub(crate) fn check_pr_job(
         check_pr_uses(at, job, uses, all, visited, d);
         return;
     }
-    job_outcomes(&ctx, job, at.event, d);
+    if !at.target && if_excludes_pr(job) {
+        return;
+    }
+    let pr = job_outcomes(&ctx, job, at.event, d);
+    check_pr_labels(&ctx, &pr, d);
+}
+
+/// The comparison that excludes pull_request events, spelled exactly as GitHub writes it.
+pub(crate) const PR_EXCLUDE: &str = "github.event_name != 'pull_request'";
+
+/// True when the job's `if:` provably excludes pull_request events: the whole `if:` (plain or in
+/// `${{ }}`) or its first top-level `&&` conjunct is `PR_EXCLUDE`. Anything else is checked.
+pub(crate) fn if_excludes_pr(job: &Node) -> bool {
+    let Some(text) = job.get("if").and_then(Node::text) else {
+        return false;
+    };
+    let mut expr = text.trim();
+    if let Some(inner) = expr.strip_prefix("${{").and_then(|r| r.strip_suffix("}}")) {
+        expr = inner.trim();
+    }
+    top_level_conjuncts(expr).is_some_and(|c| c.first() == Some(&PR_EXCLUDE))
+}
+
+/// Splits `expr` on top-level `&&`. None when a top-level `||` appears, parentheses do not balance
+/// or a quote stays open: the caller then checks the job.
+pub(crate) fn top_level_conjuncts(expr: &str) -> Option<Vec<&str>> {
+    let b = expr.as_bytes();
+    let (mut depth, mut quoted, mut start, mut i) = (0i32, false, 0usize, 0usize);
+    let mut out = Vec::new();
+    while i < b.len() {
+        if scan_byte(b, i, &mut depth, &mut quoted)? == Scan::And {
+            out.push(expr[start..i].trim());
+            start = i + 2;
+            i += 1;
+        }
+        i += 1;
+    }
+    if depth != 0 || quoted {
+        return None;
+    }
+    out.push(expr[start..].trim());
+    Some(out)
+}
+
+#[derive(PartialEq)]
+enum Scan {
+    Plain,
+    And,
+}
+
+/// Classifies byte `i` of `b`, updating the quote and parenthesis state. None on a top-level `||`
+/// or a closing parenthesis with nothing open.
+fn scan_byte(b: &[u8], i: usize, depth: &mut i32, quoted: &mut bool) -> Option<Scan> {
+    let top = *depth == 0 && !*quoted;
+    let next = b.get(i + 1);
+    match b[i] {
+        b'\'' => {
+            *quoted = !*quoted;
+            Some(Scan::Plain)
+        }
+        _ if *quoted => Some(Scan::Plain),
+        b'(' => {
+            *depth += 1;
+            Some(Scan::Plain)
+        }
+        b')' => {
+            *depth -= 1;
+            (*depth >= 0).then_some(Scan::Plain)
+        }
+        b'|' if top && next == Some(&b'|') => None,
+        b'&' if top && next == Some(&b'&') => Some(Scan::And),
+        _ => Some(Scan::Plain),
+    }
+}
+
+/// The pull_request labels of a job: each leg must name a pool, never clean-room or only generic labels.
+pub(crate) fn check_pr_labels(ctx: &str, pr: &[Vec<String>], d: &mut Vec<String>) {
+    for labels in pr {
+        if labels.is_empty() {
+            d.push(format!("{ctx} runs-on collects no labels"));
+        } else if labels.iter().any(|l| l == CLEAN_ROOM) {
+            d.push(format!(
+                "{ctx} can reach clean-room on a pull_request event"
+            ));
+        } else if labels.iter().all(|l| GENERIC.contains(&l.as_str())) {
+            d.push(format!("{ctx} runs on generic labels only"));
+        }
+    }
 }
 
 /// A `uses:` job on a PR-class run: local callees are followed, sovereign-ci is its own rule, any
@@ -119,7 +206,7 @@ pub(crate) fn check_pr_uses(
         return;
     }
     if u.starts_with("./") {
-        check_local_callee(&ctx, u, all, at.event, visited, d);
+        check_local_callee(&ctx, u, all, at, visited, d);
     } else {
         let path = u.split('@').next().unwrap_or_default();
         if path == SOVEREIGN_CI {
@@ -138,7 +225,7 @@ pub(crate) fn check_local_callee(
     ctx: &str,
     u: &str,
     all: &[(String, Node)],
-    event: &str,
+    caller: &JobRef,
     visited: &mut Vec<String>,
     d: &mut Vec<String>,
 ) {
@@ -159,7 +246,8 @@ pub(crate) fn check_local_callee(
             let at = JobRef {
                 file: cfile,
                 key: &e.key,
-                event,
+                event: caller.event,
+                target: caller.target,
             };
             check_pr_job(&at, &e.value, all, visited, d);
         }
@@ -183,7 +271,9 @@ pub(crate) fn check_workflow(file: &str, root: &Node, all: &[(String, Node)], d:
         d.push(format!("{file}: top level is not a mapping"));
         return;
     };
-    let prs: Vec<String> = triggers(root.get("on"))
+    let all_triggers = triggers(root.get("on"));
+    let target = all_triggers.iter().any(|t| t == "pull_request_target");
+    let prs: Vec<String> = all_triggers
         .into_iter()
         .filter(|t| PR_EVENTS.contains(&t.as_str()))
         .collect();
@@ -206,6 +296,7 @@ pub(crate) fn check_workflow(file: &str, root: &Node, all: &[(String, Node)], d:
                 file,
                 key: &e.key,
                 event: ev,
+                target,
             };
             check_pr_job(&at, &e.value, all, &mut Vec::new(), d);
         }
