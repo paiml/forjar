@@ -154,3 +154,21 @@ fn docker_check_stopped_reports_missing_when_only_prefix_match_is_listed() {
     assert!(!ok, "web.1 is missing, stopped must fail: {out}");
     assert!(out.contains("missing:web.1"), "must say missing: {out}");
 }
+
+/// forjar#1538: absent apply is unchanged. Stop and rm are both tolerated, so a
+/// missing container is removed quietly; the absent check still fails closed on a
+/// daemon error or a listed container (see the docker_check_absent_* rows above).
+#[test]
+fn docker_apply_absent_stop_and_rm_are_tolerated() {
+    let mut r = make_docker_resource("gone", "nginx:1");
+    r.state = Some("absent".to_string());
+    let script = apply_script(&r);
+    assert!(
+        script.contains("docker stop 'gone' 2>/dev/null || true"),
+        "{script}"
+    );
+    assert!(
+        script.contains("docker rm 'gone' 2>/dev/null || true"),
+        "{script}"
+    );
+}
