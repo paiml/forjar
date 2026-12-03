@@ -40,6 +40,8 @@ mod tests_service_exec;
 #[cfg(test)]
 mod tests_task;
 #[cfg(test)]
+mod tests_task_bash_quote;
+#[cfg(test)]
 mod tests_task_fj154;
 #[cfg(test)]
 mod tests_task_health;
