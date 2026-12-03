@@ -211,6 +211,7 @@ fn default_state(resource_type: &ResourceType) -> &'static str {
         | ResourceType::TmpReaper
         | ResourceType::CloudInstance
         | ResourceType::S3Bucket
+        | ResourceType::SqsQueue
         | ResourceType::AmiBake
         | ResourceType::Ec2SpotSeat => "present",
     }
@@ -436,6 +437,7 @@ fn describe_action(resource_id: &str, resource: &Resource, action: &PlanAction) 
             | ResourceType::TmpReaper
             | ResourceType::CloudInstance
             | ResourceType::S3Bucket
+            | ResourceType::SqsQueue
             | ResourceType::AmiBake
             | ResourceType::Ec2SpotSeat => format!("{resource_id}: create"),
         },

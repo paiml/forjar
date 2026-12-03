@@ -28,6 +28,7 @@ pub mod pepita;
 pub mod s3_bucket;
 pub mod service;
 pub mod service_exec;
+pub mod sqs_queue;
 pub mod sync_tools;
 pub mod task;
 #[cfg(test)]

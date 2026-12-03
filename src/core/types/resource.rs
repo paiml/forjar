@@ -10,6 +10,7 @@ use super::resource_enums::{MachineTarget, ResourceType};
 use super::s3_bucket_types::S3Spec;
 use super::service_exec_types::ExecParity;
 use super::service_mode_types::RestartPolicy;
+use super::sqs_queue_types::SqsSpec;
 use super::task_types::{HealthCheck, PipelineStage, QualityGate, TaskMode};
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
@@ -492,6 +493,10 @@ pub struct Resource {
     /// PMAT-1242: `s3_bucket` declaration fields.
     #[serde(flatten)]
     pub s3: S3Spec,
+
+    /// W04: `sqs_queue` declaration fields.
+    #[serde(flatten)]
+    pub sqs: SqsSpec,
 
     #[serde(flatten)]
     pub ami: super::ami_bake_types::AmiBakeSpec,
