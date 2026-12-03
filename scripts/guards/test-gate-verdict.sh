@@ -160,6 +160,54 @@ n=$((n + 1))
 sh "$SCRIPT" >/dev/null 2>&1; rc=$?
 if [ "$rc" -ne 3 ]; then red=$((red + 1)); printf 'FAIL  usage-missing-args: exit %s, want 3\n' "$rc"; else printf 'PASS  usage-missing-args (exit 3)\n'; fi
 
+# C22: the base of the changed-paths diff. Event base, else the commit's PR base, else the default branch.
+# A head commit with no PR (the train merge commit of job 144334172322) must not leave the base empty.
+BASE_SH=$(cd "$(dirname "$SCRIPT")" && pwd)/gate-verdict-base.sh
+# base_row NAME WANT_BASE EVENT_BASE PULLS_BASE DEFAULT_BRANCH
+base_row() {
+  n=$((n + 1))
+  got=$(sh "$BASE_SH" "$3" "$4" "$5" 2>/dev/null); rc=$?
+  if [ "$got" = "$2" ] && [ "$rc" -eq 0 ]; then
+    printf 'PASS  %s (base %s)\n' "$1" "$got"
+  else
+    red=$((red + 1))
+    printf 'FAIL  %s: want base %s, got "%s" exit %s\n' "$1" "$2" "$got" "$rc"
+  fi
+}
+base_row base-from-event-wins release release "" main
+base_row base-from-commit-pr-when-event-empty dev "" dev main
+base_row base-default-when-no-pr-C22 main "" "" main
+
+n=$((n + 1))
+sh "$BASE_SH" "" "" "" > "$W/base.out" 2> "$W/base.err"; rc=$?
+if [ "$rc" -eq 1 ] && [ ! -s "$W/base.out" ] && grep -q UNMEASURED "$W/base.err"; then
+  printf 'PASS  base-unresolvable-UNMEASURED (exit 1, no base printed)\n'
+else
+  red=$((red + 1)); printf 'FAIL  base-unresolvable-UNMEASURED: exit %s, out "%s", err "%s"\n' "$rc" "$(cat "$W/base.out")" "$(cat "$W/base.err")"
+fi
+
+# git fixture: a head commit that no PR names, diffed against the default branch, has readable changed paths
+n=$((n + 1))
+G="$W/repo"
+git init -q "$G" && (
+  cd "$G" && git config user.email t@example.invalid && git config user.name t && git config commit.gpgsign false &&
+  git checkout -q -b main && echo a > a && git add a && git commit -qm base &&
+  git checkout -q -b train && echo b > b && git add b && git commit -qm head &&
+  git update-ref refs/remotes/origin/main main
+) >/dev/null 2>&1
+HEAD_SHA=$(git -C "$G" rev-parse train 2>/dev/null)
+GOT_PATHS=$(cd "$G" && b=$(sh "$BASE_SH" "" "" main 2>/dev/null) && git diff --name-only "origin/$b...$HEAD_SHA" 2>/dev/null)
+if [ "$GOT_PATHS" = "b" ]; then
+  printf 'PASS  git-fixture-headless-commit-changed-paths-readable (b)\n'
+else
+  red=$((red + 1)); printf 'FAIL  git-fixture-headless-commit-changed-paths-readable: got "%s"\n' "$GOT_PATHS"
+fi
+
+# workflow wiring: the base comes from the helper with the default-branch fallback; no read gap is INFRA
+wf_row gate-verdict-base-helper 'scripts/guards/gate-verdict-base.sh'
+wf_row default-branch-fallback 'default_branch'
+wf_row unmeasured-state-not-infra 'GATE-VERDICT: UNMEASURED'
+
 printf 'rows %s, red %s\n' "$n" "$red"
 [ "$red" -eq 0 ] && exit 0
 exit 1
