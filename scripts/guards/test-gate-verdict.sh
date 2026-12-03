@@ -195,6 +195,17 @@ base_row() {
 base_row base-from-event-wins release release "" main
 base_row base-from-commit-pr-when-event-empty dev "" dev main
 base_row base-default-when-no-pr-C22 main "" "" main
+# defect 1: gh -q '.[0].base.ref' on an empty PR array prints the literal null; it is no PR, not a base named null
+base_row base-null-pulls-is-no-pr-C22 main "" null main
+
+# defect 2: a failed pulls read is a read gap: UNMEASURED, never a silent fall back to the default branch
+n=$((n + 1))
+got=$(STUB_PULLS_FAIL=1 STUB_DEFAULT=main sh "$BASE_SH" "" deadbeef paiml/forjar 2>"$W/base.err"); rc=$?
+if [ "$rc" -eq 1 ] && [ -z "$got" ]; then
+  printf 'PASS  base-pulls-read-failure-UNMEASURED (exit 1, no base printed)\n'
+else
+  red=$((red + 1)); printf 'FAIL  base-pulls-read-failure-UNMEASURED: want exit 1 and no base, got "%s" exit %s\n' "$got" "$rc"
+fi
 
 n=$((n + 1))
 got=$(STUB_PULLS="" STUB_DEFAULT="" sh "$BASE_SH" "" deadbeef paiml/forjar 2>"$W/base.err"); rc=$?
@@ -262,10 +273,21 @@ post_case post-wait-posts-nothing WAIT "" "" "" "" "" 0 -
 post_case post-infra-rerun-once-posts-error-exit-0 DECIDE "$DEF_FAIL" "runner lost: connection reset" "src/lib.rs" "CI	success	1
 PR Gate	failure	1" "CI	1	1	completed	success	1
 PR Gate	2	2	completed	failure	1" 0 error
+# defect 3: a failure with an empty changed set (head already in the base) is UNMEASURED, not INFRA: no rerun, posted error, exit 1
+post_case post-empty-diff-failure-is-UNMEASURED-exit-1 DECIDE "$DEF_FAIL" "runner lost: connection reset" "" "CI	success	1
+PR Gate	failure	1" "CI	1	1	completed	success	1
+PR Gate	2	2	completed	failure	1" 1 error
+# an empty changed set with every check green is still PASS: the empty-diff rule never turns a pass into a block
+post_case post-empty-diff-pass-stays-PASS DECIDE "$ALL_OK" "" "" "CI	success	1
+PR Gate	success	1" "CI	1	1	completed	success	1
+PR Gate	2	2	completed	success	1" 0 success
 
 # the workflow file runs the helpers; the verdict step and its POST text live in the post script
 wf_row gate-verdict-base-helper 'scripts/guards/gate-verdict-base.sh'
 wf_row gate-verdict-post-helper 'scripts/guards/gate-verdict-post.sh'
+# defect 5: the header and the step name say four states, not three
+wf_row header-says-four-states "the PR gate's one verdict, PASS, DEFECT, INFRA or UNMEASURED"
+wf_row step-name-says-four-states 'verdict (PASS, DEFECT, INFRA or UNMEASURED)'
 
 printf 'rows %s, red %s\n' "$n" "$red"
 [ "$red" -eq 0 ] && exit 0
