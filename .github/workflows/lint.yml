@@ -41,12 +41,11 @@ jobs:
         # Windows excluded: openssl-sys vendored build requires Perl/NASM
         # which is unreliable on GH runners. Sovereign-ci handles lint on Linux.
         #
+        # ORDER 146: a pull_request run takes the general pool; push keeps clean-room.
         include:
-          - runner: [self-hosted, tier2]
-            features: ""
-          - runner: [self-hosted, tier2]
-            features: encryption
-    runs-on: ${{ matrix.runner }}
+          - features: ""
+          - features: encryption
+    runs-on: ${{ (github.event_name == 'pull_request' && fromJSON('["self-hosted","tier2"]')) || fromJSON('["self-hosted","clean-room"]') }}
     # infra#430, as on the fleet jobs above: the clean-room runners share one
     # ~/.cargo and an hourly reaper deletes registry/src under live builds. The
     # macOS legs of this matrix get a private registry too; the mac is one

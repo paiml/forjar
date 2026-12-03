@@ -1,0 +1,1208 @@
+//! ORDER 146: pull_request jobs run on the general pool; release, tag, publish and sign jobs
+//! keep clean-room. Decided on parsed YAML (serde-saphyr's event parser), never on lines.
+//!
+//! Rules
+//! - a job of a pull_request workflow (skipped only when its `if:` excludes pull_request) cannot
+//!   reach clean-room on a pull_request event; `runs-on` expressions are evaluated for each event,
+//!   every `vars.*` test both ways;
+//! - a job that a pull_request run sends to a pool keeps clean-room on push (gate-light seats
+//!   excepted), so the move is for pull_request events only;
+//! - a pull_request call to sovereign-ci.yml passes its runner input without clean-room, except
+//!   `SIGNING_CALLERS`: its provenance job signs on that input, so it stays on clean-room;
+//! - the release, tag, publish and sign jobs in `RELEASE_JOBS` keep clean-room on push;
+//! - a local reusable callee is followed; a remote one must be in `REMOTE_REUSABLE_ALLOWLIST`;
+//! - duplicate keys, anchors, aliases and tags on `runs-on` or `with`, an expression the checker
+//!   cannot evaluate, a missing release job, a parse error and an unreadable entry all FAIL.
+//!
+//! mutation: change `tier2` to `clean-room` in lint.yml's clippy `runs-on` -> the lint test is RED.
+
+use serde_saphyr::granit_parser::{Event, Parser};
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
+const CLEAN_ROOM: &str = "clean-room";
+const GATE_SEAT: &str = "gate-light";
+const GENERIC: &[&str] = &["self-hosted", "x64", "arm64", "linux"];
+const NEVER_ON_PR: &str = "event_name != 'pull_request'";
+/// Reusable calls whose provenance job signs on the runner input they pass, on same-repo PRs too.
+const SIGNING_CALLERS: &[(&str, &str)] = &[("ci.yml", "ci")];
+/// Release, tag, publish and sign jobs: clean-room on push.
+const RELEASE_JOBS: &[(&str, &str)] = &[
+    ("release.yml", "verify"),
+    ("release.yml", "create-release"),
+    ("release.yml", "build-binaries"),
+    ("release.yml", "checksums"),
+    ("release.yml", "dist-artifacts"),
+    ("release.yml", "publish-release"),
+    ("binary-release.yml", "ensure-release"),
+    ("binary-release.yml", "build"),
+    ("binary-release.yml", "checksums"),
+    ("binary-release.yml", "summary"),
+    ("nightly.yml", "release"),
+];
+const RELEASE_FILES: &[&str] = &["release.yml", "binary-release.yml", "nightly.yml"];
+/// Remote reusable workflows a pull_request job may call. sovereign-ci has its own rule.
+/// pr-gate.yml: its one job (`authorize`) runs on the gate seat, `[self-hosted, gate-light, gate-light-org]`,
+/// checked by reading paiml/.github at HEAD on 2026-12-03. Add a remote only with that check.
+const REMOTE_REUSABLE_ALLOWLIST: &[&str] = &["paiml/.github/.github/workflows/pr-gate.yml"];
+/// Release legs on the macOS build host. Darwin has no clean-room pool; ORDER 146 leaves them.
+const MACOS_LABEL: &str = "macos";
+
+// ---------------------------------------------------------------------------------------------
+// Parsed tree (aliases and merge keys resolved; duplicate keys recorded)
+// ---------------------------------------------------------------------------------------------
+
+#[derive(Clone, Debug)]
+enum Node {
+    Scalar {
+        text: String,
+        line: usize,
+        props: bool,
+    },
+    Seq {
+        items: Vec<Node>,
+        props: bool,
+    },
+    Map {
+        entries: Vec<Entry>,
+        props: bool,
+    },
+}
+
+#[derive(Clone, Debug)]
+struct Entry {
+    key: String,
+    line: usize,
+    value: Node,
+}
+
+enum Frame {
+    Seq {
+        items: Vec<Node>,
+        props: bool,
+        anchor: usize,
+    },
+    Map {
+        entries: Vec<Entry>,
+        pending: Option<(String, usize)>,
+        props: bool,
+        anchor: usize,
+    },
+}
+
+struct Builder<'a> {
+    file: &'a str,
+    stack: Vec<Frame>,
+    anchors: HashMap<usize, Node>,
+    root: Option<Node>,
+    defects: Vec<String>,
+}
+
+fn with_props(mut n: Node) -> Node {
+    match &mut n {
+        Node::Scalar { props, .. } | Node::Seq { props, .. } | Node::Map { props, .. } => {
+            *props = true
+        }
+    }
+    n
+}
+
+impl Builder<'_> {
+    fn add(&mut self, node: Node) {
+        match self.stack.last_mut() {
+            None => {
+                if self.root.is_some() {
+                    self.defects
+                        .push(format!("{}: more than one YAML document", self.file));
+                } else {
+                    self.root = Some(node);
+                }
+            }
+            Some(Frame::Seq { items, .. }) => items.push(node),
+            Some(Frame::Map {
+                entries, pending, ..
+            }) => match pending.take() {
+                None => match node {
+                    Node::Scalar { text, line, .. } => *pending = Some((text, line)),
+                    _ => self
+                        .defects
+                        .push(format!("{}: non-scalar mapping key", self.file)),
+                },
+                Some((key, line)) => entries.push(Entry {
+                    key,
+                    line,
+                    value: node,
+                }),
+            },
+        }
+    }
+
+    fn finish(&mut self, node: Node, anchor: usize) {
+        if anchor != 0 {
+            self.anchors.insert(anchor, node.clone());
+        }
+        self.add(node);
+    }
+
+    /// A repeated key FAILS, naming both lines. Runs before merge keys are resolved.
+    fn check_duplicates(&mut self, entries: &[Entry]) {
+        for (i, e) in entries.iter().enumerate() {
+            if e.key == "<<" {
+                continue;
+            }
+            if let Some(first) = entries[..i].iter().find(|p| p.key == e.key) {
+                self.defects.push(format!(
+                    "{} lines {} and {}: duplicate key {}",
+                    self.file, first.line, e.line, e.key
+                ));
+            }
+        }
+    }
+
+    /// `<<` merge keys: explicit keys win, earlier merge sources win over later ones.
+    fn resolve_merges(&mut self, entries: Vec<Entry>) -> Vec<Entry> {
+        let mut out = Vec::new();
+        let mut merged = Vec::new();
+        for e in entries {
+            if e.key != "<<" {
+                out.push(e);
+                continue;
+            }
+            match e.value {
+                Node::Map { entries, .. } => merged.extend(entries),
+                _ => self.defects.push(format!(
+                    "{}: merge key is not a mapping (line {})",
+                    self.file, e.line
+                )),
+            }
+        }
+        for m in merged {
+            if !out.iter().any(|x| x.key == m.key) {
+                out.push(m);
+            }
+        }
+        out
+    }
+
+    fn event(&mut self, ev: Event<'_>, line: usize) {
+        match ev {
+            Event::Scalar(value, _style, anchor, tag) => {
+                let props = anchor != 0 || tag.is_some();
+                self.finish(
+                    Node::Scalar {
+                        text: value.into_owned(),
+                        line,
+                        props,
+                    },
+                    anchor,
+                );
+            }
+            Event::SequenceStart(_, anchor, tag) => self.stack.push(Frame::Seq {
+                items: Vec::new(),
+                props: anchor != 0 || tag.is_some(),
+                anchor,
+            }),
+            Event::SequenceEnd => {
+                if let Some(Frame::Seq {
+                    items,
+                    props,
+                    anchor,
+                }) = self.stack.pop()
+                {
+                    self.finish(Node::Seq { items, props }, anchor);
+                }
+            }
+            Event::MappingStart(_, anchor, tag) => self.stack.push(Frame::Map {
+                entries: Vec::new(),
+                pending: None,
+                props: anchor != 0 || tag.is_some(),
+                anchor,
+            }),
+            Event::MappingEnd => {
+                if let Some(Frame::Map {
+                    entries,
+                    props,
+                    anchor,
+                    ..
+                }) = self.stack.pop()
+                {
+                    self.check_duplicates(&entries);
+                    let entries = self.resolve_merges(entries);
+                    self.finish(Node::Map { entries, props }, anchor);
+                }
+            }
+            Event::Alias(id) => match self.anchors.get(&id).cloned() {
+                Some(n) => self.add(with_props(n)),
+                None => self.defects.push(format!(
+                    "{}: alias to an unknown anchor (line {line})",
+                    self.file
+                )),
+            },
+            _ => {}
+        }
+    }
+}
+
+/// Parses one file. A parse error FAILS closed.
+fn parse(file: &str, text: &str, defects: &mut Vec<String>) -> Option<Node> {
+    let mut b = Builder {
+        file,
+        stack: Vec::new(),
+        anchors: HashMap::new(),
+        root: None,
+        defects: Vec::new(),
+    };
+    for item in Parser::new_from_str(text) {
+        match item {
+            Ok((ev, span)) => b.event(ev, span.start.line()),
+            Err(e) => {
+                defects.push(format!("{file}: YAML parse error: {e}"));
+                return None;
+            }
+        }
+    }
+    defects.append(&mut b.defects);
+    b.root
+}
+
+impl Node {
+    fn get(&self, key: &str) -> Option<&Node> {
+        match self {
+            Node::Map { entries, .. } => entries.iter().find(|e| e.key == key).map(|e| &e.value),
+            _ => None,
+        }
+    }
+
+    fn text(&self) -> Option<&str> {
+        match self {
+            Node::Scalar { text, .. } => Some(text),
+            _ => None,
+        }
+    }
+
+    fn props(&self) -> bool {
+        match self {
+            Node::Scalar { props, .. } | Node::Seq { props, .. } | Node::Map { props, .. } => {
+                *props
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// `${{ ... }}` evaluation: lexer, parser, three-valued-free evaluator with enumerated `vars.*`
+// ---------------------------------------------------------------------------------------------
+
+#[derive(Clone, Debug, PartialEq)]
+enum Val {
+    Str(String),
+    Arr(Vec<String>),
+    Bool(bool),
+    Null,
+}
+
+impl Val {
+    fn truthy(&self) -> bool {
+        match self {
+            Val::Str(s) => !s.is_empty(),
+            Val::Arr(a) => !a.is_empty(),
+            Val::Bool(b) => *b,
+            Val::Null => false,
+        }
+    }
+}
+
+enum Ex {
+    Lit(Val),
+    Ident(String),
+    Eq(Box<Ex>, Box<Ex>),
+    And(Box<Ex>, Box<Ex>),
+    Or(Box<Ex>, Box<Ex>),
+}
+
+fn lex(s: &str) -> Result<Vec<String>, String> {
+    let cs: Vec<char> = s.chars().collect();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < cs.len() {
+        let (tok, next) = lex_one(&cs, i)?;
+        out.extend(tok);
+        i = next;
+    }
+    Ok(out)
+}
+
+fn is_word(c: char) -> bool {
+    c.is_alphanumeric() || "_.-".contains(c)
+}
+
+/// One token starting at `i`: the token (none for whitespace) and the index after it.
+fn lex_one(cs: &[char], i: usize) -> Result<(Option<String>, usize), String> {
+    let c = cs[i];
+    let next_is_same = cs.get(i + 1) == Some(&c);
+    if c.is_whitespace() {
+        Ok((None, i + 1))
+    } else if c == '\'' {
+        let end = (i + 1..cs.len())
+            .find(|&j| cs[j] == '\'')
+            .ok_or("unterminated string")?;
+        Ok((Some(cs[i..=end].iter().collect()), end + 1))
+    } else if c == '(' || c == ')' {
+        Ok((Some(c.to_string()), i + 1))
+    } else if matches!(c, '&' | '|' | '=') && next_is_same {
+        Ok((Some(format!("{c}{c}")), i + 2))
+    } else if is_word(c) {
+        let end = (i..cs.len()).find(|&j| !is_word(cs[j])).unwrap_or(cs.len());
+        Ok((Some(cs[i..end].iter().collect()), end))
+    } else {
+        Err(format!("unsupported character {c:?}"))
+    }
+}
+
+struct Px {
+    t: Vec<String>,
+    i: usize,
+}
+
+impl Px {
+    fn peek(&self) -> Option<&str> {
+        self.t.get(self.i).map(String::as_str)
+    }
+
+    fn next(&mut self) -> Result<String, String> {
+        let t = self
+            .t
+            .get(self.i)
+            .cloned()
+            .ok_or("unexpected end of expression")?;
+        self.i += 1;
+        Ok(t)
+    }
+
+    fn expect(&mut self, want: &str) -> Result<(), String> {
+        match self.next()? {
+            t if t == want => Ok(()),
+            t => Err(format!("expected {want}, found {t}")),
+        }
+    }
+
+    fn or(&mut self) -> Result<Ex, String> {
+        let mut l = self.and()?;
+        while self.peek() == Some("||") {
+            self.i += 1;
+            l = Ex::Or(Box::new(l), Box::new(self.and()?));
+        }
+        Ok(l)
+    }
+
+    fn and(&mut self) -> Result<Ex, String> {
+        let mut l = self.eq()?;
+        while self.peek() == Some("&&") {
+            self.i += 1;
+            l = Ex::And(Box::new(l), Box::new(self.eq()?));
+        }
+        Ok(l)
+    }
+
+    fn eq(&mut self) -> Result<Ex, String> {
+        let l = self.atom()?;
+        if self.peek() == Some("==") {
+            self.i += 1;
+            return Ok(Ex::Eq(Box::new(l), Box::new(self.atom()?)));
+        }
+        Ok(l)
+    }
+
+    fn atom(&mut self) -> Result<Ex, String> {
+        let t = self.next()?;
+        if t == "(" {
+            let e = self.or()?;
+            self.expect(")")?;
+            return Ok(e);
+        }
+        if let Some(inner) = unquote(&t) {
+            return Ok(Ex::Lit(Val::Str(inner.to_string())));
+        }
+        match t.as_str() {
+            "fromJSON" => {
+                self.expect("(")?;
+                let arg = self.next()?;
+                let inner = unquote(&arg).ok_or("fromJSON takes a quoted literal")?;
+                let v: Vec<String> =
+                    serde_json::from_str(inner).map_err(|e| format!("fromJSON: {e}"))?;
+                self.expect(")")?;
+                Ok(Ex::Lit(Val::Arr(v)))
+            }
+            "true" => Ok(Ex::Lit(Val::Bool(true))),
+            "false" => Ok(Ex::Lit(Val::Bool(false))),
+            "null" => Ok(Ex::Lit(Val::Null)),
+            _ => Ok(Ex::Ident(t)),
+        }
+    }
+}
+
+fn unquote(t: &str) -> Option<&str> {
+    t.strip_prefix('\'').and_then(|s| s.strip_suffix('\''))
+}
+
+fn eval(e: &Ex, env: &HashMap<String, Val>) -> Result<Val, String> {
+    Ok(match e {
+        Ex::Lit(v) => v.clone(),
+        Ex::Ident(n) => env
+            .get(n)
+            .cloned()
+            .ok_or_else(|| format!("unknown value {n}"))?,
+        Ex::Eq(a, b) => Val::Bool(eval(a, env)? == eval(b, env)?),
+        Ex::And(a, b) => {
+            let l = eval(a, env)?;
+            if l.truthy() {
+                eval(b, env)?
+            } else {
+                l
+            }
+        }
+        Ex::Or(a, b) => {
+            let l = eval(a, env)?;
+            if l.truthy() {
+                l
+            } else {
+                eval(b, env)?
+            }
+        }
+    })
+}
+
+fn idents(e: &Ex, out: &mut Vec<String>) {
+    match e {
+        Ex::Ident(n) => out.push(n.clone()),
+        Ex::Lit(_) => {}
+        Ex::Eq(a, b) | Ex::And(a, b) | Ex::Or(a, b) => {
+            idents(a, out);
+            idents(b, out);
+        }
+    }
+}
+
+/// Labels named by a string: a JSON list, or whitespace/comma separated. `~` names none.
+fn labels_from_str(s: &str) -> Result<Vec<String>, String> {
+    let t = s.trim();
+    if t == "~" {
+        return Ok(Vec::new());
+    }
+    if t.starts_with('[') {
+        return serde_json::from_str::<Vec<String>>(t)
+            .map(|v| v.iter().map(|l| l.to_lowercase()).collect())
+            .map_err(|e| format!("not a JSON list: {e}"));
+    }
+    Ok(t.split(|c: char| c.is_whitespace() || c == ',')
+        .filter(|x| !x.is_empty())
+        .map(str::to_lowercase)
+        .collect())
+}
+
+/// Every label set a `runs-on` text can resolve to on `event`. `vars.*` tests are enumerated both
+/// ways (a repository variable may be set or not), so a fallback reachable on a PR is seen.
+fn outcomes(text: &str, event: &str) -> Result<Vec<Vec<String>>, String> {
+    let inner = text
+        .trim()
+        .strip_prefix("${{")
+        .and_then(|x| x.strip_suffix("}}"));
+    let Some(expr) = inner else {
+        return Ok(vec![labels_from_str(text)?]);
+    };
+    let mut p = Px {
+        t: lex(expr.trim())?,
+        i: 0,
+    };
+    let e = p.or()?;
+    if p.i != p.t.len() {
+        return Err("trailing tokens".into());
+    }
+    let mut vars = Vec::new();
+    idents(&e, &mut vars);
+    vars.retain(|v| v.starts_with("vars."));
+    vars.sort();
+    vars.dedup();
+    if vars.len() > 8 {
+        return Err("too many vars.* tests to enumerate".into());
+    }
+    let mut outs = Vec::new();
+    for mask in 0..(1u32 << vars.len()) {
+        let mut env = HashMap::new();
+        env.insert("github.event_name".to_string(), Val::Str(event.to_string()));
+        for (bit, name) in vars.iter().enumerate() {
+            let set = mask & (1 << bit) != 0;
+            env.insert(
+                name.clone(),
+                Val::Str(if set { "1" } else { "" }.to_string()),
+            );
+        }
+        let labels = match eval(&e, &env)? {
+            Val::Str(s) => labels_from_str(&s)?,
+            Val::Arr(a) => a.iter().map(|l| l.to_lowercase()).collect(),
+            _ => Vec::new(),
+        };
+        outs.push(labels);
+    }
+    outs.sort();
+    outs.dedup();
+    Ok(outs)
+}
+
+/// `${{ matrix.runner }}`: the runner of every `strategy.matrix.include` entry.
+fn matrix_outcomes(job: &Node, event: &str, ctx: &str, d: &mut Vec<String>) -> Vec<Vec<String>> {
+    let include = job
+        .get("strategy")
+        .and_then(|s| s.get("matrix"))
+        .and_then(|m| m.get("include"));
+    let Some(Node::Seq { items, .. }) = include else {
+        d.push(format!("{ctx} matrix.runner has no include list"));
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for it in items {
+        match it.get("runner") {
+            Some(Node::Seq { items, .. }) => out.push(
+                items
+                    .iter()
+                    .filter_map(|i| i.text())
+                    .map(str::to_lowercase)
+                    .collect(),
+            ),
+            Some(Node::Scalar { text, .. }) => match outcomes(text, event) {
+                Ok(o) => out.extend(o),
+                Err(e) => d.push(format!("{ctx} matrix runner cannot be evaluated ({e})")),
+            },
+            _ => d.push(format!("{ctx} matrix include entry has no runner")),
+        }
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// The label sets a job's `runs-on` can resolve to on `event`. Empty means a defect was recorded.
+fn job_outcomes(ctx: &str, job: &Node, event: &str, d: &mut Vec<String>) -> Vec<Vec<String>> {
+    let Some(ro) = job.get("runs-on") else {
+        d.push(format!("{ctx} runs-on missing"));
+        return Vec::new();
+    };
+    if ro.props() {
+        d.push(format!(
+            "{ctx} runs-on carries an anchor, alias or tag (refused)"
+        ));
+        return Vec::new();
+    }
+    match ro {
+        Node::Seq { items, .. } => {
+            let mut labels = Vec::new();
+            for i in items {
+                match i.text() {
+                    Some(t) if !t.contains("${{") => labels.push(t.to_lowercase()),
+                    _ => {
+                        d.push(format!("{ctx} runs-on has a label that cannot be checked"));
+                        return Vec::new();
+                    }
+                }
+            }
+            vec![labels]
+        }
+        Node::Scalar { text, .. } if text.trim() == "${{ matrix.runner }}" => {
+            matrix_outcomes(job, event, ctx, d)
+        }
+        Node::Scalar { text, .. } => match outcomes(text, event) {
+            Ok(o) => o,
+            Err(e) => {
+                d.push(format!("{ctx} runs-on cannot be evaluated ({e})"));
+                Vec::new()
+            }
+        },
+        Node::Map { .. } => {
+            d.push(format!("{ctx} runs-on is a mapping (cannot be checked)"));
+            Vec::new()
+        }
+    }
+}
+
+fn never_on_pr(job: &Node) -> bool {
+    job.get("if")
+        .and_then(Node::text)
+        .is_some_and(|t| t.contains(NEVER_ON_PR))
+}
+
+// ---------------------------------------------------------------------------------------------
+// Checker
+// ---------------------------------------------------------------------------------------------
+
+fn triggers(on: Option<&Node>) -> Vec<String> {
+    match on {
+        Some(Node::Scalar { text, .. }) => vec![text.to_lowercase()],
+        Some(Node::Seq { items, .. }) => items
+            .iter()
+            .filter_map(|i| i.text())
+            .map(str::to_lowercase)
+            .collect(),
+        Some(Node::Map { entries, .. }) => entries.iter().map(|e| e.key.to_lowercase()).collect(),
+        None => Vec::new(),
+    }
+}
+
+fn check_sovereign(file: &str, key: &str, job: &Node, d: &mut Vec<String>) {
+    let ctx = format!("pull_request sovereign-ci call {file} {key}");
+    let Some(with @ Node::Map { .. }) = job.get("with") else {
+        d.push(format!("{ctx} has no with.runs_on"));
+        return;
+    };
+    let Some(ro) = with.get("runs_on") else {
+        d.push(format!("{ctx} has no with.runs_on"));
+        return;
+    };
+    if with.props() || ro.props() {
+        d.push(format!(
+            "{ctx} runs_on carries an anchor, alias or tag (refused)"
+        ));
+        return;
+    }
+    let Some(text) = ro.text() else {
+        d.push(format!("{ctx} runs_on is not a string"));
+        return;
+    };
+    match outcomes(text, "pull_request") {
+        Err(e) => d.push(format!("{ctx} runs_on cannot be evaluated ({e})")),
+        Ok(outs) if outs.is_empty() => d.push(format!("{ctx} runs_on names no labels")),
+        Ok(outs) => {
+            if outs.iter().any(|l| l.iter().any(|x| x == CLEAN_ROOM))
+                && !SIGNING_CALLERS.contains(&(file, key))
+            {
+                d.push(format!(
+                    "{ctx} passes clean-room (only signing callers may)"
+                ));
+            }
+        }
+    }
+}
+
+/// A pull_request job: no clean-room on a PR event; a job moved to a pool for PRs keeps clean-room on push.
+fn check_pr_job(
+    file: &str,
+    key: &str,
+    job: &Node,
+    all: &[(String, Node)],
+    visited: &mut Vec<String>,
+    d: &mut Vec<String>,
+) {
+    if never_on_pr(job) {
+        return;
+    }
+    let ctx = format!("pull_request job {file} {key}");
+    if let Some(uses) = job.get("uses") {
+        check_pr_uses(&ctx, file, key, job, uses, all, visited, d);
+        return;
+    }
+    let pr = job_outcomes(&ctx, job, "pull_request", d);
+    check_pr_labels(&ctx, &pr, d);
+    let moved = pr
+        .iter()
+        .any(|l| !l.iter().any(|x| x == CLEAN_ROOM || x == GATE_SEAT));
+    if moved {
+        for labels in job_outcomes(&ctx, job, "push", d) {
+            if !labels.iter().any(|x| x == CLEAN_ROOM) {
+                d.push(format!(
+                    "{ctx} moves on push: a push run must keep clean-room"
+                ));
+            }
+        }
+    }
+}
+
+/// A `uses:` job on a pull_request run: local callees are followed, sovereign-ci is its own rule,
+/// any other remote must be allowlisted.
+#[allow(clippy::too_many_arguments)]
+fn check_pr_uses(
+    ctx: &str,
+    file: &str,
+    key: &str,
+    job: &Node,
+    uses: &Node,
+    all: &[(String, Node)],
+    visited: &mut Vec<String>,
+    d: &mut Vec<String>,
+) {
+    let Some(u) = uses.text() else {
+        d.push(format!(
+            "{ctx} uses is not a plain string (cannot be checked)"
+        ));
+        return;
+    };
+    if u.starts_with("./") {
+        check_local_callee(ctx, u, all, visited, d);
+    } else if u.contains("sovereign-ci.yml") {
+        check_sovereign(file, key, job, d);
+    } else {
+        let path = u.split('@').next().unwrap_or_default();
+        if !REMOTE_REUSABLE_ALLOWLIST.contains(&path) {
+            d.push(format!(
+                "{ctx} calls an unlisted remote reusable workflow: {path}"
+            ));
+        }
+    }
+}
+
+/// The pull_request labels of a job: each leg must name a pool, never clean-room or only generic labels.
+fn check_pr_labels(ctx: &str, pr: &[Vec<String>], d: &mut Vec<String>) {
+    for labels in pr {
+        if labels.is_empty() {
+            d.push(format!("{ctx} runs-on collects no labels"));
+        } else if labels.iter().any(|l| l == CLEAN_ROOM) {
+            d.push(format!(
+                "{ctx} can reach clean-room on a pull_request event"
+            ));
+        } else if labels.iter().all(|l| GENERIC.contains(&l.as_str())) {
+            d.push(format!("{ctx} runs on generic labels only"));
+        }
+    }
+}
+
+/// Follows a local reusable workflow and checks each of its jobs as a pull_request job.
+fn check_local_callee(
+    ctx: &str,
+    u: &str,
+    all: &[(String, Node)],
+    visited: &mut Vec<String>,
+    d: &mut Vec<String>,
+) {
+    let name = u.strip_prefix("./.github/workflows/").unwrap_or_default();
+    let found = all.iter().find(|(f, _)| f == name);
+    let Some((cfile, croot)) = found else {
+        d.push(format!(
+            "{ctx} calls a local reusable workflow that is missing: {u}"
+        ));
+        return;
+    };
+    if visited.iter().any(|v| v == cfile) {
+        return;
+    }
+    visited.push(cfile.clone());
+    if let Some(Node::Map { entries, .. }) = croot.get("jobs") {
+        for e in entries {
+            check_pr_job(cfile, &e.key, &e.value, all, visited, d);
+        }
+    }
+}
+
+fn check_release(file: &str, key: &str, job: &Node, d: &mut Vec<String>) {
+    let ctx = format!("release job {file} {key}");
+    for labels in job_outcomes(&ctx, job, "push", d) {
+        let darwin = labels.iter().any(|l| l == MACOS_LABEL);
+        if !darwin && !labels.iter().any(|l| l == CLEAN_ROOM) {
+            d.push(format!("release job lost clean-room: {file} {key}"));
+        }
+    }
+}
+
+fn check_workflow(file: &str, root: &Node, all: &[(String, Node)], d: &mut Vec<String>) {
+    let Node::Map { .. } = root else {
+        d.push(format!("{file}: top level is not a mapping"));
+        return;
+    };
+    let pr = triggers(root.get("on"))
+        .iter()
+        .any(|t| t == "pull_request" || t == "pull_request_target");
+    let Some(Node::Map { entries, .. }) = root.get("jobs") else {
+        d.push(format!("{file}: jobs is not a mapping"));
+        return;
+    };
+    for e in entries {
+        if !matches!(e.value, Node::Map { .. }) {
+            d.push(format!("{file} {}: job is not a mapping", e.key));
+            continue;
+        }
+        if pr {
+            check_pr_job(file, &e.key, &e.value, all, &mut Vec::new(), d);
+        }
+        if RELEASE_JOBS.iter().any(|(f, j)| *f == file && *j == e.key) {
+            check_release(file, &e.key, &e.value, d);
+        }
+    }
+    for (f, j) in RELEASE_JOBS {
+        if *f == file && !entries.iter().any(|e| e.key == *j) {
+            d.push(format!("release job missing: {file} {j}"));
+        }
+    }
+}
+
+/// Checks a set of workflow files given as (file name, YAML text). Empty result is a PASS.
+pub fn check_files(files: &[(&str, &str)]) -> Vec<String> {
+    let mut d = Vec::new();
+    let mut parsed: Vec<(String, Node)> = Vec::new();
+    for (file, text) in files {
+        if let Some(root) = parse(file, text, &mut d) {
+            parsed.push((file.to_string(), root));
+        }
+    }
+    for (file, root) in &parsed {
+        check_workflow(file, root, &parsed, &mut d);
+    }
+    for f in RELEASE_FILES {
+        if !files.iter().any(|(n, _)| n == f) {
+            d.push(format!("release workflow missing: {f}"));
+        }
+    }
+    d
+}
+
+/// Paths from a directory listing. An entry that cannot be read is a defect, never skipped.
+fn collect_paths<I>(entries: I, dir: &Path, d: &mut Vec<String>) -> Vec<PathBuf>
+where
+    I: Iterator<Item = std::io::Result<PathBuf>>,
+{
+    let mut out = Vec::new();
+    for entry in entries {
+        match entry {
+            Ok(p) => out.push(p),
+            Err(e) => d.push(format!("cannot read an entry of {}: {e}", dir.display())),
+        }
+    }
+    out
+}
+
+/// Checks every *.yml and *.yaml file in `dir`.
+pub fn check_dir(dir: &Path) -> Vec<String> {
+    let mut d = Vec::new();
+    let mut paths = match std::fs::read_dir(dir) {
+        Ok(rd) => collect_paths(rd.map(|e| e.map(|e| e.path())), dir, &mut d),
+        Err(e) => return vec![format!("cannot read {}: {e}", dir.display())],
+    };
+    paths.sort();
+    let mut owned: Vec<(String, String)> = Vec::new();
+    for p in paths {
+        if !matches!(p.extension().and_then(|x| x.to_str()), Some("yml" | "yaml")) {
+            continue;
+        }
+        let name = p
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or_default()
+            .to_string();
+        match std::fs::read_to_string(&p) {
+            Ok(t) => owned.push((name, t)),
+            Err(e) => d.push(format!("cannot read {name}: {e}")),
+        }
+    }
+    let refs: Vec<(&str, &str)> = owned
+        .iter()
+        .map(|(n, t)| (n.as_str(), t.as_str()))
+        .collect();
+    d.extend(check_files(&refs));
+    d
+}
+
+// ---------------------------------------------------------------------------------------------
+// Tests: the real tree, and fixtures that go both ways
+// ---------------------------------------------------------------------------------------------
+
+type Files = Vec<(&'static str, String)>;
+
+fn workflow(trigger: &str, jobs: &[(&str, &str)]) -> String {
+    let mut s = format!("on:\n{trigger}jobs:\n");
+    for (name, runs_on) in jobs {
+        s.push_str(&format!(
+            "  {name}:\n    runs-on: {runs_on}\n    steps:\n      - run: echo ok\n"
+        ));
+    }
+    s
+}
+
+const PR_TRIGGER: &str = "  push:\n    branches: [main]\n  pull_request:\n";
+const TAG_TRIGGER: &str = "  push:\n    tags: ['v*']\n";
+const DISPATCH: &str = "  workflow_dispatch:\n";
+const SCHEDULE: &str = "  schedule:\n    - cron: '0 1 * * *'\n";
+const CLEAN: &str = "[self-hosted, clean-room, X64]";
+const TIER2_EXPR: &str = r#"${{ (github.event_name == 'pull_request' && fromJSON('["self-hosted","tier2","X64"]')) || fromJSON('["self-hosted","clean-room","X64"]') }}"#;
+
+fn ci_yml(lockfile_runs_on: &str) -> String {
+    format!(
+        r#"on:
+{PR_TRIGGER}jobs:
+  classify:
+    runs-on: [self-hosted, gate-light]
+    steps:
+      - run: echo ok
+  ci:
+    needs: classify
+    uses: paiml/.github/.github/workflows/sovereign-ci.yml@8adbee1d
+    with:
+      runs_on: '["self-hosted","clean-room","X64"]'
+  lockfile:
+    runs-on: {lockfile_runs_on}
+    steps:
+      - run: echo ok
+"#
+    )
+}
+
+fn release_yml(build_runs_on: &str, publish_runs_on: &str) -> String {
+    let mut s = format!("on:\n{TAG_TRIGGER}jobs:\n");
+    for (name, runs_on) in [
+        ("verify", CLEAN),
+        ("create-release", CLEAN),
+        ("build-binaries", build_runs_on),
+        ("checksums", CLEAN),
+        ("dist-artifacts", CLEAN),
+        ("publish-release", publish_runs_on),
+    ] {
+        s.push_str(&format!(
+            "  {name}:\n    runs-on: {runs_on}\n    steps:\n      - run: echo ok\n"
+        ));
+    }
+    s
+}
+
+fn good() -> Files {
+    vec![
+        ("ci.yml", ci_yml(TIER2_EXPR)),
+        (
+            "lint.yml",
+            workflow(
+                PR_TRIGGER,
+                &[("clippy", TIER2_EXPR), ("file-health", TIER2_EXPR)],
+            ),
+        ),
+        ("audit.yml", workflow(PR_TRIGGER, &[("audit", TIER2_EXPR)])),
+        (
+            "release.yml",
+            release_yml(
+                "${{ matrix.runner }}\n    strategy:\n      matrix:\n        include:\n          - runner: [self-hosted, clean-room, X64]",
+                CLEAN,
+            ),
+        ),
+        ("binary-release.yml", workflow(DISPATCH, &[("ensure-release", CLEAN), ("build", CLEAN), ("checksums", CLEAN), ("summary", CLEAN)])),
+        ("nightly.yml", workflow(SCHEDULE, &[("release", CLEAN)])),
+    ]
+}
+
+fn run(f: &Files) -> Vec<String> {
+    let refs: Vec<(&str, &str)> = f.iter().map(|(n, t)| (*n, t.as_str())).collect();
+    check_files(&refs)
+}
+
+fn edit(f: &mut Files, name: &str, from: &str, to: &str) {
+    let text = &mut f
+        .iter_mut()
+        .find(|(n, _)| *n == name)
+        .expect("fixture file")
+        .1;
+    assert!(text.contains(from), "fixture drift in {name}: {from:?}");
+    *text = text.replacen(from, to, 1);
+}
+
+fn assert_pass(f: &Files) {
+    let d = run(f);
+    assert!(d.is_empty(), "expected PASS, got: {d:#?}");
+}
+
+fn assert_fail(f: &Files, needle: &str) {
+    let d = run(f);
+    assert!(
+        d.iter().any(|x| x.contains(needle)),
+        "no defect naming {needle:?}; got: {d:#?}"
+    );
+}
+
+#[test]
+fn the_real_workflow_tree_passes() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join(".github/workflows");
+    let d = check_dir(&dir);
+    assert!(d.is_empty(), "ORDER 146 routing defects: {d:#?}");
+}
+
+#[test]
+fn good_fixture_passes() {
+    assert_pass(&good());
+}
+
+#[test]
+fn pr_job_on_clean_room_fails() {
+    let mut f = good();
+    f[0].1 = ci_yml(CLEAN);
+    assert_fail(&f, "can reach clean-room on a pull_request event");
+}
+
+#[test]
+fn pr_expression_with_clean_room_fallback_reachable_fails() {
+    let mut f = good();
+    f[0].1 = ci_yml(
+        r#"${{ (github.event_name == 'pull_request' && vars.PR_SPOT_OPTIN == '1' && fromJSON('["self-hosted","tier2","X64"]')) || fromJSON('["self-hosted","clean-room","X64"]') }}"#,
+    );
+    assert_fail(&f, "can reach clean-room on a pull_request event");
+}
+
+#[test]
+fn pr_spot_expression_with_definite_pool_branch_passes() {
+    let mut f = good();
+    f[0].1 = ci_yml(
+        r#"${{ (github.event_name == 'pull_request' && vars.PR_SPOT_OPTIN == '1' && fromJSON('["self-hosted","burst-x64","burst-public"]')) || (github.event_name == 'pull_request' && fromJSON('["self-hosted","tier2","X64"]')) || fromJSON('["self-hosted","clean-room","X64"]') }}"#,
+    );
+    assert_pass(&f);
+}
+
+#[test]
+fn pool_for_pr_that_also_runs_on_push_fails() {
+    let mut f = good();
+    edit(&mut f, "lint.yml", TIER2_EXPR, "[self-hosted, tier2]");
+    assert_fail(&f, "moves on push: a push run must keep clean-room");
+}
+
+#[test]
+fn gate_seat_on_pr_and_push_is_not_a_move() {
+    let mut f = good();
+    edit(&mut f, "audit.yml", TIER2_EXPR, "[self-hosted, gate-light]");
+    assert_pass(&f);
+}
+
+#[test]
+fn unevaluable_runs_on_fails_closed() {
+    let mut f = good();
+    f[0].1 =
+        ci_yml("${{ (github.event_name != 'pull_request') && fromJSON('[\"self-hosted\"]') }}");
+    assert_fail(&f, "cannot be evaluated");
+}
+
+#[test]
+fn release_job_moved_to_pool_fails() {
+    let mut f = good();
+    f[3].1 = release_yml("${{ matrix.runner }}\n    strategy:\n      matrix:\n        include:\n          - runner: [self-hosted, clean-room, X64]", "[self-hosted, tier2, X64]");
+    assert_fail(
+        &f,
+        "release job lost clean-room: release.yml publish-release",
+    );
+}
+
+#[test]
+fn release_matrix_leg_on_pool_fails() {
+    let mut f = good();
+    f[3].1 = release_yml("${{ matrix.runner }}\n    strategy:\n      matrix:\n        include:\n          - runner: [self-hosted, tier2]", CLEAN);
+    assert_fail(
+        &f,
+        "release job lost clean-room: release.yml build-binaries",
+    );
+}
+
+#[test]
+fn release_job_missing_fails() {
+    let mut f = good();
+    edit(
+        &mut f,
+        "release.yml",
+        "  publish-release:",
+        "  publish-renamed:",
+    );
+    assert_fail(&f, "release job missing: release.yml publish-release");
+}
+
+#[test]
+fn sovereign_call_on_clean_room_outside_the_signing_caller_fails() {
+    let mut f = good();
+    f.push((
+        "other.yml",
+        format!(
+            "on:\n{PR_TRIGGER}jobs:\n  call:\n    uses: paiml/.github/.github/workflows/sovereign-ci.yml@8adbee1d\n    with:\n      runs_on: '[\"self-hosted\",\"clean-room\",\"X64\"]'\n"
+        ),
+    ));
+    assert_fail(&f, "passes clean-room (only signing callers may)");
+}
+
+#[test]
+fn sovereign_call_without_clean_room_on_pool_passes() {
+    let mut f = good();
+    f.push((
+        "other.yml",
+        format!(
+            "on:\n{PR_TRIGGER}jobs:\n  call:\n    uses: paiml/.github/.github/workflows/sovereign-ci.yml@8adbee1d\n    with:\n      runs_on: '[\"self-hosted\",\"tier2\",\"X64\"]'\n"
+        ),
+    ));
+    assert_pass(&f);
+}
+
+#[test]
+fn duplicate_key_is_refused_naming_both_lines() {
+    let mut f = good();
+    edit(
+        &mut f,
+        "ci.yml",
+        "  lockfile:\n    runs-on: ",
+        "  lockfile:\n    runs-on: [self-hosted, tier2]\n    runs-on: ",
+    );
+    assert_fail(&f, "duplicate key runs-on");
+}
+
+#[test]
+fn anchor_on_runs_on_is_refused() {
+    let mut f = good();
+    edit(
+        &mut f,
+        "audit.yml",
+        TIER2_EXPR,
+        "&pool [self-hosted, tier2]",
+    );
+    assert_fail(&f, "anchor, alias or tag (refused)");
+}
+
+#[test]
+fn alias_on_runs_on_is_refused() {
+    let mut f = good();
+    f[2].1 = "on:\n  pull_request:\njobs:\n  base:\n    runs-on: &clean [self-hosted, clean-room]\n    steps:\n      - run: echo ok\n  audit:\n    runs-on: *clean\n    steps:\n      - run: echo ok\n".into();
+    assert_fail(&f, "anchor, alias or tag (refused)");
+}
+
+#[test]
+fn unlisted_remote_reusable_on_pr_fails() {
+    let mut f = good();
+    edit(
+        &mut f,
+        "lint.yml",
+        "  clippy:",
+        "  remote:\n    uses: someone/else/.github/workflows/w.yml@v1\n  clippy:",
+    );
+    assert_fail(&f, "calls an unlisted remote reusable workflow");
+}
+
+#[test]
+fn local_callee_on_clean_room_is_followed_and_fails() {
+    let mut f = good();
+    edit(
+        &mut f,
+        "lint.yml",
+        "  clippy:",
+        "  call:\n    uses: ./.github/workflows/inner.yml\n  clippy:",
+    );
+    f.push((
+        "inner.yml",
+        workflow("  workflow_call:\n", &[("inner", CLEAN)]),
+    ));
+    assert_fail(&f, "can reach clean-room on a pull_request event");
+}
+
+#[test]
+fn job_that_never_runs_on_pr_is_not_checked_for_pr_routing() {
+    let mut f = good();
+    edit(&mut f, "lint.yml", "  clippy:", "  guard:\n    if: github.event_name != 'pull_request'\n    runs-on: [self-hosted, clean-room, X64]\n    steps:\n      - run: echo ok\n  clippy:");
+    assert_pass(&f);
+}
+
+#[test]
+fn parse_error_fails_closed() {
+    let mut f = good();
+    f[1].1 = "on: [\njobs: {".into();
+    assert_fail(&f, "YAML parse error");
+}
+
+#[test]
+fn unreadable_directory_entry_is_a_defect() {
+    let entries: Vec<std::io::Result<PathBuf>> = vec![Err(std::io::Error::other("boom"))];
+    let mut d = Vec::new();
+    let paths = collect_paths(entries.into_iter(), Path::new(".github/workflows"), &mut d);
+    assert!(paths.is_empty());
+    assert_eq!(d.len(), 1, "{d:#?}");
+    assert!(d[0].contains("cannot read an entry"));
+}
