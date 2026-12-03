@@ -305,11 +305,12 @@ pub(crate) mod tests {
 
     #[test]
     fn test_fj132_check_script_action_in_pattern() {
-        // check_script matches the action in the rule row, after the port:
-        // ufw prints `443/tcp DENY IN ...` (#1420, was `deny.*443/tcp`).
+        // check_script matches the action in the rule row, after the anchored
+        // port token: ufw prints `443/tcp DENY IN ...` (#1420, was `deny.*443/tcp`;
+        // #1522 anchored the port). Missing either the anchor or the action fails.
         let r = make_network_resource("443", "deny");
         let script = check_script(&r);
-        assert!(script.contains("443/tcp.*deny"));
+        assert!(script.contains("443/tcp([[:space:]]|$).*deny"));
     }
 
     #[test]
