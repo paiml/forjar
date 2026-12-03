@@ -25,6 +25,7 @@ mod recipes;
 mod resource_types;
 mod s3_bucket_validate;
 mod service_exec_validate;
+mod sqs_queue_validate;
 pub(crate) mod unknown_fields;
 mod validation;
 

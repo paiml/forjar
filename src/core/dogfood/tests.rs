@@ -38,6 +38,7 @@ fn every_resource_type_appears_in_all_types() {
         "tmp_reaper",
         "cloud_instance",
         "s3_bucket",
+        "sqs_queue",
         "ec2_spot_seat",
         "ami_bake",
         "iam_role",

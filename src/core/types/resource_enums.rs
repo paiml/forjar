@@ -66,6 +66,8 @@ pub enum ResourceType {
     S3Bucket,
     /// FJ-SERVERLESS-001 W05: one declared IAM role (aws CLI; declaration only in W05a).
     IamRole,
+    /// W04: one SQS queue (check asks AWS, never the lock).
+    SqsQueue,
     /// #1266: one fleet AMI baked from a stock base (declaration only in slice 1).
     AmiBake,
     /// forjar#1262: one EC2 spot box running GitHub runner seats from a pinned image.
@@ -100,6 +102,7 @@ impl fmt::Display for ResourceType {
             Self::CloudInstance => write!(f, "cloud_instance"),
             Self::S3Bucket => write!(f, "s3_bucket"),
             Self::IamRole => write!(f, "iam_role"),
+            Self::SqsQueue => write!(f, "sqs_queue"),
             Self::AmiBake => write!(f, "ami_bake"),
             Self::Ec2SpotSeat => write!(f, "ec2_spot_seat"),
         }
@@ -235,6 +238,7 @@ mod tests {
             (ResourceType::CloudInstance, "cloud_instance"),
             (ResourceType::S3Bucket, "s3_bucket"),
             (ResourceType::IamRole, "iam_role"),
+            (ResourceType::SqsQueue, "sqs_queue"),
             (ResourceType::AmiBake, "ami_bake"),
             (ResourceType::Ec2SpotSeat, "ec2_spot_seat"),
         ];

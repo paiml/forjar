@@ -1242,6 +1242,34 @@ resources:
 | `iam_max_session_duration` | u32 | -- | Seconds, 3600..=43200 |
 | `iam_tags` | map | `{}` | At most 50 tags; keys up to 128 chars, values up to 256 |
 | `state` | string | `present` | `present` or `absent` |
+## SQS Queue
+
+Declare one Amazon SQS queue as state (W04). The generated scripts shell out to the `aws` CLI, as `s3_bucket` does. This PR declares and validates the fields; check, apply and state query refuse by name until the aws script lands.
+
+```yaml
+resources:
+  agents:
+    type: sqs_queue
+    machine: localhost
+    sqs_queue: gh-agents.fifo
+    sqs_region: us-east-1
+    sqs_fifo: true
+    sqs_dlq: gh-agents-dlq.fifo
+    sqs_max_receive: 5
+```
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `sqs_queue` | string | required | 1-80 chars of letters, digits, `-` and `_`; a FIFO queue ends in `.fifo`, a standard one must not |
+| `sqs_region` | string | required | AWS region, e.g. `us-east-1` |
+| `sqs_fifo` | bool | `false` | FIFO queue; must match the `.fifo` suffix |
+| `sqs_visibility_timeout_s` | u32 | `30` | Seconds a received message stays hidden (0..=43200) |
+| `sqs_retention_s` | u32 | `345600` | Seconds a message is kept (60..=1209600) |
+| `sqs_receive_wait_s` | u32 | `0` | Long-poll wait (0..=20) |
+| `sqs_dlq` | string | -- | Dead-letter queue; needs `sqs_max_receive`, the same FIFO kind |
+| `sqs_max_receive` | u32 | -- | Receives before a message moves to `sqs_dlq` (1..=1000) |
+| `sqs_sse` | bool | `true` | SQS-managed encryption; `false` is refused |
+| `sqs_tags` | map | `{}` | Queue tags |
 
 ## Common Patterns
 

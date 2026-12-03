@@ -47,7 +47,7 @@ resources:
     // Reproduce exactly what the executor stores: hash of the resource
     // resolved WITH the config's secrets (resource_ops.rs record path).
     let resource = &config.resources["conf"];
-    let resolved = super::resolver::resolve_resource_templates_with_secrets(
+    let resolved = crate::core::resolver::resolve_resource_templates_with_secrets(
         resource,
         &config.params,
         &config.machines,
@@ -68,9 +68,12 @@ resources:
     // old behavior. Either way the hash differs from the file-provider
     // executor hash, so the old planner replanned this resource as Update
     // forever.
-    let old_resolved =
-        super::resolver::resolve_resource_templates(resource, &config.params, &config.machines)
-            .unwrap_or_else(|_| resource.clone());
+    let old_resolved = crate::core::resolver::resolve_resource_templates(
+        resource,
+        &config.params,
+        &config.machines,
+    )
+    .unwrap_or_else(|_| resource.clone());
     assert_ne!(
         hash_desired_state(&old_resolved),
         executor_hash,

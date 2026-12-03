@@ -51,6 +51,7 @@ pub(super) fn describe_action(
             | ResourceType::TmpReaper
             | ResourceType::CloudInstance
             | ResourceType::S3Bucket
+            | ResourceType::SqsQueue
             | ResourceType::AmiBake
             | ResourceType::IamRole
             | ResourceType::Ec2SpotSeat => format!("{resource_id}: create"),
