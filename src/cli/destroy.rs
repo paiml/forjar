@@ -6,6 +6,8 @@ use crate::core::{codegen, executor, resolver, types};
 use crate::transport;
 use std::path::Path;
 
+pub(super) use super::destroy_remaining::{config_without, held_before_run, machine_target};
+
 /// Destroy a single resource on its machine. Returns true on success.
 fn destroy_single_resource(
     resource_id: &str,
@@ -49,7 +51,11 @@ fn destroy_single_resource(
 }
 
 /// Clean up state lock files for the given machines.
-fn cleanup_state_files(state_dir: &Path, machines: &[String], machine_filter: Option<&str>) {
+pub(super) fn cleanup_state_files(
+    state_dir: &Path,
+    machines: &[String],
+    machine_filter: Option<&str>,
+) {
     for machine_name in machines {
         if let Some(filter) = machine_filter {
             if machine_name != filter {
@@ -252,6 +258,9 @@ pub(crate) fn cmd_destroy(
     // FJ-2005: Load locks to capture pre-hash for destroy log
     let locks = super::helpers_state::load_machine_locks(&config, state_dir, machine_filter)
         .unwrap_or_default();
+    // forjar#1590 defect 1: what each machine holds BEFORE this run, across
+    // every machine (not just `-m`'s), read before cleanup deletes the locks.
+    let held_before = held_before_run(&config, state_dir);
     let destroy_log_path = state_dir.join("destroy-log.jsonl");
     let mut destroyed = 0u32;
     let mut failed = 0u32;
@@ -305,9 +314,10 @@ pub(crate) fn cmd_destroy(
     // destroyed — recording the file's config unchanged would pair empty locks
     // with resources still declared, and a later `undo` landing here would
     // re-create everything the destroy removed (the quorum review's poisoned
-    // rollback). So the recorded config drops exactly the resources this run
-    // destroyed; a resource that failed to destroy, or was outside -m, stays.
-    let produced = config_without(&config, &succeeded_resources);
+    // rollback). So the recorded config drops what this run destroyed; a
+    // resource that failed to destroy on a machine this run tried stays, and
+    // one on a machine outside -m stays only where that machine's lock holds it.
+    let produced = config_without(&config, &succeeded_resources, &held_before, machine_filter);
     super::apply_snapshot::maybe_record_generation(&produced, state_dir, false, verbose);
 
     println!();
@@ -318,55 +328,6 @@ pub(crate) fn cmd_destroy(
 
     println!("Destroy complete: {destroyed} resources removed.");
     Ok(())
-}
-
-/// forjar#449: `config` with each destroyed resource narrowed to the machines
-/// it still exists on, and dropped once it exists on none (see the generation
-/// note in [`cmd_destroy`]). A generation must not declare a resource on a
-/// machine this run destroyed it on, or `undo` to it re-creates it there.
-pub(super) fn config_without(
-    config: &types::ForjarConfig,
-    destroyed: &std::collections::HashMap<String, Vec<String>>,
-) -> types::ForjarConfig {
-    let mut produced = config.clone();
-    for (id, res) in &config.resources {
-        let targets = destroy_target_machines(res, None);
-        let remaining = machines_remaining(id, res, destroyed);
-        if remaining.is_empty() {
-            produced.resources.shift_remove(id);
-        } else if remaining.len() != targets.len() {
-            if let Some(entry) = produced.resources.get_mut(id) {
-                entry.machine = machine_target(remaining);
-            }
-        }
-    }
-    produced
-}
-
-/// The target naming exactly `machines`, which must not be empty.
-pub(super) fn machine_target(mut machines: Vec<String>) -> types::MachineTarget {
-    if machines.len() == 1 {
-        return types::MachineTarget::Single(machines.remove(0));
-    }
-    types::MachineTarget::Multiple(machines)
-}
-
-/// The machines `id` still exists on after this run: every target it was not
-/// destroyed on. A failed destroy leaves the resource on its machine.
-fn machines_remaining(
-    id: &str,
-    res: &types::Resource,
-    destroyed: &std::collections::HashMap<String, Vec<String>>,
-) -> Vec<String> {
-    destroy_target_machines(res, None)
-        .into_iter()
-        .filter(|machine| {
-            !destroyed
-                .get(*machine)
-                .is_some_and(|ids| ids.iter().any(|d| d == id))
-        })
-        .map(str::to_string)
-        .collect()
 }
 
 /// Rollback to a previous config revision from git history.

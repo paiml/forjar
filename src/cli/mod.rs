@@ -52,6 +52,7 @@ mod data_isolation;
 mod data_validate;
 mod dataset_lineage;
 mod destroy;
+mod destroy_remaining;
 mod diff_cmd;
 pub mod dispatch;
 mod dispatch_analysis;
