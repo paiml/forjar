@@ -231,11 +231,19 @@ fn test_fj030_absent_tolerant() {
 }
 
 #[test]
-fn test_fj030_stopped_tolerant() {
+fn test_fj030_stopped_not_tolerant() {
+    // forjar#1538: stopped lists the container, refuses a missing one with the message,
+    // and runs docker stop with no tolerated failure.
     let mut r = make_docker_resource("app", "myapp:v1");
     r.state = Some("stopped".to_string());
     let script = apply_script(&r);
-    assert!(script.contains("|| true"));
+    assert!(!script.contains("|| true"), "{script}");
+    assert!(script.contains("grep -Fx -- 'app'"), "{script}");
+    assert!(
+        script.contains("no such container, cannot stop: app"),
+        "{script}"
+    );
+    assert!(script.ends_with("docker stop 'app'"), "{script}");
 }
 
 #[test]
