@@ -19,23 +19,23 @@
 use std::collections::HashMap;
 use std::path::Path;
 
-use crate::core::types::{ForjarConfig, StateLock};
+use crate::core::types::{ForjarConfig, MachineTarget, StateLock};
 
-/// Resource ids present in any live lock but absent from the target
-/// generation's lock for the same machine (or whose machine has no lock at all
-/// in the target). Sorted, so the staged config is deterministic.
+/// `(resource id, machine)` pairs present in a live lock but absent from the
+/// target generation's lock for the same machine (or whose machine has no lock
+/// at all in the target). Sorted, so the staged config is deterministic.
 pub(super) fn absent_from_target(
     current_locks: &HashMap<String, StateLock>,
     target_locks: &HashMap<String, StateLock>,
-) -> Vec<String> {
-    let mut gone: Vec<String> = current_locks
+) -> Vec<(String, String)> {
+    let mut gone: Vec<(String, String)> = current_locks
         .iter()
         .flat_map(|(machine, cl)| {
             let tl = target_locks.get(machine);
             cl.resources
                 .keys()
                 .filter(move |rid| tl.is_none_or(|t| !t.resources.contains_key(*rid)))
-                .cloned()
+                .map(move |rid| (rid.clone(), machine.clone()))
         })
         .collect();
     gone.sort();
@@ -43,14 +43,29 @@ pub(super) fn absent_from_target(
     gone
 }
 
-/// The current config narrowed to `gone`: same machines, params and secrets,
-/// only those resources, with `depends_on` edges into kept resources dropped
-/// (the resolver rejects dangling edges, and a kept resource is not destroyed).
-pub(super) fn narrowed_config(current: &ForjarConfig, gone: &[String]) -> ForjarConfig {
+/// The current config narrowed to `gone`: same params and secrets, only the
+/// resources that are gone somewhere, each narrowed to the machines where it is
+/// gone (a resource the target still holds on a machine is never destroyed
+/// there). `depends_on` edges into kept resources are dropped (the resolver
+/// rejects dangling edges, and a kept resource is not destroyed).
+pub(super) fn narrowed_config(current: &ForjarConfig, gone: &[(String, String)]) -> ForjarConfig {
     let mut cfg = current.clone();
-    cfg.resources.retain(|id, _| gone.contains(id));
+    let gone_ids: Vec<&str> = gone.iter().map(|(rid, _)| rid.as_str()).collect();
+    cfg.resources
+        .retain(|id, _| gone_ids.contains(&id.as_str()));
+    for (id, r) in &mut cfg.resources {
+        let machines: Vec<String> = gone
+            .iter()
+            .filter(|(rid, _)| rid == id)
+            .map(|(_, m)| m.clone())
+            .collect();
+        r.machine = match machines.as_slice() {
+            [one] => MachineTarget::Single(one.clone()),
+            _ => MachineTarget::Multiple(machines),
+        };
+    }
     for r in cfg.resources.values_mut() {
-        r.depends_on.retain(|d| gone.contains(d));
+        r.depends_on.retain(|d| gone_ids.contains(&d.as_str()));
     }
     cfg
 }
@@ -83,10 +98,12 @@ pub(super) fn destroy_absent_from_target(p: &UndoPrune<'_>) -> Result<(), String
     // Staged under the CURRENT generation's number so it never collides with
     // the target generation's replay file, which is already staged.
     let staged = super::undo_replay::ReplayConfig::stage(p.file, p.current, &body)?;
+    let mut ids: Vec<&str> = gone.iter().map(|(rid, _)| rid.as_str()).collect();
+    ids.dedup();
     println!(
         "\nDestroying {} resource(s) the target generation does not hold: {}",
-        gone.len(),
-        gone.join(", ")
+        ids.len(),
+        ids.join(", ")
     );
     let _paused = super::apply_snapshot::PauseGenerationRecording::new();
     super::destroy::cmd_destroy(staged.path(), p.state_dir, p.machine_filter, true, false)
@@ -123,7 +140,11 @@ mod tests {
         cur.insert("n".to_string(), lock(&["c"]));
         let mut tgt = HashMap::new();
         tgt.insert("m".to_string(), lock(&["a"]));
-        assert_eq!(absent_from_target(&cur, &tgt), vec!["b", "c"]);
+        let pair = |r: &str, m: &str| (r.to_string(), m.to_string());
+        assert_eq!(
+            absent_from_target(&cur, &tgt),
+            vec![pair("b", "m"), pair("c", "n")]
+        );
         assert!(absent_from_target(&tgt, &cur).is_empty());
     }
 
@@ -137,7 +158,7 @@ mod tests {
             "  b: { type: file, machine: m, path: /tmp/b, depends_on: [a] }\n"
         );
         let cfg: ForjarConfig = serde_yaml_ng::from_str(yaml).unwrap();
-        let n = narrowed_config(&cfg, &["b".to_string()]);
+        let n = narrowed_config(&cfg, &[("b".to_string(), "m".to_string())]);
         assert_eq!(n.resources.keys().collect::<Vec<_>>(), vec!["b"]);
         assert!(n.resources["b"].depends_on.is_empty());
         assert_eq!(n.machines.len(), 1);
@@ -152,7 +173,7 @@ mod tests {
             "  a: { type: file, machine: [m, n], path: /tmp/a }\n"
         );
         let cfg: ForjarConfig = serde_yaml_ng::from_str(yaml).unwrap();
-        let n = narrowed_config(&cfg, &["a".to_string()]);
+        let n = narrowed_config(&cfg, &[("a".to_string(), "n".to_string())]);
         assert_eq!(n.resources["a"].machine.to_vec(), vec!["n"]);
     }
 
