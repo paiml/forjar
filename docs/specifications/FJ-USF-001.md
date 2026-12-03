@@ -1,6 +1,6 @@
 # FJ-USF-001 (plan, rev 3): the Unified Software Factory as forjar resources
 
-Status: design plan, revision 3, 3 Dec 2026. Supersedes rev 2 in full. The body is rewritten to the owner's rulings. Nothing was built, run, committed or pushed.
+Status: design plan, revision 3, 3 Dec 2026. Supersedes rev 2 in full. The body is rewritten to the owner's rulings. Plan only.
 
 Layout: Part 1 is sections 0 to 6 (rulings, facts, architecture, trust, failure modes, arbiter port, example). Part 2 is sections 7 to 18. Each part is under 45 KB so a review panel can take it whole; the boundary is the line `<!-- PART 2 -->`.
 
@@ -12,13 +12,13 @@ Layout: Part 1 is sections 0 to 6 (rulings, facts, architecture, trust, failure 
 | not measured | Nobody has read it |
 | to verify | General knowledge of a third-party tool (Claude Code, GitHub, OpenSSH, tmux) |
 
-Not read: prah, arbiter source, the private config repo, any lab host, `scripts/quorum-gate.sh` beyond its line count, `scripts/dogfood/lib/receipt.sh` after line 80, every workflow except `quorum.yml`. `pmat query` is not installed here; reads were direct.
+Not read: prah, arbiter source, the private config repo, any lab host, `scripts/quorum-gate.sh` beyond its line count, `scripts/dogfood/lib/receipt.sh` after line 80, every workflow except `quorum.yml`.
 
-Names: every host, agent, repo, App and path in this file is invented (`host-a` the agent host, `host-b` the verifier box, `controller-agent`, `repo-agent-a`, `supervisor`, `example/infra` the private config repo, `example/repo-a`, `example-agents`). No mapping to real names is kept in this repo.
+Names: every host, agent, repo, App and path in this file is invented (`host-a` the agent host, `host-b` the verifier box, `controller-agent`, `repo-agent-a`, `supervisor`, `example/infra` the private config repo, `example/repo-a`, `example-agents`). No mapping to real names is kept in this repo. `prah` is the real name of the ported engine and is public by ruling (B22).
 
 ---
 
-## 0. Binding rulings (one table; merges rev 2 sections 0.1, 16, 16.1, 16.2, 16.3, 16.4)
+## 0. Binding rulings (one table; merges rev 2 sections 0.1, 16 to 16.4, and the rulings of 18.1)
 
 Later rulings narrow earlier ones. The "In force" column is the only text that binds.
 
@@ -31,20 +31,21 @@ Later rulings narrow earlier ones. The "In force" column is the only text that b
 | B05 | Deferred | `token_budget`, `model_server` and RDF shapes are phase 2 | 16 | |
 | B06 | prah end state | Generic engine to public `forjar-agent`. Fleet policy, the two skills and the harness spec to the private config repo. Glue shell deleted once replaced. No secrets in forjar. No git history import | 0.1 #4, 16.2 | |
 | B07 | Licence | `forjar-agent` is `MIT OR Apache-2.0`. prah, unlicensed today, is relicensed by its owner for the port | 16 | |
-| B08 | Local models | Cheap work only: summaries, triage, log digests. Never a counted quorum lane until a model passes a parity mark the owner sets | 16 | 0.1 #5: no local lane, no quota fallback. Coding workers: Q2 |
-| B09 | Scheduler | The arbiter engine is the single scheduler. It lives in forjar as crate(s) `forjar-arbiter` and runs as its own daemon pinned to the previous release. The private repo keeps configuration only (roster, priorities, trust policy). forjar is a control plane with a scheduler | 0.1 #7, 16.1 | rev 2 sections 1 and 4 (arbiter as a separate repo) |
-| B10 | Arbiter scope | Move everything: all arbiter crates. 122,626 lines, at least 307 PRs at 400 lines, 87 Rust files over 500 lines to split. Design and build now, in parallel with the prah port and W and M | 16.1, 16.3 | the string-match fate rule |
+| B08 | Local models | Cheap work only: summaries, triage, log digests. Never a counted quorum lane until a model passes a parity mark the owner sets | 16 | 0.1 #5: no local lane, no quota fallback. Local coding workers are removed until parity (Q2) |
+| B09 | Scheduler | The arbiter engine is the single scheduler. It lives in forjar as crate(s) `forjar-arbiter` and runs as its own daemon pinned to the newest patch of the previous minor line (Q3). The private repo keeps configuration only (roster, priorities, trust policy). forjar is a control plane with a scheduler | 0.1 #7, 16.1 | rev 2 sections 1 and 4 (arbiter as a separate repo) |
+| B10 | Arbiter scope | Move everything: all arbiter crates. 122,626 lines, at least 307 PRs at 400 lines, 87 Rust files over 500 lines to split. Track A alone may use verified-move PRs up to 1,500 lines (Q6). Design and build now, in parallel with the prah port and W and M | 16.1, 16.3 | the string-match fate rule |
 | B11 | Trust | Each review lane signs its verdict with a key the author cannot hold. The checks hold in the open: bound to head SHA, distinct identities, inputs the author cannot edit | 16.1, 16.3 | |
-| B12 | Verifier | Off the agent host: a second lab box the agents cannot log in to, provisioned by forjar, now. Built before any port PR merges. Moves to the serverless platform when W lands | 16.3, 16.4 | |
+| B12 | Verifier | Off the agent host: `host-b`, a locked cloud instance with no login path, provisioned by forjar. Review lanes run on it, each with its own uid, its own managed sign-only key and a model API credential the owner places in the secret store (Q4). Built before any port PR merges. Moves to the serverless platform when W lands | 16.3, 16.4, 18.1 | "a second lab box" in 16.3 and 16.4 |
 | B13 | Hook failure | Fail closed for the `gh` guard and the slot lock. Fail open with an andon for compaction pressure | 16.2 | |
 | B14 | Break glass | The owner alone, with a static shell shim on the host. No forjar binary, no agent session. Every use raises an andon and is logged | 16.4 | |
-| B15 | Review lanes | Three non-author lanes: Fable 5.2, Gemini, a Sonnet agent. One PR adds Fable 5.2 to `scripts/quorum-models.json`, judged by the base gate | 16.4 | "Fable plus Gemini" in 16.2 |
+| B15 | Review lanes | Code PRs: three non-author lanes from Fable 5.2, Gemini, a Sonnet agent. Spec-only PRs: Gemini, a Sonnet agent and an Opus agent count; Fable 5.2 is an uncounted fourth read (Q1). One PR adds Fable 5.2 to `scripts/quorum-models.json`, judged by the base gate | 16.4 | "Fable plus Gemini" in 16.2 |
 | B16 | Spec merge | Not before rev 3 passes review on the whole text | 16.2 | |
 | B17 | Telemetry | One OTel span per agent turn, GenAI conventions, lab collector, SQLite beside the render DB, an owner dashboard. X-Ray only for AWS traces. Phase 2 by B05 | 0.1 #6 | |
 | B18 | Types | New resources `quorum`, `agent_pool`, `token_budget`, `model_server`, with contracts for quorum independence, routing within budget, local lane after admission, assign once, token conservation. Timing per B04 and B05 | 0.1 #8 | |
 | B19 | Hygiene | Fleet material (real YAML; host, agent, repo and App names; the per-file arbiter table) lives in the private config repo. This file uses invented names | 16.3 | |
 | B20 | Adopted answers | Idle agent with work: the scheduler assigns; forjar never nudges and restarts only dead or misconfigured sessions. The store form is the predicate input; the branch file is evidence. Lanes engine to `forjar-agent`; CLI verbs to `forjar agent`. Budgets: measure first. The scheduler calls `forjar validate` and `drift`; one rule set. Liveness: P0 30 min, others 60, controller 15. Restart at 15 min idle-dead; retire after 2 in 24 h. App roles keeper, agents, webhook, merge; keeper floor 20%. Live edit: auto-PR at 30 min after a secret lint, andon at 60. Operator sessions exempt | 16.2 | rev 2 Q4 to Q6, Q9 to Q16 |
-| B21 | Rev 3 author | A fresh Fable 5.2 planning agent | 16.4 | conflicts with B15 for this one PR: Q1 |
+| B21 | Rev 3 author | A fresh Fable 5.2 planning agent | 16.4 | resolved by B15 (Q1) |
+| B22 | Later answers | An andon covering every agent clears itself from `host-b` after two clean ticks; break-glass andons only the owner clears (Q5). Shell and Rust judges both run, ANDed (Q7). The companion is scrubbed in text only (Q8). Verifier v0 checks signatures with OpenSSH (Q9). `prah` is a public name | 18.1 | |
 
 Closed without a ruling: rev 2 Q3 (the `N22` collision). The companion already has N22 and N23 [R: companion lines 503, 507].
 
@@ -150,9 +151,9 @@ The author is an agent session on `host-a`. It can read this public repo, write 
 
 | Item | Design |
 |---|---|
-| Lane | A named reviewer with one model, one OS uid on `host-b` and one Ed25519 key. Lane ids are `[a-z0-9_-]+`, as the store gate requires [R: 25-27] |
-| Where lanes run | On `host-b`, as a `service` per lane. Agents have no login there (B12). A lane fetches the diff from GitHub at the requested head SHA itself. It takes nothing from the author but `{repo, pr, head_sha}` |
-| Private key | Generated on `host-b` by a forjar `task`, mode 0400, owned by the lane uid. Never leaves the box. No agent uid, and not the `agents` App, can read it |
+| Lane | A named reviewer with one model, one OS uid on `host-b` and one managed signing key. Lane ids are `[a-z0-9_-]+`, as the store gate requires [R: 25-27] |
+| Where lanes run | On `host-b`, as a `service` per lane. Agents have no login there (B12). A lane fetches the diff from GitHub at the requested head SHA itself. It takes nothing from the author but `{repo, pr, head_sha}`. Its model API credential comes from the secret store (B12) |
+| Private key | One managed, sign-only, non-exportable key per lane in the cloud key service; only that lane's role may call sign. No key file exists. No agent uid, and not the `agents` App, can use it. Algorithm and the wrapping into SSH signature form: to verify [G] |
 | Public keys | One file in the repo being gated: `scripts/quorum-lane-keys` (SSH `allowed_signers` form: lane id, model id, validity window, key). Read from the PR base, like the allowlist. A PR cannot add a key and use it in the same PR |
 | One key per lane | Two lanes with one key, or one key listed for two models, disqualify both lanes |
 | Request | The author's session appends `{repo, pr, head_sha}` to a request queue the lane uids poll. A forged request only causes a real review of a real head |
@@ -187,7 +188,7 @@ One verdict per lane per head. Format [G]: an SSH signature (`ssh-keygen -Y sign
 
 | Item | Design |
 |---|---|
-| Where | `host-b`, provisioned by forjar with existing types (`user`, `file`, `service`, `task`, `github_release`) |
+| Where | `host-b`, a locked cloud instance (B12), provisioned by forjar with existing types (`user`, `file`, `service`, `task`, `github_release`) plus one managed key per lane |
 | v0 (track V) | Shell, authored through bashrs: the unchanged `quorum-store-gate.sh` and allowlist read from the PR base, then the signature step, then the gate E floors on the committed evidence file. All three must pass |
 | v1 (after F04) | Adds the Rust predicate, built from the PR base commit and cached by commit. Shell and Rust must both pass. Removing the shell judge is a separate ruling (Q7) |
 | Output | One check run `quorum/verified` on the head SHA, posted by a GitHub App with role `verifier` whose key exists only on `host-b` |
@@ -214,7 +215,7 @@ One verdict per lane per head. Format [G]: an SSH signature (`ssh-keygen -Y sign
 | Identity reuse: all lanes behind one App or account | Identity is the lane key, one per lane uid, not the App. Shape U16 rejects a shared key. Only the `verifier` App can post the required check | Compromise of `host-b` defeats all lanes. `host-b` is the root of trust; its drift is checked from `host-a` and by the owner |
 | Clock games | No rule depends on a lane's timestamp order. `issued_at` comes from `host-b` | None known |
 | Editing inputs on the shared host | The judge reads policy, allowlist and keys from git at the base commit, never from host files. Hook registrations move out of the agent's reach (3.10). Fact file and journals are audited from `host-b` (5.7). A swapped lane model fails: the model is bound to the key line | The hook window in 3.10 if the measurement fails |
-| Self-cleared andon | 3.9 | An andon whose scope covers every agent needs the owner (Q5) |
+| Self-cleared andon | 3.9 | None known: an all-agent andon clears only from `host-b` after two clean ticks (B22) |
 | Weakened judge in a PR | Base-judged shell kept; the Rust judge is built from the base commit. The scheduler and verifier run pinned releases | The PR that first introduces a judge cannot be base-judged [R: store gate 32-35]; each such PR is listed in 13.1 as needing the owner |
 
 ### 3.8 Public-repo hygiene
@@ -228,7 +229,7 @@ One verdict per lane per head. Format [G]: an SSH signature (`ssh-keygen -Y sign
 
 ### 3.9 Andon clearing
 
-A clear is a record `{andon, cleared_by, reason, at}`. It is refused when `cleared_by` is the resource the andon is on, a dependent of it, or the agent whose action raised it. Andons of class trust (verifier, lane, hook registration, break glass, scheduler pin) are cleared only from `host-b` or by the owner. Who may clear what is configuration in the private repo; the refusal rule is code.
+A clear is a record `{andon, cleared_by, reason, at}`. It is refused when `cleared_by` is the resource the andon is on, a dependent of it, or the agent whose action raised it. Andons of class trust (verifier, lane, hook registration, break glass, scheduler pin) are cleared only from `host-b` or by the owner. An andon whose scope covers every agent clears itself from `host-b` once its condition is measured gone for two consecutive ticks; break-glass andons are cleared only by the owner (B22). Falsifier, added to UC-17: a fixture whose condition clears for one tick and then returns must not clear. Who may clear what is configuration in the private repo; the refusal rule is code.
 
 ### 3.10 Hook registrations
 
@@ -311,7 +312,7 @@ Dependency rule: `forjar-arbiter*` may depend on `forjar-agent`; never the rever
 | A07 | Shadow and cutover (private repo) | 3 | all of the above |
 | **Total** | | **467 listed; floor 307 by lines** | |
 
-Every moved file over 500 lines is split in the PR that moves it: 87 files, 76,838 lines. "Moves unchanged" is withdrawn. Elapsed time and merge rate: not measured. The series is long; Q6 asks for a verified-move PR class to shorten it.
+Every moved file over 500 lines is split in the PR that moves it: 87 files, 76,838 lines. "Moves unchanged" is withdrawn. Elapsed time and merge rate: not measured. Ruled (Q6): track A may use verified-move PRs up to 1,500 lines, where a tool proves the moved lines equal the tagged source and review covers only the split and the scrub. The floor is then 82 PRs by lines (122,626 / 1,500). The per-series re-count by file is owed with the sized series: not measured.
 
 ### 5.3 Fixtures
 
@@ -322,7 +323,7 @@ Every moved file over 500 lines is split in the PR that moves it: 87 files, 76,8
 | Item | Design |
 |---|---|
 | Field | `sched_version` on the scheduler declaration, with `sched_pin: previous_line`. Phase 2 makes it a neutral `scheduler` type. Until then it is a `github_release` plus a `service` plus a `task` whose `completion_check` executes `forjar-arbiter --version` on the box |
-| Meaning of "previous release" [G, Q3] | The newest patch of the minor line before the CLI's line. With the CLI on 1.36.x the daemon runs the newest 1.35.z |
+| Meaning of "previous release" (ruled, Q3) | The newest patch of the minor line before the CLI's line. With the CLI on 1.36.x the daemon runs the newest 1.35.z |
 | Drift check | Derived fact `schedPinIsPreviousLine`, computed from the ordered tags in `docs/roadmaps/releases.yaml`. Fails when the daemon equals the CLI's line, or lags by two lines or more, or is not that line's newest patch |
 | Falsifiers | A declaration with `sched_version` equal to the CLI version fails validate. A box running a different version than declared fails drift. Both tests are red before the check exists |
 
@@ -754,7 +755,7 @@ Earliest date: not measured. It is after phase 2's harness switch, which itself 
 
 ### 13.1 Rules
 
-Every code PR: about 400 changed lines or fewer, source files under 500 lines, 95% line coverage, clippy clean, `make dogfood`, a failing test first, no Python, a `Pmat-Ticket:` trailer, and three non-author lanes. Docs: S01 and S02 are docs-only and are exempt from the 400-line rule; nothing else is. Whether `pmat comply` file health counts Markdown is not measured. PRs that introduce a judge cannot be judged from base [R: store gate 32-35] and need the owner's decision: V02, V03, V08.
+Every code PR: about 400 changed lines or fewer, source files under 500 lines, 95% line coverage, clippy clean, `make dogfood`, a failing test first, no Python, a `Pmat-Ticket:` trailer, and three non-author lanes. Docs: S01 and S02 are docs-only and are exempt from the 400-line rule. Track A verified-move PRs may reach 1,500 lines when a tool proves the moved lines equal the tagged source; review then covers the split and the scrub only (B10). Nothing else is exempt. Whether `pmat comply` file health counts Markdown is not measured. PRs that introduce a judge cannot be judged from base [R: store gate 32-35] and need the owner's decision: V02, V03, V08.
 
 ### 13.2 Spec and verifier
 
@@ -767,7 +768,7 @@ Track V is complete when V01 to V07 and V10 to V12 are merged. No F or A code PR
 | S02 | forjar | S01 | Companion amendments (section 14) | A doc test that fails while companion 13.1 still says the build waits |
 | V02 | forjar | V01 | `scripts/quorum-lane-keys` (format, no keys yet) and the signature step script with its `# mutation:` line | Unsigned, wrong-key, shared-key and replayed verdicts must each be refused; red because the script is absent |
 | V03 | forjar | V02 | `lib/store.sh` step 3: the signature step read from `MERGE^1`, ANDed, for PRs merged after a recorded `sig_floor` | A store receipt that passes today but has no signatures must be refused after the floor |
-| V04 | infra | none | `host-b` by forjar: one uid per lane and one for the verifier, key generation, store directories, heartbeat. Measures model access from `host-b` | Executed probes of UC-13 |
+| V04 | infra | none | `host-b` by forjar: one uid per lane and one for the verifier, one managed sign-only key per lane, model credentials read from the secret store, store directories, heartbeat. Measures model access from `host-b` | Executed probes of UC-13 |
 | V05 | infra | V02, V04 | Lane services, request queue, verifier v0, the `verifier` App | A forged receipt on the staging mirror is refused |
 | V06 | infra, forjar | V05 | Lane public keys into the key file by PR; branch protection requires `quorum/verified`; the `agents` App loses check and status write | Posting the check with the `agents` token fails (executed) |
 | V07 | infra | V06 | RD-3 drill, recorded | The drill |
@@ -857,7 +858,7 @@ The two receipt validity rules are reconciled by the entry row: one rule, strict
 | Size | Each part is under 45 KB; the earlier 98 KB text was refused by the panel [B] |
 | Conflict | The author of rev 3 is Fable 5.2 (B21), and the store gate does not count a lane on a commit author's model [R: 159-163]. Ruled (Q1): for S01 and other spec-only PRs the counted lanes are Gemini, a Sonnet agent and an Opus agent; a Fable 5.2 read is an uncounted fourth |
 | Order | V01 still merges before any receipt names Fable 5.2 as a lane; S01 no longer waits on it |
-| Gemini lane, 3 Dec 2026 | Read whole at head `47c7b8f` in three slices (sections 0 to 6, 7 to 12, 13 to 18): PASS each, PASS overall. Notes: choose the signature library before F04c; the verifier is a single point of failure; F08 is blocked inside phase 1; nine items still wait on measurements |
+| Receipts | Lane receipts are bound to the head they read and are kept in the review store, not in this file |
 | Bootstrap | Lane signatures do not exist yet. S01 is judged by today's gates. From `sig_floor` on, every PR needs signed verdicts |
 
 ---
@@ -866,7 +867,7 @@ The two receipt validity rules are reconciled by the entry row: one rule, strict
 
 1. **`host-b` is the root of trust.** Its compromise defeats every lane. It is one box; when it is down, nothing merges. The move to the serverless platform (B12) removes the single box, not the single root.
 2. **Lanes can be persuaded.** A diff can carry text aimed at the reviewer model. Signatures prove who answered, not that the answer is right.
-3. **Track A is very large.** 463 PRs by file count, each with three lane reviews. Elapsed time is not measured. Coverage of the moved code is not measured against the 95% floor.
+3. **Track A is very large.** 463 PRs by file count at 400 lines, at least 82 with verified moves (B10), each with three lane reviews. Elapsed time is not measured. Coverage of the moved code is not measured against the 95% floor.
 4. **Two judges.** Shell and Rust are both kept. They can disagree; the differential test and the AND rule make a disagreement a refusal, which can block merges.
 5. **Managed settings are unverified.** If hooks cannot be registered out of the agent's reach, UC-16's window is accepted risk.
 6. **The fail-closed hooks can stop every session.** The shim is the only way out and only the owner can run it.
@@ -892,17 +893,17 @@ State: C = closed in the text; W = closed on paper as far as possible, waits on 
 | D05 | Signed verdicts; store off the agent host with stated writers; in-tree store path removed | 3.3, 3.4, 6 | C |
 | D06 | Sized series, crate layout, track stated | 5.1, 5.2, 2.3 | C |
 | D07 | Name scrub runs on a private staging mirror; public CI checks token patterns only | 3.8 | C |
-| D08 | Three lanes named; V01 adds Fable 5.2 by a base-judged PR; spec split in two parts. The author-model conflict needs a ruling | 15, 13.2 | W: Q1 |
+| D08 | Three lanes named; V01 adds Fable 5.2 by a base-judged PR; spec split in two parts. The author-model conflict needs a ruling | 15, 13.2 | C: ruled, B15 |
 | D09 | Static owner-only shim with a drill | 4.4 | C |
 | D10 | Superseded by B10 (move everything). Function is still used for the dedup map | 0, 5.6 | C |
 | D11 | "Moves unchanged" withdrawn; 87 files split in the PR that moves them | 5.2 | C |
 | D12 | The split label decides nothing here; a word-boundary pattern and a re-count are owed | 5.3, 13.3 I04 | W: I04 |
 | D13 | Base-judging kept; Rust judge built from the base commit; "pass unchanged" dropped | 3.5, 3.6 | C |
 | D14 | UC-08 is the conjunction of all store-gate rules, all gate E floors and the signature rules | 3.6, 9 | C |
-| D15 | Local lane, quota fallback and coder pool removed from the example and sections; 0.1 #5 recorded as narrowed | 0 B08, 6 | C; coders: Q2 |
+| D15 | Local lane, quota fallback and coder pool removed from the example and sections; 0.1 #5 recorded as narrowed | 0 B08, 6 | C |
 | D16 | Pool of five with a selection rule; satisfiability shown per author set | 6 | C |
 | D17 | Sections 2 and 5 rewritten for `forjar-arbiter`; the auditor replaces the lost separation | 2.2, 5.7 | C |
-| D18 | Pin as a field with a drift check, compatibility contract, hotfix path; the stale-fact claim corrected | 4.3, 5.4, 5.5 | C; meaning of "previous": Q3 |
+| D18 | Pin as a field with a drift check, compatibility contract, hotfix path; the stale-fact claim corrected | 4.3, 5.4, 5.5 | C |
 | D19 | Outage degrades to the spool; latency PR L01 precedes hook PRs with a proposed number | 4.2, 4.3 | C |
 | D20 | `on_error` and `timeout_ms` per hook entry | 4.1, 6 | C |
 | D21 | Per-agent andon; the loop continues | 4.3, 6, U05 | C |
@@ -916,7 +917,7 @@ State: C = closed in the text; W = closed on paper as far as possible, waits on 
 | D29 | F03 is pure; the reader F08 is marked blocked | 7, 13.3 | W: I02 |
 | D30 | `log_sink` tagged planned (W01); no `provider:` key in the example | 1.1, 6 | C |
 | D31 | P01 adds licence files before the P02 tag; third-party code is listed first | 13.3 | W: P01 audit |
-| D32 | Clear refused for any member of the andon's scope | 3.9, UC-17 | C; all-agent scope: Q5 |
+| D32 | Clear refused for any member of the andon's scope | 3.9, UC-17 | C |
 | D33 | Deadman on `host-b` with a PR and a test | 5.7, UC-18, V10 | C |
 | D34 | Fixture labelled synthetic; RD-1 to RD-3 can fail on real data | 9, 11 | C |
 | D35 | Upper bound sized (64 files, 30,524 lines); each PR states its fixture lines | 5.3 | W: I04 |
@@ -942,13 +943,13 @@ State: C = closed in the text; W = closed on paper as far as possible, waits on 
 | G7 | One Rust predicate in `forjar-agent`; N22 and N23 already distinct | 3.5, 1.1 | C |
 | G8 | Not enforced until a source is measured | 4.3, 13.5 | W: measurement |
 
-Totals: 56 items. 47 closed. 9 waiting (D08, D12, D22, D29, D31, D35, D36, D37, G8).
+Totals: 56 items. 48 closed. 8 waiting (D12, D22, D29, D31, D35, D36, D37, G8).
 
 ---
 
 ## 18. Open questions for the owner
 
-Only what the rulings do not already answer.
+All nine were ruled on 3 Dec 2026. The rulings are in 18.1 and are folded into section 0, which binds.
 
 | # | Question | Recommendation |
 |---|---|---|
@@ -962,20 +963,22 @@ Only what the rulings do not already answer.
 | Q8 | The companion on `main` carries fleet names in its history. Scrub the text only, or also rewrite `main`? | Text only (S02). Rewriting `main` breaks every clone and the names are already public |
 | Q9 | Signature checking in Rust needs a new dependency, or a call to OpenSSH. Which? | OpenSSH in verifier v0; a pure-Rust crate in F04c if it passes `cargo deny` |
 
-### 18.1 Ruled after rev 3 was written (3 Dec 2026, 09:08 Madrid)
+### 18.1 Rulings on Q1 to Q9 and after (3 Dec 2026, to 09:26 Madrid)
 
-| # | Ruling |
-|---|---|
-| Q1 | Counted lanes for spec-only PRs: Gemini, a Sonnet agent, an Opus agent. This narrows B15 for spec-only PRs. |
-| Q6 | Yes. A verified-move class up to 1,500 lines, for track A only. All other PRs keep 400 lines. |
-| B13 (narrowed) | The verifier `host-b` is a locked cloud instance with no login path that signs through a managed key, not a lab box. The same binary and key move to the serverless platform when W lands. |
+| # | Ruling | In section 0 |
+|---|---|---|
+| Q1 | Counted lanes for spec-only PRs: Gemini, a Sonnet agent, an Opus agent | B15 |
+| Q2 | Local coding workers are removed until a model passes the parity mark | B08 |
+| Q3 | The pin is the newest patch of the previous minor line | B09 |
+| Q4 | Review lanes run on `host-b`, each with its own uid, key and model credential | B12 |
+| Q5 | An all-agent andon self-clears from `host-b` after two clean ticks; break-glass andons only the owner clears | B22 |
+| Q6 | A verified-move class up to 1,500 lines, track A only | B10 |
+| Q7 | The shell judge is kept; shell and Rust both run, ANDed | B22 |
+| Q8 | The companion is scrubbed in text only; `main` is not rewritten | B22 |
+| Q9 | OpenSSH signature check in verifier v0; a pure-Rust crate later if it passes `cargo deny` | B22 |
+| Verifier | `host-b` is a locked cloud instance with no login path, not a lab box | B12 |
+| Lane keys | One managed, sign-only key per lane; no key files | B12, 3.2 |
+| Lane models | Pay-per-token API credentials in the secret store, placed by the owner | B12, 3.2 |
+| `prah` | The name is public | B22 |
 
-| Q2 | Local coding workers are removed until a model passes the parity mark. Local work stays on classify, summarise and triage. |
-| Q3 | The pin is the newest patch of the previous minor line. |
-| Q4 | Review lanes run on `host-b`, each with its own user, signing key and model credential. The author session only requests a review. |
-| Q5 | An andon covering every agent clears itself from `host-b` once the condition is measured gone for two ticks. Break-glass andons are cleared only by the owner. |
-| Q7 | The shell judge is not retired in this spec. Shell and Rust predicates both run, ANDed. |
-| Q8 | The companion spec is scrubbed in text only (S02). `main` is not rewritten. |
-| Q9 | Signature checks use OpenSSH in verifier v0; a pure-Rust crate later if it passes `cargo deny`. |
-
-No open questions remain (09:15 Madrid).
+No open questions remain.
