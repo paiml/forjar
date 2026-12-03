@@ -5,6 +5,8 @@
 //! open on prod" are expressed as policy rules and verified against state.
 
 use super::helpers::*;
+use crate::core::parser::{matches_scope, resource_field_value};
+use crate::core::types::{PolicyRule, PolicyRuleType};
 use std::path::Path;
 
 /// An invariant to monitor at runtime.
@@ -103,12 +105,26 @@ fn collect_policy_invariants(
             });
         }
         if let (Some(ref cf), Some(ref cv)) = (&policy.condition_field, &policy.condition_value) {
+            let (id, category, expression, status) = match policy.rule_type {
+                PolicyRuleType::Assert => (
+                    format!("policy-assert-{cf}"),
+                    "policy",
+                    format!("every resource has {cf} == '{cv}'"),
+                    check_assert_condition(config, policy, cf, cv),
+                ),
+                _ => (
+                    format!("policy-deny-{cf}"),
+                    "security",
+                    format!("no resource has {cf} == '{cv}'"),
+                    check_deny_condition(config, policy, cf, cv),
+                ),
+            };
             invariants.push(Invariant {
-                id: format!("policy-deny-{cf}"),
-                category: "security".to_string(),
-                expression: format!("no resource has {cf} == '{cv}'"),
+                id,
+                category: category.to_string(),
+                expression,
                 scope: "global".to_string(),
-                status: check_deny_condition(config, cf, cv),
+                status,
             });
         }
     }
@@ -208,19 +224,32 @@ fn check_field_invariant(
 
 fn check_deny_condition(
     config: &crate::core::types::ForjarConfig,
+    rule: &PolicyRule,
     field: &str,
     value: &str,
 ) -> InvariantStatus {
+    // Same reading and scope as the evaluator: a match in scope is the violation.
     let any_match = config.resources.values().any(|r| {
-        let field_val = match field {
-            "content" => r.content.as_deref(),
-            "command" => r.command.as_deref(),
-            "path" => r.path.as_deref(),
-            _ => None,
-        };
-        field_val == Some(value)
+        matches_scope(rule, r) && resource_field_value(r, field).as_deref() == Some(value)
     });
     if any_match {
+        InvariantStatus::Violated
+    } else {
+        InvariantStatus::Satisfied
+    }
+}
+
+/// `assert`: every in-scope resource must carry the expected value; any mismatch violates.
+fn check_assert_condition(
+    config: &crate::core::types::ForjarConfig,
+    rule: &PolicyRule,
+    field: &str,
+    expected: &str,
+) -> InvariantStatus {
+    let any_mismatch = config.resources.values().any(|r| {
+        matches_scope(rule, r) && resource_field_value(r, field).as_deref() != Some(expected)
+    });
+    if any_mismatch {
         InvariantStatus::Violated
     } else {
         InvariantStatus::Satisfied
