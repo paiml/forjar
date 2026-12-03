@@ -146,7 +146,7 @@ fn test_fj009_absent() {
     r.state = Some("absent".to_string());
     let script = apply_script(&r);
     assert!(script.contains("umount"));
-    assert!(script.contains("sed"));
+    assert!(script.contains("awk"));
     assert!(script.contains("fstab"));
 }
 
@@ -225,7 +225,7 @@ fn test_fj009_absent_removes_fstab_entry() {
     let mut r = make_mount_resource();
     r.state = Some("absent".to_string());
     let script = apply_script(&r);
-    assert!(script.contains("sed -i"));
+    assert!(script.contains("awk"));
     assert!(script.contains("/mnt/lambda-raid"));
     assert!(script.contains("fstab"));
 }
@@ -280,7 +280,7 @@ fn test_fj009_absent_no_path_uses_default() {
     r.path = None;
     let script = apply_script(&r);
     assert!(script.contains("umount '/mnt/unknown'"));
-    assert!(script.contains("sed -i"));
+    assert!(script.contains("awk"));
     assert!(script.contains("/mnt/unknown"));
 }
 

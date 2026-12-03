@@ -196,6 +196,17 @@ fn validate_mount(id: &str, resource: &Resource, errors: &mut Vec<ValidationErro
             message: format!("resource '{id}' (mount) has no path"),
         });
     }
+    if resource
+        .path
+        .as_deref()
+        .is_some_and(crate::resources::mount::has_unusable_char)
+    {
+        errors.push(ValidationError {
+            message: format!(
+                "resource '{id}' (mount) path holds a newline or other control character"
+            ),
+        });
+    }
     if let Some(ref state) = resource.state {
         let valid = ["mounted", "unmounted", "absent"];
         if !valid.contains(&state.as_str()) {
