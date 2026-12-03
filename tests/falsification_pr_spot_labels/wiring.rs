@@ -7,11 +7,22 @@ pub(crate) fn ci_value() -> Value {
 }
 
 const CMD: &str = "cargo test --locked --test falsification_pr_spot_labels --test falsification_ci_reusable_jobs_route_to_x64";
-const GUARD_KEYS: [&str; 5] = ["timeout-minutes", "runs-on", "permissions", "env", "steps"];
+const GUARD_KEYS: [&str; 6] = [
+    "timeout-minutes",
+    "if",
+    "runs-on",
+    "permissions",
+    "env",
+    "steps",
+];
+/// Main's job-level `if` on the guard (ORDER 222: main-only, not a PR blocker), pinned byte for byte.
+const SPOT_IF: &str = "github.event_name != 'pull_request'";
+/// The jobs `gate` needs on main (ORDER 222, #1592). The guard is not among them.
+const GATE_NEEDS: [&str; 3] = ["ci", "classify", "lockfile"];
 
-/// Exact wiring: the job has no `if`/`continue-on-error`/extra keys; its steps are the checkout and
-/// ONE step whose whole command is the guard test (so no `||`, `;`, pipe, filter or `if:` fits);
-/// `gate` needs the job and reads its result.
+/// Exact wiring: the guard job's only `if` is SPOT_IF and it has no `continue-on-error` or extra keys;
+/// its steps are the checkout and ONE step whose whole command is the guard test (so no `||`, `;`,
+/// pipe, filter or `if:` fits); `gate` needs exactly GATE_NEEDS, so the guard stays off the PR path.
 pub(crate) fn check_ci_wiring(ci: &Value) -> Result<(), String> {
     let jobs = ci.get("jobs").ok_or("no jobs")?;
     let g = jobs
@@ -26,6 +37,9 @@ pub(crate) fn check_ci_wiring(ci: &Value) -> Result<(), String> {
         return Err(format!(
             "guard job carries `{k}`, which can skip or mask it"
         ));
+    }
+    if g.get("if") != Some(&Value::String(SPOT_IF.into())) {
+        return Err(format!("guard job `if` is not exactly `{SPOT_IF}`"));
     }
     let steps = g
         .get("steps")
@@ -61,19 +75,18 @@ pub(crate) fn check_ci_wiring(ci: &Value) -> Result<(), String> {
     if gate.get("continue-on-error").is_some() {
         return Err("gate continue-on-error".into());
     }
-    let needs: Vec<&str> = gate
+    let mut needs: Vec<&str> = gate
         .get("needs")
         .and_then(Value::as_sequence)
         .ok_or("gate has no needs list")?
         .iter()
         .filter_map(Value::as_str)
         .collect();
-    if !needs.contains(&"spot-labels-guard") {
-        return Err("gate does not need the guard job".into());
-    }
-    let gate_text = serde_yaml_ng::to_string(gate).unwrap();
-    if !gate_text.contains("needs.spot-labels-guard.result") {
-        return Err("gate never reads the guard result".into());
+    needs.sort_unstable();
+    let mut want = GATE_NEEDS;
+    want.sort_unstable();
+    if needs != want {
+        return Err(format!("gate needs {needs:?}, want exactly {want:?}"));
     }
     Ok(())
 }
@@ -125,7 +138,11 @@ fn mutants() -> Vec<(&'static str, String)> {
         ),
         (
             "job-if-false",
-            ci.replacen(job_head, &format!("{job_head}    if: false\n"), 1),
+            ci.replacen(&format!("    if: {SPOT_IF}\n"), "    if: false\n", 1),
+        ),
+        (
+            "job-if-always",
+            ci.replacen(&format!("    if: {SPOT_IF}\n"), "    if: always()\n", 1),
         ),
         (
             "job-coe",
@@ -136,12 +153,12 @@ fn mutants() -> Vec<(&'static str, String)> {
             ),
         ),
         (
-            "gate-drops-need",
-            ci.replacen(", spot-labels-guard]", "]", 1),
-        ),
-        (
-            "gate-drops-read",
-            ci.replace("needs.spot-labels-guard.result", "needs.classify.result"),
+            "planted (c): gate needs the guard added back",
+            ci.replacen(
+                "needs: [classify, ci, lockfile]",
+                "needs: [classify, ci, lockfile, spot-labels-guard]",
+                1,
+            ),
         ),
     ]
 }
