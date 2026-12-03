@@ -155,3 +155,15 @@ fn datatype_pass_and_fail() {
     conforms("<e:q> <e:p> \"5\"^^<xsd:integer> .", vec![dt()]);
     violates("<e:q> <e:p> \"5\" .", vec![dt()], "sh:datatype");
 }
+
+#[test]
+fn malformed_ntriples_is_a_typed_validation_error() {
+    // forjar#417: a parse failure must carry its class (Validation, exit 3),
+    // not cross the boundary as an untyped String.
+    let err = Graph::parse_ntriples("not a triple").unwrap_err();
+    assert!(matches!(
+        err.class(),
+        crate::core::error::ErrorClass::Validation
+    ));
+    assert_eq!(err.exit_code(), 3);
+}
