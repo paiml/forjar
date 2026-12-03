@@ -363,3 +363,79 @@ fn mount_absent_awk_failure_does_not_truncate_fstab() {
     let left = std::fs::read_to_string(&fstab).expect("read fstab");
     assert_eq!(left, original, "fstab must be untouched when awk fails");
 }
+
+/// #1539: run the `absent` check against a temp fstab (the literal `/etc/fstab`
+/// is swapped for it), with `mountpoint` and `findmnt` stubbed to "not mounted".
+/// Returns the marker the script printed: `absent:<t>` or `present:<t>`.
+fn absent_check_marker(target: &str, fstab: &str) -> String {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    for name in ["findmnt", "mountpoint"] {
+        let p = dir.path().join(name);
+        std::fs::write(&p, "#!/bin/sh\nexit 1\n").unwrap();
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let tab = dir.path().join("fstab");
+    std::fs::write(&tab, fstab).unwrap();
+    let mut r = make_mount_resource();
+    r.state = Some("absent".to_string());
+    r.path = Some(target.to_string());
+    let script = check_script(&r).replace("/etc/fstab", &tab.display().to_string());
+    let path = format!(
+        "{}:{}",
+        dir.path().display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    let out = std::process::Command::new("sh")
+        .arg("-c")
+        .arg(&script)
+        .env("PATH", path)
+        .output()
+        .unwrap();
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+/// #1539 a: not mounted and no fstab line is converged.
+#[test]
+fn mount_absent_check_converged_without_fstab_line() {
+    let m = absent_check_marker("/mnt/fj1539a", "/dev/sdb1 /mnt/other ext4 defaults 0 0\n");
+    assert_eq!(m, "absent:/mnt/fj1539a", "got {m}");
+}
+
+/// #1539 b: not mounted but an fstab line for the target is divergent.
+#[test]
+fn mount_absent_check_divergent_with_fstab_line() {
+    let m = absent_check_marker("/mnt/fj1539b", "/dev/sdb1 /mnt/fj1539b ext4 defaults 0 0\n");
+    assert_eq!(m, "present:/mnt/fj1539b", "got {m}");
+}
+
+/// #1539 c: a target with a space is written escaped (`\040`) in fstab; the
+/// check must match that spelling, so the line is divergent.
+#[test]
+fn mount_absent_check_matches_escaped_space_target() {
+    let m = absent_check_marker(
+        "/mnt/my dir",
+        "/dev/sdb1 /mnt/my\\040dir ext4 defaults 0 0\n",
+    );
+    assert_eq!(m, "present:/mnt/my dir", "got {m}");
+}
+
+/// #1539 d: a sibling line (`/mnt/x2` for target `/mnt/x`) is not a match.
+#[test]
+fn mount_absent_check_ignores_sibling_line() {
+    let m = absent_check_marker(
+        "/mnt/fj1539d",
+        "/dev/sdc1 /mnt/fj1539d2 ext4 defaults 0 0\n",
+    );
+    assert_eq!(m, "absent:/mnt/fj1539d", "got {m}");
+}
+
+/// #1539 e: field 2 is compared as a string. `/mnt/07` is not `/mnt/7`, and
+/// `/mnt/7` is a match.
+#[test]
+fn mount_absent_check_compares_numeric_looking_field_as_string() {
+    let no = absent_check_marker("/mnt/7", "/dev/sdc1 /mnt/07 ext4 defaults 0 0\n");
+    assert_eq!(no, "absent:/mnt/7", "got {no}");
+    let yes = absent_check_marker("/mnt/7", "/dev/sdc1 /mnt/7 ext4 defaults 0 0\n");
+    assert_eq!(yes, "present:/mnt/7", "got {yes}");
+}
