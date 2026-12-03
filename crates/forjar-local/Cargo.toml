@@ -1,0 +1,13 @@
+[package]
+name = "forjar-local"
+version = "1.34.3"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/paiml/forjar"
+description = "Local runtime for forjar serverless (FJ-SERVERLESS-001 section 5): in-memory queue core"
+publish = false
+
+[dependencies]
+
+[lints]
+workspace = true
