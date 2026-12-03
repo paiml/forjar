@@ -17,6 +17,7 @@ mod file_assert;
 pub mod github_release;
 mod github_release_check;
 pub mod gpu;
+pub mod iam_role;
 pub mod model;
 pub mod mount;
 pub mod nas_archive;

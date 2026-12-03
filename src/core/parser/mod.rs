@@ -18,6 +18,7 @@ mod ami_bake_validate;
 mod cloud_instance_validate;
 mod cron_network_validate;
 mod ec2_spot_seat_validate;
+mod iam_role_validate;
 mod includes;
 mod known_fields;
 mod policy;
@@ -42,8 +43,6 @@ mod tests_docker_pulled;
 mod tests_expansion;
 #[cfg(test)]
 mod tests_format_validation;
-#[cfg(test)]
-mod tests_iam_role_declared;
 #[cfg(test)]
 mod tests_includes;
 #[cfg(test)]
