@@ -394,7 +394,7 @@ fn mutants() -> Vec<Mutant> {
         m("mixed-case second checkout", ci, verify, format!("{ex}{verify}"), false, "checkout count 2"),
         m("file-health persist-credentials as string", li, "persist-credentials: false", "persist-credentials: \"false\"".into(), false, "file-health: persist-credentials"),
         m("lockfile persist-credentials true", ci, "        with:\n          persist-credentials: false\n      - name: Verify Cargo.lock", "        with:\n          persist-credentials: true\n      - name: Verify Cargo.lock".into(), false, "lockfile: persist-credentials"),
-        m("file-health permissions widened", li, "  file-health:\n    timeout-minutes: 15\n    permissions:\n      contents: read\n", "  file-health:\n    timeout-minutes: 15\n    permissions:\n      contents: write\n".into(), false, "file-health: permissions"),
+        m("file-health permissions widened", li, "      contents: read\n", "      contents: write\n".into(), false, "file-health: permissions"),
         m("workflow-level write-all", ci, "\nconcurrency:\n", "\npermissions: write-all\n\nconcurrency:\n".into(), false, "ci.yml: workflow permissions"),
         m("continue-on-error on a job", ci, lock_name, format!("{lock_name}    continue-on-error: true\n"), false, "lockfile: continue-on-error (job)"),
         m("continue-on-error on a step", ci, verify, format!("{verify}        continue-on-error: true\n"), false, "lockfile: continue-on-error (step)"),

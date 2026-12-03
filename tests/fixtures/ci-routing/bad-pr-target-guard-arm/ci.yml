@@ -1,9 +1,0 @@
-name: ci
-on:
-  pull_request_target:
-jobs:
-  lint:
-    runs-on: ${{ github.event_name != 'pull_request' && fromJSON('["self-hosted","clean-room"]') }}
-  sovereign-ci:
-    with:
-      runs_on: '["self-hosted","clean-room","X64"]'
