@@ -30,7 +30,20 @@ fn repodigest_check(image: &str) -> String {
     )
 }
 
-/// Generate shell script to check if a container is running.
+/// Shell fragment: `docker ps -a` filtered to `name` (anchored), printing the matched names.
+/// Its exit status is docker's own: a daemon error is a failed call, never an empty listing.
+/// The filter is a regex, so callers compare the printed output for exact equality.
+fn ps_named(name: &str) -> String {
+    format!(
+        "docker ps -a --filter {} --format {}",
+        sh_squote(&format!("name=^{name}$")),
+        sh_squote("{{.Names}}")
+    )
+}
+
+/// Generate the shell check for a container: `absent` and `stopped` are checked against
+/// the state apply leaves behind; every other state asserts the container exists and
+/// is running with the declared intent. A daemon error never converges.
 pub fn check_script(resource: &Resource) -> String {
     let name = resource.name.as_deref().unwrap_or("unknown");
     if resource.state.as_deref() == Some("pulled") {
@@ -44,22 +57,43 @@ pub fn check_script(resource: &Resource) -> String {
     let n = sh_squote(name);
     // #1426: `absent` and `stopped` are checked against what apply leaves behind,
     // not against a running container (a removed or stopped container used to fail).
+    // forjar#1538: a daemon error is never a converged verdict. Each state first
+    // asserts that docker answered (`docker:answered` or `docker:error`), then
+    // reads the listing; a daemon error fails that first assertion.
+    let answered = verdict::assert_that(
+        &format!("{} >/dev/null 2>&1", ps_named(name)),
+        "docker:answered",
+        &format!("docker:error:{name}"),
+    );
     match resource.state.as_deref() {
         Some("absent") => {
-            return verdict::single(
-                &format!("! docker inspect {n} >/dev/null 2>&1"),
-                &format!("absent:{name}"),
-                &format!("present:{name}"),
-            );
+            return verdict::check_script_from(&[
+                answered,
+                verdict::assert_that(
+                    &format!("[ \"$({} 2>/dev/null)\" != {n} ]", ps_named(name)),
+                    &format!("absent:{name}"),
+                    &format!("present:{name}"),
+                ),
+            ]);
         }
         Some("stopped") => {
-            return verdict::single(
-                &format!(
-                    "[ \"$(docker inspect -f '{{{{.State.Running}}}}' {n} 2>/dev/null)\" = false ]"
+            // A missing container is not stopped: it fails as `missing:` and the
+            // running-state assertion reports `not-stopped:`, never `running:`.
+            return verdict::check_script_from(&[
+                answered,
+                verdict::assert_that(
+                    &format!("[ \"$({} 2>/dev/null)\" = {n} ]", ps_named(name)),
+                    &format!("exists:{name}"),
+                    &format!("missing:{name}"),
                 ),
-                &format!("stopped:{name}"),
-                &format!("running:{name}"),
-            );
+                verdict::assert_that(
+                    &format!(
+                        "[ \"$(docker inspect -f '{{{{.State.Running}}}}' {n} 2>/dev/null)\" = false ]"
+                    ),
+                    &format!("stopped:{name}"),
+                    &format!("not-stopped:{name}"),
+                ),
+            ]);
         }
         _ => {}
     }
@@ -114,9 +148,16 @@ pub fn apply_script(resource: &Resource) -> String {
              docker stop {n} 2>/dev/null || true\n\
              docker rm {n} 2>/dev/null || true"
         ),
+        // forjar#1538: a missing container is not stopped, so apply fails on it with a
+        // clear message. A daemon error fails `out=` under `set -e`. An existing
+        // container, already stopped or not, is stopped (docker stop succeeds on both).
         "stopped" => format!(
             "set -euo pipefail\n\
-             docker stop {n} 2>/dev/null || true"
+             out=\"$({})\"\n\
+             [ \"$out\" = {n} ] || {{ echo {} >&2; exit 1; }}\n\
+             docker stop {n}",
+            ps_named(name),
+            sh_squote(&format!("no such container, cannot stop: {name}"))
         ),
         _ => {
             // "running" or "present"
