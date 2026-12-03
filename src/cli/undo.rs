@@ -267,7 +267,8 @@ pub(crate) fn cmd_undo(
     // is the defect itself.
     let target_body = super::undo_replay::load_snapshot(&target_gen_dir)
         .ok_or_else(|| super::undo_replay::no_snapshot_error(target, &target_gen_dir))?;
-    refuse_unsealed_target(&target_gen_dir, target)?;
+    refuse_unsealed_target(&target_gen_dir, target)
+        .map_err(crate::core::error::ForjarError::into_untyped)?;
 
     print_undo_header(&target_gen_dir, current, target);
 
@@ -359,17 +360,20 @@ pub(crate) fn cmd_undo(
 /// fail their `.b3` seals, but it runs only after the destroy has already happened.
 /// Check the target's seals now, with the rule `apply` uses, so the refusal comes
 /// before the first byte is written.
-fn refuse_unsealed_target(target_gen_dir: &Path, target: u32) -> Result<(), String> {
+fn refuse_unsealed_target(
+    target_gen_dir: &Path,
+    target: u32,
+) -> Result<(), crate::core::error::ForjarError> {
     let results = crate::core::state::integrity::verify_state_integrity(target_gen_dir);
     if !crate::core::state::integrity::has_errors(&results) {
         return Ok(());
     }
     let reasons = crate::core::state::integrity::failure_reasons(&results);
-    Err(format!(
+    Err(crate::core::error::ForjarError::from_untyped(format!(
         "generation {target} fails its .b3 integrity check, so undo would refuse after \
          destroying resources. Nothing was changed. {}",
         reasons.join("; ")
-    ))
+    )))
 }
 
 /// The generation a partial undo was heading for and the machines whose ledgers
