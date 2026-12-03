@@ -188,7 +188,8 @@ resources:
     wf_tracing: true
     wf_release_channel: live
     wf_routes:                               # the routing table: one row per consumer; fan_out maps over the rows whose events match
-      - {consumer: agents,    queue: agents,    dead_letter: agents-dlq,    order_by: "repository#pr_number", events: [pull_request, pull_request_review, check_run, check_suite, workflow_run, workflow_job, issue_comment]}
+                                             # an event with no PR (push-triggered checks, plain issue comments) is keyed by order_by_fallback
+      - {consumer: agents,    queue: agents,    dead_letter: agents-dlq,    order_by: "repository#pr_number", order_by_fallback: repository, events: [pull_request, pull_request_review, check_run, check_suite, workflow_run, workflow_job, issue_comment]}
       - {consumer: mq-events, queue: mq-events, dead_letter: mq-events-dlq, order_by: repository,            events: [pull_request, pull_request_review, check_run, check_suite, push]}
     wf_start_at: route
     wf_steps:
@@ -198,7 +199,7 @@ resources:
             next: fan_out
         default: drop
       fan_out:
-        map: {over: 1consumers, step: to_consumer}   # 1consumers = wf_routes rows whose events include 1event
+        map: {over: $.consumers, step: to_consumer}   # $.consumers = the wf_routes rows whose events include $.event, computed by the route step
         end: true
       to_consumer:
         task: queue_send
@@ -247,6 +248,7 @@ resources:
     identity_grants:
       - {to: agents, verbs: [receive, delete, change_visibility]}
       - {to: mq-events, verbs: [receive, delete, change_visibility]}
+      - {to: tracing, verbs: [write]}           # the lab collector exports as puller-id (Roles Anywhere, risk 17)
 
   merge-id:
     type: service_identity
