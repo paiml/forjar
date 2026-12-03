@@ -837,3 +837,37 @@ One YAML then describes the factory: agents, loops, queues, merge queue, pools. 
 7. Live tests run in the CURRENT AWS account, isolated by tags (`forjar:stack`, `forjar:env=sandbox`) and resource-name prefixes; spot caps and quota are shared, so sandbox applies are refused when they would breach the spot cap (C-10).
 8. Secrets in AWS SSM Parameter Store (SecureString); forjar references parameter names only; each function's identity gets read on its own parameters only.
 9. FJ-USF-001 (agents, loops, checkouts, API budgets as forjar resources) is designed now in parallel; its build waits until W and M ship.
+
+## 17. Render farm on the neutral layer (Noah 3 Dec 06:41 Madrid)
+
+Timing (binding): the render farm keeps its phase 1 queue (directories on the lab RAID moved by atomic rename) through the edX deadline of 5 Dec. It moves onto the neutral layer after the merge queue ships, as the first consumer outside CI, behind its existing Rust trait (claim, heartbeat, complete, fail), so workers do not change.
+
+| RENDER-FARM-001 primitive | Neutral resource | aws | lab |
+|---|---|---|---|
+| Queue of chunks, leased, heartbeat | `queue` (lease = ack timeout; heartbeat = lease extension; failed chunk to dead-letter after N attempts) | SQS (standard; chunk key as dedup) | our local queue on the RAID |
+| Workers pulling by capability (`cpu`, `gpu`), GPU slots first | `compute_pool` with capabilities; spot units run the render worker beside CI seats (USF v1.6) | EC2 Fleet | fixed lab hosts (lambda RTX 4090, gx10 GB10, intel) |
+| rmedia binary in the image; binary sha in the chunk key | `image_registry` by digest from the pin file | ECR | lab registry (K01 decision) |
+| Assemble after all chunks | `workflow` (map over chunks, wait, join) | Step Functions | our runner |
+| Store, content-addressed by chunk key | out of scope here (stays RAID; S3 for spot output per USF v1.8) | — | — |
+
+Shapes (RF01 to RF12 of USF 7e become SHACL on the same plan; new ones):
+
+| Id | Rejects |
+|---|---|
+| R01 | A render job whose chunk key does not include the binary sha, font digests and drawing backend |
+| R02 | A render queue whose ack timeout is under 3 x the measured p99 chunk render time |
+| R03 | A render pool without a `gpu` capability ordering rule (GPU slots first) on hosts that have a GPU |
+| R04 | A pool offering more cpu slots than cores minus 4 (USF v1.7 cap) |
+
+Contracts:
+
+| Id | Proves |
+|---|---|
+| C-19 chunk never overwritten | Publish is no-overwrite; an existing key is never replaced (W5a) |
+| C-20 lease covers render | No chunk is rendered by two workers at once; a worker whose lease was taken stops and removes its staging file |
+| C-21 skip by key | A chunk whose key, frame count and digest are in the store is not rendered again |
+| C-22 GPU tolerance gate | A GPU chunk is published only when sampled frames are within the signed per-pixel tolerance of the CPU reference |
+| C-23 GPU first, never fail without GPU | A worker with a passing GPU fills GPU slots first; a missing or failing GPU is a warning, never a failure |
+| C-24 assemble once | Assembly runs once per job, after every chunk is complete, with no re-encode |
+
+PRs: R-01 to R-06 after M10 and after 5 Dec: neutral render job type and shapes; queue adapter behind the existing trait; worker capability probe binding; assemble workflow; contracts C-19 to C-24 with property tests; shadow run against the RAID queue, then cutover.
