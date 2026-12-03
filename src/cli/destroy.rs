@@ -336,14 +336,19 @@ pub(super) fn config_without(
             produced.resources.shift_remove(id);
         } else if remaining.len() != targets.len() {
             if let Some(entry) = produced.resources.get_mut(id) {
-                entry.machine = match remaining.len() {
-                    1 => types::MachineTarget::Single(remaining[0].clone()),
-                    _ => types::MachineTarget::Multiple(remaining),
-                };
+                entry.machine = machine_target(remaining);
             }
         }
     }
     produced
+}
+
+/// The target naming exactly `machines`, which must not be empty.
+pub(super) fn machine_target(mut machines: Vec<String>) -> types::MachineTarget {
+    if machines.len() == 1 {
+        return types::MachineTarget::Single(machines.remove(0));
+    }
+    types::MachineTarget::Multiple(machines)
 }
 
 /// The machines `id` still exists on after this run: every target it was not
