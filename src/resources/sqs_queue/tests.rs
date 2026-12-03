@@ -38,9 +38,12 @@ fn a_fifo_queue_needs_the_suffix_and_a_fifo_dlq() {
     assert!(spec_of(&r).is_err(), "standard queue must not end in .fifo");
 }
 
+/// One declaration mutation: edits a valid resource into a refused one.
+type Mutation = fn(&mut Resource);
+
 #[test]
 fn bad_declarations_are_refused() {
-    let cases: Vec<(&str, fn(&mut Resource))> = vec![
+    let cases: Vec<(&str, Mutation)> = vec![
         ("no region", |r| r.sqs.region = None),
         ("name too long", |r| r.sqs.queue = Some("a".repeat(81))),
         ("name with a quote", |r| r.sqs.queue = Some("a'b".into())),
