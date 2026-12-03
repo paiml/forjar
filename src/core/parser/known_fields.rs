@@ -202,6 +202,17 @@ pub(crate) const RESOURCE_FIELDS: &[&str] = &[
     // PMAT-1242 s3_bucket
     "s3_bucket",
     "s3_region",
+    // W04 sqs_queue
+    "sqs_queue",
+    "sqs_region",
+    "sqs_fifo",
+    "sqs_visibility_timeout_s",
+    "sqs_retention_s",
+    "sqs_receive_wait_s",
+    "sqs_dlq",
+    "sqs_max_receive",
+    "sqs_sse",
+    "sqs_tags",
     "s3_private",
     "s3_sse",
     "s3_tls_only",

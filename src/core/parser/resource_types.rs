@@ -10,6 +10,7 @@ use super::nas_archive_validate::validate_nas_archive;
 use super::overlay_interface_validate::validate_overlay_interface;
 use super::s3_bucket_validate::validate_s3_bucket;
 use super::service_exec_validate::validate_service_exec;
+use super::sqs_queue_validate::validate_sqs_queue;
 use super::*;
 
 /// Validate type-specific required fields for a resource.
@@ -56,6 +57,7 @@ pub(super) fn validate_resource_type(
         ResourceType::NasArchive => validate_nas_archive(id, resource, errors),
         ResourceType::CloudInstance => validate_cloud_instance(id, resource, errors),
         ResourceType::S3Bucket => validate_s3_bucket(id, resource, errors),
+        ResourceType::SqsQueue => validate_sqs_queue(id, resource, errors),
         ResourceType::AmiBake => validate_ami_bake(id, resource, errors),
         ResourceType::Ec2SpotSeat => validate_ec2_spot_seat(id, resource, errors),
     }
