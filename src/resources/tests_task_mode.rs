@@ -2,6 +2,7 @@
 
 use super::task::*;
 use super::tests_task::make_task_resource;
+use crate::core::types::TaskMode;
 
 // ── FJ-2700/E21: Mode-aware script tests ──
 
