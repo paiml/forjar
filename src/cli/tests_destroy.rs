@@ -467,5 +467,4 @@ resources:
         assert!(entry.reliable_recreate);
         assert!(entry.config_fragment.is_some());
     }
-
 }

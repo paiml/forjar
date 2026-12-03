@@ -211,7 +211,9 @@ fn test_fj031_state_query() {
 
 #[test]
 fn test_fj031_apply_usermod_on_existing() {
-    let r = make_user_resource("deploy");
+    // #1428: usermod only runs when there is an attribute to modify.
+    let mut r = make_user_resource("deploy");
+    r.shell = Some("/bin/zsh".to_string());
     let script = apply_script(&r);
     // Should contain both create and modify branches
     assert!(script.contains("useradd"));
@@ -461,4 +463,38 @@ fn test_fj153_user_all_fields_present() {
         b"ssh-ed25519 KEY1 user@host1\nssh-rsa KEY2 user@host2"
     );
     assert!(script.contains("chown -R 'fulluser':'staff'"));
+}
+
+/// #1429: every declared value is one shell word in apply and state query.
+#[test]
+fn user_apply_escapes_single_quote() {
+    use super::user::{apply_script, state_query_script};
+    let mut r = Resource {
+        resource_type: ResourceType::User,
+        name: Some("o'brien".into()),
+        group: Some("g'r".into()),
+        groups: vec!["d'x".into()],
+        shell: Some("/bin/s'h".into()),
+        home: Some("/home/o'brien".into()),
+        ..Default::default()
+    };
+    r.ssh_authorized_keys = vec!["ssh-ed25519 AAAA".into()];
+    let apply = apply_script(&r);
+    let query = state_query_script(&r);
+    for s in [&apply, &query] {
+        assert!(s.contains("'o'\"'\"'brien'"), "{s}");
+    }
+    assert!(apply.contains("'/bin/s'\"'\"'h'"), "{apply}");
+    assert!(apply.contains("'d'\"'\"'x'"), "{apply}");
+    assert!(!apply.contains("'o'brien'"), "{apply}");
+}
+
+/// #1428: an attribute-less user re-applied must not run `usermod` with no options.
+#[test]
+fn user_apply_without_attributes_emits_no_usermod() {
+    let mut r = make_user_resource("svc");
+    r.system_user = true;
+    let script = apply_script(&r);
+    assert!(script.contains("useradd"), "{script}");
+    assert!(!script.contains("usermod"), "{script}");
 }
