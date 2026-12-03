@@ -428,6 +428,27 @@ mod tests {
         assert!(err.contains("aarch64-apple-darwin"), "stderr was: {err:?}");
     }
 
+    /// #1412: an inner `*` is a wildcard. Each segment is its own fixed-string
+    /// grep stage, so the script must not match the whole pattern literally.
+    #[test]
+    fn github_release_inner_wildcard_matches() {
+        let mut r = make_github_release_resource("paiml/aprender", "apr");
+        r.asset_pattern = Some("*tool-*-linux*".to_string());
+        let script = apply_script(&r);
+        assert!(
+            script.contains("grep -F -e 'tool-'"),
+            "script was:\n{script}"
+        );
+        assert!(
+            script.contains("grep -F -e '-linux'"),
+            "script was:\n{script}"
+        );
+        assert!(
+            !script.contains("grep -F -e 'tool-*-linux'"),
+            "inner * matched literally:\n{script}"
+        );
+    }
+
     /// forjar#608 review: `|| true` must not mask a failing `curl` (HTTP 404/403, DNS, TLS).
     #[test]
     fn fj608_curl_failure_surfaces_not_no_asset() {
