@@ -11,11 +11,13 @@
 
 mod apply;
 mod check;
+mod health_timeout;
 mod helpers;
 mod query;
 
 pub use apply::apply_script;
 pub use check::check_script;
+pub(crate) use health_timeout::parse_health_timeout;
 /// Only the in-crate test module reaches for this one; `check` calls it
 /// directly. Re-exporting it unconditionally would be an unused import in a
 /// non-test build, and this crate builds with `-D warnings`.

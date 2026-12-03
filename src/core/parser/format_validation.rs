@@ -26,6 +26,26 @@ fn validate_resource_formats(id: &str, resource: &Resource, errors: &mut Vec<Val
     validate_path_absolute(id, resource, errors);
     validate_owner_group(id, resource, errors);
     validate_cron_schedule(id, resource, errors);
+    validate_health_timeout(id, resource, errors);
+}
+
+/// #1570: a health_check timeout must parse, so a typo fails at load time, not as a silent default.
+fn validate_health_timeout(id: &str, resource: &Resource, errors: &mut Vec<ValidationError>) {
+    let Some(timeout) = resource
+        .health_check
+        .as_ref()
+        .and_then(|hc| hc.timeout.as_deref())
+    else {
+        return;
+    };
+    if timeout.contains("{{") {
+        return;
+    }
+    if let Err(e) = crate::resources::task::parse_health_timeout(timeout) {
+        errors.push(ValidationError {
+            message: format!("resource '{id}': health_check.timeout {e}"),
+        });
+    }
 }
 
 /// Mode must be octal string: exactly 3 or 4 octal digits, optionally prefixed with 0.

@@ -1,7 +1,8 @@
 //! The apply path: mode dispatch plus the batch, service and gate scripts.
 
 use super::check::pipeline_script;
-use super::helpers::{service_rid, timeout_wrapped, NOT_CONVERGED_MARKER};
+use super::health_timeout::parse_health_timeout;
+use super::helpers::{bash_c_word, service_rid, timeout_wrapped, NOT_CONVERGED_MARKER};
 use super::query::{gather_script, scatter_script};
 use crate::core::shell_escape::sh_squote;
 use crate::core::types::{Resource, TaskMode};
@@ -120,6 +121,25 @@ fn service_script(resource: &Resource) -> String {
     let pidfile = sh_squote(&format!("/tmp/forjar-svc-{rid}.pid"));
     let logfile = sh_squote(&format!("/tmp/forjar-svc-{rid}.log"));
 
+    // #1570: an unparseable timeout fails the task loudly. It never silently
+    // becomes the 5 second default.
+    let timeout = match resource
+        .health_check
+        .as_ref()
+        .and_then(|hc| hc.timeout.as_deref())
+    {
+        None => 5,
+        Some(t) => match parse_health_timeout(t) {
+            Ok(secs) => secs,
+            Err(e) => {
+                return format!(
+                    "set -euo pipefail\necho {} >&2\nexit 1\n",
+                    sh_squote(&format!("service={rid} invalid health_check.timeout: {e}"))
+                )
+            }
+        },
+    };
+
     let mut script = String::from("set -euo pipefail\n");
     if let Some(ref dir) = resource.working_dir {
         script.push_str(&format!("cd {}\n", sh_squote(dir)));
@@ -134,8 +154,9 @@ fn service_script(resource: &Resource) -> String {
 
     // Start in background with nohup, capture PID. `command` is intentionally
     // arbitrary shell; the log redirect target is now a slugified, quoted path.
+    let cq = bash_c_word(command);
     script.push_str(&format!(
-        "nohup bash -c '{command}' > {logfile} 2>&1 &\n\
+        "nohup bash -c {cq} > {logfile} 2>&1 &\n\
          FORJAR_SVC_PID=$!\n\
          echo $FORJAR_SVC_PID > {pidfile}\n\
          echo 'service={rid} started (pid='$FORJAR_SVC_PID')'\n"
@@ -143,11 +164,6 @@ fn service_script(resource: &Resource) -> String {
 
     // FJ-3000: PID-aware health check — verify process is alive before each probe
     if let Some(ref hc) = resource.health_check {
-        let timeout = hc
-            .timeout
-            .as_deref()
-            .and_then(|t| t.strip_suffix('s'))
-            .unwrap_or("5");
         let retries = hc.retries.unwrap_or(3);
         script.push_str(&format!(
             "sleep 1\nfor _i in $(seq 1 {retries}); do\n\
@@ -157,13 +173,13 @@ fn service_script(resource: &Resource) -> String {
              \x20\x20\x20 rm -f {pidfile}\n\
              \x20\x20\x20 exit 1\n\
              \x20 fi\n\
-             \x20 if timeout {timeout} bash -c '{}'; then\n\
+             \x20 if timeout {timeout} bash -c {}; then\n\
              \x20\x20\x20 echo 'service={rid} healthy'\n\
              \x20\x20\x20 exit 0\n\
              \x20 fi\n\
              \x20 sleep 1\ndone\n\
              echo 'service={rid} started but health check pending'\n",
-            hc.command
+            bash_c_word(&hc.command)
         ));
     }
 
@@ -189,8 +205,9 @@ fn dispatch_script(resource: &Resource) -> String {
                 .message
                 .as_deref()
                 .unwrap_or("dispatch gate check failed");
+            let gq = bash_c_word(gate_cmd);
             script.push_str(&format!(
-                "if ! bash -c '{gate_cmd}'; then\n\
+                "if ! bash -c {gq}; then\n\
                  \x20 echo {}\n\
                  \x20 exit 1\nfi\n",
                 sh_squote(&format!("DISPATCH BLOCKED: {msg}"))
