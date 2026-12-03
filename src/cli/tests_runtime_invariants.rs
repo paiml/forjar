@@ -188,4 +188,35 @@ policies:
         );
         assert!(cmd_invariants(&p, &state, false).is_err());
     }
+
+    #[test]
+    fn limit_rule_with_field_is_satisfied_not_presence_checked() {
+        // A limit rule names a field (packages) but is not a presence rule:
+        // the evaluator (violates_limit) finds count 0 <= 10, so no violation.
+        let dir = tempfile::tempdir().unwrap();
+        let state = dir.path().join("state");
+        std::fs::create_dir_all(&state).unwrap();
+        let p = write_config(
+            dir.path(),
+            r#"
+version: "1.0"
+name: test
+machines:
+  local:
+    hostname: local
+    addr: 127.0.0.1
+resources:
+  cfg:
+    type: file
+    machine: local
+    path: /etc/app.conf
+policies:
+  - type: limit
+    message: "max pkgs"
+    field: packages
+    max_count: 10
+"#,
+        );
+        assert!(cmd_invariants(&p, &state, false).is_ok());
+    }
 }
