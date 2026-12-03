@@ -65,8 +65,13 @@ pub(crate) fn cmd_trigger(
     }
 
     // Evaluate with cooldown tracker
+    // #1451: evaluate only the named rulebook. Passing the whole config made
+    // every other manual rulebook run too.
+    let named_only = RulebookConfig {
+        rulebooks: vec![target.clone()],
+    };
     let mut tracker = CooldownTracker::default();
-    let results = rules_runtime::evaluate_event(&event, &config, &mut tracker);
+    let results = rules_runtime::evaluate_event(&event, &named_only, &mut tracker);
 
     let matched: Vec<_> = results
         .iter()
@@ -446,3 +451,6 @@ mod tests {
         assert!(!marker.exists(), "--dry-run executed the action");
     }
 }
+
+#[cfg(test)]
+mod tests_named;
