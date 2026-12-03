@@ -97,6 +97,9 @@ pub fn apply_script(resource: &Resource) -> String {
     if let Some(ref owner) = resource.owner {
         let group = resource.group.as_deref().unwrap_or(owner);
         script.push_str(&format!("chown {owner}:{group} {pq}\n"));
+    } else if let Some(ref group) = resource.group {
+        // #1447: a group with no owner is still applied (file.rs does the same).
+        script.push_str(&format!("chgrp {group} {pq}\n"));
     }
 
     // Validate WASM binary after deployment
@@ -170,6 +173,18 @@ mod tests {
         let script = apply_script(&r);
         assert!(script.contains("chmod 644"));
         assert!(script.contains("chown www-data:www-data"));
+    }
+
+    /// #1447: a declared group is applied even when no owner is set.
+    #[test]
+    fn wasm_group_without_owner_is_applied() {
+        let yaml = "type: wasm_bundle\npath: /opt/app/bundle.wasm\ngroup: www-data";
+        let r: Resource = serde_yaml_ng::from_str(yaml).unwrap();
+        let script = apply_script(&r);
+        assert!(
+            script.contains("chgrp www-data '/opt/app/bundle.wasm'"),
+            "group without owner must be applied: {script}"
+        );
     }
 
     /// #1446: a quote in the path stays inside one shell word in both scripts.
