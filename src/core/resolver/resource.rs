@@ -194,6 +194,10 @@ fn resolve_build_and_overlay_fields(
     // PMAT-1242: s3_bucket names reach the aws command line.
     r.s3.bucket = resolve_opt(&r.s3.bucket, params, machines, secrets)?;
     r.s3.region = resolve_opt(&r.s3.region, params, machines, secrets)?;
+    // W04: sqs_queue names and region reach the aws command line.
+    r.sqs.queue = resolve_opt(&r.sqs.queue, params, machines, secrets)?;
+    r.sqs.region = resolve_opt(&r.sqs.region, params, machines, secrets)?;
+    r.sqs.dlq = resolve_opt(&r.sqs.dlq, params, machines, secrets)?;
     for rule in &mut r.budget.reclaim {
         rule.roots = resolve_list(&rule.roots, params, machines, secrets)?;
     }
