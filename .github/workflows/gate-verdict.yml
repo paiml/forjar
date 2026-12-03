@@ -8,7 +8,7 @@
 # failure = DEFECT, error = INFRA or UNMEASURED). It blocks a merge only once `gate-verdict` is added to the
 # branch protection required checks, which is an admin setting and is not made here.
 # A WAIT (CI or PR Gate not yet completed on the head commit) posts nothing; the later
-# workflow_run completion decides. An API read that fails is INFRA, never WAIT.
+# workflow_run completion decides. An API or log read that fails is UNMEASURED (C22), never WAIT or INFRA.
 name: Gate Verdict
 
 on:

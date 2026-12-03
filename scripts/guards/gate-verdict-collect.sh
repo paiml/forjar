@@ -41,14 +41,23 @@ if [ "$api_ok" = 1 ] && grep -q '=pending$' "$T/results.txt"; then
   echo WAIT > "$T/state"
   exit 0
 fi
-if [ "$api_ok" = 0 ]; then echo "GATE-VERDICT: the workflow-run or check-run read failed on $SHA; INFRA"; fi
+# a read gap is not a measured fault: a failed run or check-run read is UNMEASURED, never INFRA (C22)
+if [ "$api_ok" = 0 ]; then
+  echo "GATE-VERDICT: UNMEASURED, the workflow-run or check-run read failed on $SHA"
+  echo UNMEASURED > "$T/state"
+  exit 0
+fi
 echo DECIDE > "$T/state"
-# failed-step logs of the finished CI and PR Gate runs on this commit; unreadable = empty = INFRA
+# failed-step logs of the finished CI and PR Gate runs that did not succeed; a log that cannot be read is UNMEASURED (C22)
 : > "$T/failed.log"
-if [ "$api_ok" = 1 ]; then
-  for id in $(awk -F'\t' '{ print $2 }' "$T/runs.txt"); do
-    gh run view "$id" --repo "$REPO" --log-failed >> "$T/failed.log" 2>/dev/null || true
-  done
+logs_ok=1
+for id in $(awk -F'\t' '$5 != "success" { print $2 }' "$T/runs.txt"); do
+  gh run view "$id" --repo "$REPO" --log-failed >> "$T/failed.log" 2>/dev/null || logs_ok=0
+done
+if [ "$logs_ok" = 0 ]; then
+  echo "GATE-VERDICT: UNMEASURED, a failed-step log could not be read on $SHA"
+  echo UNMEASURED > "$T/state"
+  exit 0
 fi
 # the PR's base branch (C22): from the event, else from the commit's pull request, else the default branch.
 BASE_REF=$(sh "$HERE/gate-verdict-base.sh" "$BASE_REF" "$SHA" "$REPO" 2>"$T/base.err") || BASE_REF=""

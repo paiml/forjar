@@ -331,8 +331,11 @@ unset STUB_RUNS_FAIL
 export STUB_CHECKS_FAIL=1
 collect_case collect-checks-read-failed-UNMEASURED UNMEASURED main "$RUNS_OK" "$CHECKS_OK"
 unset STUB_CHECKS_FAIL
+RUNS_CI_FAILED="CI	1	1	completed	failure	1
+PR Gate	2	2	completed	success	1"
 export STUB_LOGVIEW_FAIL=1
-collect_case collect-failed-log-read-UNMEASURED UNMEASURED main "$RUNS_OK" "$CHECKS_OK"
+collect_case collect-failed-log-read-UNMEASURED UNMEASURED main "$RUNS_CI_FAILED" "$CHECKS_OK"
+collect_case collect-success-run-log-not-read-DECIDE DECIDE main "$RUNS_OK" "$CHECKS_OK"
 unset STUB_LOGVIEW_FAIL
 
 # end to end: a failed base read leaves UNMEASURED in the state file, and the verdict step posts error and exits 1
