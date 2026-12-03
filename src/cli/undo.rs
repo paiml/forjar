@@ -1,5 +1,5 @@
 use super::helpers::*;
-use super::helpers_state::load_generation_locks;
+use super::helpers_state::{load_generation_locks, load_generation_locks_strict};
 use crate::core::types;
 use std::path::Path;
 
@@ -273,7 +273,8 @@ pub(crate) fn cmd_undo(
     let current_locks =
         super::helpers_state::load_machine_locks(&current_config, state_dir, machine_filter)
             .unwrap_or_default();
-    let target_locks = load_generation_locks(&target_gen_dir, machine_filter);
+    // forjar#1590: an unreadable target lock refuses here, before any prune.
+    let target_locks = load_generation_locks_strict(&target_gen_dir, machine_filter)?;
     let changes = compute_undo_diff(&current_locks, &target_locks);
 
     if changes.is_empty() {

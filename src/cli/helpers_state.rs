@@ -218,6 +218,74 @@ pub(super) fn load_generation_locks(
     locks
 }
 
+/// forjar#1590: the strict reading of a target generation, for undo. A machine
+/// with no lock file held nothing, so it is skipped. A lock that exists but
+/// cannot be read or parsed is an error naming the machine: skipping it would
+/// read as "this machine holds nothing", and undo would then destroy resources
+/// the target still declares. Refuse before any prune runs.
+pub(super) fn load_generation_locks_strict(
+    gen_dir: &std::path::Path,
+    machine_filter: Option<&str>,
+) -> Result<std::collections::HashMap<String, crate::core::types::StateLock>, String> {
+    let mut locks = std::collections::HashMap::new();
+    // A missing generation directory holds nothing; one that exists but cannot
+    // be read is refused, because an empty read would destroy what it declares.
+    let entries = match std::fs::read_dir(gen_dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(locks),
+        Err(e) => {
+            return Err(format!(
+                "cannot read the target generation '{}': {e}",
+                gen_dir.display()
+            ))
+        }
+    };
+    for entry in entries {
+        let entry = entry.map_err(|e| {
+            format!(
+                "cannot read an entry of the target generation '{}': {e}",
+                gen_dir.display()
+            )
+        })?;
+        let name = entry.file_name().to_string_lossy().to_string();
+        if name.starts_with('.') || machine_filter.is_some_and(|f| name != f) {
+            continue;
+        }
+        if let Some(lock) = strict_machine_lock(&entry, &name)? {
+            locks.insert(name, lock);
+        }
+    }
+    Ok(locks)
+}
+
+/// One entry of a generation directory. Machines are directories; plain files
+/// copied from the state root (forjar.lock.yaml, destroy-log.jsonl) and
+/// symlinks are not machines and yield `None`, as does a machine with no lock.
+fn strict_machine_lock(
+    entry: &std::fs::DirEntry,
+    name: &str,
+) -> Result<Option<crate::core::types::StateLock>, String> {
+    let file_type = entry.file_type().map_err(|e| {
+        format!("cannot read the type of the target generation's entry '{name}': {e}")
+    })?;
+    if !file_type.is_dir() {
+        return Ok(None);
+    }
+    let lock_path = entry.path().join("state.lock.yaml");
+    let content = match std::fs::read_to_string(&lock_path) {
+        Ok(content) => content,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => {
+            return Err(format!(
+                "cannot read the target generation's lock for '{name}': {e}"
+            ))
+        }
+    };
+    serde_yaml_ng::from_str::<crate::core::types::StateLock>(&content)
+        .map(Some)
+        .map_err(|e| format!("cannot parse the target generation's lock for '{name}': {e}"))
+}
+
 /// FJ-1388: Get the current generation number before apply starts.
 pub(super) fn pre_apply_generation(state_dir: &std::path::Path) -> Option<u32> {
     let gen_dir = state_dir.join("generations");
