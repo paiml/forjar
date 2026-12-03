@@ -251,7 +251,7 @@ pub(super) fn load_generation_locks_strict(
         if name.starts_with('.') || machine_filter.is_some_and(|f| name != f) {
             continue;
         }
-        if let Some(lock) = strict_machine_lock(&entry, &name)? {
+        if let Some(lock) = strict_machine_lock(gen_dir, &entry, &name)? {
             locks.insert(name, lock);
         }
     }
@@ -261,7 +261,12 @@ pub(super) fn load_generation_locks_strict(
 /// One entry of a generation directory. Machines are directories; plain files
 /// copied from the state root (forjar.lock.yaml, destroy-log.jsonl) and
 /// symlinks are not machines and yield `None`, as does a machine with no lock.
+/// The path comes from the state module (`lock_file_path`), so this file does
+/// not spell the lock file name. Only NotFound means "no lock": every other
+/// read failure is refused, and `load_lock` is not used because its `exists()`
+/// test reads any failed stat as "no lock".
 fn strict_machine_lock(
+    gen_dir: &std::path::Path,
     entry: &std::fs::DirEntry,
     name: &str,
 ) -> Result<Option<crate::core::types::StateLock>, String> {
@@ -271,7 +276,7 @@ fn strict_machine_lock(
     if !file_type.is_dir() {
         return Ok(None);
     }
-    let lock_path = entry.path().join("state.lock.yaml");
+    let lock_path = crate::core::state::lock_file_path(gen_dir, name);
     let content = match std::fs::read_to_string(&lock_path) {
         Ok(content) => content,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -329,4 +334,30 @@ pub(super) fn maybe_rollback_generation(
         eprintln!("rollback: restored to generation {gen}");
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod strict_reader_tests {
+    use super::load_generation_locks_strict;
+
+    #[test]
+    fn a_machine_with_no_lock_holds_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("web")).unwrap();
+        let locks = load_generation_locks_strict(dir.path(), None).unwrap();
+        assert!(locks.is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_lock_that_exists_but_cannot_be_read_is_refused_not_skipped() {
+        let dir = tempfile::tempdir().unwrap();
+        let machine = dir.path().join("web");
+        std::fs::create_dir(&machine).unwrap();
+        // A link that points at itself: stat fails (ELOOP), so an exists() test
+        // reports "no lock", while a read reports an error that is not NotFound.
+        let lock = machine.join("state.lock.yaml");
+        std::os::unix::fs::symlink(&lock, &lock).unwrap();
+        assert!(load_generation_locks_strict(dir.path(), None).is_err());
+    }
 }
