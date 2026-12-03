@@ -32,16 +32,30 @@ fn session_shape(text: &str) -> bool {
     let cop = text.match_indices("-cop").any(|(i, _)| {
         i > 0
             && b[i - 1].is_ascii_alphanumeric()
-            && b.get(i + 4).map_or(true, |c| !c.is_ascii_alphanumeric())
+            && b.get(i + 4).is_none_or(|c| !c.is_ascii_alphanumeric())
     });
     let hex = (1..b.len().saturating_sub(2)).any(|i| {
         b[i] == b'-'
             && b[i - 1].is_ascii_alphabetic()
             && b[i + 1].is_ascii_hexdigit()
             && b[i + 2].is_ascii_hexdigit()
-            && b.get(i + 3).map_or(true, |c| !c.is_ascii_alphanumeric())
+            && b.get(i + 3).is_none_or(|c| !c.is_ascii_alphanumeric())
     });
     cop || hex
+}
+
+/// True when the word `ORDER` (on a word boundary) is followed by a space and a number.
+fn order_shape(text: &str) -> bool {
+    let word = concat!("ORD", "ER");
+    text.match_indices(word).any(|(i, _)| {
+        let boundary = i == 0 || !text.as_bytes()[i - 1].is_ascii_alphanumeric();
+        let after = &text[i + word.len()..];
+        boundary
+            && after
+                .strip_prefix(' ')
+                .and_then(|r| r.chars().next())
+                .is_some_and(|c| c.is_ascii_digit())
+    })
 }
 
 /// The private shapes found in `text`, by kind.
@@ -58,6 +72,9 @@ fn shapes_in(text: &str) -> Vec<&'static str> {
     }
     if session_shape(text) {
         found.push("session name");
+    }
+    if order_shape(text) {
+        found.push("order id");
     }
     found
 }
@@ -105,6 +122,11 @@ fn fixture_scan_flags_planted_shapes_in_md_and_rs() {
         "key ghp_abcdefghijklmnopqrstuvwxyz0123456789\n",
     )
     .expect("write");
+    fs::write(
+        dir.join("order.rs"),
+        format!("// see {} 210\n", concat!("ORD", "ER")),
+    )
+    .expect("write");
     fs::write(dir.join("clean.md"), "# nothing private here\n").expect("write");
     let mut hits = Vec::new();
     scan(&dir, &mut hits);
@@ -120,6 +142,10 @@ fn fixture_scan_flags_planted_shapes_in_md_and_rs() {
     assert!(
         hits.iter().any(|h| h.contains("token.md")),
         "token in .md not flagged: {hits:?}"
+    );
+    assert!(
+        hits.iter().any(|h| h.contains("order.rs")),
+        "internal order id not flagged: {hits:?}"
     );
     assert!(
         !hits.iter().any(|h| h.contains("clean.md")),
