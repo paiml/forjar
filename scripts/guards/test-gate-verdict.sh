@@ -324,6 +324,16 @@ export STUB_PULLS_FAIL=1
 collect_case collect-base-read-failed-UNMEASURED UNMEASURED "" "$RUNS_OK" "$CHECKS_OK"
 unset STUB_PULLS_FAIL
 collect_case collect-unreadable-diff-UNMEASURED UNMEASURED no-such-branch "$RUNS_OK" "$CHECKS_OK"
+# defect 3: a read gap is not measured, so UNMEASURED and never a DECIDE that would print INFRA
+export STUB_RUNS_FAIL=1
+collect_case collect-runs-read-failed-UNMEASURED UNMEASURED main "$RUNS_OK" "$CHECKS_OK"
+unset STUB_RUNS_FAIL
+export STUB_CHECKS_FAIL=1
+collect_case collect-checks-read-failed-UNMEASURED UNMEASURED main "$RUNS_OK" "$CHECKS_OK"
+unset STUB_CHECKS_FAIL
+export STUB_LOGVIEW_FAIL=1
+collect_case collect-failed-log-read-UNMEASURED UNMEASURED main "$RUNS_OK" "$CHECKS_OK"
+unset STUB_LOGVIEW_FAIL
 
 # end to end: a failed base read leaves UNMEASURED in the state file, and the verdict step posts error and exits 1
 n=$((n + 1))
