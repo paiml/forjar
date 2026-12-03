@@ -44,6 +44,8 @@ mod tests_task_fj154;
 mod tests_task_health;
 #[cfg(test)]
 mod tests_task_phony;
+#[cfg(test)]
+mod tests_task_state_query;
 pub mod tmp_reaper;
 pub mod user;
 pub mod verdict;
