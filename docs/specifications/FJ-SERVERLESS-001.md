@@ -174,12 +174,12 @@ resources:
       to_consumer:
         task: queue_send
         queue: $.item.queue
-        ordering_key: $.repository
+        ordering_key: $.item.order_by          # set per consumer by the routing table: agents = repository + "#" + pr_number (13 item 1); mq-events = repository
         dedup_id: $.delivery
         trace: $.traceparent
         retry: [{errors: [task_failed], interval_s: 1, max_attempts: 3, backoff: 2.0, jitter: full}]
         catch: [{errors: [all], next: to_dlq}]
-      to_dlq: {task: queue_send, queue: $.item.dead_letter, ordering_key: $.repository, dedup_id: $.delivery, end: true}
+      to_dlq: {task: queue_send, queue: $.item.dead_letter, ordering_key: $.item.order_by, dedup_id: $.delivery, end: true}
       drop: {succeed: true}
 
   receiver-id:
@@ -194,11 +194,62 @@ resources:
       - {to: secret:fleet/gh-webhook-secret, verbs: [read]}
       - {to: tracing, verbs: [write]}
 
+  router-id:                                 # the router is the only sender; each send grant names one queue
+    type: service_identity
+    provider: aws
+    machine: localhost
+    identity_name: gh-webhook-router
+    identity_for: workflow
+    identity_grants:
+      - {to: agents, verbs: [send]}
+      - {to: mq-events, verbs: [send]}
+      - {to: agents-dlq, verbs: [send]}
+      - {to: mq-events-dlq, verbs: [send]}
+      - {to: router-logs, verbs: [write]}
+      - {to: tracing, verbs: [write]}
+
+  puller-id:                                 # lab host: pulls only, nothing listens on the lab network
+    type: service_identity
+    provider: aws
+    machine: localhost
+    identity_name: gh-lab-puller
+    identity_for: consumer
+    identity_grants:
+      - {to: agents, verbs: [receive, delete, change_visibility]}
+      - {to: mq-events, verbs: [receive, delete, change_visibility]}
+
+  merge-id:
+    type: service_identity
+    provider: aws
+    machine: localhost
+    identity_name: gh-merge
+    identity_for: merge
+    identity_grants:
+      - {to: secret:fleet/gh-merge-app-key, verbs: [read]}   # 13.1 item 6: one reader
+      - {to: tracing, verbs: [write]}
+
+  seat-id:
+    type: service_identity
+    provider: aws
+    machine: localhost
+    identity_name: fleet-seat
+    identity_for: compute
+    identity_grants:
+      - {to: runner-images, verbs: [pull]}
+      - {to: tracing, verbs: [write]}
+
   receiver-logs:
     type: log_sink
     provider: aws
     machine: localhost
     log_name: gh-webhook-receiver
+    log_retention_days: 30
+
+  router-logs:
+    type: log_sink
+    provider: aws
+    machine: localhost
+    log_name: gh-webhook-router
     log_retention_days: 30
 
   merges:
@@ -214,6 +265,7 @@ resources:
     mq_required_checks: [ci/test, ci/lint, ci/comply]
     mq_entry: {label: merge-queue, min_approvals: 1}
     mq_priorities: [hotfix, normal]
+    mq_hotfix_actors: [arbiter-cop, noahgift]  # 13 item 4: only these may set hotfix
     mq_batch_max: 8
     mq_speculation_depth: 2
     mq_bisect: parallel_prefix               # parallel_prefix | binary
@@ -255,7 +307,7 @@ resources:
 Generator rules:
 - **One binary, every provider.** Entry chosen by environment: Lambda Runtime API loop when `AWS_LAMBDA_RUNTIME_API` is set, otherwise HTTP on `PORT`. Handler code is shared.
 - **Artifact per provider.** aws: deterministic zip with the single entry `bootstrap`, runtime `provided.al2023`, target `x86_64-unknown-linux-musl` or `aarch64-unknown-linux-musl`, ELF arch and static linkage checked. kubernetes and gcp: scratch OCI image of the same binary, by digest.
-- **Trimmed envelope (decision 9).** The receiver forwards `{delivery, event, action, repository, installation, sender, pr_number, head_sha, base_ref, check ids, traceparent, body_sha256, received_at}`. Consumers refetch only what they need, with conditional requests. The receiver rejects bodies over `max_body_kb` after verifying the signature and records the delivery id for redelivery.
+- **Trimmed envelope (decision 9).** The receiver forwards `{delivery, event, action, repository, installation, sender, pr_number, head_sha, base_ref, check ids, traceparent, body_sha256, received_at}`. Consumers refetch only what they need, with conditional requests. The receiver verifies `X-Hub-Signature-256` with a constant-time compare BEFORE parsing or queueing anything (no valid signature: 401, nothing queued), rejects bodies over `max_body_kb`, and answers 2xx only after the router start is acknowledged (a durable enqueue); any earlier failure answers 5xx so GitHub records a failed delivery for W26 to re-request. Replay: the FIFO dedup window (5 minutes) is only the first filter. GitHub signatures carry no timestamp, so the lab puller keeps a seen-delivery journal (delivery id, 14 days, on the lab host) and drops any id it has already applied; C-06 "replayed ids dropped" binds to that journal, not to the FIFO window.
 - **Workflow.** Neutral step set equals what every renderer and our runner support: task, choice, pass, wait, succeed, fail, map, retry, catch; typed tasks `queue_send`, `function_invoke`, `workflow_start`, `wait_for_callback`, `pool_scale`, `pool_set_release`, `provider_call`.
 - **Identity.** Grants are the normal path; raw provider policy is an override and goes through the wildcard shapes.
 
@@ -409,6 +461,10 @@ fj:N21_MqEventFedNoPolling a sh:NodeShape ; sh:targetClass fj:MergeQueue ;
   sh:property [ sh:path fj:events ; sh:minCount 1 ; sh:class fj:Queue ] ;
   sh:property [ sh:path fj:eventsQueueOrdered ; sh:hasValue true ] ;
   sh:property [ sh:path fj:pollIntervalSeconds ; sh:maxCount 0 ] .
+
+fj:N22_MqHotfixActorsBounded a sh:NodeShape ; sh:targetClass fj:MergeQueue ;
+  sh:property [ sh:path fj:priorities ; sh:in ( "hotfix" "normal" ) ] ;
+  sh:property [ sh:path fj:hotfixActors ; sh:minCount 1 ; sh:in ( "arbiter-cop" "noahgift" ) ] .
 ```
 
 ### 3.4 Provider-specific shapes
@@ -471,6 +527,7 @@ One YAML per contract in `contracts/neutral/`. Stated on the neutral model; chec
 - Core: pure state machine `(state, command, now) -> (state, events)` with injected clock: ack timeout, long poll, delivery count, dead-letter, ordering-key lock, dedup window, retention, replay.
 - Fronts: SQS JSON protocol subset (`SendMessage`, `SendMessageBatch`, `ReceiveMessage`, `DeleteMessage`, `ChangeMessageVisibility`, `GetQueueAttributes`, `GetQueueUrl`, `StartMessageMoveTask`, `ListMessageMoveTasks`). Pub/Sub and NATS fronts optional later; the neutral `QueueApi` trait is the contract.
 - Unknown actions error. JSONL journal under `state/local/queues/`.
+- Every local listener (Runtime API emulator, SQS front, HTTP mode) binds 127.0.0.1 only; a non-loopback bind address is refused at start. Nothing listens on the lab network (lane ruling, 3 Dec).
 - One conformance suite: local core, and gated against SQS, JetStream, Pub/Sub.
 
 ### 5.3 Local workflow runner (ours)
@@ -482,7 +539,7 @@ One YAML per contract in `contracts/neutral/`. Stated on the neutral model; chec
 - W3C trace context everywhere; trace ids generated in the time-prefixed form X-Ray accepts.
 - `traceparent` in the envelope and as a message attribute; on aws `AWSTraceHeader` is set from the same id.
 - Lambda function: OpenTelemetry Collector as a Lambda extension (pinned layer version), exporting to X-Ray.
-- Lab host: OpenTelemetry Collector receiving OTLP from the consumer, merge queue and forjar, forwarding to X-Ray. Result: one trace, one store, in AWS.
+- Lab host: OpenTelemetry Collector receiving OTLP on 127.0.0.1 only from the consumer, merge queue and forjar (all on the same host), forwarding outbound to X-Ray. No OTLP port on the lab network. Result: one trace, one store, in AWS.
 - Local: the same collector config with file and OTLP outputs. gcp later: exporter swapped to Cloud Trace.
 - forjar itself: 128-bit ids, `traceparent`, `ureq` instead of the `curl` spawn.
 
@@ -553,7 +610,7 @@ Train workflow (`wf_class: durable`, one run per batch, written once in neutral 
 | flaky | A red check is retried `mq_flake_retries` times on the same commit before bisect. |
 | head moved | Discard results, rebuild, re-test. |
 
-Identity: merges are done by a GitHub App installation token held by the `merge` service identity (secret by name, read grant only). The App is on the branch protection bypass list; PR authors and agents cannot push to the base. State: event-sourced from the ordered queue into a journal on the controller, with the durable workflow holding per-batch state. A neutral state store type is deliberately not added (risk 9).
+Identity: merges are done by a GitHub App installation token held by the `merge` service identity (secret by name, read grant only). The App is on the branch protection bypass list; PR authors and agents cannot push to the base. State: event-sourced from the ordered queue into a journal on the controller. The controller is the merge-queue consumer process on the lab host (it pulls `mq-events` as `puller-id`); the journal is an append-only file there, and the durable workflow holds per-batch state. One train per repository: each repo in `mq_repos` has its own priority queue, its own base head and its own `mq/<repo>/<n>` refs; batches never span repos. Hotfix: the controller accepts `priority: hotfix` only when the labelling actor is in `mq_hotfix_actors` (arbiter-cop, Noah); anyone else is queued as normal and the attempt is logged (N22). A neutral state store type is deliberately not added (risk 9).
 
 Prior art: aprender's MQ4 batch merge train with bisect on red (PR 7646, per the brief; not read). Port its logic into `examples/merge-queue` and bind C-14 to C-18 to it, instead of writing a second algorithm.
 
@@ -617,19 +674,19 @@ What this does and does not fix:
 
 | Stage | Artifact checked | Shapes or contracts | What blocks | Falsifier | Local command |
 |---|---|---|---|---|---|
-| 1 Author | Neutral YAML as author graph; neutral plan graph; Cargo metadata agreement; no `cargo lambda deploy` | N01 to N21 | `forjar validate`, `forjar plan` exit non-zero | One bad YAML per shape rejected with its id; a disagreeing `[package.metadata.lambda]` rejected | `forjar validate --shapes` |
+| 1 Author | Neutral YAML as author graph; neutral plan graph; Cargo metadata agreement; no `cargo lambda deploy` | N01 to N22 | `forjar validate`, `forjar plan` exit non-zero | One bad YAML per shape rejected with its id; a disagreeing `[package.metadata.lambda]` rejected | `forjar validate --shapes` |
 | 2 Render | Each rendering: ASL, IAM JSON, launch template, fleet request, Kubernetes manifests, Workflows source | A01 to A06, K01 to K06, G01, G02; C-13 renderer tests | Render fails; no plan sealed | Hand-edited renderings (wildcard action, privileged pod, tag image) rejected; a renderer mutation that drops a catch is caught | `forjar plan --rendered --provider <p> --shapes` |
 | 3 Build | Function binaries, merge queue code, runner image, forjar handlers | C-01, C-02, C-04, C-05, C-06, C-07, C-09, C-10, C-11, C-12, C-14, C-15, C-16, C-17, C-18 as property tests (seeded from fixtures) and Kani harnesses; mutation testing | Build gate fails on a failing contract test or a surviving mutant in contract-bound code | Seeded mutants must die: skip signature compare, drop dedup, off-by-one on cap, fast-forward to an untested commit, skip head check | `make contracts` |
 | 4 Pre-apply | Plan diff as RDF; sealed rendered graphs | N and provider shapes on the after-state; diff shapes (no removed dead-letter, no widened grant, no pointer to an unchecked revision, no removed required check) | `forjar apply` refuses; no skip flag | A plan removing a dead-letter queue or a required check is refused | `forjar apply --dry-run` |
 | 5 Post-apply | Observed graph from API read-back | Same N and provider shapes; C-09 | Apply fails, pointer not moved or moved back, andon raised | Out-of-band change (wildcard policy, App removed from bypass list) detected on next read | `forjar drift --shapes` |
 | 6 Canary | The deployed thing, before the pointer moves | Pipeline: C-02, C-03, C-06, C-07, C-08, C-13. Merge queue on a sandbox repo: C-14, C-16, C-17. Pool: C-10, C-11, C-12. | Promotion blocked, rollback taken | Broken candidates must not promote: signature check off; seeded failing PR at each batch position; canary 7 of 8 | `forjar canary --provider local` |
-| 7 Runtime | OpenTelemetry spans from the collector, continuously | C-01, C-03, C-04, C-05, C-08, C-10, C-12, C-14, C-15, C-17, C-18 as span monitors | Violation writes the andon (kill-switch file); all further applies refuse, and the merge queue stops merging, until a human clears it | Replaying a recorded violating span set trips the andon | `forjar watch-contracts --from spans.jsonl` |
+| 7 Runtime | OpenTelemetry spans from the collector, continuously | C-01, C-03, C-04, C-05, C-08, C-10, C-12, C-14, C-15, C-17, C-18 as span monitors | Violation writes the andon (kill-switch file) scoped to the violating resource and its dependents (section 15 item 4): their applies refuse, and if the resource is a merge queue that repo stops merging, until a human clears it | Replaying a recorded violating span set trips the andon | `forjar watch-contracts --from spans.jsonl` |
 
 Coverage: C-01: 3, 7. C-02: 3, 6. C-03: 6, 7. C-04: 3, 7. C-05: 3, 7. C-06: 3, 6. C-07: 3, 6. C-08: 6, 7. C-09: 3, 5. C-10: 3, 6, 7. C-11: 3, 6. C-12: 3, 6, 7. C-13: 2, 6. C-14: 3, 6, 7. C-15: 3, 7. C-16: 3, 6. C-17: 3, 6, 7. C-18: 3, 7. A CI check fails if a contract has no stage binding or a stage has no falsifier fixture. Every stage has a local command against the `local` provider.
 
 ## 10. (f) PR plan
 
-Each PR under 400 changed lines, files under 500 lines, fake-backed tests; live checks in gated jobs against a sandbox. **[N]** = carries the neutral layer.
+Each PR under 400 changed lines, files under 500 lines, 95% coverage, clippy clean, fake-backed tests, and its own pmat ticket (`Pmat-Ticket:` trailer; ticket filed before the branch). Live checks run in gated jobs against a sandbox and are never a PR's only test. **[N]** = carries the neutral layer.
 
 ### 10.1 Webhook pipeline on aws (ships first)
 
@@ -643,10 +700,12 @@ Each PR under 400 changed lines, files under 500 lines, fake-backed tests; live 
 | W06 | SDK adapters for SQS, IAM, Logs behind `aws-sdk` | request builders; gated live smoke |
 | W07 | Toolchain pins (Zig, cargo-zigbuild) as forjar resources; deterministic zip; ELF checks; dual entry adapter library | same input same hash; wrong arch refused; x86_64 and arm64 both build |
 | W08 | `LambdaApi`; `lambda_function`, `lambda_url` (publish, check, pointer last) | failure injection leaves pointer unchanged |
-| W09 | Lambda SDK adapter; collector extension layer, pinned | gated live smoke |
+| W09 | Lambda SDK adapter; collector extension layer, pinned | request builders against the `LambdaApi` fake; gated live smoke |
 | W10 [N] | RDF emitter (author, plan, rendered) | golden N-Triples; stable hash |
 | W11 [N] | SHACL subset validator | pass and fail graph per component |
-| W12 [N] | N01 to N12; A01 to A03, A06; gates; Cargo metadata agreement check; `cargo lambda deploy` lint | one bad fixture per shape and per check |
+| W12a [N] | N01 to N06 | one bad fixture per shape |
+| W12b [N] | N07 to N12 | one bad fixture per shape |
+| W12c [N] | A01 to A03, A06; gates; Cargo metadata agreement check; `cargo lambda deploy` lint | one bad fixture per shape and per check |
 | W13 [N] | Neutral workflow model and validation | unsupported step rejected |
 | W14 | ASL renderer; `SfnApi`; version and alias apply; adapter | golden JSON; pointer-last |
 | W15 [N] | `crates/forjar-local`: Runtime API emulator (cargo-lambda-watch as reference or embedded) and HTTP mode | hello binary both ways; timeout kills |
@@ -656,27 +715,30 @@ Each PR under 400 changed lines, files under 500 lines, fake-backed tests; live 
 | W19 | Rollback command; post-apply observed graph re-check | pointer back; injected drift caught |
 | W20 [N] | Tracing: ids, `traceparent`, `ureq` OTLP export, lab-host collector config forwarding to X-Ray | three spans, one id |
 | W21 [N] | Event fixtures and `forjar local function invoke --fixture` | every fixture verifies with the test secret |
-| W22 [N] | Contracts C-01 to C-09, C-13; harnesses; `make contracts`; mutants gate; stage-binding check | `pv validate`; seeded mutants die |
+| W22a [N] | Contracts C-01 to C-05 and harnesses | `pv validate`; seeded mutants die |
+| W22b [N] | Contracts C-06 to C-09, C-13 and harnesses | `pv validate`; seeded mutants die |
+| W22c [N] | `make contracts`; mutants gate; stage-binding check | a contract unbound to a stage fails; a surviving mutant fails |
 | W23 [N] | `forjar canary` contract run; `forjar watch-contracts`; andon file | broken candidate not promoted; violating spans trip andon |
 | W24 [N] | `forjar new function` scaffold | fresh scaffold passes stages 1 to 3 |
 | W25 | `examples/webhook-pipeline/`: receiver (trimmed envelope), consumer with refetch, neutral YAML, `make` targets | local end to end: handled once, bad signature 401, poison dead-lettered and replayed |
 | W26 | Redelivery reconciler for failed deliveries | fake GitHub: missed delivery is re-requested once |
-| W27 | Live rollout beside polling, compare, switch | shadow report; GitHub API calls per hour before and after (to be measured) |
+| W27 | Live rollout beside polling, compare, switch | shadow-compare logic against recorded event fixtures (fake); then the live shadow report and GitHub API calls per hour before and after (to be measured) |
 
 ### 10.2 Merge queue (right after the webhook pipeline)
 
 | PR | Change | Test |
 |---|---|---|
-| M01 [N] | `merge_queue` type; N18 to N21; measure T and f per repo and record them | one bad fixture per shape |
+| M01 [N] | `merge_queue` type; N18 to N22; measure T and f per repo and record them | one bad fixture per shape |
 | M02 | Model GitHub for tests (refs, PRs, checks, events) | model self-tests |
-| M03 | `examples/merge-queue`: queue state fold from events; priority then FIFO | C-15, C-17 property tests |
-| M04 | Batch commit builder and App-token git operations | tested SHA equals pushed SHA on the model |
+| M03 | `examples/merge-queue`: queue state fold from events; priority then FIFO; hotfix actor check (N22) | C-15, C-17 property tests; hotfix by a non-listed actor queues as normal |
+| M03b | Journal rebuild from GitHub (labels, open PRs, refs) on the model | deleted or corrupt journal rebuilds to the same queue state |
+| M04 | Batch commit builder and App-token git operations (against the M02 model and its fake token; the real App arrives in M08, before any live run) | tested SHA equals pushed SHA on the model |
 | M05 | Train workflow in neutral form: form, test, green | C-14; local replay |
 | M06 | Bisect (parallel prefix and binary), eject, re-queue | C-16 for every culprit position, b in 1..=16 |
 | M07 | Head-moved handling; flake retry; speculation | C-18 with injected events at every step |
 | M08 | `merge` identity, branch protection read-back, drift | App missing from bypass list is drift |
 | M09 | Runtime monitors and canary scenarios for C-14 to C-18 | seeded violation trips andon |
-| M10 | Rollout: one sandbox repo, then one real repo, then eight; measure merges per hour and API calls | measured throughput against section 8.2 |
+| M10 | Rollout: one sandbox repo, then one real repo, then eight; measure merges per hour and API calls | rollout gate logic on the model (stop on red C-14 or C-17); then measured throughput against section 8.2 |
 
 ### 10.3 Spot provisioning on aws (after M10)
 
@@ -763,8 +825,8 @@ Practices applied: least privilege per function, workflow, pool and merge identi
 6. **Pub/Sub gaps.** No caller-supplied dedup id (C-02 carries the guarantee); ack deadline upper bound must satisfy N05. To verify in G05.
 7. **Workflow rendering.** Step Functions and Google Workflows differ on retries, errors, map and callbacks. If C-13 cannot hold for a feature, it leaves the neutral set.
 8. **Local and provider drift.** Mitigation: shared conformance suites in gated live jobs.
-9. **Merge queue state.** Event-sourced journal on one controller, with no neutral state store. A lost or corrupt journal must be rebuildable from GitHub (labels, open PRs, refs); that rebuild path needs its own test in M03.
-10. **Merge queue assumptions.** C-16 holds for deterministic checks; flaky tests cause false ejections and extra runs. Throughput in 8.2 rests on unmeasured T and f. Fast-forward of a merge commit changes how PRs show as merged and conflicts with squash-only policies (open question 3).
+9. **Merge queue state.** Event-sourced journal on one controller, with no neutral state store. A lost or corrupt journal must be rebuildable from GitHub (labels, open PRs, refs); that rebuild path is tested in M03b.
+10. **Merge queue assumptions.** C-16 holds for deterministic checks; flaky tests cause false ejections and extra runs. Throughput in 8.2 rests on unmeasured T and f. Fast-forward of a merge commit changes how PRs show as merged and conflicts with squash-only policies (decided: 13 item 3).
 11. **Merge authority.** The App can push to protected branches. Its key is the most valuable secret in the system: read grant to one identity, rotation, and C-14 at runtime as the detective control.
 12. **SHACL subset and derived triples.** Trust moves into planner code the shapes cannot see. Per-component tests; derived facts covered by property tests.
 13. **pv fit.** Schema targets numeric kernels with paper references. Whether behaviour contracts validate and what `pv tla` emits: not measured. Fallback: property tests with the pv YAML as index.
@@ -794,13 +856,13 @@ forjar competes long term with Terraform.
 | Provider plugins per cloud, partly generated (Google from Magic Modules YAML; AWS `awscc` from CloudFormation schemas; general knowledge, to verify) | Providers per cloud: aws, kubernetes, gcp | One provider-neutral layer: intent once, rendered per provider |
 | Lock file pinning provider versions | Lock file with BLAKE3 hashes of provider and recipe versions | Contracts bound to each locked version |
 | Registry of versioned modules | paiml/forjar-cookbook, versioned recipes (semver) | Each recipe ships its SHACL shapes, pv contracts, event fixtures and golden renders |
-| Acceptance tests against real clouds | Nightly canary per recipe per provider | The same canary against `forjar local`; failure is an andon on that recipe version |
+| Acceptance tests against real clouds | Scheduled canary per recipe per provider | The same canary against `forjar local`; failure is an andon on that recipe version |
 | Policy bolted on (Sentinel, OPA) | — | SHACL and pv at all seven stages (section 9) |
 | No runtime story | — | Local replay of functions, queues and workflows with tracing; our own merge queue |
 
-Coverage: the long tail is GENERATED from cloud API definitions: AWS Smithy service models (the models the Rust AWS SDK is generated from) or CloudFormation resource schemas, Google discovery documents, Kubernetes OpenAPI and CRD schemas. Generated resources get read-back drift and a default shape set (encryption, no public exposure, tags, least privilege where expressible). Core resources (function, queue, workflow, compute_pool, merge_queue) stay hand-written with full contracts. Generator: `forjar gen provider --from <model> --service <name>` emits types, `spec_of`, plan diff, SDK calls and default shapes; output is committed, reviewed and tested like hand code. First PR after W: G-GEN-01, one AWS service (SQS) generated and compared field by field with the hand-written `sqs_queue`.
+Coverage: the long tail is GENERATED from cloud API definitions: AWS Smithy service models (the models the Rust AWS SDK is generated from) or CloudFormation resource schemas, Google discovery documents, Kubernetes OpenAPI and CRD schemas. Generated resources get read-back drift and a default shape set (encryption, no public exposure, tags, least privilege where expressible). Core resources (function, queue, workflow, compute_pool, merge_queue) stay hand-written with full contracts. Generator: `forjar gen provider --from <model> --service <name>` emits types, `spec_of`, plan diff, SDK calls and default shapes; output is committed, reviewed and tested like hand code. First generator PR, after the go that follows M10 (13 and 15): G-GEN-01, one AWS service (SQS) generated and compared field by field with the hand-written `sqs_queue`.
 
-Cookbook upkeep (owner cookbook-cop, Opus with Haiku workers): today 100 recipes, none for any cloud, 1 PR merged in 30 days, pinned to forjar 1.32 (measured 3 Dec 05:35Z). Nightly: diff upstream API definitions against forjar and open PRs; canary every recipe; publish a compatibility table (recipe x provider x version, measured). Breaking change = new major version, a migration note and a SHACL shape that flags the old use; deprecation warns for 2 releases, then refuses.
+Cookbook upkeep (owner cookbook-cop, Opus with Haiku workers): today 100 recipes, none for any cloud, 1 PR merged in 30 days, pinned to forjar 1.32 (measured 3 Dec 05:35Z). On a timer: diff upstream API definitions against forjar and open PRs; canary every recipe; publish a compatibility table (recipe x provider x version, measured). Breaking change = new major version, a migration note and a SHACL shape that flags the old use; deprecation warns for 2 releases, then refuses.
 
 `forjar import-terraform` (HCL and state to forjar YAML, SHACL findings as the migration report) ships after AWS, like `import-makefile`.
 
