@@ -5,6 +5,7 @@
 use super::mount::apply_script;
 use super::tests_mount::make_mount_resource;
 use std::path::Path;
+use std::process::Output;
 
 /// Shell functions shadowing every host-touching command the script calls.
 const STUBS: &str = "mountpoint() { return 1; }\n\
@@ -18,6 +19,17 @@ const SIBLING: &str = "/dev/sdc1 /mnt/keep ext4 defaults 0 0";
 
 /// Run the `state` apply script for `target` over `fstab`; return the new file.
 fn run(dir: &Path, state: &str, target: &str, fstab: &str) -> String {
+    let (out, left) = exec(dir, state, target, fstab);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    left
+}
+
+/// Execute the script; return the process output and the resulting fstab.
+fn exec(dir: &Path, state: &str, target: &str, fstab: &str) -> (Output, String) {
     let file = dir.join("fstab");
     std::fs::write(&file, fstab).expect("write fstab");
     let mut r = make_mount_resource();
@@ -37,12 +49,8 @@ fn run(dir: &Path, state: &str, target: &str, fstab: &str) -> String {
         .current_dir(dir)
         .output()
         .expect("bash");
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    std::fs::read_to_string(&file).expect("read fstab")
+    let left = std::fs::read_to_string(&file).expect("read fstab");
+    (out, left)
 }
 
 /// `absent` drops the line for `target` (spelled `field` in fstab) and only it.
@@ -98,4 +106,57 @@ fn mount_fstab_backslash_path_matches_its_line() {
 fn mount_fstab_space_path_is_one_field() {
     assert_absent_drops("/mnt/my share", "/mnt/my\\040share");
     assert_mounted_rewrites("/mnt/my share", "/mnt/my\\040share");
+}
+
+#[test]
+fn mount_fstab_tab_path_is_one_field() {
+    assert_absent_drops("/mnt/a\tb", "/mnt/a\\011b");
+    assert_mounted_rewrites("/mnt/a\tb", "/mnt/a\\011b");
+}
+
+/// A literal `\040` in a path is not a space: the entry for `/mnt/a b`, which
+/// fstab spells with those same bytes, is another path and stays.
+#[test]
+fn mount_fstab_literal_octal_path_spares_the_decoded_path() {
+    let other = "nas:/other /mnt/a\\040b nfs rw 0 0";
+    let own = "/mnt/a\\134040b";
+    for state in ["absent", "mounted"] {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let fstab = format!("{other}\nold:/export {own} nfs rw 0 0\n");
+        let left = run(dir.path(), state, "/mnt/a\\040b", &fstab);
+        assert!(left.contains(other), "{state}: {left}");
+        assert!(!left.contains("old:/export"), "{state}: {left}");
+    }
+}
+
+/// Shell quoting strips a newline or other control character, which would act on
+/// a DIFFERENT path. Such a path is refused, loudly, and fstab is not touched.
+#[test]
+fn mount_fstab_control_character_path_is_refused() {
+    let fstab = format!("nas:/export /mnt/ab nfs rw 0 0\n{SIBLING}\n");
+    for target in ["/mnt/a\nb", "/mnt/a\rb", "/mnt/a\u{1}b"] {
+        for state in ["absent", "mounted", "unmounted"] {
+            let dir = tempfile::tempdir().expect("tempdir");
+            let (out, left) = exec(dir.path(), state, target, &fstab);
+            assert!(!out.status.success(), "{state} {target:?} must fail");
+            let err = String::from_utf8_lossy(&out.stderr);
+            assert!(err.contains("control character"), "{err}");
+            assert_eq!(left, fstab, "{state} {target:?}");
+        }
+    }
+}
+
+#[test]
+fn mount_fstab_control_character_path_fails_validation() {
+    let yaml = "version: \"1.0\"\nname: t\nmachines:\n  m1:\n    hostname: m1\n    addr: 127.0.0.1\n\
+                resources:\n  share:\n    type: mount\n    machine: m1\n    source: nas:/export\n    \
+                path: \"/mnt/a\\nb\"\n";
+    let config = crate::core::parser::parse_config(yaml).expect("parse");
+    let errors = crate::core::parser::validate_config(&config);
+    assert!(
+        errors
+            .iter()
+            .any(|e| e.message.contains("control character")),
+        "{errors:?}"
+    );
 }

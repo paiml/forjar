@@ -120,22 +120,45 @@ fn remount(t: &str, ft: &str, o: &str, s: &str, automount: bool, lazy: bool) -> 
     }
 }
 
-/// `path` as fstab(5) spells it in a field: a space or backslash is an octal
-/// escape, so a path holding one stays ONE field.
+/// True for a path no script here can act on: [`sh_squote`] strips every control
+/// character but tab, so the command would name a DIFFERENT path.
+pub(crate) fn has_unusable_char(path: &str) -> bool {
+    path.chars().any(|c| c.is_control() && c != '\t')
+}
+
+/// `path` as fstab(5) spells it in a field: a backslash, space or tab is an
+/// octal escape, so a path holding one stays ONE field.
 fn fstab_field(path: &str) -> String {
-    path.replace('\\', "\\134").replace(' ', "\\040")
+    path.replace('\\', "\\134")
+        .replace(' ', "\\040")
+        .replace('\t', "\\011")
+}
+
+/// True when `path` written verbatim in fstab would be decoded as something
+/// else, because it holds a backslash followed by three octal digits.
+fn reads_as_escape(path: &str) -> bool {
+    path.as_bytes()
+        .windows(4)
+        .any(|w| w[0] == b'\\' && w[1..].iter().all(|b| (b'0'..=b'7').contains(b)))
 }
 
 /// An `awk` command that prints every fstab line whose mount point (field 2) is
-/// not `target`, as fstab spells it or verbatim (what earlier releases wrote).
+/// not `target`, as fstab spells it or verbatim (what earlier releases wrote,
+/// unless those bytes spell another path).
 /// The path reaches awk as DATA through `ENVIRON`: spliced into the program text
 /// a `"` ran code, and `awk -v` would still expand backslash escapes (#1523).
 /// `$2 ""` forces a string comparison.
 fn fstab_drop_cmd(target: &str) -> String {
+    let field = fstab_field(target);
+    let verbatim = if reads_as_escape(target) {
+        &field
+    } else {
+        target
+    };
     format!(
         "FJ_MP={} FJ_MPF={} awk '($2 \"\") != ENVIRON[\"FJ_MP\"] && ($2 \"\") != ENVIRON[\"FJ_MPF\"]'",
-        sh_squote(target),
-        sh_squote(&fstab_field(target))
+        sh_squote(verbatim),
+        sh_squote(&field)
     )
 }
 
@@ -266,6 +289,12 @@ fn push_mounted_lines(lines: &mut Vec<String>, resource: &Resource) {
 pub fn apply_script(resource: &Resource) -> String {
     let target = resource.path.as_deref().unwrap_or("/mnt/unknown");
     let state = resource.state.as_deref().unwrap_or("mounted");
+
+    if has_unusable_char(target) {
+        return "echo 'forjar: mount path holds a newline or other control character; \
+                refusing (#1523)' >&2\nexit 1"
+            .to_string();
+    }
 
     let t = sh_squote(target);
 
