@@ -193,24 +193,29 @@ resources:
       - {consumer: mq-events, queue: mq-events, dead_letter: mq-events-dlq, order_by: repository,            events: [pull_request, pull_request_review, check_run, check_suite, push]}
     wf_start_at: route
     wf_steps:
-      route:
+      route:                                 # the renderer expands wf_routes at apply time: one choice branch per event, each with its static row list
         choice:
           - when: {path: $.event, in: [pull_request, pull_request_review, push, check_run, check_suite, workflow_run, workflow_job, issue_comment]}
-            next: fan_out
+            next: select
         default: drop
+      select:                                # pass step; result is static per event (rendered from wf_routes), plus each row's key
+        pass: {set: {consumers: "rows of wf_routes whose events include $.event, each with key = order_by rendered as {repository}#{pr_number}, or order_by_fallback rendered as {repository} when $.pr_number is absent"}}
+        next: fan_out
       fan_out:
-        map: {over: $.consumers, step: to_consumer}   # $.consumers = the wf_routes rows whose events include $.event, computed by the route step
+        map:
+          over: $.consumers
+          iterator: [to_consumer, to_dlq]    # both states live inside the map iterator; catch never leaves it
         end: true
       to_consumer:
         task: queue_send
         queue: $.item.queue
         timeout_s: 10
-        ordering_key: $.item.order_by          # set per consumer by the routing table: agents = repository + "#" + pr_number (13 item 1); mq-events = repository
+        ordering_key: $.item.key               # agents: repository#pr_number, or repository for an event with no PR (13 item 1); mq-events: repository
         dedup_id: $.delivery
         trace: $.traceparent
         retry: [{errors: [task_failed], interval_s: 1, max_attempts: 3, backoff: 2.0, jitter: full}]
         catch: [{errors: [all], next: to_dlq}]
-      to_dlq: {task: queue_send, timeout_s: 10, queue: $.item.dead_letter, ordering_key: $.item.order_by, dedup_id: $.delivery, terminal_dead_letter: true, end: true}   # derives fj:isTerminalDeadLetterSend (N08)
+      to_dlq: {task: queue_send, timeout_s: 10, queue: $.item.dead_letter, ordering_key: $.item.key, dedup_id: $.delivery, terminal_dead_letter: true, end: true}   # derives fj:isTerminalDeadLetterSend (N08). A key with a dead-lettered event is held by the puller (no later event for that key is consumed) until the redrive (C-07) delivers it, so per-PR order survives (C-04)
       drop: {succeed: true}
 
   receiver-id:
@@ -340,7 +345,7 @@ resources:
 Generator rules:
 - **One binary, every provider.** Entry chosen by environment: Lambda Runtime API loop when `AWS_LAMBDA_RUNTIME_API` is set, otherwise HTTP on `PORT`. Handler code is shared.
 - **Artifact per provider.** aws: deterministic zip with the single entry `bootstrap`, runtime `provided.al2023`, target `x86_64-unknown-linux-musl` or `aarch64-unknown-linux-musl`, ELF arch and static linkage checked. kubernetes and gcp: scratch OCI image of the same binary, by digest.
-- **Trimmed envelope (decision 9).** The receiver forwards `{delivery, event, action, repository, installation, sender, pr_number, head_sha, base_ref, check ids, traceparent, body_sha256, received_at}`. Consumers refetch only what they need, with conditional requests. The receiver verifies `X-Hub-Signature-256` with a constant-time compare BEFORE parsing or queueing anything (no valid signature: 401, nothing queued), rejects bodies over `max_body_kb`, and answers 2xx only after the router start is acknowledged (a durable enqueue); any earlier failure answers 5xx so GitHub records a failed delivery for W26 to re-request. Replay: the FIFO dedup window (5 minutes) is only the first filter. GitHub signatures carry no timestamp, so the lab puller keeps a seen-delivery journal (delivery id and body_sha256, no expiry, compacted, on the lab host) and drops an event whose delivery id OR signed body digest was already seen and drops any id it has already applied; C-06 "replayed ids dropped" binds to that journal, not to the FIFO window.
+- **Trimmed envelope (decision 9).** The receiver forwards `{delivery, event, action, repository, installation, sender, pr_number, head_sha, base_ref, check ids, traceparent, body_sha256, received_at}`. Consumers refetch only what they need, with conditional requests. The receiver verifies `X-Hub-Signature-256` with a constant-time compare BEFORE parsing or queueing anything (no valid signature: 401, nothing queued), rejects bodies over `max_body_kb`, and answers 2xx only after the router start is acknowledged (a durable enqueue); any earlier failure answers 5xx so GitHub records a failed delivery for W26 to re-request. Replay: the FIFO dedup window (5 minutes) is only the first filter. GitHub signatures carry no timestamp, so the lab puller keeps a seen-delivery journal (delivery id and body_sha256, no expiry, compacted, on the lab host) and drops an event whose delivery id OR signed body digest was already seen. An entry is written when the consumer deletes the message (done), never on receipt, so a dead-lettered message redriven by C-07 is still consumed and drops any id it has already applied; C-06 "replayed ids dropped" binds to that journal, not to the FIFO window.
 - **Workflow.** Neutral step set equals what every renderer and our runner support: task, choice, pass, wait, succeed, fail, map, retry, catch; typed tasks `queue_send`, `function_invoke`, `workflow_start`, `wait_for_callback`, `pool_scale`, `pool_set_release`, `provider_call`.
 - **Identity.** Grants are the normal path; raw provider policy is an override and goes through the wildcard shapes. `tracing` is the one built-in grant target: the provider's trace sink (X-Ray on aws), write only. Every other grant target is a declared resource or a `secret:` name.
 
@@ -640,7 +645,7 @@ Train workflow (`wf_class: durable`, one run per batch, written once in neutral 
 
 | Step | Action |
 |---|---|
-| form | Take up to `mq_batch_max` PRs in priority then FIFO order. Build the batch commit: current base head plus each PR merged in order. Push it to `mq/<repo>/<n>` using the App token (the M02 model's fake token until M08 creates the real App). |
+| form | Take up to `mq_batch_max` PRs in priority then FIFO order. At form time refetch each PR: exclude it unless its receipt is valid for its current head (N23, C-25) and its effective priority is valid. Effective priority is hotfix only when the actor of the latest `labeled` event for `hotfix` is in `mq_hotfix_actors`; otherwise normal, on every enqueue, re-queue and refetch. Build the batch commit: current base head plus each PR merged in order. Push it to `mq/<repo>/<n>` using the App token (the M02 model's fake token until M08 creates the real App). |
 | speculate | Up to `mq_speculation_depth` batches in flight; batch k is built on batch k-1's commit. |
 | test | Required checks run on the exact batch commit. `wait_for_callback` per required check, with `mq_check_timeout_s`. |
 | green | Verify base head is still the batch's parent, then fast-forward the base ref to the tested commit (the merged SHA is the tested SHA). Close or mark the PRs; report. |
@@ -980,7 +985,7 @@ Consequences for this spec:
 
 | Item | Rule |
 |---|---|
-| Merge queue entry | A PR enters only with a valid prah three-lane quorum receipt (`.quorum/<branch>.json`: at least 3 lanes, no lane on the author's model, no waiver, valid only when its recorded head SHA equals the PR head the train tests (a later push voids it)) and a `Pmat-Ticket:` trailer. New shape N23 (N22 is the hotfix-actor shape). |
+| Merge queue entry | A PR enters only with a valid prah three-lane quorum receipt (`.quorum/<branch>.json`: at least 3 lanes, no lane on the author's model, no waiver, valid only for the PR head the train tests: the receipt records the reviewed SHA, and it is valid when the head equals that SHA or the only commits after it add the receipt file itself; any other later push voids it) and a `Pmat-Ticket:` trailer. New shape N23 (N22 is the hotfix-actor shape). |
 | Contract | C-25: no PR is merged without the receipt and trailer that gate E later checks; the merge queue and the release gate read the same predicate. |
 | Who merges | The merge App (decision 6), never a prah worker; prah orchestrators keep re-running gates but do not push to main. |
 | FJ-USF-001 | The `agent` resource's harness is prah: version pin, hooks, slot cap, quorum lane models and routing are declared and drift-checked (prah `verify.sh` as read-back). |
