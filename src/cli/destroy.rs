@@ -327,10 +327,33 @@ pub(super) fn config_without(
     destroyed: &std::collections::HashMap<String, Vec<String>>,
 ) -> types::ForjarConfig {
     let mut produced = config.clone();
-    for id in destroyed.values().flatten() {
+    let gone: Vec<String> = config
+        .resources
+        .iter()
+        .filter(|(id, res)| destroyed_on_every_machine(id, res, destroyed))
+        .map(|(id, _)| id.clone())
+        .collect();
+    for id in &gone {
         produced.resources.shift_remove(id);
     }
     produced
+}
+
+/// True only when `id` was destroyed on every machine its resource targets.
+/// A partial multi-machine destroy leaves the resource on the machines that
+/// failed, so it stays in the recorded config.
+fn destroyed_on_every_machine(
+    id: &str,
+    res: &types::Resource,
+    destroyed: &std::collections::HashMap<String, Vec<String>>,
+) -> bool {
+    let targets = destroy_target_machines(res, None);
+    !targets.is_empty()
+        && targets.iter().all(|machine| {
+            destroyed
+                .get(*machine)
+                .is_some_and(|ids| ids.iter().any(|d| d == id))
+        })
 }
 
 /// Rollback to a previous config revision from git history.
