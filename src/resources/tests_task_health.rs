@@ -129,3 +129,18 @@ fn parse_health_timeout_values() {
     assert!(parse_health_timeout("18446744073709551615h").is_err());
     assert_eq!(parse_health_timeout("18446744073709551615s"), Ok(u64::MAX));
 }
+
+#[test]
+fn parse_health_timeout_errors_are_typed_validation() {
+    for bad in ["", "5x", "abc", "0s", "18446744073709551616s"] {
+        let err = parse_health_timeout(bad).unwrap_err();
+        assert_eq!(
+            err.class(),
+            crate::core::error::ErrorClass::Validation,
+            "{bad:?}"
+        );
+        assert!(!err.message().is_empty(), "{bad:?}");
+    }
+    let err = parse_health_timeout("5x").unwrap_err();
+    assert!(err.to_string().contains("'5x' has no valid unit"));
+}
