@@ -1,0 +1,10 @@
+[package]
+name = "forjar-arbiter"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/paiml/forjar"
+description = "Arbiter daemon engine for forjar (skeleton; code waits on review of FJ-USF-001 rev 3)"
+publish = false
+
+[dependencies]
