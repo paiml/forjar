@@ -219,4 +219,117 @@ policies:
         );
         assert!(cmd_invariants(&p, &state, false).is_ok());
     }
+
+    /// One-policy config. `resources` is a YAML mapping body at indent 2,
+    /// `policy` is YAML list items at indent 2.
+    fn policy_config(policy: &str, resources: &str) -> crate::core::types::ForjarConfig {
+        let yaml = format!(
+            "version: \"1.0\"\nname: test\nmachines:\n  local:\n    hostname: local\n    addr: 127.0.0.1\nresources:\n{resources}policies:\n{policy}"
+        );
+        crate::core::parser::parse_config(&yaml).unwrap()
+    }
+
+    #[test]
+    fn invariant_status_matches_the_evaluator_for_every_rule_type() {
+        const FILE: &str = "  cfg:\n    type: file\n    machine: local\n    path: /etc/app.conf\n";
+        let with = |extra: &str| format!("{FILE}{extra}");
+        let base = "  base:\n    type: file\n    machine: local\n    path: /etc/base.conf\n";
+        let dep = "  cfg:\n    type: file\n    machine: local\n    path: /etc/app.conf\n    depends_on: [base]\n";
+        // (case, policy, resources, expected violated)
+        let cases: Vec<(&str, String, String, bool)> = vec![
+            (
+                "require owner, owner missing",
+                "  - type: require\n    message: m\n    field: owner\n".into(),
+                FILE.into(),
+                true,
+            ),
+            (
+                "require owner, owner present",
+                "  - type: require\n    message: m\n    field: owner\n".into(),
+                with("    owner: root\n"),
+                false,
+            ),
+            (
+                "require owner, out of tag scope",
+                "  - type: require\n    message: m\n    field: owner\n    tag: web\n".into(),
+                FILE.into(),
+                false,
+            ),
+            (
+                "limit tags min 1, tags missing",
+                "  - type: limit\n    message: m\n    field: tags\n    min_count: 1\n".into(),
+                FILE.into(),
+                true,
+            ),
+            (
+                "limit tags min 1, tags empty",
+                "  - type: limit\n    message: m\n    field: tags\n    min_count: 1\n".into(),
+                with("    tags: []\n"),
+                true,
+            ),
+            (
+                "limit tags min 1, tags present",
+                "  - type: limit\n    message: m\n    field: tags\n    min_count: 1\n".into(),
+                with("    tags: [web]\n"),
+                false,
+            ),
+            (
+                "limit tags max 0, tags present",
+                "  - type: limit\n    message: m\n    field: tags\n    max_count: 0\n".into(),
+                with("    tags: [web]\n"),
+                true,
+            ),
+            (
+                "limit packages max 10, none",
+                "  - type: limit\n    message: m\n    field: packages\n    max_count: 10\n".into(),
+                FILE.into(),
+                false,
+            ),
+            (
+                "limit depends_on min 1, base has none",
+                "  - type: limit\n    message: m\n    field: depends_on\n    min_count: 1\n".into(),
+                format!("{dep}{base}"),
+                true,
+            ),
+            (
+                "deny owner == root, owner root",
+                "  - type: deny\n    message: m\n    condition_field: owner\n    condition_value: root\n".into(),
+                with("    owner: root\n"),
+                true,
+            ),
+            (
+                "deny owner == root, owner missing",
+                "  - type: deny\n    message: m\n    condition_field: owner\n    condition_value: root\n".into(),
+                FILE.into(),
+                false,
+            ),
+            (
+                "assert owner == root, owner root",
+                "  - type: assert\n    message: m\n    condition_field: owner\n    condition_value: root\n".into(),
+                with("    owner: root\n"),
+                false,
+            ),
+            (
+                "assert owner == root, owner missing",
+                "  - type: assert\n    message: m\n    condition_field: owner\n    condition_value: root\n".into(),
+                FILE.into(),
+                true,
+            ),
+        ];
+        for (case, policy, resources, expect) in &cases {
+            let config = policy_config(policy, resources);
+            let mut invariants = Vec::new();
+            collect_policy_invariants(&config, &mut invariants);
+            let invariant_violated = invariants
+                .iter()
+                .any(|i| matches!(i.status, InvariantStatus::Violated));
+            let evaluator_violated =
+                !crate::core::parser::evaluate_policies_full(&config).violations.is_empty();
+            assert_eq!(
+                invariant_violated, evaluator_violated,
+                "{case}: invariant disagrees with the evaluator"
+            );
+            assert_eq!(invariant_violated, *expect, "{case}");
+        }
+    }
 }

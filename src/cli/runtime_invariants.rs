@@ -90,7 +90,7 @@ fn build_report(invariants: Vec<Invariant>) -> InvariantReport {
     }
 }
 
-fn collect_policy_invariants(
+pub(crate) fn collect_policy_invariants(
     config: &crate::core::types::ForjarConfig,
     invariants: &mut Vec<Invariant>,
 ) {
