@@ -1204,7 +1204,7 @@ resources:
 
 ## IAM Role
 
-Declare one AWS IAM role as state (FJ-SERVERLESS-001 W05). This slice validates the declaration only; the aws CLI scripts that apply it land in W05b. Wildcards are never accepted: no `*` in any action, resource or managed policy ARN.
+Declare one AWS IAM role as state (FJ-SERVERLESS-001 W05). This slice validates the declaration only; the aws CLI scripts that apply it land in W05b. Wildcards are never accepted: no `*` in any action, resource or managed policy ARN. At this version every `iam_role` is refused at parse time until the validator (W05a part 2) lands.
 
 ```yaml
 resources:

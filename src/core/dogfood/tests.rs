@@ -40,7 +40,7 @@ fn every_resource_type_appears_in_all_types() {
         "s3_bucket",
         "ec2_spot_seat",
         "ami_bake",
-        "ami_bake",
+        "iam_role",
         "nas_archive",
     ] {
         assert!(
