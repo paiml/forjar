@@ -22,7 +22,7 @@ fn scan(dir: &Path, hits: &mut Vec<String>) {
         let p = entry.expect("entry").path();
         if p.is_dir() {
             scan(&p, hits);
-        } else if p.extension().map_or(false, |e| e == "rs" || e == "toml") {
+        } else if p.extension().is_some_and(|e| e == "rs" || e == "toml") {
             let text = fs::read_to_string(&p).unwrap_or_default();
             for pat in DENY {
                 if text.contains(pat) {

@@ -41,6 +41,8 @@ mod tests_task;
 #[cfg(test)]
 mod tests_task_fj154;
 #[cfg(test)]
+mod tests_task_health;
+#[cfg(test)]
 mod tests_task_phony;
 pub mod tmp_reaper;
 pub mod user;
@@ -84,6 +86,8 @@ mod tests_gpu;
 mod tests_mount;
 #[cfg(test)]
 mod tests_mount_b;
+#[cfg(test)]
+mod tests_mount_fstab;
 #[cfg(test)]
 mod tests_mount_options;
 #[cfg(test)]
