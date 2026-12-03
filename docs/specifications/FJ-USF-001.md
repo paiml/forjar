@@ -855,8 +855,9 @@ The two receipt validity rules are reconciled by the entry row: one rule, strict
 |---|---|
 | Lanes | Three counted non-author lanes (B15). Each reads both parts and returns one verdict naming both part hashes |
 | Size | Each part is under 45 KB; the earlier 98 KB text was refused by the panel [B] |
-| Conflict | The author of rev 3 is Fable 5.2 (B21). The store gate does not count a lane on a commit author's model [R: 159-163]. With Fable 5.2 excluded, B15 leaves two lanes. Q1 |
-| Order | V01 merges first, or Fable 5.2 cannot be named in any receipt |
+| Conflict | The author of rev 3 is Fable 5.2 (B21), and the store gate does not count a lane on a commit author's model [R: 159-163]. Ruled (Q1): for S01 and other spec-only PRs the counted lanes are Gemini, a Sonnet agent and an Opus agent; a Fable 5.2 read is an uncounted fourth |
+| Order | V01 still merges before any receipt names Fable 5.2 as a lane; S01 no longer waits on it |
+| Gemini lane, 3 Dec 2026 | Read whole at head `47c7b8f` in three slices (sections 0 to 6, 7 to 12, 13 to 18): PASS each, PASS overall. Notes: choose the signature library before F04c; the verifier is a single point of failure; F08 is blocked inside phase 1; nine items still wait on measurements |
 | Bootstrap | Lane signatures do not exist yet. S01 is judged by today's gates. From `sig_floor` on, every PR needs signed verdicts |
 
 ---
@@ -960,3 +961,13 @@ Only what the rulings do not already answer.
 | Q7 | May the shell judge ever be retired for the base-built Rust predicate? | Not in this spec. Keep both, ANDed |
 | Q8 | The companion on `main` carries fleet names in its history. Scrub the text only, or also rewrite `main`? | Text only (S02). Rewriting `main` breaks every clone and the names are already public |
 | Q9 | Signature checking in Rust needs a new dependency, or a call to OpenSSH. Which? | OpenSSH in verifier v0; a pure-Rust crate in F04c if it passes `cargo deny` |
+
+### 18.1 Ruled after rev 3 was written (3 Dec 2026, 09:08 Madrid)
+
+| # | Ruling |
+|---|---|
+| Q1 | Counted lanes for spec-only PRs: Gemini, a Sonnet agent, an Opus agent. This narrows B15 for spec-only PRs. |
+| Q6 | Yes. A verified-move class up to 1,500 lines, for track A only. All other PRs keep 400 lines. |
+| B13 (narrowed) | The verifier `host-b` is a locked cloud instance with no login path that signs through a managed key, not a lab box. The same binary and key move to the serverless platform when W lands. |
+
+Q2 to Q5 and Q7 to Q9 are open.
