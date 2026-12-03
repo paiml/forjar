@@ -233,6 +233,19 @@ pub fn validate_config(config: &ForjarConfig) -> Vec<ValidationError> {
     // silently overwrite lock state during planning.
     crate::core::planner::moved::validate_moved_blocks(config, &mut errors);
 
+    // #1413: an explicit policy id must name one rule. Rules without an id
+    // are not compared.
+    let mut seen_policy_ids = std::collections::HashSet::new();
+    for policy in &config.policies {
+        if let Some(id) = policy.id.as_deref() {
+            if !seen_policy_ids.insert(id) {
+                errors.push(ValidationError {
+                    message: format!("duplicate policy id \"{id}\": each policy id must be unique"),
+                });
+            }
+        }
+    }
+
     // #1470: a policy rule naming a field the evaluator never reads never fires.
     errors.extend(
         policy::policy_field_errors(&config.policies)

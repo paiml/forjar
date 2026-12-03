@@ -50,7 +50,7 @@ bench:
 # Run benchmarks and update benchmarks/RESULTS.md
 bench-update:
 	cargo run --release --bin forjar -- bench --iterations 1000 --json \
-		| python3 scripts/bench_update.py > benchmarks/RESULTS.md
+		| bash scripts/bench_update.sh > benchmarks/RESULTS.md
 
 # Build debug binary
 build:

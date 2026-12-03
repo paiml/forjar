@@ -236,3 +236,37 @@ mod tests {
 
     // ── Show command tests ─────────────────────────────────────
 }
+
+/// #1408: an imported cron command containing `: ` or ` #` survives the YAML round trip.
+#[test]
+fn import_cron_command_is_yaml_safe() {
+    let command = "echo a: b # c";
+    let doc = format!("command: {}\n", cron_command_yaml(command));
+    let v: serde_yaml_ng::Value = serde_yaml_ng::from_str(&doc).expect("generated YAML parses");
+    assert_eq!(v["command"].as_str(), Some(command));
+}
+
+/// #1409: the same file name under two directories must not yield one resource key twice.
+#[test]
+fn import_file_ids_unique() {
+    let paths = vec!["/etc/a/x.conf".to_string(), "/etc/b/x.conf".to_string()];
+    let ids = file_resource_ids(&paths);
+    assert_eq!(ids, vec!["file-x".to_string(), "file-x-2".to_string()]);
+}
+
+/// #1410: a removed package with leftover config files (`rc`) is not imported.
+#[test]
+fn import_packages_keeps_installed_only() {
+    let out = "ii  curl\nrc  gone\n";
+    assert_eq!(installed_package_names(out), vec!["curl".to_string()]);
+}
+
+/// #1407: cron fields split on any run of spaces or tabs; the rest is the command.
+#[test]
+fn import_cron_splits_on_repeated_whitespace() {
+    let got = split_cron_line("0  5 * * *\t/usr/bin/backup --all");
+    assert_eq!(
+        got,
+        Some(("0 5 * * *".to_string(), "/usr/bin/backup --all".to_string()))
+    );
+}

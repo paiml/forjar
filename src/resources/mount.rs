@@ -4,20 +4,6 @@ use crate::core::shell_escape::sh_squote;
 use crate::core::types::Resource;
 use crate::resources::verdict;
 
-/// Escape sed BRE metacharacters so a path is matched literally inside a
-/// `\|PATTERN|d` address. Escapes the `|` delimiter, `\` and the regex
-/// specials `.`, `*`, `[`, `]`, `^`, `$`.
-fn sed_escape(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for c in s.chars() {
-        if matches!(c, '\\' | '|' | '.' | '*' | '[' | ']' | '^' | '$' | '/') {
-            out.push('\\');
-        }
-        out.push(c);
-    }
-    out
-}
-
 /// The ownership and permission options a kernel echoes back in the live mount's
 /// OPTIONS (cifs, tmpfs, vfat, ntfs3). These are the ones whose drift changes who
 /// may write, and #642 is exactly that: a declared `gid=` that never reached the
@@ -134,6 +120,48 @@ fn remount(t: &str, ft: &str, o: &str, s: &str, automount: bool, lazy: bool) -> 
     }
 }
 
+/// True for a path no script here can act on: [`sh_squote`] strips every control
+/// character but tab, so the command would name a DIFFERENT path.
+pub(crate) fn has_unusable_char(path: &str) -> bool {
+    path.chars().any(|c| c.is_control() && c != '\t')
+}
+
+/// `path` as fstab(5) spells it in a field: a backslash, space or tab is an
+/// octal escape, so a path holding one stays ONE field.
+fn fstab_field(path: &str) -> String {
+    path.replace('\\', "\\134")
+        .replace(' ', "\\040")
+        .replace('\t', "\\011")
+}
+
+/// True when `path` written verbatim in fstab would be decoded as something
+/// else, because it holds a backslash followed by three octal digits.
+fn reads_as_escape(path: &str) -> bool {
+    path.as_bytes()
+        .windows(4)
+        .any(|w| w[0] == b'\\' && w[1..].iter().all(|b| (b'0'..=b'7').contains(b)))
+}
+
+/// An `awk` command that prints every fstab line whose mount point (field 2) is
+/// not `target`, as fstab spells it or verbatim (what earlier releases wrote,
+/// unless those bytes spell another path).
+/// The path reaches awk as DATA through `ENVIRON`: spliced into the program text
+/// a `"` ran code, and `awk -v` would still expand backslash escapes (#1523).
+/// `$2 ""` forces a string comparison.
+fn fstab_drop_cmd(target: &str) -> String {
+    let field = fstab_field(target);
+    let verbatim = if reads_as_escape(target) {
+        &field
+    } else {
+        target
+    };
+    format!(
+        "FJ_MP={} FJ_MPF={} awk '($2 \"\") != ENVIRON[\"FJ_MP\"] && ($2 \"\") != ENVIRON[\"FJ_MPF\"]'",
+        sh_squote(verbatim),
+        sh_squote(&field)
+    )
+}
+
 /// Generate shell to check mount state.
 pub fn check_script(resource: &Resource) -> String {
     let target = resource.path.as_deref().unwrap_or("/mnt/unknown");
@@ -209,17 +237,15 @@ fn push_mounted_lines(lines: &mut Vec<String>, resource: &Resource) {
     // Matching on the MOUNTPOINT FIELD (second whitespace-separated
     // column) rather than a substring: a bare `grep <target>` also hits
     // /mnt/unas-backup and any comment mentioning the path.
-    let fstab_line = format!("{source} {target} {fstype} {options} 0 0");
+    let fstab_line = format!("{source} {} {fstype} {options} 0 0", fstab_field(target));
     let q_line = sh_squote(&fstab_line);
-    // The target must be a STRING literal in awk, not a bare word:
-    // `$2 != /mnt/unas` makes awk parse /mnt/unas/ as a REGEX and
-    // compare $2 against the match result, silently dropping every
-    // line. Quote it.
-    let awk_drop = sh_squote(&format!("$2 != \"{target}\""));
+    let awk_drop = fstab_drop_cmd(target);
     lines.push(format!(
         "if ! grep -qxF {q_line} /etc/fstab 2>/dev/null; then\n  \
          _fj_tmp=$(mktemp)\n  \
-         awk {awk_drop} /etc/fstab > \"$_fj_tmp\" 2>/dev/null || true\n  \
+         if [ -f /etc/fstab ] && ! {awk_drop} /etc/fstab > \"$_fj_tmp\"; then\n    \
+         rm -f \"$_fj_tmp\"; echo 'forjar: awk failed, /etc/fstab unchanged' >&2; exit 1\n  \
+         fi\n  \
          printf '%s\\n' {q_line} >> \"$_fj_tmp\"\n  \
          cat \"$_fj_tmp\" > /etc/fstab\n  \
          rm -f \"$_fj_tmp\"\n\
@@ -264,6 +290,12 @@ pub fn apply_script(resource: &Resource) -> String {
     let target = resource.path.as_deref().unwrap_or("/mnt/unknown");
     let state = resource.state.as_deref().unwrap_or("mounted");
 
+    if has_unusable_char(target) {
+        return "echo 'forjar: mount path holds a newline or other control character; \
+                refusing (#1523)' >&2\nexit 1"
+            .to_string();
+    }
+
     let t = sh_squote(target);
 
     let mut lines = vec!["set -euo pipefail".to_string()];
@@ -275,13 +307,20 @@ pub fn apply_script(resource: &Resource) -> String {
         }
         "absent" => {
             lines.push(format!("if mountpoint -q {t}; then\n  umount {t}\nfi"));
-            // Remove from fstab via sed. The whole `\|PATTERN|d` program is
-            // shell-quoted as one word (no break-out), and sed metacharacters
-            // in the target are backslash-escaped so they stay literal.
-            let sed_pattern = sed_escape(target);
+            // #1423: drop only the line whose mount point (field 2) is exactly
+            // the target. The old unanchored `sed \|target|d` also deleted
+            // siblings such as /mnt/x2 and children such as /mnt/x/sub.
+            let awk_drop = fstab_drop_cmd(target);
             lines.push(format!(
-                "sed -i {} /etc/fstab 2>/dev/null || true",
-                sh_squote(&format!("\\|{sed_pattern}|d"))
+                "if [ -f /etc/fstab ]; then\n  \
+                 _fj_tmp=$(mktemp)\n  \
+                 if {awk_drop} /etc/fstab > \"$_fj_tmp\"; then\n    \
+                 cat \"$_fj_tmp\" > /etc/fstab\n  \
+                 else\n    \
+                 rm -f \"$_fj_tmp\"; echo 'forjar: awk failed, /etc/fstab unchanged' >&2; exit 1\n  \
+                 fi\n  \
+                 rm -f \"$_fj_tmp\"\n\
+                 fi"
             ));
         }
         _ => {}
@@ -344,9 +383,11 @@ mod tests {
         let mut r = mount_resource();
         r.state = Some("absent".to_string());
         let script = apply_script(&r);
-        // sed program is one shell-quoted word; the `/` in the path is
-        // sed-escaped so it stays a literal pattern.
-        assert!(script.contains("sed -i '\\|\\/mnt\\/data|d' /etc/fstab"));
+        // #1423: the removal filters on the exact mount point (field 2) with
+        // awk, one shell-quoted program; the old sed pattern matched substrings.
+        assert!(script.contains("FJ_MP='/mnt/data' FJ_MPF='/mnt/data' awk '"));
+        assert!(script.contains("ENVIRON[\"FJ_MP\"]"));
+        assert!(!script.contains("sed -i"));
     }
 
     #[test]

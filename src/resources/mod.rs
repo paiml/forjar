@@ -41,6 +41,8 @@ mod tests_task;
 #[cfg(test)]
 mod tests_task_fj154;
 #[cfg(test)]
+mod tests_task_health;
+#[cfg(test)]
 mod tests_task_phony;
 pub mod tmp_reaper;
 pub mod user;
@@ -58,6 +60,8 @@ mod tests_cron_b;
 mod tests_cron_exec;
 #[cfg(test)]
 mod tests_cron_exec_guard;
+#[cfg(test)]
+mod tests_cron_fj036;
 #[cfg(test)]
 mod tests_cron_nosudo;
 #[cfg(test)]
@@ -81,11 +85,17 @@ mod tests_github_release_verified;
 #[cfg(test)]
 mod tests_gpu;
 #[cfg(test)]
+mod tests_gpu_rocm;
+#[cfg(test)]
 mod tests_mount;
 #[cfg(test)]
 mod tests_mount_b;
 #[cfg(test)]
+mod tests_mount_fstab;
+#[cfg(test)]
 mod tests_mount_options;
+#[cfg(test)]
+mod tests_network_ufw;
 #[cfg(test)]
 mod tests_package;
 #[cfg(test)]
