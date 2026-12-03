@@ -1,7 +1,10 @@
 use super::*;
 
 // ---------------------------------------------------------------------------------------------
-// `${{ ... }}` evaluation: lexer, parser, three-valued-free evaluator with enumerated `vars.*`
+// `${{ ... }}` evaluation: lexer, parser, evaluator. The model knows ONE context,
+// `github.event_name`, bound to the event being checked. Every other context (`vars.*`,
+// `secrets.*`, `inputs.*`, `env.*`, `matrix.*`, ...) is UNKNOWN: an expression whose result, or
+// whose branch choice, depends on one is refused. Nothing is enumerated and nothing is assumed.
 // ---------------------------------------------------------------------------------------------
 
 #[derive(Clone, Debug, PartialEq)]
@@ -13,12 +16,19 @@ pub(crate) enum Val {
 }
 
 impl Val {
-    pub(crate) fn truthy(&self) -> bool {
+    /// GitHub's boolean conversion. Modelled exactly for the values this checker produces;
+    /// a numeric string or an empty array has a conversion the model does not carry, so it is refused.
+    pub(crate) fn truthy(&self) -> Result<bool, String> {
         match self {
-            Val::Str(s) => !s.is_empty(),
-            Val::Arr(a) => !a.is_empty(),
-            Val::Bool(b) => *b,
-            Val::Null => false,
+            Val::Str(s) if s.is_empty() => Ok(false),
+            Val::Str(s) if s.trim().parse::<f64>().is_ok() => {
+                Err("a numeric string as a boolean (refused)".into())
+            }
+            Val::Str(_) => Ok(true),
+            Val::Arr(a) if a.is_empty() => Err("an empty array as a boolean (refused)".into()),
+            Val::Arr(_) => Ok(true),
+            Val::Bool(b) => Ok(*b),
+            Val::Null => Ok(false),
         }
     }
 }
@@ -161,18 +171,42 @@ pub(crate) fn unquote(t: &str) -> Option<&str> {
     t.strip_prefix('\'').and_then(|s| s.strip_suffix('\''))
 }
 
+/// GitHub's `==`. Two strings compare case-insensitively. A mixed pair coerces to numbers
+/// (null 0, false 0, true 1, '' 0): modelled for null, booleans and the empty string. Refused:
+/// a non-empty string against a boolean or null (its numeric coercion is not modelled), a
+/// non-ASCII string (case folding is not modelled), and any array.
+pub(crate) fn gh_eq(a: &Val, b: &Val) -> Result<bool, String> {
+    Ok(match (a, b) {
+        (Val::Str(x), Val::Str(y)) => {
+            if !x.is_ascii() || !y.is_ascii() {
+                return Err("a non-ASCII string comparison (refused)".into());
+            }
+            x.eq_ignore_ascii_case(y)
+        }
+        (Val::Bool(x), Val::Bool(y)) => x == y,
+        (Val::Null, Val::Null) => true,
+        (Val::Null, Val::Bool(x)) | (Val::Bool(x), Val::Null) => !x,
+        (Val::Str(s), Val::Null) | (Val::Null, Val::Str(s)) if s.is_empty() => true,
+        (Val::Str(s), Val::Bool(x)) | (Val::Bool(x), Val::Str(s)) if s.is_empty() => !x,
+        (Val::Str(_), Val::Null | Val::Bool(_)) | (Val::Null | Val::Bool(_), Val::Str(_)) => {
+            return Err("a non-empty string against a boolean or null (refused)".into())
+        }
+        _ => return Err("an array in a comparison (refused)".into()),
+    })
+}
+
 pub(crate) fn eval(e: &Ex, env: &HashMap<String, Val>) -> Result<Val, String> {
     Ok(match e {
         Ex::Lit(v) => v.clone(),
         Ex::Ident(n) => env
             .get(n)
             .cloned()
-            .ok_or_else(|| format!("unknown value {n}"))?,
-        Ex::Eq(a, b) => Val::Bool(eval(a, env)? == eval(b, env)?),
-        Ex::Ne(a, b) => Val::Bool(eval(a, env)? != eval(b, env)?),
+            .ok_or_else(|| format!("unknown context {n} (refused)"))?,
+        Ex::Eq(a, b) => Val::Bool(gh_eq(&eval(a, env)?, &eval(b, env)?)?),
+        Ex::Ne(a, b) => Val::Bool(!gh_eq(&eval(a, env)?, &eval(b, env)?)?),
         Ex::And(a, b) => {
             let l = eval(a, env)?;
-            if l.truthy() {
+            if l.truthy()? {
                 eval(b, env)?
             } else {
                 l
@@ -180,7 +214,7 @@ pub(crate) fn eval(e: &Ex, env: &HashMap<String, Val>) -> Result<Val, String> {
         }
         Ex::Or(a, b) => {
             let l = eval(a, env)?;
-            if l.truthy() {
+            if l.truthy()? {
                 l
             } else {
                 eval(b, env)?
@@ -189,15 +223,31 @@ pub(crate) fn eval(e: &Ex, env: &HashMap<String, Val>) -> Result<Val, String> {
     })
 }
 
-pub(crate) fn idents(e: &Ex, out: &mut Vec<String>) {
-    match e {
-        Ex::Ident(n) => out.push(n.clone()),
-        Ex::Lit(_) => {}
-        Ex::Eq(a, b) | Ex::Ne(a, b) | Ex::And(a, b) | Ex::Or(a, b) => {
-            idents(a, out);
-            idents(b, out);
-        }
+/// The only context the model binds: `github.event_name`, for one event.
+pub(crate) fn event_env(event: &str) -> HashMap<String, Val> {
+    HashMap::from([("github.event_name".to_string(), Val::Str(event.to_string()))])
+}
+
+/// Parses an expression, with or without its `${{ }}` wrapper. Nested or trailing text is refused.
+pub(crate) fn parse_expr(text: &str) -> Result<Ex, String> {
+    let t = text.trim();
+    let expr = t
+        .strip_prefix("${{")
+        .and_then(|x| x.strip_suffix("}}"))
+        .unwrap_or(t)
+        .trim();
+    if expr.contains("${{") || expr.contains("}}") {
+        return Err("more than one expression (refused)".into());
     }
+    let mut p = Px {
+        t: lex(expr)?,
+        i: 0,
+    };
+    let e = p.or()?;
+    if p.i != p.t.len() {
+        return Err("trailing tokens".into());
+    }
+    Ok(e)
 }
 
 /// YAML null in any spelling, and the empty scalar. Null names no runner, so it is refused.
@@ -248,104 +298,51 @@ pub(crate) fn plain_labels(items: &[Node]) -> Option<Vec<String>> {
         .collect()
 }
 
-/// Every label set a `runs-on` text can resolve to on `event`. `vars.*` tests are enumerated both
-/// ways (a repository variable may be set or not), so a fallback reachable on a PR is seen.
-pub(crate) fn outcomes(text: &str, event: &str) -> Result<Vec<Vec<String>>, String> {
-    let inner = text
-        .trim()
-        .strip_prefix("${{")
-        .and_then(|x| x.strip_suffix("}}"));
-    let Some(expr) = inner else {
-        return Ok(vec![scalar_label(text)?]);
-    };
-    let mut p = Px {
-        t: lex(expr.trim())?,
-        i: 0,
-    };
-    let e = p.or()?;
-    if p.i != p.t.len() {
-        return Err("trailing tokens".into());
+/// The label set one matrix runner value names. Refused: an anchor, alias or tag, a null, an
+/// expression, a mapping, and a list with an item that is not a plain label.
+pub(crate) fn runner_label_set(n: &Node) -> Result<Vec<String>, String> {
+    if n.props() {
+        return Err("carries an anchor, alias or tag (refused)".into());
     }
-    let mut vars = Vec::new();
-    idents(&e, &mut vars);
-    vars.retain(|v| v.starts_with("vars."));
-    vars.sort();
-    vars.dedup();
-    if vars.len() > 8 {
-        return Err("too many vars.* tests to enumerate".into());
-    }
-    let mut outs = Vec::new();
-    for mask in 0..(1u32 << vars.len()) {
-        let mut env = HashMap::new();
-        env.insert("github.event_name".to_string(), Val::Str(event.to_string()));
-        for (bit, name) in vars.iter().enumerate() {
-            let set = mask & (1 << bit) != 0;
-            env.insert(
-                name.clone(),
-                Val::Str(if set { "1" } else { "" }.to_string()),
-            );
+    match n {
+        Node::Seq { items, .. } if items.iter().any(Node::props) => {
+            Err("carries an anchor, alias or tag (refused)".into())
         }
-        let labels = match eval(&e, &env)? {
-            Val::Str(s) => scalar_label(&s)?,
-            Val::Arr(a) => {
-                if a.iter().any(|l| is_null_spelling(l)) {
-                    return Err("null label (refused)".into());
-                }
-                a.iter().map(|l| l.to_lowercase()).collect()
-            }
-            // A boolean or null is not a label set: refuse it rather than check nothing.
-            Val::Bool(_) | Val::Null => return Err("not a label list".into()),
-        };
-        outs.push(labels);
+        Node::Seq { items, .. } if has_null_item(items) => Err("has a null label (refused)".into()),
+        Node::Seq { items, .. } => {
+            plain_labels(items).ok_or_else(|| "has a label that cannot be checked".to_string())
+        }
+        Node::Scalar { text, .. } if text.contains("${{") => {
+            Err("is an expression (cannot be checked)".into())
+        }
+        Node::Scalar { text, .. } => scalar_label(text),
+        Node::Map { .. } => Err("is a mapping (cannot be checked)".into()),
     }
-    outs.sort();
-    outs.dedup();
-    Ok(outs)
 }
 
-/// `${{ matrix.runner }}`: the runner of every `strategy.matrix.include` entry.
-pub(crate) fn matrix_outcomes(
-    job: &Node,
-    event: &str,
-    ctx: &str,
-    d: &mut Vec<String>,
-) -> Vec<Vec<String>> {
-    let include = job
-        .get("strategy")
-        .and_then(|s| s.get("matrix"))
-        .and_then(|m| m.get("include"));
-    let Some(Node::Seq { items, .. }) = include else {
-        d.push(format!("{ctx} matrix.runner has no include list"));
-        return Vec::new();
-    };
-    let mut out = Vec::new();
-    for it in items {
-        match it.get("runner") {
-            Some(runner) if runner.props() => d.push(format!(
-                "{ctx} matrix runner carries an anchor, alias or tag (refused)"
-            )),
-            Some(Node::Seq { items, .. }) if items.iter().any(Node::props) => d.push(format!(
-                "{ctx} matrix runner carries an anchor, alias or tag (refused)"
-            )),
-            Some(Node::Seq { items, .. }) if has_null_item(items) => {
-                d.push(format!("{ctx} matrix runner has a null label (refused)"))
-            }
-            Some(Node::Seq { items, .. }) => match plain_labels(items) {
-                Some(labels) => out.push(labels),
-                None => d.push(format!(
-                    "{ctx} matrix runner has a label that cannot be checked"
-                )),
-            },
-            Some(Node::Scalar { text, .. }) => match outcomes(text, event) {
-                Ok(o) => out.extend(o),
-                Err(e) => d.push(format!("{ctx} matrix runner cannot be evaluated ({e})")),
-            },
-            _ => d.push(format!("{ctx} matrix include entry has no runner")),
+/// Every label set a `runs-on` text can resolve to on `event`. The whole text must be one
+/// expression or one plain label; an expression embedded in a longer scalar is refused.
+pub(crate) fn outcomes(text: &str, event: &str) -> Result<Vec<Vec<String>>, String> {
+    let t = text.trim();
+    if !t.starts_with("${{") {
+        if t.contains("${{") {
+            return Err("an expression embedded in a scalar (refused)".into());
         }
+        return Ok(vec![scalar_label(text)?]);
     }
-    out.sort();
-    out.dedup();
-    out
+    let e = parse_expr(t)?;
+    let labels = match eval(&e, &event_env(event))? {
+        Val::Str(s) => scalar_label(&s)?,
+        Val::Arr(a) => {
+            if a.iter().any(|l| is_null_spelling(l)) {
+                return Err("null label (refused)".into());
+            }
+            a.iter().map(|l| l.to_lowercase()).collect()
+        }
+        // A boolean or null is not a label set: refuse it rather than check nothing.
+        Val::Bool(_) | Val::Null => return Err("not a label list".into()),
+    };
+    Ok(vec![labels])
 }
 
 /// The label sets a job's `runs-on` can resolve to on `event`. Empty means a defect was recorded.
@@ -365,69 +362,45 @@ pub(crate) fn job_outcomes(
         ));
         return Vec::new();
     }
-    match ro {
-        Node::Seq { items, .. } => {
-            if items.iter().any(Node::props) {
-                d.push(format!(
-                    "{ctx} runs-on item carries an anchor, alias or tag (refused)"
-                ));
-                return Vec::new();
-            }
-            if has_null_item(items) {
-                d.push(format!("{ctx} runs-on has a null label (refused)"));
-                return Vec::new();
-            }
-            match plain_labels(items) {
-                Some(labels) => vec![labels],
-                None => {
-                    d.push(format!("{ctx} runs-on has a label that cannot be checked"));
-                    Vec::new()
-                }
-            }
-        }
-        Node::Scalar { text, .. } if text.trim() == "${{ matrix.runner }}" => {
-            matrix_outcomes(job, event, ctx, d)
-        }
-        Node::Scalar { text, .. } => match outcomes(text, event) {
-            Ok(o) => o,
-            Err(e) => {
-                d.push(format!("{ctx} runs-on cannot be evaluated ({e})"));
-                Vec::new()
-            }
-        },
-        Node::Map { .. } => {
-            d.push(format!("{ctx} runs-on is a mapping (cannot be checked)"));
+    match job_labels(job, ro, event) {
+        Ok(o) => o,
+        Err(e) => {
+            d.push(format!("{ctx} {e}"));
             Vec::new()
         }
     }
 }
 
-/// True only when the job's `if:` evaluates to a falsy value for a pull_request event. Any `if:` the
-/// evaluator cannot decide (an unknown context, `contains()`, `needs.*`, `vars.*` unset, a parse
-/// error) means the job may run on a PR, so it is checked.
-pub(crate) fn never_on_pr(job: &Node) -> bool {
+fn job_labels(job: &Node, ro: &Node, event: &str) -> Result<Vec<Vec<String>>, String> {
+    match ro {
+        Node::Seq { items, .. } if items.iter().any(Node::props) => {
+            Err("runs-on item carries an anchor, alias or tag (refused)".into())
+        }
+        Node::Seq { items, .. } if has_null_item(items) => {
+            Err("runs-on has a null label (refused)".into())
+        }
+        Node::Seq { items, .. } => plain_labels(items)
+            .map(|l| vec![l])
+            .ok_or_else(|| "runs-on has a label that cannot be checked".to_string()),
+        Node::Scalar { text, .. } if text.trim() == "${{ matrix.runner }}" => {
+            matrix_runners(job).map_err(|e| format!("matrix runner {e}"))
+        }
+        Node::Scalar { text, .. } => {
+            outcomes(text, event).map_err(|e| format!("runs-on cannot be evaluated ({e})"))
+        }
+        Node::Map { .. } => Err("runs-on is a mapping (cannot be checked)".into()),
+    }
+}
+
+/// True only when the job's `if:` evaluates to a falsy value for `event`. Any `if:` the evaluator
+/// cannot decide (an unknown context, `contains()`, `needs.*`, a parse error) means the job may run
+/// on that event, so it is checked.
+pub(crate) fn never_on_pr(job: &Node, event: &str) -> bool {
     let Some(text) = job.get("if").and_then(Node::text) else {
         return false;
     };
-    let trimmed = text.trim();
-    let expr = trimmed
-        .strip_prefix("${{")
-        .and_then(|x| x.strip_suffix("}}"))
-        .unwrap_or(trimmed);
-    let Ok(tokens) = lex(expr.trim()) else {
+    let Ok(e) = parse_expr(text) else {
         return false;
     };
-    let mut p = Px { t: tokens, i: 0 };
-    let Ok(e) = p.or() else {
-        return false;
-    };
-    if p.i != p.t.len() {
-        return false;
-    }
-    let mut env = HashMap::new();
-    env.insert(
-        "github.event_name".to_string(),
-        Val::Str("pull_request".to_string()),
-    );
-    matches!(eval(&e, &env), Ok(v) if !v.truthy())
+    matches!(eval(&e, &event_env(event)), Ok(v) if matches!(v.truthy(), Ok(false)))
 }

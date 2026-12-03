@@ -19,22 +19,68 @@ fn pr_job_on_clean_room_fails() {
     assert_fail(&f, "can reach clean-room on a pull_request event");
 }
 
+// AGY7 finding 3 changed this fixture's verdict: `vars.*` is an unknown context, so the expression
+// is refused ("cannot be evaluated"). The clean-room fallback it hides is still a FAIL.
 #[test]
 fn pr_expression_with_clean_room_fallback_reachable_fails() {
     let mut f = good();
     f[0].1 = ci_yml(
         r#"${{ (github.event_name == 'pull_request' && vars.PR_SPOT_OPTIN == '1' && fromJSON('["self-hosted","tier2","X64"]')) || fromJSON('["self-hosted","clean-room","X64"]') }}"#,
     );
-    assert_fail(&f, "can reach clean-room on a pull_request event");
+    assert_fail(&f, "cannot be evaluated");
 }
 
+// The `vars.*` burst clause is gone from the tree (AGY7 finding 3); the definite pool branches stay.
 #[test]
 fn pr_spot_expression_with_definite_pool_branch_passes() {
     let mut f = good();
     f[0].1 = ci_yml(
-        r#"${{ (github.event_name == 'pull_request' && vars.PR_SPOT_OPTIN == '1' && fromJSON('["self-hosted","burst-x64","burst-public"]')) || (github.event_name == 'pull_request' && fromJSON('["self-hosted","tier2","X64"]')) || fromJSON('["self-hosted","clean-room","X64"]') }}"#,
+        r#"${{ (github.event_name == 'pull_request' && fromJSON('["self-hosted","burst-x64","burst-public"]')) || (github.event_name == 'pull_request' && fromJSON('["self-hosted","tier2","X64"]')) || fromJSON('["self-hosted","clean-room","X64"]') }}"#,
     );
     assert_pass(&f);
+}
+
+// usf-cop review of d3ad15e7 (paiml/forjar#1652, agy AGY7). One test per finding.
+
+// AGY7 finding 1: a pull_request_target job runs with github.event_name = pull_request_target.
+#[test]
+fn pull_request_target_guard_on_clean_room_fails() {
+    let mut f = good();
+    f[1].1 = workflow("  pull_request_target:\n", &[("guard", CLEAN)]).replace(
+        "  guard:\n    runs-on",
+        "  guard:\n    if: github.event_name != 'pull_request'\n    runs-on",
+    );
+    assert_fail(&f, "can reach clean-room on a pull_request_target event");
+}
+
+#[test]
+fn pull_request_target_fallback_expression_fails() {
+    let mut f = good();
+    f[1].1 = workflow("  pull_request_target:\n", &[("clippy", TIER2_EXPR)]);
+    assert_fail(&f, "can reach clean-room on a pull_request_target event");
+}
+
+// AGY7 finding 4: GitHub compares strings case-insensitively and coerces '' to false.
+#[test]
+fn event_name_comparison_is_case_insensitive_and_coerces() {
+    assert_fail(
+        &guarded_clean_room_job("github.event_name == 'PULL_REQUEST'"),
+        "can reach clean-room on a pull_request event",
+    );
+    assert_fail(
+        &guarded_clean_room_job("false == ''"),
+        "can reach clean-room on a pull_request event",
+    );
+}
+
+// AGY7 finding 3: vars.* is an unknown context; a branch that depends on it is refused.
+#[test]
+fn unknown_context_branch_in_runs_on_is_refused() {
+    let mut f = good();
+    f[0].1 = ci_yml(
+        r#"${{ (github.event_name == 'pull_request' && (vars.RUNNER || fromJSON('["self-hosted","tier2","X64"]'))) || fromJSON('["self-hosted","clean-room","X64"]') }}"#,
+    );
+    assert_fail(&f, "cannot be evaluated");
 }
 
 #[test]

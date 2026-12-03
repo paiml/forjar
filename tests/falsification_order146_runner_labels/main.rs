@@ -2,9 +2,12 @@
 //! keep clean-room. Decided on parsed YAML (serde-saphyr's event parser), never on lines.
 //!
 //! Rules
-//! - a job of a pull_request workflow (skipped only when its `if:` excludes pull_request) cannot
-//!   reach clean-room on a pull_request event; `runs-on` expressions are evaluated for each event,
-//!   every `vars.*` test both ways;
+//! - a job of a pull_request workflow (skipped only when its `if:` excludes the event) cannot
+//!   reach clean-room on any PR event the workflow lists (`pull_request`, `pull_request_target`),
+//!   each evaluated with its own `github.event_name`. The model binds that one context and nothing
+//!   else: an expression whose result or branch depends on any other context (`vars.*`, `inputs.*`,
+//!   `secrets.*`, `env.*`, ...) is REFUSED. String `==` is case-insensitive, mixed-type coercion is
+//!   modelled for null, booleans and '', and any comparison the model cannot decide is refused;
 //! - a job that a pull_request run sends to a pool keeps clean-room on push (gate-light seats
 //!   excepted), so the move is for pull_request events only;
 //! - a pull_request call to sovereign-ci.yml passes its runner input without clean-room, except
@@ -29,6 +32,7 @@ use std::path::{Path, PathBuf};
 mod checker;
 mod expr;
 mod fixtures;
+mod matrix;
 mod parse;
 mod tests_a;
 mod tests_b;
@@ -36,4 +40,5 @@ mod tests_b;
 pub(crate) use checker::*;
 pub(crate) use expr::*;
 pub(crate) use fixtures::*;
+pub(crate) use matrix::*;
 pub(crate) use parse::*;

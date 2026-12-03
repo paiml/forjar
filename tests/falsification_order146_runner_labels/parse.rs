@@ -52,6 +52,10 @@ pub(crate) const SCHEMA_KEYS: &[&str] = &[
 ];
 /// Routing keys: a case variant of one of these is refused at every position, user data included.
 pub(crate) const ROUTING_KEYS: &[&str] = &["runs-on", "runs_on", "uses"];
+/// Keywords of `strategy.matrix` itself. Its other keys are dimension names: user data.
+pub(crate) const MATRIX_KEYS: &[&str] = &["include", "exclude"];
+/// Keys the checker reads inside one `strategy.matrix.include` entry. Other keys are user data.
+pub(crate) const INCLUDE_KEYS: &[&str] = &["runner"];
 
 // ---------------------------------------------------------------------------------------------
 // Parsed tree (aliases and merge keys resolved; duplicate keys recorded)
@@ -216,17 +220,29 @@ pub(crate) enum Pos {
     Jobs,
     Job,
     Strategy,
+    Matrix,
+    IncludeList,
+    Include,
     Steps,
     Step,
     Other,
 }
 
 impl Pos {
+    /// The keys a strict position must spell canonically (any case variant is refused).
+    pub(crate) fn pool(self) -> &'static [&'static str] {
+        match self {
+            Pos::Root | Pos::On | Pos::Trigger | Pos::Job | Pos::Strategy | Pos::Step => {
+                SCHEMA_KEYS
+            }
+            Pos::Matrix => MATRIX_KEYS,
+            Pos::Include => INCLUDE_KEYS,
+            _ => &[],
+        }
+    }
+
     pub(crate) fn strict(self) -> bool {
-        matches!(
-            self,
-            Pos::Root | Pos::On | Pos::Trigger | Pos::Job | Pos::Strategy | Pos::Step
-        )
+        !self.pool().is_empty()
     }
 
     /// The position of the value under `key` in a mapping at this position.
@@ -238,15 +254,18 @@ impl Pos {
             (Pos::Jobs, _) => Pos::Job,
             (Pos::Job, "strategy") => Pos::Strategy,
             (Pos::Job, "steps") => Pos::Steps,
+            (Pos::Strategy, "matrix") => Pos::Matrix,
+            (Pos::Matrix, "include") => Pos::IncludeList,
             _ => Pos::Other,
         }
     }
 }
 
 /// Key checks for one mapping. A repeated key FAILS naming both lines: exact everywhere,
-/// case-insensitive only at a strict position. A `<<` key is refused. A case variant of a schema
-/// key is refused at a strict position; a case variant of a routing key is refused anywhere.
-pub(crate) fn check_entries(file: &str, entries: &[Entry], strict: bool, d: &mut Vec<String>) {
+/// case-insensitive only at a strict position. A `<<` key is refused. A case variant of a key in
+/// the position's pool is refused there; a case variant of a routing key is refused anywhere.
+pub(crate) fn check_entries(file: &str, entries: &[Entry], pos: Pos, d: &mut Vec<String>) {
+    let strict = pos.strict();
     for (i, e) in entries.iter().enumerate() {
         let same = |p: &Entry| {
             if strict {
@@ -264,11 +283,12 @@ pub(crate) fn check_entries(file: &str, entries: &[Entry], strict: bool, d: &mut
         if e.key == "<<" {
             d.push(format!("{file} line {}: merge key (refused)", e.line));
         }
-        let pool = if strict { SCHEMA_KEYS } else { ROUTING_KEYS };
-        if let Some(canon) = pool
+        let canon = pos
+            .pool()
             .iter()
-            .find(|k| **k != e.key && k.eq_ignore_ascii_case(&e.key))
-        {
+            .chain(ROUTING_KEYS.iter())
+            .find(|k| **k != e.key && k.eq_ignore_ascii_case(&e.key));
+        if let Some(canon) = canon {
             d.push(format!(
                 "{file} line {}: non-canonical key case (refused): {} for {canon}",
                 e.line, e.key
@@ -282,17 +302,17 @@ pub(crate) fn audit(file: &str, node: &Node, pos: Pos, d: &mut Vec<String>) {
     match node {
         Node::Scalar { .. } => {}
         Node::Seq { items, .. } => {
-            let item = if pos == Pos::Steps {
-                Pos::Step
-            } else {
-                Pos::Other
+            let item = match pos {
+                Pos::Steps => Pos::Step,
+                Pos::IncludeList => Pos::Include,
+                _ => Pos::Other,
             };
             for i in items {
                 audit(file, i, item, d);
             }
         }
         Node::Map { entries, .. } => {
-            check_entries(file, entries, pos.strict(), d);
+            check_entries(file, entries, pos, d);
             for e in entries {
                 audit(file, &e.value, pos.child(&e.key), d);
             }

@@ -17,6 +17,12 @@ pub(crate) fn triggers(on: Option<&Node>) -> Vec<String> {
     }
 }
 
+/// True when every label is a generic one (`self-hosted`, `x64`, ...) and there is at least one.
+/// Clean-room runners carry the generic labels too, so such a set can land on clean-room.
+pub(crate) fn generic_only(labels: &[String]) -> bool {
+    !labels.is_empty() && labels.iter().all(|l| GENERIC.contains(&l.as_str()))
+}
+
 pub(crate) fn check_sovereign(file: &str, key: &str, job: &Node, d: &mut Vec<String>) {
     let ctx = format!("pull_request sovereign-ci call {file} {key}");
     let Some(with @ Node::Map { .. }) = job.get("with") else {
@@ -53,29 +59,35 @@ pub(crate) fn check_sovereign(file: &str, key: &str, job: &Node, d: &mut Vec<Str
                     "{ctx} passes clean-room (only signing callers may)"
                 ));
             }
+            if generic_only(&labels) {
+                d.push(format!("{ctx} runs on generic labels only"));
+            }
         }
     }
 }
 
-/// A pull_request job: no clean-room on a PR event; a job moved to a pool for PRs keeps clean-room on push.
+/// A pull_request job, checked for ONE trigger event (`pull_request` or `pull_request_target`).
+/// A job is reachable on a PR if any listed PR event reaches it, so the caller runs this once per
+/// event. No clean-room on that event; a job moved to a pool for PRs keeps clean-room on push.
 pub(crate) fn check_pr_job(
     file: &str,
     key: &str,
     job: &Node,
     all: &[(String, Node)],
+    event: &str,
     visited: &mut Vec<String>,
     d: &mut Vec<String>,
 ) {
-    if never_on_pr(job) {
+    if never_on_pr(job, event) {
         return;
     }
     let ctx = format!("pull_request job {file} {key}");
     if let Some(uses) = job.get("uses") {
-        check_pr_uses(&ctx, file, key, job, uses, all, visited, d);
+        check_pr_uses(&ctx, file, key, job, uses, all, event, visited, d);
         return;
     }
-    let pr = job_outcomes(&ctx, job, "pull_request", d);
-    check_pr_labels(&ctx, &pr, d);
+    let pr = job_outcomes(&ctx, job, event, d);
+    check_pr_labels(&ctx, event, &pr, d);
     let moved = pr
         .iter()
         .any(|l| !l.iter().any(|x| x == CLEAN_ROOM || x == GATE_SEAT));
@@ -100,6 +112,7 @@ pub(crate) fn check_pr_uses(
     job: &Node,
     uses: &Node,
     all: &[(String, Node)],
+    event: &str,
     visited: &mut Vec<String>,
     d: &mut Vec<String>,
 ) {
@@ -116,7 +129,7 @@ pub(crate) fn check_pr_uses(
         return;
     }
     if u.starts_with("./") {
-        check_local_callee(ctx, u, all, visited, d);
+        check_local_callee(ctx, u, all, event, visited, d);
     } else {
         let path = u.split('@').next().unwrap_or_default();
         if path == SOVEREIGN_CI {
@@ -129,27 +142,35 @@ pub(crate) fn check_pr_uses(
     }
 }
 
-/// The pull_request labels of a job: each leg must name a pool, never clean-room or only generic labels.
-pub(crate) fn check_pr_labels(ctx: &str, pr: &[Vec<String>], d: &mut Vec<String>) {
+/// The defect in one pool label set on `event`, if any: no labels, clean-room, or generic only.
+pub(crate) fn pool_defect(labels: &[String], event: &str) -> Option<String> {
+    if labels.is_empty() {
+        Some("runs-on collects no labels".into())
+    } else if labels.iter().any(|l| l == CLEAN_ROOM) {
+        Some(format!("can reach clean-room on a {event} event"))
+    } else if generic_only(labels) {
+        Some("runs on generic labels only".into())
+    } else {
+        None
+    }
+}
+
+/// The labels a job's legs can resolve to on `event`: each leg must name a pool.
+pub(crate) fn check_pr_labels(ctx: &str, event: &str, pr: &[Vec<String>], d: &mut Vec<String>) {
     for labels in pr {
-        if labels.is_empty() {
-            d.push(format!("{ctx} runs-on collects no labels"));
-        } else if labels.iter().any(|l| l == CLEAN_ROOM) {
-            d.push(format!(
-                "{ctx} can reach clean-room on a pull_request event"
-            ));
-        } else if labels.iter().all(|l| GENERIC.contains(&l.as_str())) {
-            d.push(format!("{ctx} runs on generic labels only"));
+        if let Some(defect) = pool_defect(labels, event) {
+            d.push(format!("{ctx} {defect}"));
         }
     }
 }
 
-/// Follows a local reusable workflow and checks each of its jobs as a pull_request job. The callee
+/// Follows a local reusable workflow and checks each of its jobs as a job on `event`. The callee
 /// is matched by its exact file name; case-colliding names are refused in `check_files`.
 pub(crate) fn check_local_callee(
     ctx: &str,
     u: &str,
     all: &[(String, Node)],
+    event: &str,
     visited: &mut Vec<String>,
     d: &mut Vec<String>,
 ) {
@@ -161,13 +182,14 @@ pub(crate) fn check_local_callee(
         ));
         return;
     };
-    if visited.iter().any(|v| v == cfile) {
+    let mark = format!("{event} {cfile}");
+    if visited.contains(&mark) {
         return;
     }
-    visited.push(cfile.clone());
+    visited.push(mark);
     if let Some(Node::Map { entries, .. }) = croot.get("jobs") {
         for e in entries {
-            check_pr_job(cfile, &e.key, &e.value, all, visited, d);
+            check_pr_job(cfile, &e.key, &e.value, all, event, visited, d);
         }
     }
 }
@@ -187,9 +209,11 @@ pub(crate) fn check_workflow(file: &str, root: &Node, all: &[(String, Node)], d:
         d.push(format!("{file}: top level is not a mapping"));
         return;
     };
-    let pr = triggers(root.get("on"))
-        .iter()
-        .any(|t| t == "pull_request" || t == "pull_request_target");
+    // Every PR event the workflow lists is evaluated: a job is PR-reachable if any of them reaches it.
+    let pr_events: Vec<String> = triggers(root.get("on"))
+        .into_iter()
+        .filter(|t| t == "pull_request" || t == "pull_request_target")
+        .collect();
     // A missing or non-mapping `jobs` is a defect, and the release-job check still runs below
     // (with no jobs), so every missing release job is named.
     let entries: &[Entry] = match root.get("jobs") {
@@ -204,8 +228,8 @@ pub(crate) fn check_workflow(file: &str, root: &Node, all: &[(String, Node)], d:
             d.push(format!("{file} {}: job is not a mapping", e.key));
             continue;
         }
-        if pr {
-            check_pr_job(file, &e.key, &e.value, all, &mut Vec::new(), d);
+        for event in &pr_events {
+            check_pr_job(file, &e.key, &e.value, all, event, &mut Vec::new(), d);
         }
         if RELEASE_JOBS.iter().any(|(f, j)| *f == file && *j == e.key) {
             check_release(file, &e.key, &e.value, d);
@@ -245,6 +269,9 @@ pub fn check_files(files: &[(&str, &str)]) -> Vec<String> {
             d.push(format!("release workflow missing: {f}"));
         }
     }
+    // One job reached on two PR events names the same defect twice: report it once.
+    d.sort();
+    d.dedup();
     d
 }
 

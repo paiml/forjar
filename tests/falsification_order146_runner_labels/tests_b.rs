@@ -301,3 +301,55 @@ fn local_callee_path_is_matched_exactly() {
         "local reusable workflow that is missing: ./.github/workflows/Audit.yml",
     );
 }
+
+// AGY7 finding 2: a top-level `runner` dimension is checked, not only `include`.
+#[test]
+fn matrix_runner_dimension_on_clean_room_fails() {
+    let mut f = good();
+    f[1].1 = "on:\n  pull_request:\njobs:\n  clippy:\n    runs-on: ${{ matrix.runner }}\n    strategy:\n      matrix:\n        runner: [tier2, clean-room]\n    steps:\n      - run: echo ok\n".into();
+    assert_fail(&f, "can reach clean-room on a pull_request event");
+}
+
+// AGY7 finding 2: an empty include list vacuously passed; it is refused.
+#[test]
+fn empty_matrix_include_is_refused() {
+    let mut f = good();
+    f[1].1 = "on:\n  pull_request:\njobs:\n  clippy:\n    runs-on: ${{ matrix.runner }}\n    strategy:\n      matrix:\n        include: []\n    steps:\n      - run: echo ok\n".into();
+    assert_fail(&f, "include is empty (refused)");
+}
+
+// AGY7 finding 5: matrix and include are schema positions; a case variant of a key there is refused.
+#[test]
+fn matrix_and_include_key_case_variants_are_refused() {
+    let variants = [
+        "on:\n  pull_request:\njobs:\n  clippy:\n    runs-on: ${{ matrix.runner }}\n    strategy:\n      Matrix:\n        runner: [tier2]\n    steps:\n      - run: echo ok\n",
+        "on:\n  pull_request:\njobs:\n  clippy:\n    runs-on: ${{ matrix.runner }}\n    strategy:\n      matrix:\n        Include:\n          - runner: [tier2]\n    steps:\n      - run: echo ok\n",
+        "on:\n  pull_request:\njobs:\n  clippy:\n    runs-on: ${{ matrix.runner }}\n    strategy:\n      matrix:\n        include:\n          - Runner: [tier2]\n    steps:\n      - run: echo ok\n",
+    ];
+    for v in variants {
+        let mut f = good();
+        f[1].1 = v.into();
+        assert_fail(&f, "non-canonical key case (refused)");
+    }
+}
+
+// AGY7 finding 6: a sovereign-ci PR caller naming only generic labels can land on clean-room.
+#[test]
+fn sovereign_call_with_generic_only_labels_fails() {
+    let mut f = good();
+    f.push((
+        "other.yml",
+        format!(
+            "on:\n{PR_TRIGGER}jobs:\n  call:\n    uses: paiml/.github/.github/workflows/sovereign-ci.yml@8adbee1d\n    with:\n      runs_on: '[\"self-hosted\",\"X64\"]'\n"
+        ),
+    ));
+    assert_fail(&f, "runs on generic labels only");
+}
+
+// AGY7 finding 7: an expression embedded in a scalar runs-on is refused, never taken as a label.
+#[test]
+fn embedded_expression_in_scalar_runs_on_is_refused() {
+    let mut f = good();
+    f[1].1 = "on:\n  pull_request:\njobs:\n  clippy:\n    runs-on: clean-${{ inputs.suffix }}\n    steps:\n      - run: echo ok\n".into();
+    assert_fail(&f, "an expression embedded in a scalar");
+}
