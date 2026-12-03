@@ -23,7 +23,8 @@ use std::path::{Path, PathBuf};
 const CLEAN_ROOM: &str = "clean-room";
 const GATE_SEAT: &str = "gate-light";
 const GENERIC: &[&str] = &["self-hosted", "x64", "arm64", "linux"];
-const NEVER_ON_PR: &str = "event_name != 'pull_request'";
+/// The one sovereign-ci reusable workflow the tree calls (ci.yml), with its `@ref` removed.
+const SOVEREIGN_CI: &str = "paiml/.github/.github/workflows/sovereign-ci.yml";
 /// Reusable calls whose provenance job signs on the runner input they pass, on same-repo PRs too.
 const SIGNING_CALLERS: &[(&str, &str)] = &[("ci.yml", "ci")];
 /// Release, tag, publish and sign jobs: clean-room on push.
@@ -316,6 +317,7 @@ enum Ex {
     Lit(Val),
     Ident(String),
     Eq(Box<Ex>, Box<Ex>),
+    Ne(Box<Ex>, Box<Ex>),
     And(Box<Ex>, Box<Ex>),
     Or(Box<Ex>, Box<Ex>),
 }
@@ -349,6 +351,8 @@ fn lex_one(cs: &[char], i: usize) -> Result<(Option<String>, usize), String> {
         Ok((Some(cs[i..=end].iter().collect()), end + 1))
     } else if c == '(' || c == ')' {
         Ok((Some(c.to_string()), i + 1))
+    } else if c == '!' && cs.get(i + 1) == Some(&'=') {
+        Ok((Some("!=".to_string()), i + 2))
     } else if matches!(c, '&' | '|' | '=') && next_is_same {
         Ok((Some(format!("{c}{c}")), i + 2))
     } else if is_word(c) {
@@ -406,11 +410,13 @@ impl Px {
 
     fn eq(&mut self) -> Result<Ex, String> {
         let l = self.atom()?;
-        if self.peek() == Some("==") {
-            self.i += 1;
-            return Ok(Ex::Eq(Box::new(l), Box::new(self.atom()?)));
-        }
-        Ok(l)
+        let op = match self.peek() {
+            Some("==") => Ex::Eq,
+            Some("!=") => Ex::Ne,
+            _ => return Ok(l),
+        };
+        self.i += 1;
+        Ok(op(Box::new(l), Box::new(self.atom()?)))
     }
 
     fn atom(&mut self) -> Result<Ex, String> {
@@ -453,6 +459,7 @@ fn eval(e: &Ex, env: &HashMap<String, Val>) -> Result<Val, String> {
             .cloned()
             .ok_or_else(|| format!("unknown value {n}"))?,
         Ex::Eq(a, b) => Val::Bool(eval(a, env)? == eval(b, env)?),
+        Ex::Ne(a, b) => Val::Bool(eval(a, env)? != eval(b, env)?),
         Ex::And(a, b) => {
             let l = eval(a, env)?;
             if l.truthy() {
@@ -476,7 +483,7 @@ fn idents(e: &Ex, out: &mut Vec<String>) {
     match e {
         Ex::Ident(n) => out.push(n.clone()),
         Ex::Lit(_) => {}
-        Ex::Eq(a, b) | Ex::And(a, b) | Ex::Or(a, b) => {
+        Ex::Eq(a, b) | Ex::Ne(a, b) | Ex::And(a, b) | Ex::Or(a, b) => {
             idents(a, out);
             idents(b, out);
         }
@@ -540,7 +547,8 @@ fn outcomes(text: &str, event: &str) -> Result<Vec<Vec<String>>, String> {
         let labels = match eval(&e, &env)? {
             Val::Str(s) => labels_from_str(&s)?,
             Val::Arr(a) => a.iter().map(|l| l.to_lowercase()).collect(),
-            _ => Vec::new(),
+            // A boolean or null is not a label set: refuse it rather than check nothing.
+            Val::Bool(_) | Val::Null => return Err("not a label list".into()),
         };
         outs.push(labels);
     }
@@ -624,10 +632,34 @@ fn job_outcomes(ctx: &str, job: &Node, event: &str, d: &mut Vec<String>) -> Vec<
     }
 }
 
+/// True only when the job's `if:` evaluates to a falsy value for a pull_request event. Any `if:` the
+/// evaluator cannot decide (an unknown context, `contains()`, `needs.*`, `vars.*` unset, a parse
+/// error) means the job may run on a PR, so it is checked.
 fn never_on_pr(job: &Node) -> bool {
-    job.get("if")
-        .and_then(Node::text)
-        .is_some_and(|t| t.contains(NEVER_ON_PR))
+    let Some(text) = job.get("if").and_then(Node::text) else {
+        return false;
+    };
+    let trimmed = text.trim();
+    let expr = trimmed
+        .strip_prefix("${{")
+        .and_then(|x| x.strip_suffix("}}"))
+        .unwrap_or(trimmed);
+    let Ok(tokens) = lex(expr.trim()) else {
+        return false;
+    };
+    let mut p = Px { t: tokens, i: 0 };
+    let Ok(e) = p.or() else {
+        return false;
+    };
+    if p.i != p.t.len() {
+        return false;
+    }
+    let mut env = HashMap::new();
+    env.insert(
+        "github.event_name".to_string(),
+        Val::Str("pull_request".to_string()),
+    );
+    matches!(eval(&e, &env), Ok(v) if !v.truthy())
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -736,11 +768,11 @@ fn check_pr_uses(
     };
     if u.starts_with("./") {
         check_local_callee(ctx, u, all, visited, d);
-    } else if u.contains("sovereign-ci.yml") {
-        check_sovereign(file, key, job, d);
     } else {
         let path = u.split('@').next().unwrap_or_default();
-        if !REMOTE_REUSABLE_ALLOWLIST.contains(&path) {
+        if path == SOVEREIGN_CI {
+            check_sovereign(file, key, job, d);
+        } else if !REMOTE_REUSABLE_ALLOWLIST.contains(&path) {
             d.push(format!(
                 "{ctx} calls an unlisted remote reusable workflow: {path}"
             ));
@@ -1188,6 +1220,64 @@ fn job_that_never_runs_on_pr_is_not_checked_for_pr_routing() {
     let mut f = good();
     edit(&mut f, "lint.yml", "  clippy:", "  guard:\n    if: github.event_name != 'pull_request'\n    runs-on: [self-hosted, clean-room, X64]\n    steps:\n      - run: echo ok\n  clippy:");
     assert_pass(&f);
+}
+
+/// lint.yml (pull_request trigger) with one extra clean-room job whose `if:` is `cond`.
+fn guarded_clean_room_job(cond: &str) -> Files {
+    let mut f = good();
+    edit(
+        &mut f,
+        "lint.yml",
+        "  clippy:",
+        &format!("  guard:\n    if: {cond}\n    runs-on: {CLEAN}\n    steps:\n      - run: echo ok\n  clippy:"),
+    );
+    f
+}
+
+#[test]
+fn proofs_form_guard_on_clean_room_pr_job_fails() {
+    // A label `contains()` cannot be decided, so the job may run on a labelled PR: it is checked.
+    let f = guarded_clean_room_job(
+        "github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'proofs')",
+    );
+    assert_fail(&f, "can reach clean-room on a pull_request event");
+}
+
+#[test]
+fn undecidable_needs_if_on_clean_room_pr_job_fails() {
+    let f = guarded_clean_room_job("needs.classify.outputs.code == 'true'");
+    assert_fail(&f, "can reach clean-room on a pull_request event");
+}
+
+#[test]
+fn plain_never_on_pr_guard_on_clean_room_passes() {
+    assert_pass(&guarded_clean_room_job(
+        "github.event_name != 'pull_request'",
+    ));
+}
+
+#[test]
+fn wrapped_never_on_pr_guard_on_clean_room_passes() {
+    assert_pass(&guarded_clean_room_job(
+        "${{ github.event_name != 'pull_request' }}",
+    ));
+}
+
+#[test]
+fn foreign_owner_sovereign_ci_is_an_unlisted_remote() {
+    for uses in [
+        "someone/repo/.github/workflows/sovereign-ci.yml@x",
+        "paiml/.github/.github/workflows/sovereign-ci.yml-fork@x",
+    ] {
+        let mut f = good();
+        edit(
+            &mut f,
+            "lint.yml",
+            "  clippy:",
+            &format!("  call:\n    uses: {uses}\n    with:\n      runs_on: '[\"self-hosted\",\"tier2\",\"X64\"]'\n  clippy:"),
+        );
+        assert_fail(&f, "calls an unlisted remote reusable workflow");
+    }
 }
 
 #[test]
