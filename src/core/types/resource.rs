@@ -1,17 +1,13 @@
 //! Resource type definitions: Resource, ResourceType, MachineTarget.
 
-use super::backup_sync_types::BackupSpec;
-use super::cloud_instance_types::CloudSpec;
-use super::disk_budget_types::DiskBudgetSpec;
-use super::lifecycle_rules::LifecycleRules;
-use super::nas_archive_types::ArchiveSpec;
-use super::output_equivalence::OutputEquivalence;
 use super::resource_enums::{MachineTarget, ResourceType};
 use super::s3_bucket_types::S3Spec;
 use super::service_exec_types::ExecParity;
 use super::service_mode_types::RestartPolicy;
-use super::sqs_queue_types::SqsSpec;
 use super::task_types::{HealthCheck, PipelineStage, QualityGate, TaskMode};
+use super::{backup_sync_types::BackupSpec, cloud_instance_types::CloudSpec};
+use super::{disk_budget_types::DiskBudgetSpec, lifecycle_rules::LifecycleRules};
+use super::{nas_archive_types::ArchiveSpec, output_equivalence::OutputEquivalence};
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -496,8 +492,7 @@ pub struct Resource {
 
     /// W04: `sqs_queue` declaration fields.
     #[serde(flatten)]
-    pub sqs: SqsSpec,
-
+    pub sqs: crate::core::types::sqs_queue_types::SqsSpec,
     #[serde(flatten)]
     pub ami: super::ami_bake_types::AmiBakeSpec,
     #[serde(flatten)]
