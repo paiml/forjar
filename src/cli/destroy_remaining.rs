@@ -2,12 +2,12 @@
 //! a destroy records (forjar#449, forjar#1590 defect 1).
 
 use super::destroy::destroy_target_machines;
-use crate::core::types;
+use crate::core::{state, types};
 use std::path::Path;
 
 /// forjar#449: `config` with each destroyed resource narrowed to the machines
 /// it still exists on, and dropped once it exists on none (see the generation
-/// note in [`cmd_destroy`]). A generation must not declare a resource on a
+/// note in [`cmd_destroy`](super::destroy::cmd_destroy)). A generation must not declare a resource on a
 /// machine this run destroyed it on, or `undo` to it re-creates it there.
 pub(super) fn config_without(
     config: &types::ForjarConfig,
@@ -72,23 +72,45 @@ pub(super) fn held_before_run(
     config: &types::ForjarConfig,
     state_dir: &Path,
 ) -> std::collections::HashMap<String, std::collections::HashSet<String>> {
-    match super::helpers_state::load_machine_locks(config, state_dir, None) {
-        Ok(locks) => locks
-            .into_iter()
-            .map(|(machine, lock)| (machine, lock.resources.keys().cloned().collect()))
-            .collect(),
-        Err(_) => {
-            let mut assumed: std::collections::HashMap<String, std::collections::HashSet<String>> =
-                std::collections::HashMap::new();
-            for (id, res) in &config.resources {
-                for machine in destroy_target_machines(res, None) {
-                    assumed
-                        .entry(machine.to_string())
-                        .or_default()
-                        .insert(id.clone());
-                }
+    // Every machine a resource targets, declared or not: a resource may name an
+    // undeclared localhost, and its lock still records what the run holds.
+    let mut held = std::collections::HashMap::new();
+    for machine in target_machines(config) {
+        match state::load_lock(state_dir, &machine) {
+            Ok(Some(lock)) => {
+                held.insert(machine, lock.resources.keys().cloned().collect());
             }
-            assumed
+            Ok(None) => {}
+            Err(_) => return assume_all_held(config),
         }
     }
+    held
+}
+
+/// Every machine name some resource targets, `-m` not applied.
+fn target_machines(config: &types::ForjarConfig) -> std::collections::BTreeSet<String> {
+    config
+        .resources
+        .values()
+        .flat_map(|res| destroy_target_machines(res, None))
+        .map(str::to_string)
+        .collect()
+}
+
+/// Every resource on every machine it targets: the held map when a lock cannot
+/// be read, the pre-fix behaviour.
+fn assume_all_held(
+    config: &types::ForjarConfig,
+) -> std::collections::HashMap<String, std::collections::HashSet<String>> {
+    let mut assumed: std::collections::HashMap<String, std::collections::HashSet<String>> =
+        std::collections::HashMap::new();
+    for (id, res) in &config.resources {
+        for machine in destroy_target_machines(res, None) {
+            assumed
+                .entry(machine.to_string())
+                .or_default()
+                .insert(id.clone());
+        }
+    }
+    assumed
 }

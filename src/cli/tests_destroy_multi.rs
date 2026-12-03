@@ -149,3 +149,47 @@ fn absent_state_dir_keeps_everything_not_destroyed() {
         "g was not destroyed, so it must stay even with no state dir"
     );
 }
+
+// A resource may target an undeclared localhost (parser/validation.rs accepts
+// it). Outside -m it is not destroyed, so it stays in the generation even with
+// no lock recorded for localhost.
+#[test]
+fn undeclared_localhost_outside_m_stays_in_the_generation() {
+    let mut config = minimal_config("t", vec![("f", "x"), ("g", "y")]);
+    config.resources.get_mut("g").unwrap().machine =
+        types::MachineTarget::Single("localhost".into());
+    let held = held(&[("local", "f")]);
+    let mut destroyed = HashMap::new();
+    destroyed.insert("local".to_string(), vec!["f".to_string()]);
+    let produced = config_without(&config, &destroyed, &held);
+    assert!(
+        !produced.resources.contains_key("f"),
+        "f was destroyed on its only machine, so it is dropped"
+    );
+    assert!(
+        produced.resources.contains_key("g"),
+        "g on undeclared localhost was not destroyed, so it stays"
+    );
+}
+
+// A lock that cannot be read (corrupt file) makes held_before_run assume every
+// target holds every resource it names, the pre-fix behaviour.
+#[test]
+fn held_before_run_assumes_every_target_holds_when_a_lock_is_unreadable() {
+    let mut config = minimal_config("t", vec![("f", "x")]);
+    config.resources.get_mut("f").unwrap().machine =
+        types::MachineTarget::Multiple(vec!["local".into(), "localhost".into()]);
+    let state_dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(state_dir.path().join("local")).unwrap();
+    std::fs::write(
+        state_dir.path().join("local").join("state.lock.yaml"),
+        "resources: [",
+    )
+    .unwrap();
+    let held = held_before_run(&config, state_dir.path());
+    assert!(held["local"].contains("f"), "unreadable local lock: f assumed held");
+    assert!(
+        held["localhost"].contains("f"),
+        "unreadable lock: every target assumed to hold f, undeclared localhost too"
+    );
+}
