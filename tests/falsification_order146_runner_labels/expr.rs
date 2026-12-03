@@ -3,8 +3,9 @@ use super::*;
 // ---------------------------------------------------------------------------------------------
 // `${{ ... }}` evaluation: lexer, parser, evaluator. The model knows ONE context,
 // `github.event_name`, bound to the event being checked. Every other context (`vars.*`,
-// `secrets.*`, `inputs.*`, `env.*`, `matrix.*`, ...) is UNKNOWN: an expression whose result, or
-// whose branch choice, depends on one is refused. Nothing is enumerated and nothing is assumed.
+// `secrets.*`, `inputs.*`, `env.*`, `matrix.*`, ...) is UNKNOWN. A comparison on one is an unknown
+// boolean: `eval_outcomes` explores both outcomes. An unknown value used as a label, or in any
+// way that cannot be split into true/false, is refused. Nothing is assumed.
 // ---------------------------------------------------------------------------------------------
 
 #[derive(Clone, Debug, PartialEq)]
@@ -195,32 +196,102 @@ pub(crate) fn gh_eq(a: &Val, b: &Val) -> Result<bool, String> {
     })
 }
 
-pub(crate) fn eval(e: &Ex, env: &HashMap<String, Val>) -> Result<Val, String> {
+/// Choices an evaluation may take at its unknown booleans, replayed from a prefix.
+pub(crate) struct Replay {
+    choices: Vec<bool>,
+    used: usize,
+    exhausted: bool,
+}
+
+/// At most this many unknown booleans in one expression: 2^8 paths is the explored bound.
+pub(crate) const MAX_UNKNOWN: usize = 8;
+
+/// The value of an operand of `==`/`!=`: `None` when it is an unknown context (the comparison
+/// is then an unknown boolean); otherwise the operand's value.
+fn operand(e: &Ex, env: &HashMap<String, Val>, r: &mut Replay) -> Result<Option<Val>, String> {
+    match e {
+        Ex::Ident(n) if !env.contains_key(n) => Ok(None),
+        _ => eval(e, env, r).map(Some),
+    }
+}
+
+/// The next unknown boolean. Past the replayed prefix it is marked exhausted and placeholder-false;
+/// the driver then extends the prefix both ways.
+fn choose(r: &mut Replay) -> bool {
+    let b = if r.used < r.choices.len() {
+        r.choices[r.used]
+    } else {
+        r.exhausted = true;
+        false
+    };
+    r.used += 1;
+    b
+}
+
+pub(crate) fn eval(e: &Ex, env: &HashMap<String, Val>, r: &mut Replay) -> Result<Val, String> {
     Ok(match e {
         Ex::Lit(v) => v.clone(),
         Ex::Ident(n) => env
             .get(n)
             .cloned()
             .ok_or_else(|| format!("unknown context {n} (refused)"))?,
-        Ex::Eq(a, b) => Val::Bool(gh_eq(&eval(a, env)?, &eval(b, env)?)?),
-        Ex::Ne(a, b) => Val::Bool(!gh_eq(&eval(a, env)?, &eval(b, env)?)?),
+        Ex::Eq(a, b) | Ex::Ne(a, b) => {
+            let x = operand(a, env, r)?;
+            let y = operand(b, env, r)?;
+            let eq = match (x, y) {
+                (Some(x), Some(y)) => gh_eq(&x, &y)?,
+                // Rule 3: a comparison that reads an unknown context is an unknown boolean.
+                _ => choose(r),
+            };
+            Val::Bool(if matches!(e, Ex::Eq(..)) { eq } else { !eq })
+        }
         Ex::And(a, b) => {
-            let l = eval(a, env)?;
+            let l = eval(a, env, r)?;
             if l.truthy()? {
-                eval(b, env)?
+                eval(b, env, r)?
             } else {
                 l
             }
         }
         Ex::Or(a, b) => {
-            let l = eval(a, env)?;
+            let l = eval(a, env, r)?;
             if l.truthy()? {
                 l
             } else {
-                eval(b, env)?
+                eval(b, env, r)?
             }
         }
     })
+}
+
+/// Every value `e` can take on `event`: one per path through its unknown booleans. An unknown
+/// value that is not a comparison (a bare `vars.*`) is still refused by `eval`.
+pub(crate) fn eval_outcomes(e: &Ex, env: &HashMap<String, Val>) -> Result<Vec<Val>, String> {
+    let mut stack: Vec<Vec<bool>> = vec![Vec::new()];
+    let mut out = Vec::new();
+    while let Some(prefix) = stack.pop() {
+        let mut r = Replay {
+            choices: prefix.clone(),
+            used: 0,
+            exhausted: false,
+        };
+        let res = eval(e, env, &mut r);
+        if r.exhausted {
+            if prefix.len() >= MAX_UNKNOWN {
+                return Err(format!(
+                    "more than {MAX_UNKNOWN} unknown comparisons (refused)"
+                ));
+            }
+            for b in [false, true] {
+                let mut p = prefix.clone();
+                p.push(b);
+                stack.push(p);
+            }
+        } else {
+            out.push(res?);
+        }
+    }
+    Ok(out)
 }
 
 /// The only context the model binds: `github.event_name`, for one event.
@@ -331,18 +402,20 @@ pub(crate) fn outcomes(text: &str, event: &str) -> Result<Vec<Vec<String>>, Stri
         return Ok(vec![scalar_label(text)?]);
     }
     let e = parse_expr(t)?;
-    let labels = match eval(&e, &event_env(event))? {
-        Val::Str(s) => scalar_label(&s)?,
-        Val::Arr(a) => {
-            if a.iter().any(|l| is_null_spelling(l)) {
-                return Err("null label (refused)".into());
+    eval_outcomes(&e, &event_env(event))?
+        .into_iter()
+        .map(|v| match v {
+            Val::Str(s) => scalar_label(&s),
+            Val::Arr(a) => {
+                if a.iter().any(|l| is_null_spelling(l)) {
+                    return Err("null label (refused)".into());
+                }
+                Ok(a.iter().map(|l| l.to_lowercase()).collect())
             }
-            a.iter().map(|l| l.to_lowercase()).collect()
-        }
-        // A boolean or null is not a label set: refuse it rather than check nothing.
-        Val::Bool(_) | Val::Null => return Err("not a label list".into()),
-    };
-    Ok(vec![labels])
+            // A boolean or null is not a label set: refuse it rather than check nothing.
+            Val::Bool(_) | Val::Null => Err("not a label list".into()),
+        })
+        .collect()
 }
 
 /// The label sets a job's `runs-on` can resolve to on `event`. Empty means a defect was recorded.
@@ -402,5 +475,8 @@ pub(crate) fn never_on_pr(job: &Node, event: &str) -> bool {
     let Ok(e) = parse_expr(text) else {
         return false;
     };
-    matches!(eval(&e, &event_env(event)), Ok(v) if matches!(v.truthy(), Ok(false)))
+    matches!(
+        eval_outcomes(&e, &event_env(event)),
+        Ok(vs) if !vs.is_empty() && vs.iter().all(|v| matches!(v.truthy(), Ok(false)))
+    )
 }

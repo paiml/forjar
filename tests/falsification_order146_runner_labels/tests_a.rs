@@ -19,18 +19,19 @@ fn pr_job_on_clean_room_fails() {
     assert_fail(&f, "can reach clean-room on a pull_request event");
 }
 
-// AGY7 finding 3 changed this fixture's verdict: `vars.*` is an unknown context, so the expression
-// is refused ("cannot be evaluated"). The clean-room fallback it hides is still a FAIL.
+// `vars.*` is an unknown boolean: a comparison on it explores both outcomes. The false outcome
+// reaches the clean-room fallback on a pull_request run, so this is a FAIL naming clean-room.
 #[test]
 fn pr_expression_with_clean_room_fallback_reachable_fails() {
     let mut f = good();
     f[0].1 = ci_yml(
         r#"${{ (github.event_name == 'pull_request' && vars.PR_SPOT_OPTIN == '1' && fromJSON('["self-hosted","tier2","X64"]')) || fromJSON('["self-hosted","clean-room","X64"]') }}"#,
     );
-    assert_fail(&f, "cannot be evaluated");
+    assert_fail(&f, "can reach clean-room on a pull_request event");
 }
 
-// The `vars.*` burst clause is gone from the tree (AGY7 finding 3); the definite pool branches stay.
+// The spot clause with definite pool branches: both outcomes of the unknown boolean give a pool
+// label on PR, so the expression passes.
 #[test]
 fn pr_spot_expression_with_definite_pool_branch_passes() {
     let mut f = good();
@@ -38,6 +39,45 @@ fn pr_spot_expression_with_definite_pool_branch_passes() {
         r#"${{ (github.event_name == 'pull_request' && fromJSON('["self-hosted","burst-x64","burst-public"]')) || (github.event_name == 'pull_request' && fromJSON('["self-hosted","tier2","X64"]')) || fromJSON('["self-hosted","clean-room","X64"]') }}"#,
     );
     assert_pass(&f);
+}
+
+// ORDER 146 rule 3 (ruling): the exact lockfile runs-on at d3ad15e7, with the spot clause on
+// `vars.PR_SPOT_OPTIN == '1'`, must pass: both outcomes give literal labels.
+#[test]
+fn d3ad15e7_lockfile_runs_on_passes() {
+    let mut f = good();
+    f[0].1 = ci_yml(
+        r#"${{ (github.event_name == 'pull_request' && vars.PR_SPOT_OPTIN == '1') && fromJSON('["self-hosted","burst-x64","burst-public"]') || (github.event_name == 'pull_request' && fromJSON('["self-hosted","tier2","X64"]')) || fromJSON('["self-hosted","clean-room","X64"]') }}"#,
+    );
+    assert_pass(&f);
+}
+
+// The same shape at d3ad15e7 for lint.yml's BURST_OPTIN clause passes.
+#[test]
+fn d3ad15e7_lint_burst_runs_on_passes() {
+    let mut f = good();
+    edit(
+        &mut f,
+        "lint.yml",
+        TIER2_EXPR,
+        r#"${{ (github.event_name == 'pull_request' && vars.BURST_OPTIN == '1') && fromJSON('["self-hosted","burst-x64"]') || (github.event_name == 'pull_request' && fromJSON('["self-hosted","tier2"]')) || fromJSON('["self-hosted","clean-room"]') }}"#,
+    );
+    assert_pass(&f);
+}
+
+// Rule 3: a comparison on an unknown context is an unknown boolean, not a refusal. A literal
+// other than "1" still explores both outcomes, so the false outcome's clean-room fallback is found.
+#[test]
+fn unknown_comparison_with_literal_true_explores_both_outcomes() {
+    let mut f = good();
+    f[0].1 = ci_yml(
+        r#"${{ (github.event_name == 'pull_request' && vars.PR_SPOT_OPTIN == 'true' && fromJSON('["self-hosted","burst-x64","burst-public"]')) || (github.event_name == 'pull_request' && fromJSON('["self-hosted","tier2","X64"]')) || fromJSON('["self-hosted","clean-room","X64"]') }}"#,
+    );
+    assert_pass(&f);
+    f[0].1 = ci_yml(
+        r#"${{ (github.event_name == 'pull_request' && vars.PR_SPOT_OPTIN == 'true' && fromJSON('["self-hosted","tier2","X64"]')) || fromJSON('["self-hosted","clean-room","X64"]') }}"#,
+    );
+    assert_fail(&f, "can reach clean-room on a pull_request event");
 }
 
 // usf-cop review of d3ad15e7 (paiml/forjar#1652, agy AGY7). One test per finding.

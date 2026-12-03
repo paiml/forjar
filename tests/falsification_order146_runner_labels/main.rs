@@ -5,9 +5,12 @@
 //! - a job of a pull_request workflow (skipped only when its `if:` excludes the event) cannot
 //!   reach clean-room on any PR event the workflow lists (`pull_request`, `pull_request_target`),
 //!   each evaluated with its own `github.event_name`. The model binds that one context and nothing
-//!   else: an expression whose result or branch depends on any other context (`vars.*`, `inputs.*`,
-//!   `secrets.*`, `env.*`, ...) is REFUSED. String `==` is case-insensitive, mixed-type coercion is
-//!   modelled for null, booleans and '', and any comparison the model cannot decide is refused;
+//!   else. A comparison that reads any other context (`vars.*`, `inputs.*`, `secrets.*`, `env.*`,
+//!   ...) is an UNKNOWN BOOLEAN: every outcome (true and false) is explored, and every resulting
+//!   label set is checked. REFUSED: an unknown value that becomes a label or a runs-on result
+//!   (`vars.RUNNER || fromJSON(...)`), or an unknown used in a way that cannot be split into
+//!   true/false. String `==` is case-insensitive, mixed-type coercion is modelled for null,
+//!   booleans and '', and any comparison the model cannot decide is refused;
 //! - a job that a pull_request run sends to a pool keeps clean-room on push (gate-light seats
 //!   excepted), so the move is for pull_request events only;
 //! - a pull_request call to sovereign-ci.yml passes its runner input without clean-room, except
