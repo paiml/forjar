@@ -100,13 +100,52 @@ fn config_without_ignores_a_machine_whose_lock_lost_the_resource_in_an_earlier_r
     let mut config = minimal_config("t", vec![("f", "x")]);
     config.resources.get_mut("f").unwrap().machine =
         types::MachineTarget::Multiple(vec!["a".into(), "b".into()]);
-    // Before this run: a no longer holds f (the earlier destroy), b still does.
-    let held = held(&[("b", "f")]);
+    // Before this run: a's lock was read and no longer holds f (the earlier
+    // destroy), b still does.
+    let mut held = held(&[("b", "f")]);
+    held.insert("a".to_string(), HashSet::new());
     let mut destroyed = HashMap::new();
     destroyed.insert("b".to_string(), vec!["f".to_string()]);
     let produced = config_without(&config, &destroyed, &held);
     assert!(
         !produced.resources.contains_key("f"),
         "f is on no machine after this run, so it must not be recorded on a"
+    );
+}
+
+// A destroy that failed on a machine whose lock is absent must leave the
+// resource there: no readable lock is no proof that the resource is gone.
+#[test]
+fn a_failed_destroy_on_a_machine_with_no_lock_keeps_the_resource() {
+    let mut config = minimal_config("t", vec![("f", "x")]);
+    config.resources.get_mut("f").unwrap().machine =
+        types::MachineTarget::Multiple(vec!["a".into(), "b".into()]);
+    // b's lock was read and holds f; a has no lock file. The destroy failed on
+    // both, so nothing is recorded as destroyed.
+    let held = held(&[("b", "f")]);
+    let destroyed = HashMap::new();
+    let produced = config_without(&config, &destroyed, &held);
+    assert!(
+        produced.resources.contains_key("f"),
+        "f still exists on a and b, so the generation must keep it"
+    );
+}
+
+// With no state dir at all, every target has no readable lock, so nothing
+// that was not destroyed is dropped from the generation.
+#[test]
+fn absent_state_dir_keeps_everything_not_destroyed() {
+    let config = minimal_config("t", vec![("f", "x"), ("g", "y")]);
+    let held = HashMap::new();
+    let mut destroyed = HashMap::new();
+    destroyed.insert("local".to_string(), vec!["f".to_string()]);
+    let produced = config_without(&config, &destroyed, &held);
+    assert!(
+        !produced.resources.contains_key("f"),
+        "f was destroyed on its only machine, so it is dropped"
+    );
+    assert!(
+        produced.resources.contains_key("g"),
+        "g was not destroyed, so it must stay even with no state dir"
     );
 }

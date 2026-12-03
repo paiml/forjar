@@ -37,10 +37,12 @@ pub(super) fn machine_target(mut machines: Vec<String>) -> types::MachineTarget 
     types::MachineTarget::Multiple(machines)
 }
 
-/// The machines `id` still exists on after this run: every target whose lock
-/// held `id` before this run and that this run did not destroy it on. A failed
-/// destroy leaves the resource on its machine. A machine whose lock already
-/// lacked `id` (an earlier run destroyed it there) does not hold it now.
+/// The machines `id` still exists on after this run: every target that held
+/// `id` before this run and that this run did not destroy it on. A failed
+/// destroy leaves the resource on its machine. A target whose lock was read and
+/// lacked `id` (an earlier run destroyed it there) does not hold it now. A
+/// target with no readable lock (absent lock file or state dir) counts as
+/// holding it, so a resource is only dropped on proof that it is gone.
 fn machines_remaining(
     id: &str,
     res: &types::Resource,
@@ -49,7 +51,7 @@ fn machines_remaining(
 ) -> Vec<String> {
     destroy_target_machines(res, None)
         .into_iter()
-        .filter(|machine| held.get(*machine).is_some_and(|ids| ids.contains(id)))
+        .filter(|machine| held.get(*machine).is_none_or(|ids| ids.contains(id)))
         .filter(|machine| {
             !destroyed
                 .get(*machine)
@@ -61,10 +63,11 @@ fn machines_remaining(
 
 /// Which resource ids each configured machine's lock holds before this run,
 /// across every machine (the `-m` filter does not apply: a machine outside it
-/// still counts toward what the generation records). A missing lock means the
-/// machine holds nothing. If any lock cannot be read, every machine a resource
-/// targets is assumed to hold it: the pre-fix behaviour, so an unreadable lock
-/// never drops a resource from the recorded config.
+/// still counts toward what the generation records). A machine with no lock
+/// file has no entry, and `machines_remaining` counts it as holding everything.
+/// If any lock cannot be read, every machine a resource targets is assumed to
+/// hold it: the pre-fix behaviour, so an unreadable lock never drops a resource
+/// from the recorded config.
 pub(super) fn held_before_run(
     config: &types::ForjarConfig,
     state_dir: &Path,
