@@ -123,16 +123,30 @@ pub(crate) fn collect_policy_invariants(
                 scope: "global".to_string(),
                 status,
             }),
-            (_, _, Some(cf)) if policy.condition_value.is_some() => {
+            // The evaluator reads condition_field only for deny, warn and assert;
+            // require and limit ignore it, so they emit no condition invariant.
+            (_, _, Some(cf))
+                if policy.condition_value.is_some()
+                    && !matches!(
+                        policy.rule_type,
+                        PolicyRuleType::Require | PolicyRuleType::Limit
+                    ) =>
+            {
                 let cv = policy.condition_value.as_deref().unwrap_or_default();
-                let (category, expression) = match policy.rule_type {
-                    PolicyRuleType::Assert => {
-                        ("policy", format!("every resource has {cf} == '{cv}'"))
-                    }
-                    _ => ("security", format!("no resource has {cf} == '{cv}'")),
+                let (id, category, expression) = match policy.rule_type {
+                    PolicyRuleType::Assert => (
+                        format!("policy-assert-{cf}"),
+                        "policy",
+                        format!("every resource has {cf} == '{cv}'"),
+                    ),
+                    _ => (
+                        format!("policy-deny-{cf}"),
+                        "security",
+                        format!("no resource has {cf} == '{cv}'"),
+                    ),
                 };
                 invariants.push(Invariant {
-                    id: format!("policy-deny-{cf}"),
+                    id,
                     category: category.to_string(),
                     expression,
                     scope: "global".to_string(),
