@@ -5,6 +5,8 @@
 //! open on prod" are expressed as policy rules and verified against state.
 
 use super::helpers::*;
+use crate::core::parser::{matches_scope, resource_has_field};
+use crate::core::types::PolicyRule;
 use std::path::Path;
 
 /// An invariant to monitor at runtime.
@@ -99,7 +101,7 @@ fn collect_policy_invariants(
                 category: "policy".to_string(),
                 expression: format!("all resources have field '{field}'"),
                 scope: "global".to_string(),
-                status: check_field_invariant(config, field),
+                status: check_field_invariant(config, policy, field),
             });
         }
         if let (Some(ref cf), Some(ref cv)) = (&policy.condition_field, &policy.condition_value) {
@@ -190,15 +192,14 @@ fn collect_state_invariants(
 
 fn check_field_invariant(
     config: &crate::core::types::ForjarConfig,
+    rule: &PolicyRule,
     field: &str,
 ) -> InvariantStatus {
-    let all_have = config.resources.values().all(|r| match field {
-        "tags" => !r.tags.is_empty(),
-        "depends_on" => !r.depends_on.is_empty(),
-        "name" => r.name.is_some(),
-        "path" => r.path.is_some(),
-        _ => true,
-    });
+    // Same predicate as the evaluator: an in-scope resource lacking the field violates.
+    let all_have = config
+        .resources
+        .values()
+        .all(|r| !matches_scope(rule, r) || resource_has_field(r, field));
     if all_have {
         InvariantStatus::Satisfied
     } else {

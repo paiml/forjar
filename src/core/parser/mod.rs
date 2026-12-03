@@ -92,7 +92,7 @@ pub use policy::{
 // Crate-internal: `core::policy_coverage` reports coverage with the SAME
 // predicate the evaluator enforces with. Not `pub` — a second public scope
 // matcher is how the two drifted apart in the first place.
-pub(crate) use policy::matches_scope;
+pub(crate) use policy::{matches_scope, resource_has_field};
 pub use recipes::expand_recipes;
 
 /// Recognized CPU architectures for the `arch` field.
