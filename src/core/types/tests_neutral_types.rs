@@ -87,3 +87,82 @@ fn queue_unknown_key_rejected() {
         .expect_err("misspelt key must be refused");
     assert!(err.to_string().contains("queue_ordred"), "{err}");
 }
+
+#[test]
+fn workflow_roundtrip_keeps_routes_and_steps() {
+    let w: WorkflowSpec = roundtrip(
+        r#"
+wf_name: gh-webhook-router
+wf_class: durable
+wf_identity: router-id
+wf_log_sink: router-logs
+wf_tracing: true
+wf_release_channel: live
+wf_routes:
+  - {consumer: agents, queue: agents, dead_letter: agents-dlq, order_by: "repository#pr_number", order_by_fallback: repository, events: [pull_request, check_run]}
+wf_start_at: route
+wf_steps:
+  route:
+    choice:
+      - when: {path: $.event, in: [pull_request]}
+        next: select
+    default: drop
+  drop: {succeed: true}
+"#,
+    );
+    assert_eq!(w.wf_routes.len(), 1);
+    assert_eq!(w.wf_routes[0].events, ["pull_request", "check_run"]);
+    assert_eq!(w.wf_steps.len(), 2);
+}
+
+#[test]
+fn workflow_unknown_key_rejected_at_top_and_in_route() {
+    let top = serde_yaml_ng::from_str::<WorkflowSpec>("wf_name: r\nwf_clas: durable\n")
+        .expect_err("misspelt key must be refused");
+    assert!(top.to_string().contains("wf_clas"), "{top}");
+    let route = serde_yaml_ng::from_str::<WorkflowSpec>(
+        "wf_routes:\n  - {consumer: a, queue: a, extra: 1}\n",
+    )
+    .expect_err("unknown route key must be refused");
+    assert!(route.to_string().contains("extra"), "{route}");
+}
+
+#[test]
+fn service_identity_roundtrip_keeps_grants() {
+    let s: ServiceIdentitySpec = roundtrip(
+        r#"
+identity_name: gh-webhook-router
+identity_for: workflow
+identity_grants:
+  - {to: agents, verbs: [send]}
+  - {to: secret:fleet/gh-webhook-secret, verbs: [read]}
+"#,
+    );
+    assert_eq!(s.identity_grants.len(), 2);
+    assert_eq!(s.identity_grants[0].to.as_deref(), Some("agents"));
+}
+
+#[test]
+fn service_identity_unknown_key_rejected_at_top_and_in_grant() {
+    let top = serde_yaml_ng::from_str::<ServiceIdentitySpec>("identity_nam: x\n")
+        .expect_err("misspelt key must be refused");
+    assert!(top.to_string().contains("identity_nam"), "{top}");
+    let grant = serde_yaml_ng::from_str::<ServiceIdentitySpec>(
+        "identity_grants:\n  - {to: a, verb: [send]}\n",
+    )
+    .expect_err("unknown grant key must be refused");
+    assert!(grant.to_string().contains("verb"), "{grant}");
+}
+
+#[test]
+fn log_sink_roundtrip_keeps_retention() {
+    let l: LogSinkSpec = roundtrip("log_name: gh-webhook-receiver\nlog_retention_days: 30\n");
+    assert_eq!(l.log_retention_days, Some(30));
+}
+
+#[test]
+fn log_sink_unknown_key_rejected() {
+    let err = serde_yaml_ng::from_str::<LogSinkSpec>("log_name: x\nlog_retention: 30\n")
+        .expect_err("misspelt key must be refused");
+    assert!(err.to_string().contains("log_retention"), "{err}");
+}
