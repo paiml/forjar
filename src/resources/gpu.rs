@@ -84,7 +84,7 @@ pub fn apply_script(resource: &Resource) -> String {
 fn apply_script_nvidia(name: &str, state: &str, resource: &Resource) -> String {
     if state == "absent" {
         return format!(
-            "set -euo pipefail\n$SUDO apt-get remove -y 'nvidia-driver-*' 2>/dev/null || true\necho 'removed:{name}'"
+            "set -euo pipefail\nSUDO=\"\"\n[ \"$(id -u)\" -ne 0 ] && SUDO=\"sudo\"\n$SUDO apt-get remove -y 'nvidia-driver-*' 2>/dev/null || true\necho 'removed:{name}'"
         );
     }
 
@@ -170,7 +170,7 @@ fn emit_nvidia_post_install(script: &mut String, resource: &Resource) {
 fn apply_script_rocm(name: &str, state: &str, resource: &Resource) -> String {
     match state {
         "absent" => format!(
-            "set -euo pipefail\n$SUDO apt-get remove -y amdgpu-dkms rocm-hip-runtime 2>/dev/null || true\necho 'removed:{name}'"
+            "set -euo pipefail\nSUDO=\"\"\n[ \"$(id -u)\" -ne 0 ] && SUDO=\"sudo\"\n$SUDO apt-get remove -y amdgpu-dkms rocm-hip-runtime 2>/dev/null || true\necho 'removed:{name}'"
         ),
         _ => {
             let mut script = String::from("set -euo pipefail\nSUDO=\"\"\n[ \"$(id -u)\" -ne 0 ] && SUDO=\"sudo\"\n");

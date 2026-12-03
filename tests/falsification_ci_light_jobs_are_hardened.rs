@@ -27,6 +27,11 @@ use serde_yaml_ng::Value;
 
 const TARGET: &str = "falsification_ci_light_jobs_are_hardened";
 const CODE_IF: &str = "needs.classify.outputs.code == 'true'";
+/// Main's `if` on the two main-only jobs, pinned byte for byte (ORDER 222, #1592).
+const EXAMPLES_IF: &str =
+    "github.event_name != 'pull_request' && (needs.classify.outputs.code == 'true')";
+const ALIAS_IF: &str =
+    "github.event_name != 'pull_request' && (needs.classify.outputs.roadmaps == 'true')";
 const GUARD_NAME: &str =
     "Integration guards (examples, orphans, undo, quorum gates, nightly, version)";
 
@@ -150,36 +155,6 @@ if [ "${{ needs.lockfile.result }}" != "success" ]; then
   echo "lockfile preflight failed: ${{ needs.lockfile.result }}"
   exit 1
 fi
-ok "examples-validate" "${{ needs.examples-validate.result }}" || exit 1
-ok "no-default-features" "${{ needs.no-default-features.result }}" || exit 1
-ok "doctests" "${{ needs.doctests.result }}" || exit 1
-ok "dogfood-guards" "${{ needs.dogfood-guards.result }}" || exit 1
-ok_roadmaps "alias-map-guard" "${{ needs.alias-map-guard.result }}" || exit 1
-if [ "${{ needs.spot-labels-guard.result }}" != "success" ]; then
-  echo "::error::spot-labels-guard: ${{ needs.spot-labels-guard.result }}"
-  exit 1
-fi
-# PMAT-542: dogfood-surface skips on its OWN condition, which is
-# `gates != none` rather than the class. Re-read the selection here
-# for the same reason `ok` re-reads the class: a skip is a claim until
-# the thing that decided it says so.
-case "${{ needs.dogfood-surface.result }}" in
-  success) echo "dogfood-surface: ran gates $GATES" ;;
-  skipped)
-    if [ "$CODE" != "true" ]; then
-      echo "dogfood-surface: skipped — the change touches nothing it reads"
-    elif [ "$GATES" = "none" ]; then
-      echo "dogfood-surface: NOT-SELECTED — this change can move neither gate C nor gate D; both are measured in full by make dogfood-release before the tag"
-    else
-      echo "::error::dogfood-surface was skipped while the selection says $GATES"
-      exit 1
-    fi
-    ;;
-  *)
-    echo "::error::dogfood-surface: ${{ needs.dogfood-surface.result }}"
-    exit 1
-    ;;
-esac
 echo "All required jobs passed"
 "####;
 
@@ -276,11 +251,14 @@ fn check_guard_step(ev: &Value, out: &mut Vec<String>) {
 }
 
 fn check_gate(gate: &Value, out: &mut Vec<String>) {
-    let needs = gate["needs"].as_sequence().cloned().unwrap_or_default();
-    for j in ["lockfile", "examples-validate", "alias-map-guard"] {
-        if !needs.iter().any(|n| n.as_str() == Some(j)) {
-            out.push(format!("gate: does not need {j}"));
-        }
+    let mut got: Vec<&str> = gate["needs"]
+        .as_sequence()
+        .map_or(vec![], |s| s.iter().filter_map(Value::as_str).collect());
+    got.sort_unstable();
+    if got != ["ci", "classify", "lockfile"] {
+        out.push(format!(
+            "gate: needs {got:?}, want exactly classify, ci, lockfile"
+        ));
     }
     if gate.get("if") != Some(&Value::String("always()".into())) {
         out.push("gate: if".into());
@@ -311,12 +289,28 @@ fn check_gate(gate: &Value, out: &mut Vec<String>) {
     }
 }
 
+/// The gate's needed jobs: `classify` and `lockfile` carry no `if`; `ci` carries
+/// exactly CODE_IF (the build is the gate's own input, so its skip rule stays).
+fn check_gate_needed_ifs(doc: &Value, out: &mut Vec<String>) {
+    let pins: [(&str, Option<&str>); 3] = [
+        ("classify", None),
+        ("ci", Some(CODE_IF)),
+        ("lockfile", None),
+    ];
+    for (job, want) in pins {
+        if doc["jobs"][job].get("if") != want.map(|s| Value::String(s.into())).as_ref() {
+            out.push(format!("{job}: if (gate-needed job)"));
+        }
+    }
+}
+
 fn violations(ci: &str, lint: &str) -> Vec<String> {
     let (ci, lint) = (parse(ci), parse(lint));
     let mut out = Vec::new();
     check_job(&ci, "lockfile", None, &mut out);
-    check_job(&ci, "examples-validate", Some(CODE_IF), &mut out);
-    check_job(&ci, "alias-map-guard", Some(ROADMAPS_IF), &mut out);
+    check_gate_needed_ifs(&ci, &mut out);
+    check_job(&ci, "examples-validate", Some(EXAMPLES_IF), &mut out);
+    check_job(&ci, "alias-map-guard", Some(ALIAS_IF), &mut out);
     check_alias_step(&ci["jobs"]["alias-map-guard"], &mut out);
     check_job(&lint, "file-health", None, &mut out);
     for (file, doc) in [("ci.yml", &ci), ("lint.yml", &lint)] {
@@ -349,12 +343,9 @@ fn the_pinned_literals_say_what_this_pr_relies_on() {
         "target line missing"
     );
     assert!(GATE_RUN.contains("if [ \"${{ needs.lockfile.result }}\" != \"success\" ]; then\n  echo \"lockfile preflight failed: ${{ needs.lockfile.result }}\"\n  exit 1\nfi\n"));
-    assert!(GATE_RUN.contains(
-        "ok \"examples-validate\" \"${{ needs.examples-validate.result }}\" || exit 1\n"
-    ));
-    assert!(GATE_RUN.contains(
-        "ok_roadmaps \"alias-map-guard\" \"${{ needs.alias-map-guard.result }}\" || exit 1\n"
-    ));
+    assert!(GATE_RUN.contains("ok \"ci\" \"${{ needs.ci.result }}\" || exit 1\n"));
+    assert!(!GATE_RUN.contains("examples-validate"));
+    assert!(!GATE_RUN.contains("alias-map-guard"));
 }
 
 const SHA: &str = "3d3c42e5aac5ba805825da76410c181273ba90b1";
@@ -369,8 +360,7 @@ type Mutant = (
     &'static str,
 );
 
-const ROADMAPS_IF: &str = "needs.classify.outputs.roadmaps == 'true'";
-
+#[rustfmt::skip]
 fn mutants() -> Vec<Mutant> {
     let lock_name = "    name: lockfile-preflight\n";
     let verify = "      - name: Verify Cargo.lock is committed and current\n";
@@ -381,54 +371,59 @@ fn mutants() -> Vec<Mutant> {
     let first = "          cargo test --locked \\\n";
     let gate_step = "      - name: Check required jobs\n";
     let lock_if = "          if [ \"${{ needs.lockfile.result }}\" != \"success\" ]; then";
-    let ex_ok =
-        "          ok \"examples-validate\" \"${{ needs.examples-validate.result }}\" || exit 1";
+    let ci_ok = "          ok \"ci\" \"${{ needs.ci.result }}\" || exit 1";
+    let ex_if = format!("    if: {EXAMPLES_IF}\n    needs: classify\n    name: examples-validate");
+    let al_if = format!("    if: {ALIAS_IF}\n");
+    let ci_if = "    if: needs.classify.outputs.code == 'true'\n";
+    let gate_needs = "needs: [classify, ci, lockfile]";
     let classify = "          if [ \"${{ needs.classify.result }}\" != \"success\" ]; then";
     let m = |n, f, o: &str, w: String, all, v| -> Mutant { (n, f, o.to_string(), w, all, v) };
     let (ci, li) = ("ci", "lint");
     let (g, s) = ("guard run differs", "gate: run differs");
     vec![
-        m("lockfile if: false (bool)", ci, lock_name, format!("{lock_name}    if: false\n"), false, "lockfile: if"),
-        m("file-health if: 0 (number)", li, "  file-health:\n    timeout-minutes: 15\n", "  file-health:\n    timeout-minutes: 15\n    if: 0\n".into(), false, "file-health: if"),
-        m("examples-validate if loosened to bool", ci, "    if: needs.classify.outputs.code == 'true'\n    needs: classify\n    name: examples-validate", "    if: true\n    needs: classify\n    name: examples-validate".into(), false, "examples-validate: if"),
-        m("mixed-case second checkout", ci, verify, format!("{ex}{verify}"), false, "checkout count 2"),
-        m("file-health persist-credentials as string", li, "persist-credentials: false", "persist-credentials: \"false\"".into(), false, "file-health: persist-credentials"),
-        m("lockfile persist-credentials true", ci, "        with:\n          persist-credentials: false\n      - name: Verify Cargo.lock", "        with:\n          persist-credentials: true\n      - name: Verify Cargo.lock".into(), false, "lockfile: persist-credentials"),
-        m("file-health permissions widened", li, "      contents: read\n", "      contents: write\n".into(), false, "file-health: permissions"),
-        m("workflow-level write-all", ci, "\nconcurrency:\n", "\npermissions: write-all\n\nconcurrency:\n".into(), false, "ci.yml: workflow permissions"),
-        m("continue-on-error on a job", ci, lock_name, format!("{lock_name}    continue-on-error: true\n"), false, "lockfile: continue-on-error (job)"),
-        m("continue-on-error on a step", ci, verify, format!("{verify}        continue-on-error: true\n"), false, "lockfile: continue-on-error (step)"),
-        m("alias-map-guard job continue-on-error", ci, "  alias-map-guard:\n    timeout-minutes: 30\n", "  alias-map-guard:\n    timeout-minutes: 30\n    continue-on-error: true\n".into(), false, "alias-map-guard: continue-on-error (job)"),
-        m("alias-map-guard step continue-on-error", ci, "      - name: Alias map guard\n", "      - name: Alias map guard\n        continue-on-error: true\n".into(), false, "alias-map-guard: continue-on-error (step)"),
-        m("alias-map-guard step if: false", ci, "      - name: Alias map guard\n", "      - name: Alias map guard\n        if: false\n".into(), false, "alias-map-guard: step shape"),
-        m("alias-map-guard if loosened", ci, "    if: needs.classify.outputs.roadmaps == 'true'\n", "    if: true\n".into(), false, "alias-map-guard: if"),
-        m("gate drops lockfile from needs", ci, "needs: [classify, ci, lockfile, ", "needs: [classify, ci, ".into(), false, "gate: does not need lockfile"),
-        m("gate drops alias-map-guard from needs", ci, ", alias-map-guard,", ",".into(), false, "gate: does not need alias-map-guard"),
-        m("gate if: false", ci, "    if: always()\n", "    if: false\n".into(), false, "gate: if"),
-        m("gate job continue-on-error", ci, "    if: always()\n", "    if: always()\n    continue-on-error: true\n".into(), false, "gate: continue-on-error"),
-        m("gate step continue-on-error", ci, gate_step, format!("{gate_step}        continue-on-error: true\n"), false, "gate: step keys"),
-        m("gate step if: false", ci, gate_step, format!("{gate_step}        if: false\n"), false, "gate: step keys"),
-        m("gate step env changed", ci, "CODE: ${{ needs.classify.outputs.code }}", "CODE: 'true'".into(), false, "gate: step env"),
-        m("guard step if: false", ci, &guards, format!("{guards}        if: false\n"), false, "guard step keys"),
-        m("guard step continue-on-error", ci, &guards, format!("{guards}        continue-on-error: true\n"), false, "examples-validate: continue-on-error (step)"),
-        m("target removed from the list", ci, &last, host.into(), false, g),
-        m("target in an inline # comment", ci, &last, format!("{host} # --test {TARGET}"), false, g),
-        m("target in a full-line comment", ci, &last, format!("{host}\n          # --test {TARGET}"), false, g),
-        m("target renamed (prefix match)", ci, &format!("--test {TARGET}"), format!("--test {TARGET}_noop"), false, g),
-        m("target passed to echo, not cargo", ci, &last, format!("{host}\n          echo --test {TARGET}"), false, g),
-        m("cargo test --no-run", ci, first, "          cargo test --locked --no-run \\\n".into(), false, g),
-        m("target masked by || true", ci, &last, format!("{host} \\\n          --test {TARGET} || true"), false, g),
-        m("newline after ||", ci, &last, format!("{host} \\\n          --test {TARGET} ||\n          true"), false, g),
-        m("backslash-quote trick", ci, first, "          cargo test --locked \\\n          --test \"x\\\" \\\n".into(), false, g),
-        m("true || prefix", ci, first, "          true || cargo test --locked \\\n".into(), false, g),
-        m("if false wrap", ci, first, "          if false; then cargo test --locked \\\n".into(), false, g),
-        m("set +e in the guard step", ci, first, format!("          set +e\n{first}"), false, g),
-        m("lockfile result only in a comment", ci, lock_if, "          if true; then # [ \"${{ needs.lockfile.result }}\" != \"success\" ]".into(), false, s),
-        m("examples-validate result only in a comment", ci, ex_ok, "          true # ok examples-validate".into(), false, s),
-        m("examples-validate exit 1 deleted", ci, ex_ok, "          ok \"examples-validate\" \"${{ needs.examples-validate.result }}\"".into(), false, s),
-        m("alias-map-guard result only in a comment", ci, "          ok_roadmaps \"alias-map-guard\" \"${{ needs.alias-map-guard.result }}\" || exit 1", "          true # ok_roadmaps alias-map-guard".into(), false, s),
-        m("set +e in gate", ci, classify, format!("          set +e\n{classify}"), false, s),
-        m("gate echo All required jobs passed moved before checks", ci, classify, format!("          echo All required jobs passed\n{classify}"), false, s),
+        m("lockfile if: false (bool)", ci, lock_name, format!("{lock_name}    if: false\n"), false, "lockfile: if",),
+        m("file-health if: 0 (number)", li, "  file-health:\n    timeout-minutes: 15\n", "  file-health:\n    timeout-minutes: 15\n    if: 0\n".into(), false, "file-health: if",),
+        m("examples-validate if loosened to bool", ci, &ex_if, "    if: true\n    needs: classify\n    name: examples-validate".into(), false, "examples-validate: if",),
+        m("planted (b): examples-validate if: always()", ci, &ex_if, ex_if.replacen(&format!("    if: {EXAMPLES_IF}"), "    if: always()", 1), false, "examples-validate: if",),
+        m("planted (a): gate-needed lockfile given an if", ci, lock_name, format!("{lock_name}    if: always()\n"), false, "lockfile: if",),
+        m("gate-needed ci if loosened to true", ci, ci_if, "    if: true\n".into(), false, "ci: if (gate-needed job)",),
+        m("mixed-case second checkout", ci, verify, format!("{ex}{verify}"), false, "checkout count 2",),
+        m("file-health persist-credentials as string", li, "persist-credentials: false", "persist-credentials: \"false\"".into(), false, "file-health: persist-credentials",),
+        m("lockfile persist-credentials true", ci, "        with:\n          persist-credentials: false\n      - name: Verify Cargo.lock", "        with:\n          persist-credentials: true\n      - name: Verify Cargo.lock" .into(), false, "lockfile: persist-credentials",),
+        m("file-health permissions widened", li, "  file-health:\n    timeout-minutes: 15\n    permissions:\n      contents: read\n", "  file-health:\n    timeout-minutes: 15\n    permissions:\n      contents: write\n" .into(), false, "file-health: permissions",),
+        m("workflow-level write-all", ci, "\nconcurrency:\n", "\npermissions: write-all\n\nconcurrency:\n".into(), false, "ci.yml: workflow permissions",),
+        m("continue-on-error on a job", ci, lock_name, format!("{lock_name}    continue-on-error: true\n"), false, "lockfile: continue-on-error (job)",),
+        m("continue-on-error on a step", ci, verify, format!("{verify}        continue-on-error: true\n"), false, "lockfile: continue-on-error (step)",),
+        m("alias-map-guard job continue-on-error", ci, "  alias-map-guard:\n    timeout-minutes: 30\n", "  alias-map-guard:\n    timeout-minutes: 30\n    continue-on-error: true\n".into(), false, "alias-map-guard: continue-on-error (job)",),
+        m("alias-map-guard step continue-on-error", ci, "      - name: Alias map guard\n", "      - name: Alias map guard\n        continue-on-error: true\n".into(), false, "alias-map-guard: continue-on-error (step)",),
+        m("alias-map-guard step if: false", ci, "      - name: Alias map guard\n", "      - name: Alias map guard\n        if: false\n".into(), false, "alias-map-guard: step shape",),
+        m("alias-map-guard if loosened", ci, &al_if, "    if: true\n".into(), false, "alias-map-guard: if",),
+        m("gate drops lockfile from needs", ci, gate_needs, "needs: [classify, ci]".into(), false, "gate: needs",),
+        m("planted (c): gate needs spot-labels-guard added back", ci, gate_needs, "needs: [classify, ci, lockfile, spot-labels-guard]".into(), false, "gate: needs",),
+        m("gate if: false", ci, "    if: always()\n", "    if: false\n".into(), false, "gate: if",),
+        m("gate job continue-on-error", ci, "    if: always()\n", "    if: always()\n    continue-on-error: true\n".into(), false, "gate: continue-on-error",),
+        m("gate step continue-on-error", ci, gate_step, format!("{gate_step}        continue-on-error: true\n"), false, "gate: step keys",),
+        m("gate step if: false", ci, gate_step, format!("{gate_step}        if: false\n"), false, "gate: step keys",),
+        m("gate step env changed", ci, "CODE: ${{ needs.classify.outputs.code }}", "CODE: 'true'".into(), false, "gate: step env",),
+        m("guard step if: false", ci, &guards, format!("{guards}        if: false\n"), false, "guard step keys",),
+        m("guard step continue-on-error", ci, &guards, format!("{guards}        continue-on-error: true\n"), false, "examples-validate: continue-on-error (step)",),
+        m("target removed from the list", ci, &last, host.into(), false, g,),
+        m("target in an inline # comment", ci, &last, format!("{host} # --test {TARGET}"), false, g,),
+        m("target in a full-line comment", ci, &last, format!("{host}\n          # --test {TARGET}"), false, g,),
+        m("target renamed (prefix match)", ci, &format!("--test {TARGET}"), format!("--test {TARGET}_noop"), false, g,),
+        m("target passed to echo, not cargo", ci, &last, format!("{host}\n          echo --test {TARGET}"), false, g,),
+        m("cargo test --no-run", ci, first, "          cargo test --locked --no-run \\\n".into(), false, g,),
+        m("target masked by || true", ci, &last, format!("{host} \\\n          --test {TARGET} || true"), false, g,),
+        m("newline after ||", ci, &last, format!("{host} \\\n          --test {TARGET} ||\n          true"), false, g,),
+        m("backslash-quote trick", ci, first, "          cargo test --locked \\\n          --test \"x\\\" \\\n".into(), false, g,),
+        m("true || prefix", ci, first, "          true || cargo test --locked \\\n".into(), false, g,),
+        m("if false wrap", ci, first, "          if false; then cargo test --locked \\\n".into(), false, g,),
+        m("set +e in the guard step", ci, first, format!("          set +e\n{first}"), false, g,),
+        m("lockfile result only in a comment", ci, lock_if, "          if true; then # [ \"${{ needs.lockfile.result }}\" != \"success\" ]".into(), false, s,),
+        m("ci result only in a comment", ci, ci_ok, "          true # ok ci".into(), false, s,),
+        m("ci exit 1 deleted", ci, ci_ok, "          ok \"ci\" \"${{ needs.ci.result }}\"".into(), false, s,),
+        m("set +e in gate", ci, classify, format!("          set +e\n{classify}"), false, s,),
+        m("gate echo All required jobs passed moved before checks", ci, classify, format!("          echo All required jobs passed\n{classify}"), false, s,),
     ]
 }
 

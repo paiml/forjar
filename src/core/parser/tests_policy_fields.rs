@@ -50,3 +50,28 @@ fn validate_accepts_known_policy_fields() {
         "known fields must not be rejected: {msgs:?}"
     );
 }
+
+/// #1413: two policies sharing one explicit id are a validation error.
+#[test]
+fn validate_rejects_duplicate_policy_id() {
+    let msgs = errors_for(
+        "  - type: deny\n    id: SEC-001\n    message: a\n    condition_field: owner\n    condition_value: root\n  - type: deny\n    id: SEC-001\n    message: b\n    condition_field: owner\n    condition_value: root\n",
+    );
+    assert!(
+        msgs.iter()
+            .any(|m| m.contains("duplicate policy id") && m.contains("SEC-001")),
+        "expected a duplicate policy id error, got {msgs:?}"
+    );
+}
+
+/// #1413: rules without an id are not duplicates of each other.
+#[test]
+fn validate_allows_policies_without_id() {
+    let msgs = errors_for(
+        "  - type: deny\n    message: a\n    condition_field: owner\n    condition_value: root\n  - type: deny\n    message: b\n    condition_field: owner\n    condition_value: root\n",
+    );
+    assert!(
+        !msgs.iter().any(|m| m.contains("duplicate policy id")),
+        "got {msgs:?}"
+    );
+}

@@ -113,3 +113,27 @@ fn github_release_inner_wildcard_matches() {
         "inner * must not be literal: {script}"
     );
 }
+
+/// #1411: the first `browser_download_url` could be a `.sha256`, `.asc` or
+/// `.sig` sidecar, which then got installed as the binary.
+#[test]
+fn github_release_apply_skips_sidecar_assets() {
+    use super::github_release::apply_script;
+    let r = Resource {
+        resource_type: ResourceType::GithubRelease,
+        machine: MachineTarget::Single("m1".to_string()),
+        repo: Some("owner/tool".to_string()),
+        asset_pattern: Some("tool-*".to_string()),
+        binary: Some("tool".to_string()),
+        ..Default::default()
+    };
+    let script = apply_script(&r);
+    let filter = script
+        .find("grep -vE '\\.(sha256|sha512|asc|sig)\"$'")
+        .unwrap_or_else(|| panic!("sidecar filter missing: {script}"));
+    let head = script.find("head -1").expect("head -1 stage");
+    assert!(
+        filter < head,
+        "sidecar filter must precede head -1: {script}"
+    );
+}
