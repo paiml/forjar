@@ -12,7 +12,16 @@ use std::path::Path;
 fn type_cost(rt: &types::ResourceType) -> u32 {
     use types::ResourceType as R;
     match rt {
-        R::File | R::Cron | R::Recipe | R::WasmBundle | R::Image => 1,
+        R::File
+        | R::Cron
+        | R::Recipe
+        | R::WasmBundle
+        | R::Image
+        | R::Function
+        | R::Queue
+        | R::Workflow
+        | R::ServiceIdentity
+        | R::LogSink => 1,
         R::Mount | R::User | R::Network | R::TmpReaper => 2,
         R::CloudInstance => 3,
         R::S3Bucket => 3,

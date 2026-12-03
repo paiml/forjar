@@ -184,38 +184,6 @@ pub(crate) fn passes_machine_filters(
     true
 }
 
-/// Get the default desired state for a resource type.
-fn default_state(resource_type: &ResourceType) -> &'static str {
-    match resource_type {
-        ResourceType::Package => "present",
-        ResourceType::File => "file",
-        ResourceType::Service => "running",
-        ResourceType::Mount => "mounted",
-        ResourceType::User
-        | ResourceType::Docker
-        | ResourceType::Pepita
-        | ResourceType::Network
-        | ResourceType::Cron
-        | ResourceType::Model
-        | ResourceType::Gpu
-        | ResourceType::Task
-        | ResourceType::Recipe
-        | ResourceType::WasmBundle
-        | ResourceType::Image
-        | ResourceType::Build
-        | ResourceType::GithubRelease
-        | ResourceType::OverlayInterface
-        | ResourceType::DiskBudget
-        | ResourceType::BackupSync
-        | ResourceType::NasArchive
-        | ResourceType::TmpReaper
-        | ResourceType::CloudInstance
-        | ResourceType::S3Bucket
-        | ResourceType::AmiBake
-        | ResourceType::Ec2SpotSeat => "present",
-    }
-}
-
 /// Determine what action to take for a resource on a machine.
 fn determine_action(
     resource_id: &str,
@@ -425,6 +393,11 @@ fn describe_action(resource_id: &str, resource: &Resource, action: &PlanAction) 
             | ResourceType::Gpu
             | ResourceType::Task
             | ResourceType::Recipe
+            | ResourceType::Function
+            | ResourceType::Queue
+            | ResourceType::Workflow
+            | ResourceType::ServiceIdentity
+            | ResourceType::LogSink
             | ResourceType::WasmBundle
             | ResourceType::Image
             | ResourceType::Build
@@ -445,6 +418,8 @@ fn describe_action(resource_id: &str, resource: &Resource, action: &PlanAction) 
     }
 }
 
+mod state_default;
+use state_default::default_state;
 pub mod hashing;
 pub use hashing::hash_desired_state;
 pub mod minimal_changeset;

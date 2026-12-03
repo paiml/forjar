@@ -101,6 +101,13 @@ pub const fn coverage(t: &ResourceType) -> Coverage {
         ResourceType::Build => Coverage::NotApplicable("cross-compiles to another machine"),
         ResourceType::Task => Coverage::NotApplicable("runs arbitrary user commands"),
         ResourceType::Recipe => Coverage::NotApplicable("expanded before codegen; not a leaf type"),
+        ResourceType::Function
+        | ResourceType::Queue
+        | ResourceType::Workflow
+        | ResourceType::ServiceIdentity
+        | ResourceType::LogSink => Coverage::NotApplicable(
+            "neutral declaration; no executor until its FJ-SERVERLESS-001 row",
+        ),
         ResourceType::CloudInstance => {
             Coverage::NotApplicable("talks to a cloud provider; apply is gated")
         }

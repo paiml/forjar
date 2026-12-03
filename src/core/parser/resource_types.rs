@@ -58,6 +58,13 @@ pub(super) fn validate_resource_type(
         ResourceType::S3Bucket => validate_s3_bucket(id, resource, errors),
         ResourceType::AmiBake => validate_ami_bake(id, resource, errors),
         ResourceType::Ec2SpotSeat => validate_ec2_spot_seat(id, resource, errors),
+        // W01: neutral types are checked by the parser's neutral pass (spec structs,
+        // deny_unknown_fields); apply is refused until their row lands.
+        ResourceType::Function
+        | ResourceType::Queue
+        | ResourceType::Workflow
+        | ResourceType::ServiceIdentity
+        | ResourceType::LogSink => {}
     }
 }
 

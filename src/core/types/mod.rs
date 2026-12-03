@@ -28,6 +28,7 @@ mod lifecycle_rules;
 mod lock_observed;
 mod mutation_types;
 mod nas_archive_types;
+pub(crate) mod neutral_types;
 mod observability_types;
 mod oci_types;
 mod output_equivalence;
@@ -53,6 +54,8 @@ mod test_runner_types;
 mod tests_container_build;
 #[cfg(test)]
 mod tests_mutation;
+#[cfg(test)]
+mod tests_neutral_types;
 #[cfg(test)]
 mod tests_run_log;
 #[cfg(test)]
