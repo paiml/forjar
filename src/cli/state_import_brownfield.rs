@@ -225,5 +225,12 @@ fn emit_resource_yaml(yaml: &mut String, machine: &str, r: &DiscoveredResource) 
     if let Some(path) = r.properties.get("path") {
         yaml.push_str(&format!("    path: {path}\n"));
     }
+    // #1406: validation rejects a service with no name; the unit is its name.
+    if r.resource_type == "service" {
+        if let Some(unit) = r.properties.get("unit") {
+            let name = unit.strip_suffix(".service").unwrap_or(unit);
+            yaml.push_str(&format!("    name: {name}\n"));
+        }
+    }
     yaml.push_str(&format!("    tags: [imported, {}]\n", r.source));
 }
