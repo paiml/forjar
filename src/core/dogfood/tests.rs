@@ -40,6 +40,7 @@ fn every_resource_type_appears_in_all_types() {
         "s3_bucket",
         "ec2_spot_seat",
         "ami_bake",
+        "iam_role",
         "nas_archive",
     ] {
         assert!(
@@ -49,7 +50,7 @@ fn every_resource_type_appears_in_all_types() {
     }
     assert_eq!(
         listed.len(),
-        26,
+        27,
         "ALL_TYPES has {} entries; update this test when a type is added",
         listed.len()
     );

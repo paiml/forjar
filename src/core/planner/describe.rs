@@ -1,0 +1,62 @@
+//! Human-readable descriptions of planned actions.
+
+use crate::core::types::*;
+
+/// Push an optional field's value onto the components list.
+/// Generate a human-readable description of a planned action.
+pub(super) fn describe_action(
+    resource_id: &str,
+    resource: &Resource,
+    action: &PlanAction,
+) -> String {
+    match action {
+        PlanAction::Create => match resource.resource_type {
+            ResourceType::Package => {
+                let pkgs = resource.packages.join(", ");
+                format!("{resource_id}: install {pkgs}")
+            }
+            ResourceType::File => {
+                let path = resource.path.as_deref().unwrap_or("?");
+                format!("{resource_id}: create {path}")
+            }
+            ResourceType::Service => {
+                let name = resource.name.as_deref().unwrap_or("?");
+                let verb = match resource.state.as_deref() {
+                    Some("stopped") => "stop",
+                    _ => "start",
+                };
+                format!("{resource_id}: {verb} {name}")
+            }
+            ResourceType::Mount => {
+                let path = resource.path.as_deref().unwrap_or("?");
+                format!("{resource_id}: mount {path}")
+            }
+            ResourceType::User
+            | ResourceType::Docker
+            | ResourceType::Pepita
+            | ResourceType::Network
+            | ResourceType::Cron
+            | ResourceType::Model
+            | ResourceType::Gpu
+            | ResourceType::Task
+            | ResourceType::Recipe
+            | ResourceType::WasmBundle
+            | ResourceType::Image
+            | ResourceType::Build
+            | ResourceType::GithubRelease
+            | ResourceType::OverlayInterface
+            | ResourceType::DiskBudget
+            | ResourceType::BackupSync
+            | ResourceType::NasArchive
+            | ResourceType::TmpReaper
+            | ResourceType::CloudInstance
+            | ResourceType::S3Bucket
+            | ResourceType::AmiBake
+            | ResourceType::IamRole
+            | ResourceType::Ec2SpotSeat => format!("{resource_id}: create"),
+        },
+        PlanAction::Update => format!("{resource_id}: update (state changed)"),
+        PlanAction::Destroy => format!("{resource_id}: destroy"),
+        PlanAction::NoOp => format!("{resource_id}: no changes"),
+    }
+}
