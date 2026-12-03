@@ -71,7 +71,12 @@ jobs:
       # Routing: the reusable workflow's jobs run on the `runs_on` input below, the X64
       # clean-room pool (the gate roll-up job runs on the light gate seat, see the pin above).
       # The aarch64 smoke is nightly.yml `arm64-smoke` (forjar#1090).
-      # The reusable workflow signs provenance (id-token: write) on this runs_on, so it always stays on clean-room; only the plain PR jobs defined in this file take the PR-only spot labels when PR_SPOT_OPTIN=1. Guard: tests/falsification_pr_spot_labels/ (judges the parsed YAML).
+      # ORDER 146: this reusable caller stays on clean-room for every event, PRs included. The reusable's jobs share
+      # one runs_on input: the pinned `provenance` job (id-token: write, attestations: write) must stay on clean-room,
+      # and the `lint` job runs `docker version`, which failed with no docker socket on a tier2 runner (run 46901181454). The guards pin this literal:
+      # tests/falsification_pr_spot_labels/model.rs (REUSABLE_RUNS_ON), tests/falsification_ci_reusable_jobs_route_to_x64.rs,
+      # tests/ci-pr-runner-routing.sh. Moving PR checks here needs a per-job runs_on in paiml/.github sovereign-ci.yml first.
+      # The only PR-only spot labels are the plain PR jobs in this file when PR_SPOT_OPTIN=1 (tests/falsification_pr_spot_labels/).
       runs_on: '["self-hosted","clean-room","X64"]'
       # PMAT-155 Phase 2 nextest pilot (build-performance.md §4.3 + §7 Phase 2).
       # forjar = medium workload, healthy --lib suite. cargo-nextest is baked into
@@ -92,7 +97,7 @@ jobs:
   lockfile:
     timeout-minutes: 30
     name: lockfile-preflight
-    runs-on: ${{ (github.event_name == 'pull_request' && vars.PR_SPOT_OPTIN == '1') && fromJSON('["self-hosted","burst-x64","burst-public"]') || fromJSON('["self-hosted","clean-room","X64"]') }}
+    runs-on: ${{ (github.event_name == 'pull_request' && vars.PR_SPOT_OPTIN == '1') && fromJSON('["self-hosted","burst-x64","burst-public"]') || (github.event_name == 'pull_request' && fromJSON('["self-hosted","tier2","X64","docker"]')) || (github.event_name != 'pull_request' && fromJSON('["self-hosted","clean-room","X64"]')) }}
     permissions:
       contents: read
     # infra#430: sixteen clean-room runners share one ~/.cargo, and an hourly
@@ -138,7 +143,7 @@ jobs:
     needs: classify
     name: examples-validate
     # forjar#1090: X64, as every PR job. The aarch64 smoke is nightly.yml `arm64-smoke`.
-    runs-on: ${{ (github.event_name == 'pull_request' && vars.PR_SPOT_OPTIN == '1') && fromJSON('["self-hosted","burst-x64","burst-public"]') || fromJSON('["self-hosted","clean-room","X64"]') }}
+    runs-on: ${{ (github.event_name == 'pull_request' && vars.PR_SPOT_OPTIN == '1') && fromJSON('["self-hosted","burst-x64","burst-public"]') || (github.event_name == 'pull_request' && fromJSON('["self-hosted","tier2","X64","docker"]')) || (github.event_name != 'pull_request' && fromJSON('["self-hosted","clean-room","X64"]')) }}
     permissions:
       contents: read
     # infra#430: sixteen clean-room runners share one ~/.cargo, and an hourly
@@ -231,7 +236,7 @@ jobs:
     if: github.event_name != 'pull_request' && (needs.classify.outputs.code == 'true')
     needs: classify
     name: no-default-features
-    runs-on: ${{ (github.event_name == 'pull_request' && vars.BURST_OPTIN == '1') && fromJSON('["self-hosted","burst-x64"]') || fromJSON('["self-hosted","clean-room","X64"]') }}
+    runs-on: ${{ (github.event_name == 'pull_request' && vars.BURST_OPTIN == '1') && fromJSON('["self-hosted","burst-x64"]') || (github.event_name == 'pull_request' && fromJSON('["self-hosted","tier2","X64","docker"]')) || (github.event_name != 'pull_request' && fromJSON('["self-hosted","clean-room","X64"]')) }}
     permissions:
       contents: read
     # infra#430: sixteen clean-room runners share one ~/.cargo, and an hourly
@@ -270,7 +275,7 @@ jobs:
     if: github.event_name != 'pull_request' && (needs.classify.outputs.code == 'true')
     needs: classify
     name: doctests
-    runs-on: ${{ (github.event_name == 'pull_request' && vars.BURST_OPTIN == '1') && fromJSON('["self-hosted","burst-x64"]') || fromJSON('["self-hosted","clean-room","X64"]') }}
+    runs-on: ${{ (github.event_name == 'pull_request' && vars.BURST_OPTIN == '1') && fromJSON('["self-hosted","burst-x64"]') || (github.event_name == 'pull_request' && fromJSON('["self-hosted","tier2","X64","docker"]')) || (github.event_name != 'pull_request' && fromJSON('["self-hosted","clean-room","X64"]')) }}
     permissions:
       contents: read
     # infra#430: sixteen clean-room runners share one ~/.cargo, and an hourly
@@ -317,7 +322,7 @@ jobs:
     timeout-minutes: 60
     if: github.event_name != 'pull_request' && (needs.classify.outputs.code == 'true' && needs.classify.outputs.gates != 'none')
     needs: classify
-    runs-on: ${{ (github.event_name == 'pull_request' && vars.PR_SPOT_OPTIN == '1') && fromJSON('["self-hosted","burst-x64","burst-public"]') || fromJSON('["self-hosted","clean-room","X64"]') }}
+    runs-on: ${{ (github.event_name == 'pull_request' && vars.PR_SPOT_OPTIN == '1') && fromJSON('["self-hosted","burst-x64","burst-public"]') || (github.event_name == 'pull_request' && fromJSON('["self-hosted","tier2","X64","docker"]')) || (github.event_name != 'pull_request' && fromJSON('["self-hosted","clean-room","X64"]')) }}
     permissions:
       contents: read
     # infra#430: sixteen clean-room runners share one ~/.cargo, and an hourly
@@ -361,7 +366,7 @@ jobs:
     timeout-minutes: 30
     if: github.event_name != 'pull_request' && (needs.classify.outputs.code == 'true')
     needs: classify
-    runs-on: ${{ (github.event_name == 'pull_request' && vars.BURST_OPTIN == '1') && fromJSON('["self-hosted","burst-x64"]') || fromJSON('["self-hosted","clean-room","X64"]') }}
+    runs-on: ${{ (github.event_name == 'pull_request' && vars.BURST_OPTIN == '1') && fromJSON('["self-hosted","burst-x64"]') || (github.event_name == 'pull_request' && fromJSON('["self-hosted","tier2","X64","docker"]')) || (github.event_name != 'pull_request' && fromJSON('["self-hosted","clean-room","X64"]')) }}
     permissions:
       contents: read
     # infra#430: sixteen clean-room runners share one ~/.cargo, and an hourly
@@ -390,7 +395,7 @@ jobs:
     timeout-minutes: 30
     if: github.event_name != 'pull_request' && (needs.classify.outputs.roadmaps == 'true')
     needs: classify
-    runs-on: [self-hosted, clean-room, X64]
+    runs-on: [self-hosted, tier2, X64, docker]
     permissions:
       contents: read
     env:
@@ -403,10 +408,10 @@ jobs:
       - name: Alias map guard
         run: cargo test --locked --test falsification_gate_t_pr_ticket_aliases
 
-  # The spot-label guard: a red guard blocks the gate. Stays on clean-room, never on a spot label.
+  # The spot-label guard: a red guard blocks the gate. Runs main-only on clean-room, never on a spot label.
   spot-labels-guard:
     timeout-minutes: 45
-    # ORDER 222: main-only, not a PR blocker.
+    # ORDER 222: main-only, not a PR blocker. Runs on clean-room, so the PR-arm tier2 routing does not apply to it.
     if: github.event_name != 'pull_request'
     runs-on: [self-hosted, clean-room, X64]
     permissions:

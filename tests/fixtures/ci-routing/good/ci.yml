@@ -1,0 +1,11 @@
+name: ci
+on:
+  pull_request:
+jobs:
+  a:
+    runs-on: ${{ (github.event_name == 'pull_request' && vars.X == '1') && fromJSON('["self-hosted","burst-x64"]') || (github.event_name == 'pull_request' && fromJSON('["self-hosted","tier2","X64"]')) || (github.event_name != 'pull_request' && fromJSON('["self-hosted","clean-room","X64"]')) }}
+  spot-labels-guard:
+    runs-on: [self-hosted, tier2, X64]
+  sovereign-ci:
+    with:
+      runs_on: '["self-hosted","clean-room","X64"]'
