@@ -7,13 +7,25 @@ use crate::resources::verdict;
 /// Generate shell to query task state (for BLAKE3 hashing).
 ///
 /// Hashes output_artifacts if specified, otherwise reports command string.
+///
+/// #1448: an artifact is hashed where the task wrote it. With a `working_dir`
+/// that is under it, matching the check path (`probe_base_dir`). Without one the
+/// bare name stays, so the script reads as it always did.
 pub fn state_query_script(resource: &Resource) -> String {
     if !resource.output_artifacts.is_empty() {
+        let base = crate::core::task::probe::probe_base_dir(resource);
         let hash_cmds: Vec<String> = resource
             .output_artifacts
             .iter()
             .map(|a| {
-                let q = sh_squote(a);
+                let path = if base == std::path::Path::new(".") {
+                    a.clone()
+                } else {
+                    crate::core::task::probe::resolve_under(&base, a)
+                        .to_string_lossy()
+                        .into_owned()
+                };
+                let q = sh_squote(&path);
                 format!(
                     "[ -f {q} ] && b3sum {q} 2>/dev/null || echo {}",
                     sh_squote(&format!("missing:{a}"))
