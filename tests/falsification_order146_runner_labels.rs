@@ -11,10 +11,14 @@
 //!   `SIGNING_CALLERS`: its provenance job signs on that input, so it stays on clean-room;
 //! - the release, tag, publish and sign jobs in `RELEASE_JOBS` keep clean-room on push;
 //! - a local reusable callee is followed; a remote one must be in `REMOTE_REUSABLE_ALLOWLIST`;
-//! - duplicate keys (case-insensitively, repeated `<<` included), a key that differs from a schema
-//!   key only in case, anchors, aliases and tags on `runs-on` or `with`, a null `runs-on` in any
-//!   spelling, a scalar `runs-on` (one label, never split), an expression the checker cannot
-//!   evaluate, a missing release job, a parse error and an unreadable entry all FAIL.
+//! - duplicate keys (exact everywhere; case-insensitive at a schema position only), every `<<`
+//!   merge key, a schema key in another case at a schema position (root, `on`, each trigger, each
+//!   job, a job's `strategy`, each step), a routing key (`runs-on`, `runs_on`, `uses`) in another
+//!   case anywhere, two workflow files whose names differ only by case, anchors, aliases and tags
+//!   on `runs-on` or `with`, a null `runs-on` in any spelling, a scalar `runs-on` (one label, never
+//!   split), an expression the checker cannot evaluate, a missing release job, a parse error and an
+//!   unreadable entry all FAIL. User data (job IDs, matrix dimensions, secrets, inputs, env) may
+//!   spell any key in any case.
 //!
 //! mutation: change `tier2` to `clean-room` in lint.yml's clippy `runs-on` -> the lint test is RED.
 
@@ -50,8 +54,8 @@ const RELEASE_FILES: &[&str] = &["release.yml", "binary-release.yml", "nightly.y
 const REMOTE_REUSABLE_ALLOWLIST: &[&str] = &["paiml/.github/.github/workflows/pr-gate.yml"];
 /// Release legs on the macOS build host. Darwin has no clean-room pool; ORDER 146 leaves them.
 const MACOS_LABEL: &str = "macos";
-/// Keys the checker reads. GitHub's schema matches these case-insensitively, so a spelling that
-/// differs only in case is refused (`check_keys`), never looked up.
+/// Keys the checker reads. GitHub's schema matches these case-insensitively, so at a schema
+/// position (`Pos::strict`) a spelling that differs only in case is refused, never looked up.
 const SCHEMA_KEYS: &[&str] = &[
     "on",
     "jobs",
@@ -71,6 +75,8 @@ const SCHEMA_KEYS: &[&str] = &[
     "workflow_dispatch",
     "schedule",
 ];
+/// Routing keys: a case variant of one of these is refused at every position, user data included.
+const ROUTING_KEYS: &[&str] = &["runs-on", "runs_on", "uses"];
 
 // ---------------------------------------------------------------------------------------------
 // Parsed tree (aliases and merge keys resolved; duplicate keys recorded)
@@ -168,63 +174,6 @@ impl Builder<'_> {
         self.add(node);
     }
 
-    /// A key that differs from a schema key only in case is refused. Nothing is looked up by a
-    /// case-variant spelling, so `get` stays exact.
-    fn check_keys(&mut self, entries: &[Entry]) {
-        for e in entries {
-            if let Some(canon) = SCHEMA_KEYS
-                .iter()
-                .find(|k| **k != e.key && k.eq_ignore_ascii_case(&e.key))
-            {
-                self.defects.push(format!(
-                    "{} line {}: non-canonical key case (refused): {} for {canon}",
-                    self.file, e.line, e.key
-                ));
-            }
-        }
-    }
-
-    /// A repeated key FAILS, naming both lines, compared case-insensitively (`<<` included).
-    /// Runs before merge keys are resolved.
-    fn check_duplicates(&mut self, entries: &[Entry]) {
-        for (i, e) in entries.iter().enumerate() {
-            if let Some(first) = entries[..i]
-                .iter()
-                .find(|p| p.key.eq_ignore_ascii_case(&e.key))
-            {
-                self.defects.push(format!(
-                    "{} lines {} and {}: duplicate key {}",
-                    self.file, first.line, e.line, e.key
-                ));
-            }
-        }
-    }
-
-    /// `<<` merge keys: explicit keys win, earlier merge sources win over later ones.
-    fn resolve_merges(&mut self, entries: Vec<Entry>) -> Vec<Entry> {
-        let mut out = Vec::new();
-        let mut merged = Vec::new();
-        for e in entries {
-            if e.key != "<<" {
-                out.push(e);
-                continue;
-            }
-            match e.value {
-                Node::Map { entries, .. } => merged.extend(entries),
-                _ => self.defects.push(format!(
-                    "{}: merge key is not a mapping (line {})",
-                    self.file, e.line
-                )),
-            }
-        }
-        for m in merged {
-            if !out.iter().any(|x| x.key == m.key) {
-                out.push(m);
-            }
-        }
-        out
-    }
-
     fn event(&mut self, ev: Event<'_>, line: usize) {
         match ev {
             Event::Scalar(value, _style, anchor, tag) => {
@@ -267,9 +216,6 @@ impl Builder<'_> {
                     ..
                 }) = self.stack.pop()
                 {
-                    self.check_keys(&entries);
-                    self.check_duplicates(&entries);
-                    let entries = self.resolve_merges(entries);
                     self.finish(Node::Map { entries, props }, anchor);
                 }
             }
@@ -281,6 +227,100 @@ impl Builder<'_> {
                 )),
             },
             _ => {}
+        }
+    }
+}
+
+/// Where a mapping sits in a workflow. Schema-key case is enforced only at the strict positions;
+/// everywhere else a key is user data (job IDs, matrix dimensions, secrets, inputs, env).
+#[derive(Clone, Copy, PartialEq)]
+enum Pos {
+    Root,
+    On,
+    Trigger,
+    Jobs,
+    Job,
+    Strategy,
+    Steps,
+    Step,
+    Other,
+}
+
+impl Pos {
+    fn strict(self) -> bool {
+        matches!(
+            self,
+            Pos::Root | Pos::On | Pos::Trigger | Pos::Job | Pos::Strategy | Pos::Step
+        )
+    }
+
+    /// The position of the value under `key` in a mapping at this position.
+    fn child(self, key: &str) -> Pos {
+        match (self, key) {
+            (Pos::Root, "on") => Pos::On,
+            (Pos::Root, "jobs") => Pos::Jobs,
+            (Pos::On, _) => Pos::Trigger,
+            (Pos::Jobs, _) => Pos::Job,
+            (Pos::Job, "strategy") => Pos::Strategy,
+            (Pos::Job, "steps") => Pos::Steps,
+            _ => Pos::Other,
+        }
+    }
+}
+
+/// Key checks for one mapping. A repeated key FAILS naming both lines: exact everywhere,
+/// case-insensitive only at a strict position. A `<<` key is refused. A case variant of a schema
+/// key is refused at a strict position; a case variant of a routing key is refused anywhere.
+fn check_entries(file: &str, entries: &[Entry], strict: bool, d: &mut Vec<String>) {
+    for (i, e) in entries.iter().enumerate() {
+        let same = |p: &Entry| {
+            if strict {
+                p.key.eq_ignore_ascii_case(&e.key)
+            } else {
+                p.key == e.key
+            }
+        };
+        if let Some(first) = entries[..i].iter().find(|p| same(p)) {
+            d.push(format!(
+                "{file} lines {} and {}: duplicate key {}",
+                first.line, e.line, e.key
+            ));
+        }
+        if e.key == "<<" {
+            d.push(format!("{file} line {}: merge key (refused)", e.line));
+        }
+        let pool = if strict { SCHEMA_KEYS } else { ROUTING_KEYS };
+        if let Some(canon) = pool
+            .iter()
+            .find(|k| **k != e.key && k.eq_ignore_ascii_case(&e.key))
+        {
+            d.push(format!(
+                "{file} line {}: non-canonical key case (refused): {} for {canon}",
+                e.line, e.key
+            ));
+        }
+    }
+}
+
+/// Walks the parsed tree, applying `check_entries` at every mapping with its position.
+fn audit(file: &str, node: &Node, pos: Pos, d: &mut Vec<String>) {
+    match node {
+        Node::Scalar { .. } => {}
+        Node::Seq { items, .. } => {
+            let item = if pos == Pos::Steps {
+                Pos::Step
+            } else {
+                Pos::Other
+            };
+            for i in items {
+                audit(file, i, item, d);
+            }
+        }
+        Node::Map { entries, .. } => {
+            check_entries(file, entries, pos.strict(), d);
+            for e in entries {
+                audit(file, &e.value, pos.child(&e.key), d);
+            }
         }
     }
 }
@@ -900,7 +940,8 @@ fn check_pr_labels(ctx: &str, pr: &[Vec<String>], d: &mut Vec<String>) {
     }
 }
 
-/// Follows a local reusable workflow and checks each of its jobs as a pull_request job.
+/// Follows a local reusable workflow and checks each of its jobs as a pull_request job. The callee
+/// is matched by its exact file name; case-colliding names are refused in `check_files`.
 fn check_local_callee(
     ctx: &str,
     u: &str,
@@ -976,9 +1017,19 @@ fn check_workflow(file: &str, root: &Node, all: &[(String, Node)], d: &mut Vec<S
 /// Checks a set of workflow files given as (file name, YAML text). Empty result is a PASS.
 pub fn check_files(files: &[(&str, &str)]) -> Vec<String> {
     let mut d = Vec::new();
+    for (i, (a, _)) in files.iter().enumerate() {
+        for (b, _) in &files[i + 1..] {
+            if a != b && a.eq_ignore_ascii_case(b) {
+                d.push(format!(
+                    "case-colliding workflow filenames (refused): {a} and {b}"
+                ));
+            }
+        }
+    }
     let mut parsed: Vec<(String, Node)> = Vec::new();
     for (file, text) in files {
         if let Some(root) = parse(file, text, &mut d) {
+            audit(file, &root, Pos::Root, &mut d);
             parsed.push((file.to_string(), root));
         }
     }
@@ -1516,12 +1567,12 @@ fn repeated_merge_key_is_refused_not_first_wins() {
     assert_fail(&f, "duplicate key <<");
 }
 
-// AGY5 class 2 guard (passes before and after): one merge that reaches clean-room on a PR fails.
+// AGY5 class 2 guard: one merge that would reach clean-room on a PR is refused (AGY6: all `<<` are).
 #[test]
 fn single_merge_key_reaching_clean_room_on_pr_fails() {
     let mut f = good();
     f[1].1 = "a: &a\n  runs-on: [self-hosted, clean-room]\non:\n  pull_request:\njobs:\n  test:\n    <<: *a\n    steps:\n      - run: echo ok\n".into();
-    assert_fail(&f, "can reach clean-room on a pull_request event");
+    assert_fail(&f, "merge key (refused)");
 }
 
 // AGY5 class 3: a scalar runs-on is ONE label. Whitespace and commas do not split it, so a release
@@ -1572,4 +1623,75 @@ fn null_list_item_is_refused_in_every_spelling() {
         );
         assert_fail(&f, "null label (refused)");
     }
+}
+
+// usf-cop review of 7dacb364 (paiml/forjar#1652, agy b842 AGY6). Schema-key case is enforced by
+// POSITION only. User data (job IDs, matrix dimensions, secrets, action inputs, env) may use any
+// spelling. A routing key (runs-on, runs_on, uses) is refused in any case variant anywhere.
+
+// AGY6 defect 1 (false positive): user data that spells a schema word in other case PASSES.
+#[test]
+fn user_data_with_schema_words_in_other_case_passes() {
+    let mut f = good();
+    f[1].1 = "on:\n  pull_request:\njobs:\n  Push:\n    runs-on: TIER2_PLACEHOLDER\n    strategy:\n      matrix:\n        Runner: [a, b]\n        Type: [x]\n    steps:\n      - uses: actions/checkout@v4\n        with:\n          If: yes\n          Token: abc\n      - run: echo ok\n        env:\n          TOKEN: a\n          token: b\n  Schedule:\n    runs-on: TIER2_PLACEHOLDER\n    secrets:\n      TOKEN: a\n      token: b\n    steps:\n      - run: echo ok\n".replace("TIER2_PLACEHOLDER", TIER2_EXPR).into();
+    assert_pass(&f);
+}
+
+// AGY6 defect 1 (refusal): a schema key in a schema position is still refused in any case variant.
+#[test]
+fn schema_key_case_is_refused_at_schema_positions() {
+    let variants = [
+        "on:\n  pull_request:\njobs:\n  clippy:\n    runs-on: [self-hosted, tier2]\n    Strategy:\n      matrix:\n        Runner: [a]\n    steps:\n      - run: echo ok\n",
+        "on:\n  pull_request:\njobs:\n  clippy:\n    runs-on: [self-hosted, tier2]\n    steps:\n      - Run: echo ok\n        With:\n          x: 1\n",
+        "on:\n  Pull_Request:\njobs:\n  clippy:\n    runs-on: [self-hosted, tier2]\n    steps:\n      - run: echo ok\n",
+    ];
+    for v in variants {
+        let mut f = good();
+        f[1].1 = v.into();
+        assert_fail(&f, "non-canonical key case (refused)");
+    }
+}
+
+// AGY6 defect 1 (refusal): a routing key in any case variant is refused wherever it sits.
+#[test]
+fn routing_key_case_variant_is_refused_anywhere() {
+    let variants = [
+        "on:\n  pull_request:\njobs:\n  clippy:\n    runs-on: [self-hosted, tier2]\n    steps:\n      - uses: actions/checkout@v4\n        with:\n          Runs-On: x\n",
+        "on:\n  pull_request:\njobs:\n  clippy:\n    runs-on: [self-hosted, tier2]\n    strategy:\n      matrix:\n        RUNS-ON: [a]\n    steps:\n      - run: echo ok\n",
+        "on:\n  pull_request:\njobs:\n  clippy:\n    runs-on: [self-hosted, tier2]\n    secrets:\n      Uses: x\n    steps:\n      - run: echo ok\n",
+    ];
+    for v in variants {
+        let mut f = good();
+        f[1].1 = v.into();
+        assert_fail(&f, "non-canonical key case (refused)");
+    }
+}
+
+// AGY6 defect 2: every `<<` merge key is refused, wherever it sits.
+#[test]
+fn merge_key_anywhere_is_refused() {
+    let mut f = good();
+    f[1].1 = "a: &a\n  X: 1\non:\n  pull_request:\njobs:\n  test:\n    env:\n      <<: *a\n    runs-on: [self-hosted, tier2]\n    steps:\n      - run: echo ok\n".into();
+    assert_fail(&f, "merge key (refused)");
+}
+
+// AGY6 defect 3: two workflow files whose names differ only by case are refused, never resolved.
+#[test]
+fn case_colliding_workflow_filenames_are_refused() {
+    let mut f = good();
+    f.push(("Build.yml", workflow(PR_TRIGGER, &[("build", TIER2_EXPR)])));
+    f.push(("build.yml", workflow(PR_TRIGGER, &[("build", CLEAN)])));
+    assert_fail(&f, "case-colliding workflow filenames (refused)");
+}
+
+// AGY6 defect 3 guard: a local callee is matched by its exact path; a case variant is missing.
+#[test]
+fn local_callee_path_is_matched_exactly() {
+    let mut f = good();
+    f[1].1 =
+        "on:\n  pull_request:\njobs:\n  call:\n    uses: ./.github/workflows/Audit.yml\n".into();
+    assert_fail(
+        &f,
+        "local reusable workflow that is missing: ./.github/workflows/Audit.yml",
+    );
 }
