@@ -6,11 +6,16 @@ SCRIPT=${1:-$(dirname "$0")/gate-verdict.sh}
 W=$(mktemp -d "${TMPDIR:-/tmp}/gate-verdict.XXXXXX") || exit 2
 trap 'rm -rf "$W"' EXIT
 n=0; red=0
+ROOT=$(cd "$(dirname "$0")/../.." && pwd)
+WF="$ROOT/.github/workflows/gate-verdict.yml"
+ESC=$(printf '\033')
+# RUNS rows: name<TAB>run conclusion<TAB>counted check runs in that suite (both green, both counted)
+DEFAULT_RUNS=$(printf 'CI\tsuccess\t1\nPR Gate\tsuccess\t1')
 
-# verdict_row NAME WANT_VERDICT WANT_EXIT: runs SCRIPT on the three files already in $W
+# verdict_row NAME WANT_VERDICT WANT_EXIT: runs SCRIPT on the four files already in $W
 verdict_row() {
   n=$((n + 1))
-  got=$(sh "$SCRIPT" "$W/results" "$W/log" "$W/changed" 2>/dev/null); rc=$?
+  got=$(sh "$SCRIPT" "$W/results" "$W/log" "$W/changed" "$W/runs" 2>/dev/null); rc=$?
   if [ "$got" = "$2" ] && [ "$rc" -eq "$3" ]; then
     printf 'PASS  %s (%s, exit %s)\n' "$1" "$got" "$rc"
   else
@@ -19,11 +24,12 @@ verdict_row() {
   fi
 }
 
-# check NAME WANT_VERDICT WANT_EXIT RESULTS_TEXT LOG_TEXT CHANGED_TEXT
+# check NAME WANT_VERDICT WANT_EXIT RESULTS_TEXT LOG_TEXT CHANGED_TEXT [RUNS_TEXT]
 check() {
   printf '%s\n' "$4" > "$W/results"
   printf '%s\n' "$5" > "$W/log"
   printf '%s\n' "$6" > "$W/changed"
+  printf '%s\n' "${7:-$DEFAULT_RUNS}" > "$W/runs"
   verdict_row "$1" "$2" "$3"
 }
 
@@ -32,7 +38,19 @@ check_nonl() {
   printf '%s' "$4" > "$W/results"
   printf '%s\n' "$5" > "$W/log"
   printf '%s\n' "$6" > "$W/changed"
+  printf '%s\n' "${7:-$DEFAULT_RUNS}" > "$W/runs"
   verdict_row "$1" "$2" "$3"
+}
+
+# wf_row NAME PATTERN: the workflow file must contain PATTERN (fixed string), else red
+wf_row() {
+  n=$((n + 1))
+  if grep -qF -- "$2" "$WF" 2>/dev/null; then
+    printf 'PASS  %s (workflow has: %s)\n' "$1" "$2"
+  else
+    red=$((red + 1))
+    printf 'FAIL  %s: workflow lacks: %s\n' "$1" "$2"
+  fi
 }
 
 check pass-all-success PASS 0 \
@@ -97,6 +115,46 @@ authorize=success" "src/lib.rs:3: assertion failed" "src/lib.rs"
 check_nonl defect-last-line-without-newline DEFECT 1 \
   "authorize=success
 no-pull-request-target=failure" "src/lib.rs:12: boom" "src/lib.rs"
+
+# fix 1: the two suites' run conclusions decide too. Every check run green is not enough.
+check run-failed-no-located-cause-INFRA INFRA 2 \
+  "authorize=success
+no-pull-request-target=success" "runner lost: connection reset" "src/lib.rs" \
+  "CI	failure	1
+PR Gate	success	1"
+
+check run-failed-with-located-cause DEFECT 1 \
+  "authorize=success
+no-pull-request-target=failure" "src/lib.rs:12: boom" "src/lib.rs" \
+  "CI	success	1
+PR Gate	failure	1"
+
+check run-startup-failure-INFRA INFRA 2 \
+  "authorize=success" "" "src/lib.rs" \
+  "CI	success	1
+PR Gate	startup_failure	0"
+
+check run-cancelled-INFRA INFRA 2 \
+  "authorize=success
+no-pull-request-target=success" "" "src/lib.rs" \
+  "CI	cancelled	1
+PR Gate	success	1"
+
+check suite-with-zero-checks-INFRA INFRA 2 \
+  "authorize=success" "" "src/lib.rs" \
+  "CI	success	1
+PR Gate	success	0"
+
+# fix 3: a colour-coded `path:line` (ANSI CSI codes around it) is still a located cause
+check ansi-coloured-location-DEFECT DEFECT 1 \
+  "authorize=success
+no-pull-request-target=failure" "  ${ESC}[1m${ESC}[94m--> ${ESC}[0m${ESC}[0msrc/lib.rs:12:5" "src/lib.rs"
+
+# fix 2 and fix 5: workflow-file rows. Concurrency per head commit, no cancel, rerun tolerates a running run
+wf_row concurrency-group-per-head-sha 'group: gate-verdict-${{ github.event.workflow_run.head_sha }}'
+wf_row concurrency-never-cancels 'cancel-in-progress: false'
+wf_row rerun-already-running-is-not-red 'already re-running'
+wf_row pull-requests-read-for-pulls-fallback 'pull-requests: read'
 
 n=$((n + 1))
 sh "$SCRIPT" >/dev/null 2>&1; rc=$?
