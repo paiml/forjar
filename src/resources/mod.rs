@@ -61,6 +61,8 @@ mod tests_cron_exec;
 #[cfg(test)]
 mod tests_cron_exec_guard;
 #[cfg(test)]
+mod tests_cron_fj036;
+#[cfg(test)]
 mod tests_cron_nosudo;
 #[cfg(test)]
 mod tests_docker;
