@@ -51,7 +51,12 @@ fn classify_destroy(resource: &Resource) -> Reversibility {
         // Task outputs may be irreversible
         ResourceType::Task => Reversibility::Irreversible,
         // Recipe destruction is complex — treat as irreversible
-        ResourceType::Recipe => Reversibility::Irreversible,
+        ResourceType::Recipe
+        | ResourceType::Function
+        | ResourceType::Queue
+        | ResourceType::Workflow
+        | ResourceType::ServiceIdentity
+        | ResourceType::LogSink => Reversibility::Irreversible,
         // WasmBundle/Image are re-deployable files
         ResourceType::WasmBundle | ResourceType::Image => Reversibility::Reversible,
         // Build output is re-buildable

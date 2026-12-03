@@ -12,6 +12,8 @@
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+use super::resource_enums::ResourceType;
+
 /// `type: function` (spec 2.1 `fn_*` keys).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -217,4 +219,20 @@ pub struct LogSinkSpec {
     /// Retention in days.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub log_retention_days: Option<u32>,
+}
+
+/// Refusal for a neutral type that has no executor yet, naming the row that
+/// adds it. `None` for every other type.
+pub fn not_implemented_until(rt: &ResourceType) -> Option<String> {
+    let row = match rt {
+        ResourceType::Function => "W08",
+        ResourceType::Queue | ResourceType::LogSink => "W04",
+        ResourceType::Workflow => "W14",
+        ResourceType::ServiceIdentity => "W05",
+        _ => return None,
+    };
+    Some(format!(
+        "resource type '{rt}' is neutral: its apply is not implemented until {row} \
+         (FJ-SERVERLESS-001); the declaration parses and validates"
+    ))
 }

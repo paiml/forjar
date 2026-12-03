@@ -1,6 +1,7 @@
 //! FJ-SERVERLESS-001 W01: serde roundtrip and unknown-key refusal per spec struct.
 
 use super::neutral_types::*;
+use super::ResourceType;
 
 fn roundtrip<T>(yaml: &str) -> T
 where
@@ -165,4 +166,40 @@ fn log_sink_unknown_key_rejected() {
     let err = serde_yaml_ng::from_str::<LogSinkSpec>("log_name: x\nlog_retention: 30\n")
         .expect_err("misspelt key must be refused");
     assert!(err.to_string().contains("log_retention"), "{err}");
+}
+#[test]
+fn neutral_types_parse_from_their_yaml_names() {
+    for (name, rt) in [
+        ("function", ResourceType::Function),
+        ("queue", ResourceType::Queue),
+        ("workflow", ResourceType::Workflow),
+        ("service_identity", ResourceType::ServiceIdentity),
+        ("log_sink", ResourceType::LogSink),
+    ] {
+        let parsed: ResourceType = serde_yaml_ng::from_str(name).expect("type name parses");
+        assert_eq!(parsed, rt);
+        assert_eq!(rt.to_string(), name);
+    }
+}
+
+#[test]
+fn neutral_apply_is_refused_by_named_row_and_other_types_untouched() {
+    let msg = not_implemented_until(&ResourceType::Function).expect("function refused");
+    assert!(
+        msg.contains("W08") && msg.contains("not implemented"),
+        "{msg}"
+    );
+    assert!(not_implemented_until(&ResourceType::Queue)
+        .unwrap()
+        .contains("W04"));
+    assert!(not_implemented_until(&ResourceType::Workflow)
+        .unwrap()
+        .contains("W14"));
+    assert!(not_implemented_until(&ResourceType::ServiceIdentity)
+        .unwrap()
+        .contains("W05"));
+    assert!(not_implemented_until(&ResourceType::LogSink)
+        .unwrap()
+        .contains("W04"));
+    assert!(not_implemented_until(&ResourceType::File).is_none());
 }

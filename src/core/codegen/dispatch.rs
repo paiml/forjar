@@ -89,7 +89,13 @@ fn handlers(resource_type: &ResourceType) -> Option<ScriptHandlers> {
         | ResourceType::Ec2SpotSeat => handlers_fleet(resource_type),
 
         // A recipe is expanded into concrete resources before codegen runs.
-        ResourceType::Recipe => None,
+        // W01: neutral declarations have no codegen; the entry points refuse them by row first.
+        ResourceType::Recipe
+        | ResourceType::Function
+        | ResourceType::Queue
+        | ResourceType::Workflow
+        | ResourceType::ServiceIdentity
+        | ResourceType::LogSink => None,
     }
 }
 
@@ -130,7 +136,12 @@ fn handlers_host(resource_type: &ResourceType) -> Option<ScriptHandlers> {
         | ResourceType::CloudInstance
         | ResourceType::S3Bucket
         | ResourceType::Ec2SpotSeat
-        | ResourceType::Recipe => return None,
+        | ResourceType::Recipe
+        | ResourceType::Function
+        | ResourceType::Queue
+        | ResourceType::Workflow
+        | ResourceType::ServiceIdentity
+        | ResourceType::LogSink => return None,
     };
     Some(row)
 }
@@ -167,7 +178,12 @@ fn handlers_workload(resource_type: &ResourceType) -> Option<ScriptHandlers> {
         | ResourceType::S3Bucket
         | ResourceType::AmiBake
         | ResourceType::Ec2SpotSeat
-        | ResourceType::Recipe => return None,
+        | ResourceType::Recipe
+        | ResourceType::Function
+        | ResourceType::Queue
+        | ResourceType::Workflow
+        | ResourceType::ServiceIdentity
+        | ResourceType::LogSink => return None,
     };
     Some(row)
 }
@@ -203,7 +219,12 @@ fn handlers_fleet(resource_type: &ResourceType) -> Option<ScriptHandlers> {
         | ResourceType::WasmBundle
         | ResourceType::Image
         | ResourceType::AmiBake
-        | ResourceType::Recipe => return None,
+        | ResourceType::Recipe
+        | ResourceType::Function
+        | ResourceType::Queue
+        | ResourceType::Workflow
+        | ResourceType::ServiceIdentity
+        | ResourceType::LogSink => return None,
     };
     Some(row)
 }
@@ -216,6 +237,11 @@ fn handlers_fleet(resource_type: &ResourceType) -> Option<ScriptHandlers> {
 pub fn check_script(resource: &Resource) -> Result<String, String> {
     // Contract: codegen-dispatch-v1.yaml precondition (pv codegen)
     contract_pre_check_script!(resource);
+    if let Some(msg) =
+        crate::core::types::neutral_types::not_implemented_until(&resource.resource_type)
+    {
+        return Err(msg);
+    }
     let row = handlers(&resource.resource_type).ok_or_else(|| NOT_DISPATCHABLE.to_string())?;
     Ok(in_declared_privilege_context(
         resource,
@@ -273,6 +299,11 @@ pub fn apply_script(resource: &Resource) -> Result<String, String> {
         ));
     }
 
+    if let Some(msg) =
+        crate::core::types::neutral_types::not_implemented_until(&resource.resource_type)
+    {
+        return Err(msg);
+    }
     let row = handlers(&resource.resource_type).ok_or_else(|| NOT_DISPATCHABLE.to_string())?;
     let script = (row.apply)(resource);
     Ok(in_declared_privilege_context(resource, script))
@@ -382,6 +413,11 @@ pub(crate) fn in_declared_privilege_context(resource: &Resource, script: String)
 pub fn state_query_script(resource: &Resource) -> Result<String, String> {
     // Contract: codegen-dispatch-v1.yaml precondition (pv codegen)
     contract_pre_state_query_script!(resource);
+    if let Some(msg) =
+        crate::core::types::neutral_types::not_implemented_until(&resource.resource_type)
+    {
+        return Err(msg);
+    }
     let row = handlers(&resource.resource_type).ok_or_else(|| NOT_DISPATCHABLE.to_string())?;
     Ok(in_declared_privilege_context(
         resource,

@@ -44,7 +44,12 @@ fn classify_create(rtype: &ResourceType) -> ProofObligation {
         ResourceType::Docker | ResourceType::Pepita => ProofObligation::Convergent,
         ResourceType::Gpu => ProofObligation::Convergent,
         ResourceType::Model => ProofObligation::Monotonic,
-        ResourceType::Recipe => ProofObligation::Convergent,
+        ResourceType::Recipe
+        | ResourceType::Function
+        | ResourceType::Queue
+        | ResourceType::Workflow
+        | ResourceType::ServiceIdentity
+        | ResourceType::LogSink => ProofObligation::Convergent,
         ResourceType::Task => ProofObligation::Convergent,
         ResourceType::WasmBundle | ResourceType::Image => ProofObligation::Idempotent,
         ResourceType::Build => ProofObligation::Convergent,
@@ -94,7 +99,12 @@ fn classify_destroy(rtype: &ResourceType) -> ProofObligation {
         ResourceType::Docker | ResourceType::Pepita => ProofObligation::Convergent,
         ResourceType::Network => ProofObligation::Convergent,
         ResourceType::Gpu => ProofObligation::Convergent,
-        ResourceType::Recipe => ProofObligation::Convergent,
+        ResourceType::Recipe
+        | ResourceType::Function
+        | ResourceType::Queue
+        | ResourceType::Workflow
+        | ResourceType::ServiceIdentity
+        | ResourceType::LogSink => ProofObligation::Convergent,
         ResourceType::Task => ProofObligation::Destructive,
         ResourceType::WasmBundle | ResourceType::Image => ProofObligation::Destructive,
         ResourceType::Build => ProofObligation::Convergent,

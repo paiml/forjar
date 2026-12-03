@@ -68,6 +68,16 @@ pub enum ResourceType {
     AmiBake,
     /// forjar#1262: one EC2 spot box running GitHub runner seats from a pinned image.
     Ec2SpotSeat,
+    /// FJ-SERVERLESS-001 W01: neutral serverless function (declaration only).
+    Function,
+    /// FJ-SERVERLESS-001 W01: neutral message queue (declaration only).
+    Queue,
+    /// FJ-SERVERLESS-001 W01: neutral durable or short workflow (declaration only).
+    Workflow,
+    /// FJ-SERVERLESS-001 W01: neutral service identity and grants (declaration only).
+    ServiceIdentity,
+    /// FJ-SERVERLESS-001 W01: neutral log sink (declaration only).
+    LogSink,
 }
 
 impl fmt::Display for ResourceType {
@@ -99,6 +109,11 @@ impl fmt::Display for ResourceType {
             Self::S3Bucket => write!(f, "s3_bucket"),
             Self::AmiBake => write!(f, "ami_bake"),
             Self::Ec2SpotSeat => write!(f, "ec2_spot_seat"),
+            Self::Function => write!(f, "function"),
+            Self::Queue => write!(f, "queue"),
+            Self::Workflow => write!(f, "workflow"),
+            Self::ServiceIdentity => write!(f, "service_identity"),
+            Self::LogSink => write!(f, "log_sink"),
         }
     }
 }
@@ -233,6 +248,11 @@ mod tests {
             (ResourceType::S3Bucket, "s3_bucket"),
             (ResourceType::AmiBake, "ami_bake"),
             (ResourceType::Ec2SpotSeat, "ec2_spot_seat"),
+            (ResourceType::Function, "function"),
+            (ResourceType::Queue, "queue"),
+            (ResourceType::Workflow, "workflow"),
+            (ResourceType::ServiceIdentity, "service_identity"),
+            (ResourceType::LogSink, "log_sink"),
         ];
         for (variant, expected) in &cases {
             assert_eq!(variant.to_string(), *expected);
