@@ -1,3 +1,5 @@
-//! forjar-agent: lane and quorum engine. Phase 1 skeleton; port steps follow per spec s10.
+//! forjar-agent: lane and quorum engine.
 
 #![forbid(unsafe_code)]
+
+pub mod receipt_path;
