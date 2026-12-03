@@ -1,11 +1,11 @@
-# GATE-TRUTH-001 A (ORDER 143): the PR gate's one three-state verdict, PASS, DEFECT or INFRA.
+# GATE-TRUTH-001 A (ORDER 143): the PR gate's one verdict, PASS, DEFECT, INFRA or UNMEASURED (C22: a read gap).
 # It runs on workflow_run so that CI and PR Gate are both finished before it reads anything:
 # `gh run view --log-failed` on a run still in progress cannot read its logs (the failure that
 # made DEFECT never print). The default branch's copy of this file and its scripts run here,
 # never code from the PR: the PR is read only as data (run conclusions, check-run conclusions,
 # changed paths).
 # The verdict is posted as commit status `gate-verdict` on the PR head commit (success = PASS,
-# failure = DEFECT, error = INFRA). It blocks a merge only once `gate-verdict` is added to the
+# failure = DEFECT, error = INFRA or UNMEASURED). It blocks a merge only once `gate-verdict` is added to the
 # branch protection required checks, which is an admin setting and is not made here.
 # A WAIT (CI or PR Gate not yet completed on the head commit) posts nothing; the later
 # workflow_run completion decides. An API read that fails is INFRA, never WAIT.

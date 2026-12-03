@@ -19,13 +19,20 @@ if [ -n "$EVENT_BASE" ]; then
   printf '%s\n' "$EVENT_BASE"
   exit 0
 fi
-PULLS=$(gh api "repos/$REPO/commits/$SHA/pulls" -q '.[0].base.ref' 2>/dev/null || true)
-if [ -n "$PULLS" ]; then
+# an empty PR array has no .[0]: `// empty` makes that the empty string, and the literal null is no PR either
+if ! PULLS=$(gh api "repos/$REPO/commits/$SHA/pulls" -q '.[0].base.ref // empty' 2>/dev/null); then
+  echo "UNMEASURED: the commit's pull requests could not be read (no fallback on a failed read)" >&2
+  exit 1
+fi
+if [ -n "$PULLS" ] && [ "$PULLS" != null ]; then
   printf '%s\n' "$PULLS"
   exit 0
 fi
-DEFAULT=$(gh api "repos/$REPO" -q .default_branch 2>/dev/null || true)
-if [ -n "$DEFAULT" ]; then
+if ! DEFAULT=$(gh api "repos/$REPO" -q .default_branch 2>/dev/null); then
+  echo "UNMEASURED: the default branch could not be read" >&2
+  exit 1
+fi
+if [ -n "$DEFAULT" ] && [ "$DEFAULT" != null ]; then
   printf '%s\n' "$DEFAULT"
   exit 0
 fi

@@ -9,6 +9,15 @@
 HERE=$(cd "$(dirname "$0")" && pwd)
 T=$RUNNER_TEMP
 state=$(cat "$T/state" 2>/dev/null)
+if [ "$state" = DECIDE ]; then
+  # the script's results contract: a job conclusion per line; a skipped or neutral job is not counted; a cancelled or missing job is INFRA
+  verdict=$(sh "$HERE/gate-verdict.sh" "$T/results.txt" "$T/failed.log" "$T/changed.txt" "$T/runs-verdict.txt") && rc=0 || rc=$?
+  verdict=${verdict:-INFRA}
+  # C22: no changed path (the head is already in the base, or the diff is empty) cannot name a DEFECT, so a
+  # verdict other than PASS is a read gap: UNMEASURED, never INFRA. A PASS with no changed paths stands.
+  # "no path" means no non-blank line: a file holding only a newline is empty too
+  if [ "$verdict" != PASS ] && ! grep -q '[^[:space:]]' "$T/changed.txt" 2>/dev/null; then state=UNMEASURED; fi
+fi
 # UNMEASURED (C22): no base or no changed paths. Posted as error (still blocking, no waiver), never INFRA, never rerun
 if [ "$state" = UNMEASURED ]; then
   echo "GATE-VERDICT: UNMEASURED (PR #$PR_NUMBER, $SHA)" >> "$GITHUB_STEP_SUMMARY"
@@ -20,9 +29,6 @@ if [ "$state" = UNMEASURED ]; then
   exit 1
 fi
 if [ "$state" != DECIDE ]; then exit 0; fi
-# the script's results contract: a job conclusion per line; a skipped or neutral job is not counted; a cancelled or missing job is INFRA
-verdict=$(sh "$HERE/gate-verdict.sh" "$T/results.txt" "$T/failed.log" "$T/changed.txt" "$T/runs-verdict.txt") && rc=0 || rc=$?
-verdict=${verdict:-INFRA}
 echo "GATE-VERDICT: $verdict (PR #$PR_NUMBER, $SHA)" >> "$GITHUB_STEP_SUMMARY"
 echo "GATE-VERDICT: $verdict (PR #$PR_NUMBER, $SHA)"
 echo "verdict=$verdict" >> "$GITHUB_OUTPUT"
