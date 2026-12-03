@@ -7,12 +7,9 @@ W=$(mktemp -d "${TMPDIR:-/tmp}/gate-verdict.XXXXXX") || exit 2
 trap 'rm -rf "$W"' EXIT
 n=0; red=0
 
-# check NAME WANT_VERDICT WANT_EXIT RESULTS_TEXT LOG_TEXT CHANGED_TEXT
-check() {
+# verdict_row NAME WANT_VERDICT WANT_EXIT: runs SCRIPT on the three files already in $W
+verdict_row() {
   n=$((n + 1))
-  printf '%s\n' "$4" > "$W/results"
-  printf '%s\n' "$5" > "$W/log"
-  printf '%s\n' "$6" > "$W/changed"
   got=$(sh "$SCRIPT" "$W/results" "$W/log" "$W/changed" 2>/dev/null); rc=$?
   if [ "$got" = "$2" ] && [ "$rc" -eq "$3" ]; then
     printf 'PASS  %s (%s, exit %s)\n' "$1" "$got" "$rc"
@@ -20,6 +17,22 @@ check() {
     red=$((red + 1))
     printf 'FAIL  %s: want %s exit %s, got "%s" exit %s\n' "$1" "$2" "$3" "$got" "$rc"
   fi
+}
+
+# check NAME WANT_VERDICT WANT_EXIT RESULTS_TEXT LOG_TEXT CHANGED_TEXT
+check() {
+  printf '%s\n' "$4" > "$W/results"
+  printf '%s\n' "$5" > "$W/log"
+  printf '%s\n' "$6" > "$W/changed"
+  verdict_row "$1" "$2" "$3"
+}
+
+# check_nonl: as check, but RESULTS_TEXT has NO trailing newline (the last line must still count)
+check_nonl() {
+  printf '%s' "$4" > "$W/results"
+  printf '%s\n' "$5" > "$W/log"
+  printf '%s\n' "$6" > "$W/changed"
+  verdict_row "$1" "$2" "$3"
 }
 
 check pass-all-success PASS 0 \
@@ -65,6 +78,25 @@ no-pull-request-target=failure" "src/lib.rs:7: assertion failed" "src/lib.rs"
 check defect-needs-a-digit-after-colon INFRA 2 \
   "authorize=success
 no-pull-request-target=failure" "src/lib.rs: panicked" "src/lib.rs"
+
+# a later occurrence of the path on the same line is the located cause (the first is in another dir)
+check defect-second-occurrence-on-line DEFECT 1 \
+  "authorize=success
+no-pull-request-target=failure" "error at other/src/lib.rs:10 -> src/lib.rs:42" "src/lib.rs"
+
+# job names may contain '=': the result is what follows the last '='
+check pass-job-name-with-equals PASS 0 \
+  "matrix (os=linux)=success
+authorize=success" "" "src/lib.rs"
+
+check defect-job-name-with-equals DEFECT 1 \
+  "matrix (os=linux)=failure
+authorize=success" "src/lib.rs:3: assertion failed" "src/lib.rs"
+
+# the last result line has no trailing newline and must still be read
+check_nonl defect-last-line-without-newline DEFECT 1 \
+  "authorize=success
+no-pull-request-target=failure" "src/lib.rs:12: boom" "src/lib.rs"
 
 n=$((n + 1))
 sh "$SCRIPT" >/dev/null 2>&1; rc=$?

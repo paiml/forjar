@@ -2,7 +2,13 @@
 # It runs on workflow_run so that CI and PR Gate are both finished before it reads anything:
 # `gh run view --log-failed` on a run still in progress cannot read its logs (the failure that
 # made DEFECT never print). The default branch's copy of this file and its scripts run here,
-# never code from the PR: the PR is read only as data (check-run conclusions, changed paths).
+# never code from the PR: the PR is read only as data (run conclusions, check-run conclusions,
+# changed paths).
+# The verdict is posted as commit status `gate-verdict` on the PR head commit (success = PASS,
+# failure = DEFECT, error = INFRA). It blocks a merge only once `gate-verdict` is added to the
+# branch protection required checks, which is an admin setting and is not made here.
+# A WAIT (CI or PR Gate not yet completed on the head commit) posts nothing; the later
+# workflow_run completion decides. An API read that fails is INFRA, never WAIT.
 name: Gate Verdict
 
 on:
@@ -20,12 +26,12 @@ jobs:
     permissions:
       contents: read
       actions: write
+      checks: read
+      statuses: write
     env:
       GH_TOKEN: ${{ github.token }}
       REPO: ${{ github.repository }}
       SHA: ${{ github.event.workflow_run.head_sha }}
-      RUN_ID: ${{ github.event.workflow_run.id }}
-      RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
       BASE_REF: ${{ github.event.workflow_run.pull_requests[0].base.ref }}
       PR_NUMBER: ${{ github.event.workflow_run.pull_requests[0].number }}
     steps:
@@ -34,26 +40,52 @@ jobs:
           fetch-depth: 0
       - name: the verdict script and its fixture test
         run: sh scripts/guards/test-gate-verdict.sh
-      - name: wait for every needed check, then collect results, failed logs, changed paths
+      - name: wait for CI and PR Gate on the head commit, then collect results, failed logs, changed paths
         run: |
-          # every check run on the PR head except this verdict; one still pending means a later
-          # workflow_run completion decides, so this run exits without a verdict
-          gh api --paginate "repos/$REPO/commits/$SHA/check-runs?per_page=100" \
-            -q '.check_runs[] | select(.name != "verdict") | "\(.name)=\(if .status == "completed" then .conclusion else "pending" end)"' \
-            > "$RUNNER_TEMP/results.txt" || : > "$RUNNER_TEMP/results.txt"
-          if grep -q '=pending$' "$RUNNER_TEMP/results.txt" || [ ! -s "$RUNNER_TEMP/results.txt" ]; then
-            echo "GATE-VERDICT: waiting (pending or no check runs on $SHA)"
+          # the newest CI and PR Gate run on this head commit, pull_request event only, one row per workflow:
+          # name, run id, check suite id, status, conclusion, run attempt
+          api_ok=1
+          gh api "repos/$REPO/actions/runs?head_sha=$SHA&event=pull_request&per_page=100" \
+            -q '.workflow_runs[] | select(.name == "CI" or .name == "PR Gate") | "\(.name)\t\(.id)\t\(.check_suite_id)\t\(.status)\t\(.conclusion // "none")\t\(.run_attempt)"' \
+            > "$RUNNER_TEMP/runs.all" || api_ok=0
+          awk -F'\t' '!seen[$1]++' "$RUNNER_TEMP/runs.all" > "$RUNNER_TEMP/runs.txt" 2>/dev/null || : > "$RUNNER_TEMP/runs.txt"
+          # both workflows must have a completed run on this commit before anything is decided
+          if [ "$api_ok" = 1 ] && ! awk -F'\t' '($1 == "CI" || $1 == "PR Gate") && $4 == "completed" { n++ } END { exit n == 2 ? 0 : 1 }' "$RUNNER_TEMP/runs.txt"; then
+            echo "GATE-VERDICT: waiting (CI and PR Gate not both completed on $SHA)"
             echo WAIT > "$RUNNER_TEMP/state"
             exit 0
           fi
+          # check runs of exactly those two suites: other PR workflows (bench, proofs) neither hold up nor count
+          : > "$RUNNER_TEMP/results.txt"
+          if [ "$api_ok" = 1 ]; then
+            cond=$(awk -F'\t' '{ printf "%s.check_suite.id == %s", (NR > 1 ? " or " : ""), $3 }' "$RUNNER_TEMP/runs.txt")
+            f='.check_runs[] | select(COND) | select(.name != "verdict") | "\(.name)=\(if .status == "completed" then .conclusion else "pending" end)"'
+            f=${f%%COND*}$cond${f#*COND}
+            gh api --paginate "repos/$REPO/commits/$SHA/check-runs?per_page=100" -q "$f" > "$RUNNER_TEMP/results.txt" || { api_ok=0; : > "$RUNNER_TEMP/results.txt"; }
+          fi
+          if [ "$api_ok" = 1 ] && grep -q '=pending$' "$RUNNER_TEMP/results.txt"; then
+            echo "GATE-VERDICT: waiting (a check run of CI or PR Gate is still pending on $SHA)"
+            echo WAIT > "$RUNNER_TEMP/state"
+            exit 0
+          fi
+          if [ "$api_ok" = 0 ]; then echo "GATE-VERDICT: the workflow-run or check-run read failed on $SHA; INFRA"; fi
           echo DECIDE > "$RUNNER_TEMP/state"
           # failed-step logs of the finished CI and PR Gate runs on this commit; unreadable = empty = INFRA
           : > "$RUNNER_TEMP/failed.log"
-          for wf in CI "PR Gate"; do
-            id=$(gh run list --repo "$REPO" --commit "$SHA" --workflow "$wf" --limit 1 --json databaseId -q '.[0].databaseId' 2>/dev/null || true)
-            if [ -n "$id" ]; then gh run view "$id" --repo "$REPO" --log-failed >> "$RUNNER_TEMP/failed.log" 2>/dev/null || true; fi
-          done
-          git diff --name-only "origin/${BASE_REF}...$SHA" > "$RUNNER_TEMP/changed.txt" 2>/dev/null || : > "$RUNNER_TEMP/changed.txt"
+          if [ "$api_ok" = 1 ]; then
+            for id in $(awk -F'\t' '{ print $2 }' "$RUNNER_TEMP/runs.txt"); do
+              gh run view "$id" --repo "$REPO" --log-failed >> "$RUNNER_TEMP/failed.log" 2>/dev/null || true
+            done
+          fi
+          # the PR's base branch: from the event, else from the commit's pull request
+          if [ -z "$BASE_REF" ]; then
+            BASE_REF=$(gh api "repos/$REPO/commits/$SHA/pulls" -q '.[0].base.ref' 2>/dev/null || true)
+          fi
+          git cat-file -e "$SHA^{commit}" 2>/dev/null || git fetch --no-tags origin "$SHA" 2>/dev/null || true
+          if ! git diff --name-only "origin/${BASE_REF}...$SHA" > "$RUNNER_TEMP/changed.txt" 2>/dev/null; then
+            : > "$RUNNER_TEMP/changed.txt"
+            echo "GATE-VERDICT: changed paths unreadable (base '${BASE_REF}', $SHA): a DEFECT can only come out as INFRA"
+          fi
       - name: verdict (PASS, DEFECT or INFRA)
         id: verdict
         run: |
@@ -64,10 +96,21 @@ jobs:
           echo "GATE-VERDICT: $verdict (PR #$PR_NUMBER, $SHA)" >> "$GITHUB_STEP_SUMMARY"
           echo "GATE-VERDICT: $verdict (PR #$PR_NUMBER, $SHA)"
           echo "verdict=$verdict" >> "$GITHUB_OUTPUT"
+          # publish on the head commit: success PASS, failure DEFECT, error INFRA; the posted state must read back
+          case $verdict in PASS) st=success ;; DEFECT) st=failure ;; *) st=error ;; esac
+          posted=$(gh api --method POST "repos/$REPO/statuses/$SHA" -f state="$st" -f context=gate-verdict \
+            -f "description=GATE-VERDICT: $verdict (PR #$PR_NUMBER)" -q .state 2>/dev/null) || posted=""
+          if [ "$posted" != "$st" ]; then echo "GATE-VERDICT: status on $SHA not confirmed (wanted $st, got '$posted')"; exit 1; fi
           if [ "$verdict" = PASS ]; then exit 0; fi
-          # INFRA is re-run once: only the first attempt of the triggering run, so a second INFRA stops
-          if [ "$verdict" = INFRA ] && [ "$RUN_ATTEMPT" -eq 1 ]; then
-            gh run rerun "$RUN_ID" --repo "$REPO" --failed && echo "GATE-VERDICT: INFRA, re-running run $RUN_ID once"
-            exit 0
+          # INFRA: the first attempt of each failed or cancelled run is re-run once; a second INFRA stops (exit rc)
+          if [ "$verdict" = INFRA ]; then
+            rerun=$(awk -F'\t' '$6 == 1 && ($5 == "failure" || $5 == "cancelled" || $5 == "timed_out") { print $2 }' "$RUNNER_TEMP/runs.txt")
+            if [ -n "$rerun" ]; then
+              for id in $rerun; do
+                gh run rerun "$id" --repo "$REPO" --failed || { echo "GATE-VERDICT: rerun of run $id failed"; exit 1; }
+              done
+              echo "GATE-VERDICT: INFRA, re-running run(s) $rerun once; the rerun's completion decides"
+              exit 0
+            fi
           fi
           exit "$rc"

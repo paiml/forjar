@@ -5,7 +5,8 @@
 #   DEFECT  a counted job failed and LOG names file:line for a path in CHANGED (the PR diff)
 #   INFRA   anything else: a cancelled or missing job, no counted job, or a failure with no located cause
 # usage: gate-verdict.sh RESULTS LOG CHANGED
-#   RESULTS  lines `job=result`, the needs.<job>.result values
+#   RESULTS  lines `job=result`, the needs.<job>.result values; a job name may itself contain `=`
+#            (the result is what follows the LAST `=`); the last line may lack its newline
 #   LOG      the failed-step log of this run
 #   CHANGED  the PR's changed paths, one per line
 # exit: 0 PASS, 1 DEFECT, 2 INFRA, 3 usage. Diagnostics stay off stdout.
@@ -19,7 +20,10 @@ changed=$3
 total=0
 ok=0
 failed=0
-while IFS='=' read -r job res; do
+# `|| [ -n "$line" ]` keeps a final line that has no trailing newline
+while IFS= read -r line || [ -n "$line" ]; do
+  job=${line%=*}
+  res=${line##*=}
   [ -n "$job" ] || continue
   # an if:-gated job that did not run (skipped) or a neutral job is not a needed result; neither is a defect
   [ "$res" = skipped ] && continue
@@ -36,15 +40,20 @@ if [ "$total" -gt 0 ] && [ "$ok" -eq "$total" ]; then
   exit 0
 fi
 
-# a located cause: `<changed path>:<digit>` in the log, with the path starting a token
+# a located cause: `<changed path>:<digit>` in the log, with the path starting a token.
+# every occurrence of `<path>:` on a line is checked, not only the first one
 if [ "$failed" -gt 0 ] && awk '
-  NR == FNR { if ($0 != "") c[++n] = $0; next }
+  FILENAME == ARGV[1] { if ($0 != "") c[++n] = $0; next }
   {
     for (i = 1; i <= n; i++) {
-      p = index($0, c[i] ":")
-      if (p == 0) continue
-      prev = (p == 1) ? " " : substr($0, p - 1, 1)
-      if (prev ~ /[^A-Za-z0-9_\/.-]/ && substr($0, p + length(c[i]) + 1, 1) ~ /[0-9]/) found = 1
+      s = $0; base = 0
+      while ((p = index(s, c[i] ":")) > 0) {
+        at = base + p
+        prev = (at == 1) ? " " : substr($0, at - 1, 1)
+        if (prev ~ /[^A-Za-z0-9_\/.-]/ && substr($0, at + length(c[i]) + 1, 1) ~ /[0-9]/) found = 1
+        base = at
+        s = substr($0, at + 1)
+      }
     }
   }
   END { exit found ? 0 : 1 }' "$changed" "$log"; then
