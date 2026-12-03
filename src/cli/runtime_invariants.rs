@@ -112,12 +112,15 @@ fn collect_policy_invariants(
                     format!("every resource has {cf} == '{cv}'"),
                     check_assert_condition(config, policy, cf, cv),
                 ),
-                _ => (
+                PolicyRuleType::Deny | PolicyRuleType::Warn => (
                     format!("policy-deny-{cf}"),
                     "security",
                     format!("no resource has {cf} == '{cv}'"),
                     check_deny_condition(config, policy, cf, cv),
                 ),
+                // The evaluator reads condition_field only for deny, warn and
+                // assert; require and limit ignore it, so no condition invariant.
+                PolicyRuleType::Require | PolicyRuleType::Limit => continue,
             };
             invariants.push(Invariant {
                 id,
