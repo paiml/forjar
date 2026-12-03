@@ -1,0 +1,157 @@
+//! Pass and fail graph per W11 component (FJ-SERVERLESS-001 3.2).
+
+use super::*;
+
+const Q_TYPE: &str = "<e:q> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <e:Queue> .";
+
+fn graph(extra: &str) -> Graph {
+    Graph::parse_ntriples(&format!("{Q_TYPE}\n{extra}")).unwrap()
+}
+
+fn shape(cs: Vec<Constraint>) -> Shape {
+    Shape {
+        target_class: "e:Queue".into(),
+        constraints: cs,
+    }
+}
+
+fn pred(p: &str) -> Path {
+    Path::Pred(format!("e:{p}"))
+}
+
+fn prop(p: &str, cs: Vec<Constraint>) -> Constraint {
+    Constraint::Property(pred(p), cs)
+}
+
+fn iri(s: &str) -> Term {
+    Term::Iri(format!("e:{s}"))
+}
+
+fn lit(v: &str, dt: &str) -> Term {
+    Term::Lit {
+        value: v.into(),
+        datatype: dt.into(),
+    }
+}
+
+/// Assert the graph conforms to the shape.
+fn conforms(extra: &str, cs: Vec<Constraint>) {
+    let v = validate(&graph(extra), &[shape(cs)]);
+    assert!(v.is_empty(), "expected conforming, got {v:?}");
+}
+
+/// Assert the graph violates the shape with the given component.
+fn violates(extra: &str, cs: Vec<Constraint>, component: &str) {
+    let v = validate(&graph(extra), &[shape(cs)]);
+    assert!(
+        v.iter().any(|x| x.component == component),
+        "expected {component}, got {v:?}"
+    );
+}
+
+#[test]
+fn target_class_pass_and_fail() {
+    conforms(
+        "<e:q> <e:p> <e:v> .",
+        vec![prop("p", vec![Constraint::MinCount(1)])],
+    );
+    violates(
+        "",
+        vec![prop("p", vec![Constraint::MinCount(1)])],
+        "sh:minCount",
+    );
+}
+
+#[test]
+fn path_predicate_pass_and_fail() {
+    conforms(
+        "<e:q> <e:p> <e:v> .",
+        vec![prop("p", vec![Constraint::MinCount(1)])],
+    );
+    violates(
+        "<e:q> <e:other> <e:v> .",
+        vec![prop("p", vec![Constraint::MinCount(1)])],
+        "sh:minCount",
+    );
+}
+
+#[test]
+fn path_sequence_pass_and_fail() {
+    let seq = || {
+        Constraint::Property(
+            Path::Seq(vec![pred("a"), pred("b")]),
+            vec![Constraint::MinCount(1)],
+        )
+    };
+    conforms("<e:q> <e:a> <e:m> .\n<e:m> <e:b> <e:v> .", vec![seq()]);
+    violates("<e:q> <e:a> <e:m> .", vec![seq()], "sh:minCount");
+}
+
+#[test]
+fn path_inverse_pass_and_fail() {
+    let inv = || Constraint::Property(Path::Inv("e:owns".into()), vec![Constraint::MinCount(1)]);
+    conforms("<e:team> <e:owns> <e:q> .", vec![inv()]);
+    violates("<e:team> <e:owns> <e:other> .", vec![inv()], "sh:minCount");
+}
+
+#[test]
+fn min_count_pass_and_fail() {
+    conforms(
+        "<e:q> <e:p> <e:v> .",
+        vec![prop("p", vec![Constraint::MinCount(1)])],
+    );
+    violates(
+        "",
+        vec![prop("p", vec![Constraint::MinCount(1)])],
+        "sh:minCount",
+    );
+}
+
+#[test]
+fn max_count_pass_and_fail() {
+    conforms(
+        "<e:q> <e:p> <e:v> .",
+        vec![prop("p", vec![Constraint::MaxCount(1)])],
+    );
+    violates(
+        "<e:q> <e:p> <e:v> .\n<e:q> <e:p> <e:w> .",
+        vec![prop("p", vec![Constraint::MaxCount(1)])],
+        "sh:maxCount",
+    );
+}
+
+#[test]
+fn has_value_pass_and_fail() {
+    let hv = || prop("state", vec![Constraint::HasValue(iri("on"))]);
+    conforms("<e:q> <e:state> <e:on> .", vec![hv()]);
+    violates("<e:q> <e:state> <e:off> .", vec![hv()], "sh:hasValue");
+}
+
+#[test]
+fn in_pass_and_fail() {
+    let inn = || {
+        prop(
+            "verb",
+            vec![Constraint::In(vec![
+                lit("read", XSD_STRING),
+                lit("write", XSD_STRING),
+            ])],
+        )
+    };
+    conforms("<e:q> <e:verb> \"read\" .", vec![inn()]);
+    violates("<e:q> <e:verb> \"delete\" .", vec![inn()], "sh:in");
+}
+
+#[test]
+fn pattern_pass_and_fail() {
+    let pat = || prop("target", vec![Constraint::Pattern("^[^*]+$".into())]);
+    conforms("<e:q> <e:target> \"orders\" .", vec![pat()]);
+    violates("<e:q> <e:target> \"orders*\" .", vec![pat()], "sh:pattern");
+}
+
+#[test]
+fn datatype_pass_and_fail() {
+    let dt = || prop("p", vec![Constraint::Datatype("xsd:integer".into())]);
+    conforms("<e:q> <e:p> \"5\"^^<xsd:integer> .", vec![dt()]);
+    violates("<e:q> <e:p> \"5\" .", vec![dt()], "sh:datatype");
+}
