@@ -59,6 +59,7 @@ pub mod secret_namespace;
 pub mod secret_provider;
 pub mod secrets;
 pub mod security_scanner;
+pub mod shacl;
 pub mod shell_escape;
 pub mod shell_install;
 pub mod shell_provider;

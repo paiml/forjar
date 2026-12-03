@@ -416,9 +416,10 @@ fn ci_wires_alias_map_guard_for_roadmap_changes() {
     );
     let job = &doc["jobs"]["alias-map-guard"];
     assert_eq!(job["needs"].as_str(), Some("classify"));
+    // Main-only since the gate cut in #1592: runs on every push to main.
     assert_eq!(
         job["if"].as_str(),
-        Some("needs.classify.outputs.roadmaps == 'true'")
+        Some("github.event_name != 'pull_request' && (needs.classify.outputs.roadmaps == 'true')")
     );
     assert_eq!(
         job["runs-on"],
@@ -441,59 +442,25 @@ fn ci_wires_alias_map_guard_for_roadmap_changes() {
     assert!(dg
         .iter()
         .any(|s| s["run"].as_str().is_some_and(|r| r.contains(flag))));
-    let gate_needs = doc["jobs"]["gate"]["needs"].as_sequence().unwrap();
-    assert!(gate_needs
-        .iter()
-        .any(|n| n.as_str() == Some("alias-map-guard")));
-}
-
-fn run_ci_gate(alias_result: &str, roadmaps: &str) -> (bool, String) {
-    let doc: serde_yaml_ng::Value =
-        serde_yaml_ng::from_str(&workflow(".github/workflows/ci.yml")).expect("ci.yml parses");
-    let mut script = doc["jobs"]["gate"]["steps"][0]["run"]
-        .as_str()
-        .expect("gate run script")
-        .to_string();
-    for j in [
-        "classify",
-        "ci",
-        "lockfile",
-        "examples-validate",
-        "no-default-features",
-        "doctests",
-        "dogfood-guards",
-        "spot-labels-guard",
-        "dogfood-surface",
-    ] {
-        script = script.replace(&format!("${{{{ needs.{j}.result }}}}"), "success");
-    }
-    script = script.replace("${{ needs.alias-map-guard.result }}", alias_result);
-    assert!(!script.contains("${{"), "unsubstituted expr:\n{script}");
-    let out = std::process::Command::new("bash")
-        .args(["-e", "-c", &script])
-        .env("CODE", "false")
-        .env("GATES", "none")
-        .env("ROADMAPS", roadmaps)
-        .output()
-        .expect("bash runs gate script");
-    let text = format!(
-        "{}{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
+    // Blocking on main: a red alias guard fails main, so no continue-on-error.
+    assert!(
+        job["continue-on-error"].as_bool() != Some(true),
+        "alias-map-guard must not be continue-on-error on main"
     );
-    (out.status.success(), text)
 }
 
 #[test]
-fn gate_treats_skipped_with_roadmaps_true_as_failure() {
-    let (ok, text) = run_ci_gate("skipped", "true");
-    assert!(!ok, "gate accepted skipped with roadmaps=true:\n{text}");
-    let (ok, text) = run_ci_gate("skipped", "");
-    assert!(!ok, "gate accepted skipped with empty roadmaps:\n{text}");
-    let (ok, text) = run_ci_gate("skipped", "false");
-    assert!(ok, "gate refused skipped with roadmaps=false:\n{text}");
-    let (ok, text) = run_ci_gate("success", "true");
-    assert!(ok, "gate refused success with roadmaps=true:\n{text}");
-    let (ok, text) = run_ci_gate("failure", "false");
-    assert!(!ok, "gate accepted failed alias-map-guard:\n{text}");
+fn alias_map_guard_blocks_on_main_when_roadmaps_changed() {
+    // The gate no longer lists alias-map-guard (gate cut in #1592), so the
+    // gate script no longer reads its result. The guard blocks on main instead:
+    // the job runs on every push there and cannot be skipped by a PR-only filter.
+    let doc: serde_yaml_ng::Value =
+        serde_yaml_ng::from_str(&workflow(".github/workflows/ci.yml")).expect("ci.yml parses");
+    let cond = doc["jobs"]["alias-map-guard"]["if"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(
+        cond.starts_with("github.event_name != 'pull_request' &&"),
+        "alias-map-guard must run on every push to main: `if: {cond}`"
+    );
 }

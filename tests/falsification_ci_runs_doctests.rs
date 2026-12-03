@@ -97,20 +97,21 @@ fn a_pr_job_compiles_the_doctests() {
 }
 
 #[test]
-fn the_doctest_job_blocks_the_gate() {
+fn the_doctest_job_blocks_on_main() {
+    // Since the gate cut in #1592 the doctest job is main-only, not a PR
+    // blocker. The check that matters is on main: the job runs on every push
+    // and cannot be skipped or waived by `continue-on-error`.
     let w = ci_workflow();
     let id = doctest_job_id(&w).expect("no doctest job to check (#318)");
+    let job = jobs(&w).get(id.as_str()).expect("doctest job");
+    let cond = job.get("if").and_then(|v| v.as_str()).unwrap_or("");
     assert!(
-        gate_needs(&w).contains(&id),
-        "`{id}` is not in the gate's `needs`, so the required check passes \
-         whatever it does"
+        cond.trim() != "false" && !cond.contains("== 'pull_request'"),
+        "`{id}` must run on every push to main, not be filtered off it: `if: {cond}`"
     );
-    let checked = run_lines(gate(&w)).join("\n");
     assert!(
-        checked.contains(&format!("needs.{id}.result")),
-        "`gate` never inspects `needs.{id}.result`. `gate` is `if: always()`, so \
-         a job listed in `needs` whose result is not read cannot fail it — the \
-         half-fix that looks green and pins nothing"
+        job.get("continue-on-error").and_then(|v| v.as_bool()) != Some(true),
+        "`{id}` has `continue-on-error: true`, so a red doctest cannot fail main"
     );
 }
 

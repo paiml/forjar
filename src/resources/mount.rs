@@ -149,17 +149,37 @@ fn reads_as_escape(path: &str) -> bool {
 /// a `"` ran code, and `awk -v` would still expand backslash escapes (#1523).
 /// `$2 ""` forces a string comparison.
 fn fstab_drop_cmd(target: &str) -> String {
+    let (env, matches) = fstab_mp_match(target);
+    format!("{env} awk '!({matches})'")
+}
+
+/// The one definition of "this fstab line is for `target`" (#1539). Returns the
+/// env prefix that carries both spellings as DATA and the awk match expression
+/// over field 2. Apply (`fstab_drop_cmd`, keeps the non-matching lines) and the
+/// check (`fstab_has_cmd`, finds a matching line) both build from it, so the two
+/// cannot drift apart.
+fn fstab_mp_match(target: &str) -> (String, String) {
     let field = fstab_field(target);
     let verbatim = if reads_as_escape(target) {
-        &field
+        field.clone()
     } else {
-        target
+        target.to_string()
     };
-    format!(
-        "FJ_MP={} FJ_MPF={} awk '($2 \"\") != ENVIRON[\"FJ_MP\"] && ($2 \"\") != ENVIRON[\"FJ_MPF\"]'",
-        sh_squote(verbatim),
+    let env = format!(
+        "FJ_MP={} FJ_MPF={}",
+        sh_squote(&verbatim),
         sh_squote(&field)
-    )
+    );
+    let matches = "($2 \"\") == ENVIRON[\"FJ_MP\"] || ($2 \"\") == ENVIRON[\"FJ_MPF\"]".to_string();
+    (env, matches)
+}
+
+/// An `awk` command that exits 0 when some fstab line's mount point matches
+/// `target` in either spelling (see `fstab_mp_match`), else 1. Read the file as
+/// the trailing argument.
+fn fstab_has_cmd(target: &str) -> String {
+    let (env, matches) = fstab_mp_match(target);
+    format!("{env} awk '{matches} {{f=1}} END{{exit f?0:1}}'")
 }
 
 /// Generate shell to check mount state.
@@ -168,6 +188,29 @@ pub fn check_script(resource: &Resource) -> String {
     let t = sh_squote(target);
     let source = resource.source.as_deref().unwrap_or("none");
     let s = sh_squote(source);
+    // #1424: `unmounted` and `absent` are checked against what apply leaves behind.
+    // With a source, the mounted-source comparison below always failed for them.
+    match resource.state.as_deref() {
+        Some("unmounted") => {
+            return verdict::single(
+                &format!("! mountpoint -q {t} 2>/dev/null"),
+                &format!("unmounted:{target}"),
+                &format!("mounted:{target}"),
+            );
+        }
+        Some("absent") => {
+            return verdict::single(
+                // #1539: the fstab test is the same match apply uses (both spellings).
+                &format!(
+                    "! mountpoint -q {t} 2>/dev/null && ! {} /etc/fstab 2>/dev/null",
+                    fstab_has_cmd(target)
+                ),
+                &format!("absent:{target}"),
+                &format!("present:{target}"),
+            );
+        }
+        _ => {}
+    }
     // `mountpoint -q` answers "is ANYTHING mounted here", which is not the
     // question the resource asks. A cifs mount of the wrong share satisfies it
     // exactly as well as the right one, so `check` reported converged on two
