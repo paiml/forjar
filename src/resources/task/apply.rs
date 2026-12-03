@@ -1,6 +1,7 @@
 //! The apply path: mode dispatch plus the batch, service and gate scripts.
 
 use super::check::pipeline_script;
+use super::health_timeout::parse_health_timeout;
 use super::helpers::{service_rid, timeout_wrapped, NOT_CONVERGED_MARKER};
 use super::query::{gather_script, scatter_script};
 use crate::core::shell_escape::sh_squote;
@@ -107,18 +108,6 @@ fn batch_script(resource: &Resource) -> String {
     script
 }
 
-/// #1450: a health-check timeout such as `5s`, `2m` or `1h` in seconds. A value
-/// with no unit or an unknown unit returns `None`, so the caller keeps its default.
-fn health_timeout_secs(t: &str) -> Option<u64> {
-    let (num, mult) = match t.as_bytes().last()? {
-        b's' => (&t[..t.len() - 1], 1),
-        b'm' => (&t[..t.len() - 1], 60),
-        b'h' => (&t[..t.len() - 1], 3600),
-        _ => return None,
-    };
-    num.parse::<u64>().ok()?.checked_mul(mult)
-}
-
 /// FJ-2700/E21: Service mode — background process with PID file and health check.
 ///
 /// Generates a script that:
@@ -131,6 +120,25 @@ fn service_script(resource: &Resource) -> String {
     let rid = service_rid(resource);
     let pidfile = sh_squote(&format!("/tmp/forjar-svc-{rid}.pid"));
     let logfile = sh_squote(&format!("/tmp/forjar-svc-{rid}.log"));
+
+    // #1570: an unparseable timeout fails the task loudly. It never silently
+    // becomes the 5 second default.
+    let timeout = match resource
+        .health_check
+        .as_ref()
+        .and_then(|hc| hc.timeout.as_deref())
+    {
+        None => 5,
+        Some(t) => match parse_health_timeout(t) {
+            Ok(secs) => secs,
+            Err(e) => {
+                return format!(
+                    "set -euo pipefail\necho {} >&2\nexit 1\n",
+                    sh_squote(&format!("service={rid} invalid health_check.timeout: {e}"))
+                )
+            }
+        },
+    };
 
     let mut script = String::from("set -euo pipefail\n");
     if let Some(ref dir) = resource.working_dir {
@@ -155,11 +163,6 @@ fn service_script(resource: &Resource) -> String {
 
     // FJ-3000: PID-aware health check — verify process is alive before each probe
     if let Some(ref hc) = resource.health_check {
-        let timeout = hc
-            .timeout
-            .as_deref()
-            .and_then(health_timeout_secs)
-            .unwrap_or(5);
         let retries = hc.retries.unwrap_or(3);
         script.push_str(&format!(
             "sleep 1\nfor _i in $(seq 1 {retries}); do\n\
