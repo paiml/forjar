@@ -125,6 +125,13 @@ fn brownfield_file_ids_unique_across_dirs() {
     assert_eq!(ids, vec!["file-a-x-conf".to_string(), "file-b-x-conf".to_string()]);
 }
 
+/// #1403: a removed-but-not-purged package (`deinstall`) is not imported.
+#[test]
+fn parse_dpkg_skips_removed_packages() {
+    let content = "Package: curl\nStatus: install ok installed\n\nPackage: gone\nStatus: deinstall ok config-files\n";
+    assert_eq!(parse_dpkg_packages(content), vec!["curl".to_string()]);
+}
+
 /// #1404: a mistyped --scan type is an error that names the value, not an empty import.
 #[test]
 fn brownfield_unknown_scan_type_is_error() {
