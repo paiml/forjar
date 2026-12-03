@@ -6,6 +6,8 @@ use crate::core::{codegen, executor, resolver, types};
 use crate::transport;
 use std::path::Path;
 
+pub(super) use super::destroy_remaining::{config_without, held_before_run, machine_target};
+
 /// Destroy a single resource on its machine. Returns true on success.
 fn destroy_single_resource(
     resource_id: &str,
@@ -321,91 +323,6 @@ pub(crate) fn cmd_destroy(
 
     println!("Destroy complete: {destroyed} resources removed.");
     Ok(())
-}
-
-/// forjar#449: `config` with each destroyed resource narrowed to the machines
-/// it still exists on, and dropped once it exists on none (see the generation
-/// note in [`cmd_destroy`]). A generation must not declare a resource on a
-/// machine this run destroyed it on, or `undo` to it re-creates it there.
-pub(super) fn config_without(
-    config: &types::ForjarConfig,
-    destroyed: &std::collections::HashMap<String, Vec<String>>,
-    held: &std::collections::HashMap<String, std::collections::HashSet<String>>,
-) -> types::ForjarConfig {
-    let mut produced = config.clone();
-    for (id, res) in &config.resources {
-        let targets = destroy_target_machines(res, None);
-        let remaining = machines_remaining(id, res, destroyed, held);
-        if remaining.is_empty() {
-            produced.resources.shift_remove(id);
-        } else if remaining.len() != targets.len() {
-            if let Some(entry) = produced.resources.get_mut(id) {
-                entry.machine = machine_target(remaining);
-            }
-        }
-    }
-    produced
-}
-
-/// The target naming exactly `machines`, which must not be empty.
-pub(super) fn machine_target(mut machines: Vec<String>) -> types::MachineTarget {
-    if machines.len() == 1 {
-        return types::MachineTarget::Single(machines.remove(0));
-    }
-    types::MachineTarget::Multiple(machines)
-}
-
-/// The machines `id` still exists on after this run: every target whose lock
-/// held `id` before this run and that this run did not destroy it on. A failed
-/// destroy leaves the resource on its machine. A machine whose lock already
-/// lacked `id` (an earlier run destroyed it there) does not hold it now.
-fn machines_remaining(
-    id: &str,
-    res: &types::Resource,
-    destroyed: &std::collections::HashMap<String, Vec<String>>,
-    held: &std::collections::HashMap<String, std::collections::HashSet<String>>,
-) -> Vec<String> {
-    destroy_target_machines(res, None)
-        .into_iter()
-        .filter(|machine| held.get(*machine).is_some_and(|ids| ids.contains(id)))
-        .filter(|machine| {
-            !destroyed
-                .get(*machine)
-                .is_some_and(|ids| ids.iter().any(|d| d == id))
-        })
-        .map(str::to_string)
-        .collect()
-}
-
-/// Which resource ids each configured machine's lock holds before this run,
-/// across every machine (the `-m` filter does not apply: a machine outside it
-/// still counts toward what the generation records). A missing lock means the
-/// machine holds nothing. If any lock cannot be read, every machine a resource
-/// targets is assumed to hold it: the pre-fix behaviour, so an unreadable lock
-/// never drops a resource from the recorded config.
-fn held_before_run(
-    config: &types::ForjarConfig,
-    state_dir: &Path,
-) -> std::collections::HashMap<String, std::collections::HashSet<String>> {
-    match super::helpers_state::load_machine_locks(config, state_dir, None) {
-        Ok(locks) => locks
-            .into_iter()
-            .map(|(machine, lock)| (machine, lock.resources.keys().cloned().collect()))
-            .collect(),
-        Err(_) => {
-            let mut assumed: std::collections::HashMap<String, std::collections::HashSet<String>> =
-                std::collections::HashMap::new();
-            for (id, res) in &config.resources {
-                for machine in destroy_target_machines(res, None) {
-                    assumed
-                        .entry(machine.to_string())
-                        .or_default()
-                        .insert(id.clone());
-                }
-            }
-            assumed
-        }
-    }
 }
 
 /// Rollback to a previous config revision from git history.
