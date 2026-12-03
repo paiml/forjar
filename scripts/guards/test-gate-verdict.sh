@@ -153,7 +153,6 @@ no-pull-request-target=failure" "  ${ESC}[1m${ESC}[94m--> ${ESC}[0m${ESC}[0msrc/
 # fix 2 and fix 5: workflow-file rows. Concurrency per head commit, no cancel, rerun tolerates a running run
 wf_row concurrency-group-per-head-sha 'group: gate-verdict-${{ github.event.workflow_run.head_sha }}'
 wf_row concurrency-never-cancels 'cancel-in-progress: false'
-wf_row rerun-already-running-is-not-red 'already re-running'
 wf_row pull-requests-read-for-pulls-fallback 'pull-requests: read'
 
 n=$((n + 1))
@@ -162,11 +161,30 @@ if [ "$rc" -ne 3 ]; then red=$((red + 1)); printf 'FAIL  usage-missing-args: exi
 
 # C22: the base of the changed-paths diff. Event base, else the commit's PR base, else the default branch.
 # A head commit with no PR (the train merge commit of job 144334172322) must not leave the base empty.
+# gate-verdict-base.sh reads the API through gh; a stub gh on PATH makes every read deterministic.
 BASE_SH=$(cd "$(dirname "$SCRIPT")" && pwd)/gate-verdict-base.sh
-# base_row NAME WANT_BASE EVENT_BASE PULLS_BASE DEFAULT_BRANCH
+POST_SH=$(cd "$(dirname "$SCRIPT")" && pwd)/gate-verdict-post.sh
+mkdir -p "$W/bin"
+cat > "$W/bin/gh" <<'STUB'
+#!/bin/sh
+# fake gh: logs every call; STUB_PULLS / STUB_DEFAULT are the API answers, *_FAIL=1 makes that read fail
+echo "$*" >> "${GH_LOG:-/dev/null}"
+case "$*" in
+  *"--method POST"*statuses*)
+    for a in "$@"; do case $a in state=*) echo "${a#state=}" ;; esac; done ;;
+  *"run rerun"*) exit 0 ;;
+  *commits/*pulls*) [ "${STUB_PULLS_FAIL:-0}" = 1 ] && exit 1; printf '%s\n' "${STUB_PULLS-}" ;;
+  *) [ "${STUB_DEFAULT_FAIL:-0}" = 1 ] && exit 1; printf '%s\n' "${STUB_DEFAULT-}" ;;
+esac
+exit 0
+STUB
+chmod +x "$W/bin/gh"
+export PATH="$W/bin:$PATH"
+
+# base_row NAME WANT_BASE EVENT_BASE PULLS DEFAULT: PULLS and DEFAULT are the stub's API answers
 base_row() {
   n=$((n + 1))
-  got=$(sh "$BASE_SH" "$3" "$4" "$5" 2>/dev/null); rc=$?
+  got=$(STUB_PULLS="$4" STUB_DEFAULT="$5" sh "$BASE_SH" "$3" deadbeef paiml/forjar 2>/dev/null); rc=$?
   if [ "$got" = "$2" ] && [ "$rc" -eq 0 ]; then
     printf 'PASS  %s (base %s)\n' "$1" "$got"
   else
@@ -179,11 +197,11 @@ base_row base-from-commit-pr-when-event-empty dev "" dev main
 base_row base-default-when-no-pr-C22 main "" "" main
 
 n=$((n + 1))
-sh "$BASE_SH" "" "" "" > "$W/base.out" 2> "$W/base.err"; rc=$?
-if [ "$rc" -eq 1 ] && [ ! -s "$W/base.out" ] && grep -q UNMEASURED "$W/base.err"; then
+got=$(STUB_PULLS="" STUB_DEFAULT="" sh "$BASE_SH" "" deadbeef paiml/forjar 2>"$W/base.err"); rc=$?
+if [ "$rc" -eq 1 ] && [ -z "$got" ] && grep -q UNMEASURED "$W/base.err"; then
   printf 'PASS  base-unresolvable-UNMEASURED (exit 1, no base printed)\n'
 else
-  red=$((red + 1)); printf 'FAIL  base-unresolvable-UNMEASURED: exit %s, out "%s", err "%s"\n' "$rc" "$(cat "$W/base.out")" "$(cat "$W/base.err")"
+  red=$((red + 1)); printf 'FAIL  base-unresolvable-UNMEASURED: exit %s, out "%s", err "%s"\n' "$rc" "$got" "$(cat "$W/base.err")"
 fi
 
 # git fixture: a head commit that no PR names, diffed against the default branch, has readable changed paths
@@ -196,17 +214,58 @@ git init -q "$G" && (
   git update-ref refs/remotes/origin/main main
 ) >/dev/null 2>&1
 HEAD_SHA=$(git -C "$G" rev-parse train 2>/dev/null)
-GOT_PATHS=$(cd "$G" && b=$(sh "$BASE_SH" "" "" main 2>/dev/null) && git diff --name-only "origin/$b...$HEAD_SHA" 2>/dev/null)
+GOT_BASE=$(cd "$G" && STUB_PULLS="" STUB_DEFAULT=main sh "$BASE_SH" "" "$HEAD_SHA" paiml/forjar 2>/dev/null)
+GOT_PATHS=$(cd "$G" && git diff --name-only "origin/$GOT_BASE...$HEAD_SHA" 2>/dev/null)
 if [ "$GOT_PATHS" = "b" ]; then
   printf 'PASS  git-fixture-headless-commit-changed-paths-readable (b)\n'
 else
   red=$((red + 1)); printf 'FAIL  git-fixture-headless-commit-changed-paths-readable: got "%s"\n' "$GOT_PATHS"
 fi
 
-# workflow wiring: the base comes from the helper with the default-branch fallback; no read gap is INFRA
+# post_case NAME STATE RESULTS LOG CHANGED RUNS_VERDICT RUNS WANT_RC WANT_POST
+# runs TSVs: RUNS_VERDICT = name, run conclusion, counted checks; RUNS = name, id, suite, status, conclusion, attempt
+# WANT_POST is the status state posted on the head commit, or - for none
+post_case() {
+  n=$((n + 1))
+  c="$W/case-$n"; mkdir -p "$c"
+  printf '%s\n' "$2" > "$c/state"
+  printf '%s\n' "$3" > "$c/results.txt"
+  printf '%s\n' "$4" > "$c/failed.log"
+  printf '%s\n' "$5" > "$c/changed.txt"
+  printf '%s\n' "$6" > "$c/runs-verdict.txt"
+  printf '%s\n' "$7" > "$c/runs.txt"
+  : > "$c/gh.log"
+  RUNNER_TEMP="$c" REPO=paiml/forjar SHA=deadbeef PR_NUMBER=1 GH_LOG="$c/gh.log" \
+    GITHUB_STEP_SUMMARY="$c/summary" GITHUB_OUTPUT="$c/output" \
+    sh "$POST_SH" > "$c/stdout" 2>&1; rc=$?
+  posted=$(sed -n 's/.*statuses.* -f state=\([a-z]*\) .*/\1/p' "$c/gh.log" | head -n 1)
+  [ -n "$posted" ] || posted=-
+  if [ "$rc" -eq "$8" ] && [ "$posted" = "$9" ]; then
+    printf 'PASS  %s (exit %s, posted %s)\n' "$1" "$rc" "$posted"
+  else
+    red=$((red + 1))
+    printf 'FAIL  %s: want exit %s posted %s, got exit %s posted %s\n' "$1" "$8" "$9" "$rc" "$posted"
+  fi
+}
+ALL_OK="authorize=success
+no-pull-request-target=success"
+DEF_FAIL="authorize=success
+no-pull-request-target=failure"
+post_case post-unmeasured-posts-error-exit-1 UNMEASURED "" "" "" "" "" 1 error
+post_case post-pass-posts-success-exit-0 DECIDE "$ALL_OK" "" "src/lib.rs" "CI	success	1
+PR Gate	success	1" "CI	1	1	completed	success	1
+PR Gate	2	2	completed	success	1" 0 success
+post_case post-defect-posts-failure-exit-1 DECIDE "$DEF_FAIL" "src/lib.rs:12: boom" "src/lib.rs" "CI	success	1
+PR Gate	failure	1" "CI	1	1	completed	success	1
+PR Gate	2	2	completed	failure	1" 1 failure
+post_case post-wait-posts-nothing WAIT "" "" "" "" "" 0 -
+post_case post-infra-rerun-once-posts-error-exit-0 DECIDE "$DEF_FAIL" "runner lost: connection reset" "src/lib.rs" "CI	success	1
+PR Gate	failure	1" "CI	1	1	completed	success	1
+PR Gate	2	2	completed	failure	1" 0 error
+
+# the workflow file runs the helpers; the verdict step and its POST text live in the post script
 wf_row gate-verdict-base-helper 'scripts/guards/gate-verdict-base.sh'
-wf_row default-branch-fallback 'default_branch'
-wf_row unmeasured-state-not-infra 'GATE-VERDICT: UNMEASURED'
+wf_row gate-verdict-post-helper 'scripts/guards/gate-verdict-post.sh'
 
 printf 'rows %s, red %s\n' "$n" "$red"
 [ "$red" -eq 0 ] && exit 0

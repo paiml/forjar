@@ -1,0 +1,59 @@
+#!/bin/sh
+# gate-verdict-post.sh -- the verdict step of .github/workflows/gate-verdict.yml (GATE-TRUTH-001 A).
+# Reads the state file the collect step wrote and posts one verdict on the head commit.
+# Four states: PASS, DEFECT, INFRA (from gate-verdict.sh) and UNMEASURED (a read gap, C22).
+#   state DECIDE: run gate-verdict.sh on the collected files and post PASS/DEFECT/INFRA.
+#   state UNMEASURED: post error and exit 1 (blocking, no waiver, never rerun).
+#   any other state (WAIT, absent): exit 0, nothing posted.
+# env: RUNNER_TEMP, REPO, SHA, PR_NUMBER, GITHUB_STEP_SUMMARY, GITHUB_OUTPUT; gh on PATH.
+HERE=$(cd "$(dirname "$0")" && pwd)
+T=$RUNNER_TEMP
+state=$(cat "$T/state" 2>/dev/null)
+# UNMEASURED (C22): no base or no changed paths. Posted as error (still blocking, no waiver), never INFRA, never rerun
+if [ "$state" = UNMEASURED ]; then
+  echo "GATE-VERDICT: UNMEASURED (PR #$PR_NUMBER, $SHA)" >> "$GITHUB_STEP_SUMMARY"
+  echo "GATE-VERDICT: UNMEASURED (PR #$PR_NUMBER, $SHA)"
+  echo "verdict=UNMEASURED" >> "$GITHUB_OUTPUT"
+  posted=$(gh api --method POST "repos/$REPO/statuses/$SHA" -f state=error -f context=gate-verdict \
+    -f "description=GATE-VERDICT: UNMEASURED (PR #$PR_NUMBER)" -q .state 2>/dev/null) || posted=""
+  if [ "$posted" != error ]; then echo "GATE-VERDICT: status on $SHA not confirmed (wanted error, got '$posted')"; exit 1; fi
+  exit 1
+fi
+if [ "$state" != DECIDE ]; then exit 0; fi
+# the script's results contract: a job conclusion per line; a skipped or neutral job is not counted; a cancelled or missing job is INFRA
+verdict=$(sh "$HERE/gate-verdict.sh" "$T/results.txt" "$T/failed.log" "$T/changed.txt" "$T/runs-verdict.txt") && rc=0 || rc=$?
+verdict=${verdict:-INFRA}
+echo "GATE-VERDICT: $verdict (PR #$PR_NUMBER, $SHA)" >> "$GITHUB_STEP_SUMMARY"
+echo "GATE-VERDICT: $verdict (PR #$PR_NUMBER, $SHA)"
+echo "verdict=$verdict" >> "$GITHUB_OUTPUT"
+# publish on the head commit: success PASS, failure DEFECT, error INFRA; the posted state must read back
+case $verdict in PASS) st=success ;; DEFECT) st=failure ;; *) st=error ;; esac
+posted=$(gh api --method POST "repos/$REPO/statuses/$SHA" -f state="$st" -f context=gate-verdict \
+  -f "description=GATE-VERDICT: $verdict (PR #$PR_NUMBER)" -q .state 2>/dev/null) || posted=""
+if [ "$posted" != "$st" ]; then echo "GATE-VERDICT: status on $SHA not confirmed (wanted $st, got '$posted')"; exit 1; fi
+if [ "$verdict" = PASS ]; then exit 0; fi
+# INFRA: the first attempt of each failed or cancelled run is re-run once; a second INFRA stops (exit rc)
+if [ "$verdict" = INFRA ]; then
+  rerun=$(awk -F'\t' '$6 == 1 && ($5 == "failure" || $5 == "cancelled" || $5 == "timed_out") { print $2 }' "$T/runs.txt")
+  if [ -n "$rerun" ]; then
+    for id in $rerun; do
+      concl=$(awk -F'\t' -v id="$id" '$2 == id { print $5 }' "$T/runs.txt")
+      # a cancelled run has no failed jobs for --failed to pick: re-run it whole
+      if { [ "$concl" = cancelled ] && gh run rerun "$id" --repo "$REPO"; } ||
+         { [ "$concl" != cancelled ] && gh run rerun "$id" --repo "$REPO" --failed; }; then
+        echo "GATE-VERDICT: INFRA, re-running run $id once; the rerun's completion decides"
+      else
+        # a rerun refused because the run is already queued or running is not a failure: WAIT
+        st=$(gh api "repos/$REPO/actions/runs/$id" -q .status 2>/dev/null || true)
+        case $st in
+          queued|in_progress|waiting|requested|pending)
+            echo "GATE-VERDICT: run $id already re-running ($st); WAIT for it" ;;
+          *)
+            echo "GATE-VERDICT: rerun of run $id failed"; exit 1 ;;
+        esac
+      fi
+    done
+    exit 0
+  fi
+fi
+exit "$rc"
