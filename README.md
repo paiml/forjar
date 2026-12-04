@@ -7,7 +7,7 @@
   <a href="docs/book/src/README.md">Book</a> &middot;
   <a href="docs/specifications/forjar-spec.md">Specification</a> &middot;
   <a href="https://github.com/paiml/forjar-cookbook">Cookbook</a> &middot;
-  <a href="#benchmarks">Benchmarks</a>
+  <a href="docs/book/src/101-reference.md">Reference</a>
 </p>
 
 [![CI](https://github.com/paiml/forjar/actions/workflows/ci.yml/badge.svg)](https://github.com/paiml/forjar/actions/workflows/ci.yml)
@@ -15,545 +15,180 @@
 [![Documentation](https://docs.rs/forjar/badge.svg)](https://docs.rs/forjar)
 [![MSRV](https://img.shields.io/badge/MSRV-1.89.0-blue)](https://blog.rust-lang.org/)
 
----
+**Infrastructure as code you can prove, and the harness your agent loops run on.**
 
-## Table of Contents
+forjar is one Rust binary. It reads a `forjar.yaml` of machines and resources,
+orders them in a deterministic DAG, and converges each host over SSH or locally.
+State is a BLAKE3-hashed lock file in git, so there is no cloud API and no remote
+state backend.
 
-- [Features](#features)
-- [Cargo features](#cargo-features)
-- [Why Forjar](#why-forjar)
-- [Quick Start](#quick-start)
-- [Configuration](#configuration)
-- [Content-Addressed Store](#content-addressed-store)
-- [How It Works](#how-it-works)
-- [Benchmarks](#benchmarks)
-- [Falsifiable Claims](#falsifiable-claims)
-- [Testing](#testing)
-- [Installation](#installation)
-- [Contributing](#contributing)
-- [License](#license)
+It is two things at once:
 
----
+1. **Provable IaC.** Before anything runs, `forjar prove` checks a set of
+   invariants on your config and reports, for each one, whether it is proved,
+   checked, or unknown. It never rounds an unknown up to a pass.
+2. **Harness and loop engineering.** Every verb is a typed tool that agents can
+   call over the CLI, MCP or HTTP. Guards are resources that ask the box. Loops
+   re-check and converge on a schedule. A loop built from these parts can be
+   left running unattended, and you can audit what it did.
 
-**Latest: v1.6.1 — on [crates.io](https://crates.io/crates/forjar).** Install via `cargo install forjar`, a prebuilt binary, or from source.
-
-Forjar is a single-binary IaC tool written in Rust. It manages bare-metal machines over SSH using YAML configs, BLAKE3 content-addressed state, and deterministic DAG execution. No cloud APIs, no runtime dependencies, no remote state backends.
-
-```
-forjar.yaml  →  parse  →  resolve DAG  →  plan  →  codegen  →  execute  →  BLAKE3 lock
-```
-
-## Features
-
-- Declarative YAML-based infrastructure provisioning
-- Incremental builds — content-hash staleness over declared `task_inputs`/`output_artifacts`, `forjar make <goal>` for make-style prerequisite closure, and `forjar import-makefile` to ingest a single-makefile build (see [Build semantics](#build-semantics))
-- Content-addressed artifact store (BLAKE3 hashing) with a 4-level purity model (Pure / Pinned / Constrained / Impure)
-- SSH-based remote execution with automatic retry
-- Drift detection and convergence verification
-- Provable convergence contracts — `idempotent-apply`, `plan-apply-equivalence`, and `destroy-undo-roundtrip` (see `forjar contracts` / `forjar prove`)
-- L0–L5 test coverage levels — `forjar test` reports per-resource coverage through L3 convergence, L4 mutation, and L5 preservation
-- Distribution-artifact generation — `forjar dist` emits a shell installer, Homebrew formula, Nix flake, cargo-binstall metadata, deb, and rpm with real checksum resolution, plus `--verify` (static installer checks) and `--verify-containers` (gnu/musl container runs)
-- age-encrypted state at rest — `forjar state-encrypt` / `state-decrypt` / `state-rekey`
-- WASM resource plugins (opt-in `--features wasm-runtime`) via `forjar plugin`
-- Rust throughout, with a small, named set of C-backed transitive dependencies
-  (see [C dependencies](#c-dependencies))
-
-## C dependencies
-
-forjar's own code is Rust, but the default dependency tree links C through five
-transitive `-sys` crates:
-
-| crate | pulled in by | compiles C | feature |
-|---|---|---|---|
-| `openssl-sys` | TLS for registry/OCI operations | yes | `tls`, `cli` |
-| `aws-lc-sys` | rustls' default crypto provider | yes | `cli` |
-| `libsqlite3-sys` | `rusqlite`, the state/event store | yes | `db`, `cli` |
-| `bzip2-sys`, `zstd-sys` | archive handling in `dist`/store | yes | unconditional |
-
-`libc`, `linux-raw-sys` and `inotify-sys` also appear; those are FFI
-declarations rather than bundled C, so they need no C toolchain.
-
-The README previously claimed "Pure Rust with zero C dependencies" (GH-238).
-That was false for every build since the store gained SQLite, and it is the kind
-of claim a reader uses to decide whether forjar will build in a minimal
-container — so it is stated accurately rather than aspirationally.
-
-## Cargo features
-
-Until GH-237, `default-features = false` was a literal no-op: the crate declared
-no `default` feature set, so there was nothing to opt out of. It now cuts the
-tree roughly in half — 360 crates to 191, measured with
-`cargo tree -e normal --prefix none | sort -u | wc -l`.
-
-| feature | default | what it adds |
-|---|---|---|
-| `cli` | yes | the `forjar` binary, the MCP server and the verb registry — clap, clap_complete, pforge, tokio, async-trait, schemars, and (through them) rustls and `aws-lc-sys`. Implies `db` and `tls`. |
-| `db` | via `cli` | `core::store::{db,query,ingest}` — `rusqlite` with bundled SQLite. |
-| `tls` | via `cli` | a direct `openssl` dependency, so `vendored-openssl` can reach `openssl-sys` for cross-compiled targets. |
-| `encryption` | yes | `age` encryption for `forjar secrets` and state; `cargo install forjar` includes it, `default-features = false` drops it. |
-
-```toml
-# the binary, everything on
-forjar = "1.31"
-# library only: api, core, copia, resources, transport, tripwire
-forjar = { version = "1.31", default-features = false }
-```
-
-`cli` is one feature rather than three because `cli`, `mcp` and `verb` are
-mutually recursive — `mcp::handlers` calls into `cli`, `cli::infra` calls
-`mcp::{serve, export_schema}` — and Cargo rejects cyclic feature definitions.
-`bashrs` stays unconditional: it backs the invariant that no raw shell is ever
-executed, and a build without it would execute unpurified shell.
-
-## Build semantics
-
-forjar can act as an incremental build system for a **local** dependency graph.
-Declare what a task reads and writes and it plans from the filesystem, not just
-from the config:
-
-```yaml
-resources:
-  obj-a:
-    type: task
-    machine: local
-    working_dir: "{{params.proj}}"
-    command: "cc -c src/a.c -o build/a.o"
-    task_inputs: ["src/a.c"]
-    output_artifacts: ["build/a.o"]
-    depends_on: [mkdir]
-```
+## Quick start
 
 ```bash
-forjar make link        # build `link` and its prerequisites, nothing else
-forjar import-makefile Makefile -o forjar.yaml
-```
-
-`forjar make <goal>` computes the transitive `depends_on` closure of the goals.
-That set is downward-closed, so a targeted build can never run against an
-unconverged prerequisite — unlike `-r`, which is exact-match with no closure,
-and unlike `--subset`/`--exclude`, which can cut a resource out from under a
-dependent.
-
-`phony: true` marks a target that names an ACTION rather than a file (`clean`,
-`test`, `all`). Phony resources are excluded from bulk `apply`/`plan` and run
-unconditionally when named as a goal, which keeps `f(f(x)) = f(x)` intact.
-
-### Where it differs from make — read this before importing
-
-- **Shell options.** forjar wraps a `command:` in `set -euo pipefail`; make sets
-  none. IMPORTED recipes restore make's semantics per line (`set +e +u +o
-  pipefail` inside each subshell, `|| true` for a `-` prefixed line), because
-  the difference is not merely "stricter": under pipefail `seq 1 100000 | head -1`
-  exits 141 on SIGPIPE where make returns 0. A hand-written forjar `command:`
-  still runs under `set -euo pipefail`.
-- **Staleness is BLAKE3 content, not mtime.** `touch` does not trigger a
-  rebuild; recompiling to identical bytes correctly does not relink.
-- **Remote resources are not probed.** The probe runs on the controller and
-  skips resources targeting another machine rather than hashing the wrong
-  host's filesystem, so those keep config-hash planning.
-- **`import-makefile` refuses what it cannot preserve**: recursive make,
-  `.ONESHELL`, double-colon rules, VPATH, GNU make < 4.0 (which macOS still
-  ships), and a real file target that depends on a `.PHONY` target — make runs
-  a phony prerequisite when it reaches it, and goal-only phony cannot. It writes
-  nothing and tells you why. An importer that silently mistranslates produces a
-  config that looks like your build and is not one.
-- **`include`, `$(shell …)` and `$(wildcard …)` are frozen at import time**,
-  because make resolves them before forjar sees anything. Re-import when they
-  change; an imported config is a snapshot, not a live translation.
-- **`params.proj` is absolute**, so an imported config does not silently depend
-  on the directory you run it from. Copying the project elsewhere therefore
-  needs a re-import (or a `-p proj=<new path>` override).
-
-Contract: `contracts/build-semantics-v1.yaml`.
-
-## Why Forjar
-
-| | Terraform | Ansible | **Forjar** |
-|---|---|---|---|
-| Runtime | Go + providers | Python + SSH | **Single Rust binary** |
-| State | S3 / Consul / JSON | None | **Git (BLAKE3 YAML)** |
-| Drift detection | API calls | None | **Local hash compare** |
-| Bare metal | Weak | Strong | **First-class** |
-| Dependencies | ~200 Go modules | ~50 Python pkgs | **~30 crates** |
-| Apply speed | Seconds–minutes | Minutes | **Milliseconds–seconds** |
-
-## Quick Start
-
-```bash
-# Install from crates.io
-cargo install forjar
-
-# ...or grab a prebuilt binary (picks the right target, verifies sha256)
-curl -fsSL https://raw.githubusercontent.com/paiml/forjar/main/install.sh | sh
-
-# ...or build from source: git clone … && cargo install --path .
-
-# Initialize a project
+cargo install forjar        # or: curl -fsSL https://raw.githubusercontent.com/paiml/forjar/main/install.sh | sh
 forjar init my-infra && cd my-infra
-
-# Edit forjar.yaml (see Configuration below)
-
-# Preview changes (plan refuses to run without a state directory; `init` created `state/`)
+forjar validate -f forjar.yaml
 forjar plan -f forjar.yaml --state-dir state
-
-# Apply
+forjar prove -f forjar.yaml
 forjar apply -f forjar.yaml
-
-# Check for unauthorized changes
 forjar drift --state-dir state
-
-# View current state
 forjar status --state-dir state
 ```
 
-## Configuration
+Prebuilt Linux binaries: [Releases](https://github.com/paiml/forjar/releases) or `cargo binstall forjar`.
 
-A `forjar.yaml` declares machines, resources, and policy:
+## Provable IaC
 
-```yaml
-version: "1.0"
-name: home-lab
-description: "Sovereign AI stack provisioning"
-
-params:
-  data_dir: /mnt/data
-
-machines:
-  gpu-box:
-    hostname: lambda
-    addr: 192.168.50.100
-    user: noah
-    ssh_key: ~/.ssh/id_ed25519
-    arch: x86_64
-    roles: [gpu-compute]
-
-resources:
-  base-packages:
-    type: package
-    machine: gpu-box
-    provider: apt
-    packages: [curl, htop, git, tmux, ripgrep]
-
-  data-dir:
-    type: file
-    machine: gpu-box
-    state: directory
-    path: "{{params.data_dir}}"
-    owner: noah
-    mode: "0755"
-    depends_on: [base-packages]
-
-  app-config:
-    type: file
-    machine: gpu-box
-    path: /etc/app/config.yaml
-    content: |
-      data_dir: {{params.data_dir}}
-      log_level: info
-    owner: noah
-    mode: "0644"
-    depends_on: [data-dir]
-
-policy:
-  failure: stop_on_first
-  tripwire: true
-  lock_file: true
-```
-
-### Resource Types
-
-| Type | States | Key Fields |
-|------|--------|------------|
-| `package` | present, absent | `provider` (apt/cargo/uv), `packages` |
-| `file` | file, directory, symlink, absent | `path`, `content`, `owner`, `group`, `mode` |
-| `service` | running, stopped, enabled, disabled | `name`, `enabled`, `restart_on` |
-| `mount` | mounted, unmounted, absent | `source`, `path`, `fstype`, `options` |
-| `user` | present, absent | `name`, `groups`, `shell`, `home`, `ssh_keys` |
-| `docker` | running, stopped, absent | `image`, `ports`, `environment`, `volumes` |
-| `cron` | present, absent | `name`, `schedule`, `command`, `user` |
-| `network` | present, absent | `port`, `protocol`, `action`, `from_addr` |
-| `pepita` | present, absent | `name`, `cgroups`, `overlayfs`, `netns`, `seccomp` |
-| `model` | present, absent | `name`, `source`, `format`, `quantization`, `checksum`, `cache_dir` |
-| `gpu` | present, absent | `driver_version`, `cuda_version`, `devices`, `persistence_mode`, `compute_mode` |
-| `github_release` | present, absent | `repo`, `tag`, `asset_pattern`, `binary`, `install_dir` |
-| `overlay_interface` | present, absent | `overlay_ip`, `overlay_iface`, `overlay_hosts`, `overlay_firewall` |
-
-#### `overlay_interface` — DNS/DHCP-independent fleet overlay
-
-Binds a **static secondary IP** on a private flat L2 overlay (e.g. `10.42.0.0/24`,
-no gateway) on the host's own default-route NIC, so the address survives reboots,
-power outages, DHCP churn, and subnet flips even when the fleet has no DNS it
-controls. Installs a self-healing systemd `service` + `timer` (and, on
-NetworkManager hosts, a dispatcher hook) that re-assert the IP after a NIC flap or
-DHCP flush. Optionally writes a managed `/etc/hosts` block (`overlay_hosts`) and
-opens the overlay subnet through ufw (`overlay_firewall`). Replaces the
-`machines/fleet-hosts` shell installer with a native, declarative resource.
-
-```yaml
-fleet-overlay:
-  type: overlay_interface
-  machine: intel
-  sudo: true
-  overlay_ip: "10.42.0.11/24"   # static secondary IP + CIDR
-  # overlay_iface: enp9s0       # optional; default = auto-detect default-route NIC
-  overlay_firewall: true        # ufw allow from 10.42.0.0/24
-  overlay_hosts:                # optional managed /etc/hosts block
-    lambda-labs: "10.42.0.10"
-    intel:       "10.42.0.11"
-    mini:        "10.42.0.12"
-```
-
-Self-heal layers (defense in depth):
-- `fleet-overlay.service` — **plain `Type=oneshot`** (NO `RemainAfterExit`) so the
-  timer's `start`/`restart` actually re-runs `ExecStart`.
-- `fleet-overlay.timer` — `OnBootSec=20s` + **`OnCalendar=minutely`** (wall-clock,
-  NOT `OnUnitActiveSec`); the sole re-assert path on systemd-networkd hosts.
-- `/etc/NetworkManager/dispatcher.d/50-fleet-overlay` — instant (~0s) re-assert on
-  `up`/`dhcp4-change`/`dhcp6-change`/`reapply`, installed only where the NM
-  dispatcher dir exists.
-
-On any unit-content change, apply runs `daemon-reload` then **restarts** both units
-(never `start`/`enable --now` alone) so an upgrade takes effect without a reboot.
-
-### Templates
-
-Use `{{params.key}}` to reference global parameters in any string field. Templates are resolved before codegen.
-
-### Recipes
-
-Reusable, parameterized resource patterns (like Homebrew formulae):
-
-```yaml
-# recipes/dev-tools.yaml
-name: dev-tools
-version: "1.0"
-inputs:
-  user:
-    type: string
-    required: true
-  shell:
-    type: enum
-    values: [bash, zsh, fish]
-    default: zsh
-resources:
-  packages:
-    type: package
-    provider: apt
-    packages: [build-essential, cmake, pkg-config]
-  dotfiles:
-    type: file
-    state: directory
-    path: "/home/{{inputs.user}}/.config"
-    owner: "{{inputs.user}}"
-    mode: "0755"
-```
-
-See the **[Forjar Cookbook](https://github.com/paiml/forjar-cookbook)** for 67 production-ready recipes covering packages, files, services, Docker, GPU, network, pepita sandboxing, multi-machine stacks, and content-addressed store reproducibility. The cookbook includes a [Reproducibility Series](https://github.com/paiml/forjar-cookbook/blob/master/docs/book/src/recipes/reproducibility.md) (recipes 63-67) demonstrating version pinning, sandboxed builds, SSH caching, CI gates, and profile rollback.
-
-## Content-Addressed Store
-
-Forjar includes a Nix-inspired content-addressed store for reproducible builds. Every build output lives at a deterministic path derived from its inputs:
-
-```
-/var/lib/forjar/store/<blake3-hash>/
-├── meta.yaml          # Input manifest, provenance
-└── content/           # Build output
-```
-
-### Store Commands
+`plan` diffs the desired state against the lock by hash, with no API calls.
+`prove` checks the config. `apply` converges, stops at the first failure and keeps
+partial state (Jidoka). `drift` re-hashes what is on the box and runs each task's
+`completion_check`.
 
 ```bash
-forjar pin                            # Pin all inputs to current versions
-forjar pin --check                    # CI gate — fail if lock file is stale
-forjar cache list                     # List local store entries
-forjar cache push user@host:path      # Push to SSH binary cache
-forjar cache verify                   # Re-hash all entries
-forjar store gc --dry-run             # Preview garbage collection
-forjar store diff <hash>              # Diff against upstream origin
-forjar store-import apt nginx=1.24.0  # Import from any provider
-forjar archive pack <hash>            # Pack into .far archive
-forjar convert --reproducible         # Auto-convert recipe to store model
+forjar graph -f forjar.yaml                      # the dependency DAG, as Mermaid
+forjar check -f forjar.yaml                      # run every resource's check script
+forjar verify -f forjar.yaml --state-dir state   # re-run tasks and compare outputs
 ```
 
-Supported import providers: `apt`, `cargo`, `uv`, `nix`, `docker`, `tofu`, `terraform`, `apr`.
+Each invariant `prove` reports gets one of four verdicts:
 
-### 4-Level Purity Model
+| Verdict | Meaning |
+|---|---|
+| PROVED | A Lean theorem applies to this config (for example: acyclic, so an apply order exists). |
+| CHECKED | A decision procedure, itself verified with Kani, ran on this config and found nothing. |
+| UNKNOWN | The resource is opaque (`command`, `exec`, `cron`, `recipe` tasks) and cannot be analysed. |
+| FALSIFIED | The invariant does not hold. A hard invariant blocks apply. |
 
-| Level | Name | Requirement |
-|-------|------|-------------|
-| 0 | Pure | Version + store + sandbox |
-| 1 | Pinned | Version + store (no sandbox) |
-| 2 | Constrained | Provider-scoped, floating version |
-| 3 | Impure | Unconstrained |
+An UNKNOWN fails the run. A config with one opaque task does not pass by default:
 
-See the [architecture docs](docs/book/src/05-architecture.md) for details on the store model, sandbox lifecycle, substitution protocol, and derivation executor.
+```text
+[PASS] I2 dependency-completeness: [CHECKED] 1/1 edges resolve
+[FAIL] I3 conflict-freedom: [UNKNOWN] 1 declarative targets disjoint; 1 opaque UNANALYZED
+error: convergence proof failed: 1 obligation(s) UNKNOWN, 0 FALSIFIED
+```
 
-## How It Works
+**What is proven, and what is not.** `prove` proves facts about the *config*: an
+acyclic order, complete dependencies, no two resources writing the same target,
+protected resources kept, inputs pinned. It does not prove that the remote shell
+does what the config says. That shell is outside the trusted base, and the
+contract says so ([`contracts/provable-iac-v1.yaml`](contracts/provable-iac-v1.yaml)).
+The evidence behind the verdicts:
 
-1. **Parse** — Read `forjar.yaml`, validate schema and references
-2. **Resolve** — Expand templates, build dependency DAG (Kahn's toposort, alphabetical tie-break)
-3. **Plan** — Diff desired state against BLAKE3 lock file (hash comparison, no API calls)
-4. **Codegen** — Generate shell scripts per resource type
-5. **Execute** — Run scripts locally or via SSH (stdin pipe, not argument passing). Files > 1MB use copia delta sync (only changed blocks transferred)
-6. **State** — Atomic lock file write (temp + rename), append to JSONL event log
+- Lean theorems over abstract models of the DAG, state hashing and the conflict
+  detector ([`lean/`](lean/)), built by the `proofs` workflow. They prove the
+  model, not the Rust code.
+- Kani harnesses over the Rust decision procedures (`src/core/kani_proofs*.rs`).
+- Contracts in [`contracts/`](contracts/), one per claim (idempotent apply,
+  plan/apply equivalence, destroy/undo round trip, ...); `forjar contracts` lists them.
+- Falsification tests, property tests, and nightly mutation testing.
 
-### Failure Policy (Jidoka)
+TLA+, Alloy and Verus models are specifications only; no CI job checks them, so
+no verdict rests on them. Design: [`provable-iac.md`](docs/specifications/provable-iac.md).
 
-On first failure, execution stops immediately. Partial state is preserved in the lock file. No cascading damage. Re-run to continue from where it stopped.
+## Harness and loop engineering
 
-### Transport
+An agent harness needs tools it can call without asking, checks that ask the
+machine instead of trusting a log, and loops that converge and stop. forjar ships
+each part:
 
-- **Local**: `bash` via stdin pipe (for `127.0.0.1` / `localhost`)
-- **SSH**: `ssh -o BatchMode=yes` with stdin pipe (no argument length limits)
+**Verbs as tools.** One verb registry is served three ways: the CLI, an MCP server
+on stdio, and HTTP. The MCP and HTTP tools are read-only and say so
+(`readOnlyHint`). A config cannot make a read verb execute anything
+(`src/core/unattended.rs`), so an agent can call them unattended.
+
+```bash
+forjar mcp --schema                              # the MCP tool list as JSON
+forjar verb list
+forjar verb schema plan                          # a verb's input and output JSON Schema
+forjar verb call validate --json '{"path":"forjar.yaml"}'
+```
+
+`forjar verb serve` serves the same verbs over HTTP under `/v1/verbs`. It
+binds to loopback by default because it has no authentication.
+
+**Guards are resources.** A `task` declares the work in `command` and the proof
+that it is done in `completion_check`. `drift` runs the check on the box and
+reads its exit code, so "done" is a fact about the machine, not about a log:
+
+```yaml
+resources:
+  model-cache:
+    type: task
+    machine: host
+    task_mode: batch            # batch | pipeline | service | dispatch
+    command: "fetch-weights --to /srv/agent/weights"
+    completion_check: "test -s /srv/agent/weights/model.apr"
+    depends_on: [work-dir]
+```
+
+**Loops.** Each loop has a bound you set:
+
+```bash
+forjar agent -f forjar.yaml --state-dir state --pull --interval 10 --max-iterations 3
+forjar run <task>                                # run one dispatch-mode task
+forjar rules validate -f <rulebook.yaml>         # check an event-driven rulebook
+```
+
+`agent` is the pull loop: it detects drift and converges only with `--auto-apply`.
+`forjar watch` re-plans when the config changes, and applies only with
+`--apply --yes`. `rules serve` evaluates webhooks
+against a rulebook; it does not run actions yet. `cron` resources and
+`policy.pre_apply` / `post_apply` hooks cover scheduled and gated work.
+
+**Runner seats.** The `ec2_spot_seat` resource launches a spot instance that
+registers as a GitHub Actions runner. `cloud_instance`, `ami_bake` and the runner
+pool planner are partial: their types and decision functions exist, but they
+cannot be applied end to end yet.
+
+**Reviewed before push.** `scripts/quorum-gate.sh`, run by the pre-push hook,
+refuses a push unless a receipt bound to the exact diff shows reviewers from
+more than one model family tried to refute the change
+([`docs/specifications/quorum-spec.md`](docs/specifications/quorum-spec.md)).
+
+> **Roadmap, not shipped.** `crates/forjar-arbiter` (an arbiter daemon that
+> decides, dispatches review lanes and arms merges) and `crates/forjar-agent` (the
+> quorum and lane engine) are skeletons with `publish = false`. Their design is
+> [`FJ-USF-001`](docs/specifications/FJ-USF-001.md). Nothing in this README depends
+> on them.
 
 ## Benchmarks
 
-```bash
-cargo bench
-```
-
 <!-- BENCH-TABLE-START -->
-
-**Core Operations**
 
 | Operation | Input | Mean | 95% CI |
 |---|---|---|---|
-| BLAKE3 hash | 64 B string | 27 ns | +/- 0.5 ns |
-| BLAKE3 hash | 1 KB string | 92 ns | +/- 1.2 ns |
 | BLAKE3 hash | 1 MB file | 172 us | +/- 0.4 us |
 | YAML parse | 500 B config | 20.7 us | +/- 0.2 us |
 | Topo sort | 100 nodes | 34.6 us | +/- 0.4 us |
-| Copia signature | 1 MB file | 294 us | +/- 0.3 us |
-| Copia signature | 4 MB file | 1.19 ms | +/- 0.01 ms |
 | Copia delta | 4 MB, 2% change | 1.18 ms | +/- 0.01 ms |
-| Copia patch gen | 1 MB, 10% change | 60 us | +/- 0.3 us |
-
-**Store Operations** (`cargo bench --bench store_bench`)
-
-| Operation | Input | Target |
-|---|---|---|
-| Store path hash | 3 inputs | < 1 us |
-| Purity classify | 4 levels | < 1 us |
-| Closure hash | 3/10/50 nodes | < 10 us |
-| Repro score | 1/5/20 resources | < 100 us |
-| FAR encode | 1KB/1MB/10MB | < 100 ms |
-| FAR decode | 64KB manifest | < 10 ms |
-| Lockfile staleness | 10/100/1K pins | < 1 ms |
-| Sandbox validate | 4 presets | < 1 us |
-| Derivation closure | 5-input DAG | < 10 us |
-| Script purify | small/med/large | < 10 ms |
 
 <!-- BENCH-TABLE-END -->
 
-Criterion.rs, 100 samples, 3s warm-up. Run `make bench-update` to refresh table.
+Criterion.rs, 100 samples, 3 s warm-up; `cargo bench`, and `make bench-update`
+refreshes the table. The full tables are in the [reference](docs/book/src/101-reference.md#benchmarks).
 
-## Falsifiable Claims
+## Documentation
 
-<details>
-<summary>10 testable claims with linked tests (click to expand)</summary>
-
-### C1: Deterministic hashing
-BLAKE3 of identical inputs always produces identical outputs.
-Tests: `test_fj014_hash_file_deterministic`, `test_fj014_hash_string`
-
-### C2: Deterministic DAG order
-Same dependency graph always produces the same execution order.
-Tests: `test_fj003_topo_sort_deterministic`, `test_fj003_alphabetical_tiebreak`
-
-### C3: Idempotent apply
-Second apply on unchanged config produces zero changes.
-Tests: `test_fj012_idempotent_apply`, `test_fj004_plan_all_unchanged`
-
-### C4: Cycle detection
-Circular dependencies are rejected at parse time.
-Tests: `test_fj003_cycle_detection`
-
-### C5: Content-addressed state
-Lock hashes are derived from desired state, not timestamps.
-Tests: `test_fj004_hash_deterministic`, `test_fj004_plan_all_unchanged`
-
-### C6: Atomic state persistence
-Lock writes use temp file + rename. No corruption on crash.
-Tests: `test_fj013_atomic_write`, `test_fj013_save_and_load`
-
-### C7: Recipe input validation
-Invalid typed inputs are rejected before expansion.
-Tests: `test_fj019_validate_inputs_type_mismatch`, `test_fj019_validate_inputs_enum_invalid`
-
-### C8: Heredoc injection safety
-Single-quoted heredoc prevents shell expansion in file content.
-Tests: `test_fj007_heredoc_safe`
-
-### C9: Lean dependency set
-30 direct runtime dependencies — 27 always-on plus 3 optional, feature-gated
-(`age` for encryption, on by default and dropped by `default-features = false`; `wasmi` for WASM plugins; `dhat` for heap profiling) —
-and 3 build dependencies. Single static binary output.
-Verify (counts all runtime deps, including the optional ones):
-`cargo metadata --no-deps --format-version 1 | jq '[.packages[0].dependencies[] | select(.kind == null)] | length'` → `30`
-(build deps: `select(.kind == "build")` → `3`).
-
-### C10: Jidoka failure isolation
-First failure stops execution. Previously converged state is preserved. A failing `pre_apply`
-gate hook fails apply (v1.6.0) and is not retried — it never silently passes.
-Tests: `test_fj012_apply_local_file`
-
-</details>
-
-## Testing
-
-```bash
-cargo test                    # 12000+ unit tests
-cargo test -- --nocapture     # with output
-cargo test planner            # specific module
-cargo bench                   # Criterion benchmarks
-cargo clippy -- -D warnings   # lint
-```
-
-## Installation
-
-**Prebuilt binaries** (Linux x86_64/aarch64, gnu + static musl — see
-[Releases](https://github.com/paiml/forjar/releases)):
-
-```bash
-# One-liner installer (picks the right target, verifies sha256)
-curl -fsSL https://raw.githubusercontent.com/paiml/forjar/main/install.sh | sh
-
-# Or manually: download, verify, extract
-VERSION=1.6.1 TARGET=x86_64-unknown-linux-gnu
-curl -fsSLO "https://github.com/paiml/forjar/releases/download/v${VERSION}/forjar-${VERSION}-${TARGET}.tar.gz"
-curl -fsSLO "https://github.com/paiml/forjar/releases/download/v${VERSION}/forjar-${VERSION}-${TARGET}.tar.gz.sha256"
-sha256sum -c "forjar-${VERSION}-${TARGET}.tar.gz.sha256"
-tar xzf "forjar-${VERSION}-${TARGET}.tar.gz"
-sudo install "forjar-${VERSION}-${TARGET}/forjar" /usr/local/bin/
-
-# Via cargo-binstall (uses the same release artifacts)
-cargo binstall forjar
-```
-
-**From crates.io / source:**
-
-```bash
-# From crates.io
-cargo install forjar
-
-# From source
-git clone https://github.com/paiml/forjar.git
-cd forjar
-cargo install --path .
-```
+- [Book](docs/book/src/README.md), including [configuration](docs/book/src/02-configuration.md),
+  [resource types](docs/book/src/03-resources.md), [formal verification](docs/book/src/13-formal-verification.md),
+  [agent infrastructure](docs/book/src/16-agent-infrastructure.md) and [tasks](docs/book/src/61-task-runtime.md).
+- [Reference](docs/book/src/101-reference.md): build semantics, the store, cargo
+  features, C dependencies, claims C1–C10, testing. [Cookbook](https://github.com/paiml/forjar-cookbook): runnable recipes.
 
 ## Contributing
 
-Contributions are welcome. Please follow these guidelines:
-
-1. Fork the repo and create your changes on `main`
-2. Run the full quality gate before submitting: `make all`
-3. Ensure `cargo test` passes with zero failures
-4. Run `cargo clippy -- -D warnings` with no warnings
-5. Add tests for new functionality (95% coverage minimum)
-6. Submit a pull request with a clear description of the change
-
-For bug reports, please include: forjar version (`forjar --version`), OS, and a minimal `forjar.yaml` that reproduces the issue.
+See [CONTRIBUTING.md](CONTRIBUTING.md). A bug report needs `forjar --version`,
+your OS and a minimal `forjar.yaml` that reproduces it.
 
 ## License
 
