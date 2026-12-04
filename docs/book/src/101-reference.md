@@ -2,7 +2,8 @@
 
 This chapter holds the reference material that used to be in the top-level
 `README.md`. It moved here unchanged when the README became a short project
-page; only links were adjusted for this directory. The comparison table ("Why
+page; only links and the benchmark refresh note (which named the wrong target)
+were changed. The comparison table ("Why
 Forjar") was removed because its cells were never measured (#1564).
 
 ## Features
@@ -363,7 +364,9 @@ cargo bench
 | Script purify | small/med/large | < 10 ms |
 
 
-Criterion.rs, 100 samples, 3s warm-up. Run `make bench-update` to refresh table.
+Criterion.rs, 100 samples, 3s warm-up. These tables are a snapshot: `make bench-update`
+writes `benchmarks/RESULTS.md`, and `scripts/update_bench_table.sh` rewrites only the
+README's short table.
 
 ## Falsifiable Claims
 

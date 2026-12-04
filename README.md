@@ -27,8 +27,9 @@ It is two things at once:
 1. **Provable IaC.** Before anything runs, `forjar prove` checks a set of
    invariants on your config and reports, for each one, whether it is proved,
    checked, or unknown. It never rounds an unknown up to a pass.
-2. **Harness and loop engineering.** Every verb is a typed tool that agents can
-   call over the CLI, MCP or HTTP. Guards are resources that ask the box. Loops
+2. **Harness and loop engineering.** The read-only verbs are typed tools that
+   agents can call over the CLI, MCP or HTTP; verbs that change a machine stay on
+   the CLI. Guards are resources that ask the box. Loops
    re-check and converge on a schedule. A loop built from these parts can be
    left running unattended, and you can audit what it did.
 
@@ -101,10 +102,12 @@ An agent harness needs tools it can call without asking, checks that ask the
 machine instead of trusting a log, and loops that converge and stop. forjar ships
 each part:
 
-**Verbs as tools.** One verb registry is served three ways: the CLI, an MCP server
-on stdio, and HTTP. The MCP and HTTP tools are read-only and say so
-(`readOnlyHint`). A config cannot make a read verb execute anything
-(`src/core/unattended.rs`), so an agent can call them unattended.
+**Verbs as tools.** One registry of read-only verbs (validate, plan, graph, ...)
+is served three ways: the CLI, an MCP server on stdio, and HTTP. Each tool says it
+is read-only (`readOnlyHint`). `apply`, `run` and the loops are CLI-only. The config
+keys that would make `plan` run a command (`ambient_inputs`, a `sops`/`op` secrets
+provider, `output_equivalence: !command`) are removed before an agent-called verb
+runs, and the output says so (`src/core/unattended.rs`).
 
 ```bash
 forjar mcp --schema                              # the MCP tool list as JSON
@@ -174,8 +177,9 @@ more than one model family tried to refute the change
 
 <!-- BENCH-TABLE-END -->
 
-Criterion.rs, 100 samples, 3 s warm-up; `cargo bench`, and `make bench-update`
-refreshes the table. The full tables are in the [reference](docs/book/src/101-reference.md#benchmarks).
+Criterion.rs, 100 samples, 3 s warm-up. `scripts/update_bench_table.sh` runs
+`cargo bench` and rewrites the table between the markers. The full tables are in
+the [reference](docs/book/src/101-reference.md#benchmarks).
 
 ## Documentation
 
@@ -187,8 +191,9 @@ refreshes the table. The full tables are in the [reference](docs/book/src/101-re
 
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md). A bug report needs `forjar --version`,
-your OS and a minimal `forjar.yaml` that reproduces it.
+See [CONTRIBUTING.md](CONTRIBUTING.md). Run `make all` before a pull request;
+new code needs tests (the line-coverage floor is 95%). A bug report needs
+`forjar --version`, your OS and a minimal `forjar.yaml` that reproduces it.
 
 ## License
 
