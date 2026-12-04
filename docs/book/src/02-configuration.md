@@ -196,6 +196,7 @@ Full field reference:
 | `name` | string | `forjar-<hostname>` | Container name passed to `--name`. When omitted, forjar generates it from the machine key as `forjar-<hostname>`. Must be unique across all container machines. |
 | `ephemeral` | bool | `true` | When true, the container is destroyed (`docker rm -f`) after apply completes. When false, the container persists between runs. Ephemeral containers guarantee a clean state on every apply. |
 | `privileged` | bool | `false` | When true, passes `--privileged` to `docker run`. Required for resources that need raw device access (e.g., mount resources, certain service configurations). Use sparingly -- it disables most container security isolation. |
+| `cap_add` | [string] | `[]` | Named Linux capabilities, each passed as `--cap-add=NAME` (e.g., `[NET_ADMIN]` for ufw rules, `[CHOWN]` for file ownership). Prefer this to `privileged`: it grants only what a recipe needs. Names must be upper-case capability names; `ALL` is refused. |
 | `init` | bool | `true` | When true, passes `--init` to `docker run`, which runs `tini` as PID 1 inside the container. This ensures proper signal forwarding and zombie process reaping. Recommended for all containers that run services. |
 
 ### Transport Inference

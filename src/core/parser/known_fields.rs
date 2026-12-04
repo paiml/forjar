@@ -283,6 +283,7 @@ pub(crate) const CONTAINER_FIELDS: &[&str] = &[
     "name",
     "ephemeral",
     "privileged",
+    "cap_add",
     "init",
     "gpus",
     "devices",

@@ -93,6 +93,7 @@ fn test_machine_named(name: &str) -> Machine {
             gpus: None,
             devices: vec![],
             group_add: vec![],
+            cap_add: vec![],
             env: std::collections::HashMap::new(),
             volumes: vec![],
         }),

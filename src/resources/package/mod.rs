@@ -49,11 +49,19 @@ pub fn apply_script(resource: &Resource) -> String {
 fn apply_apt_present(resource: &Resource) -> String {
     let packages = &resource.packages;
     let version = resource.version.as_deref();
+    // `version: ">=X"` is a MINIMUM (paiml/infra#6308): a host below X installs the candidate,
+    // a host at or above X is left alone (never downgraded), and an install that does not
+    // reach X fails. An exact version stays a pin.
+    let min = version
+        .and_then(|v| v.strip_prefix(">="))
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
     let pkg_list: Vec<String> = packages
         .iter()
-        .map(|p| match version {
-            Some(v) => sh_squote(&format!("{p}={v}")),
-            None => sh_squote(p),
+        .map(|p| match (version, min) {
+            (_, Some(_)) => sh_squote(p),
+            (Some(v), None) => sh_squote(&format!("{p}={v}")),
+            (None, None) => sh_squote(p),
         })
         .collect();
     let check_list: Vec<String> = packages.iter().map(|p| sh_squote(p)).collect();
@@ -62,8 +70,21 @@ fn apply_apt_present(resource: &Resource) -> String {
     // A declared version is compared with the installed one, not only the
     // name: `dpkg -l` shows `ii` at any version. With no version, both
     // inserts are empty and the script is unchanged.
-    let (need_version, post_version) = match version {
-        Some(v) => {
+    let (need_version, post_version) = match (version, min) {
+        (_, Some(m)) => {
+            let mq = sh_squote(m);
+            (
+                format!(
+                    "got=\"$(dpkg-query -W -f='${{Version}}' \"$pkg\" 2>/dev/null)\"\n\
+                     if [ -z \"$got\" ] || dpkg --compare-versions \"$got\" lt {mq}; then NEED_INSTALL=1; fi\n"
+                ),
+                format!(
+                    "got=\"$(dpkg-query -W -f='${{Version}}' \"$pkg\" 2>/dev/null)\"\n\
+                     dpkg --compare-versions \"$got\" ge {mq} || {{ echo \"forjar: $pkg installed $got, minimum\" {mq} >&2; exit 1; }}\n"
+                ),
+            )
+        }
+        (Some(v), None) => {
             let vq = sh_squote(v);
             (
                 format!(
@@ -75,7 +96,7 @@ fn apply_apt_present(resource: &Resource) -> String {
                 ),
             )
         }
-        None => (String::new(), String::new()),
+        (None, None) => (String::new(), String::new()),
     };
     format!(
         "set -euo pipefail\n\
