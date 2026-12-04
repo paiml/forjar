@@ -364,9 +364,9 @@ cargo bench
 | Script purify | small/med/large | < 10 ms |
 
 
-Criterion.rs, 100 samples, 3s warm-up. These tables are a snapshot: `make bench-update`
-writes `benchmarks/RESULTS.md`, and `scripts/update_bench_table.sh` rewrites only the
-README's short table.
+Criterion.rs, 100 samples, 3s warm-up. These tables are a snapshot that no script
+refreshes: `make bench-update` writes `benchmarks/RESULTS.md`, and
+`scripts/update_bench_table.sh` writes only into `README.md`.
 
 ## Falsifiable Claims
 
