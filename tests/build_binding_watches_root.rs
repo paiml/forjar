@@ -1,6 +1,9 @@
 //! Direct tests for `watches_package_root`: a `rerun-if-changed` path that is the
 //! package root or one of its ancestors makes cargo scan the whole checkout.
 
+// This crate tests only `watches_package_root`; the module's other items
+// (`stage`) are used by the build script and by falsification_build_rerun_root.rs.
+#[allow(dead_code)]
 #[path = "../build_binding.rs"]
 mod build_binding;
 
