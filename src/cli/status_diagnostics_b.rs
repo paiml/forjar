@@ -322,6 +322,18 @@ mod tests {
         assert_eq!(parse_rfc3339_to_epoch("2026-05-00T00:00:00Z"), None);
     }
 
+    #[test]
+    fn test_format_duration_human_unit_boundaries() {
+        assert_eq!(format_duration_human(0), "0s ago");
+        assert_eq!(format_duration_human(59), "59s ago");
+        assert_eq!(format_duration_human(60), "1m ago");
+        assert_eq!(format_duration_human(3599), "59m ago");
+        assert_eq!(format_duration_human(3600), "1h ago");
+        assert_eq!(format_duration_human(86399), "23h ago");
+        assert_eq!(format_duration_human(86400), "1d ago");
+        assert_eq!(format_duration_human(172_800 + 3599), "2d ago");
+    }
+
     proptest::proptest! {
         /// #26: arbitrary month/day/year must never panic (index-OOB / underflow).
         #[test]
