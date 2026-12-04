@@ -84,7 +84,28 @@ fn check_script_probes_the_named_queue_in_its_region() {
 fn check_script_refuses_a_bad_declaration() {
     let mut r = res();
     r.sqs.queue = Some("a'b".into());
-    assert!(check_script(&r).starts_with("echo 'REFUSED"));
+    let s = check_script(&r);
+    assert!(s.starts_with("echo 'REFUSED"), "{s}");
+    assert!(s.ends_with("exit 2"), "{s}");
+    assert!(!s.contains("exit 1"), "{s}");
+}
+
+#[cfg(unix)]
+#[test]
+fn check_script_refusal_runs_to_exit_2() {
+    let mut r = res();
+    r.sqs.queue = Some("a'b".into());
+    let out = std::process::Command::new("sh")
+        .arg("-c")
+        .arg(check_script(&r))
+        .output()
+        .unwrap();
+    assert_eq!(
+        out.status.code(),
+        Some(2),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
 }
 
 /// Runs the generated check with a fake `aws` whose answer is `mode`:

@@ -7,8 +7,9 @@ use crate::core::types::Resource;
 
 const NOT_YET: &str = "echo 'REFUSED: sqs_queue codegen is not implemented yet (W04b)' >&2; exit 1";
 
+/// A refused declaration is a failure, not drift: exit 2, never 1 (which means absent).
 fn reject(msg: &str) -> String {
-    format!("echo {} >&2; exit 1", sh_squote(&format!("REFUSED: {msg}")))
+    format!("echo {} >&2; exit 2", sh_squote(&format!("REFUSED: {msg}")))
 }
 
 /// Read-only probe of one queue. Found: exit 0. `NonExistentQueue`: drift, exit 1.
