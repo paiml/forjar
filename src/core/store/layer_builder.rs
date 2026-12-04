@@ -285,3 +285,21 @@ fn normalize_tar_path(path: &str) -> String {
     let stripped = path.strip_prefix('/').unwrap_or(path);
     stripped.replace("//", "/")
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn normalize_tar_path_strips_one_leading_slash() {
+        assert_eq!(normalize_tar_path("/etc/passwd"), "etc/passwd");
+        assert_eq!(normalize_tar_path("etc/passwd"), "etc/passwd");
+        assert_eq!(normalize_tar_path(""), "");
+    }
+
+    #[test]
+    fn normalize_tar_path_collapses_double_slash_after_strip() {
+        // Only one leading `/` is stripped; the remaining `//` is then collapsed.
+        assert_eq!(normalize_tar_path("//etc//passwd"), "/etc/passwd");
+    }
+}
