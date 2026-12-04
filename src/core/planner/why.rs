@@ -232,3 +232,28 @@ pub fn format_why(reason: &ChangeReason) -> String {
     }
     lines.join("\n")
 }
+
+#[cfg(test)]
+mod truncate_hash_tests {
+    use super::truncate_hash;
+
+    #[test]
+    fn short_hash_is_returned_unchanged() {
+        assert_eq!(truncate_hash(""), "");
+        assert_eq!(truncate_hash("blake3:abc"), "blake3:abc");
+    }
+
+    #[test]
+    fn exactly_24_chars_is_not_truncated() {
+        let h = "a".repeat(24);
+        assert_eq!(truncate_hash(&h), h);
+    }
+
+    #[test]
+    fn longer_than_24_keeps_first_24_and_adds_ellipsis() {
+        let h = format!("blake3:{}", "0123456789abcdef".repeat(4));
+        let out = truncate_hash(&h);
+        assert_eq!(out, format!("{}...", &h[..24]));
+        assert_eq!(out.len(), 27);
+    }
+}
