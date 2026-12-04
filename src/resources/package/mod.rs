@@ -59,11 +59,30 @@ fn apply_apt_present(resource: &Resource) -> String {
     let check_list: Vec<String> = packages.iter().map(|p| sh_squote(p)).collect();
     let joined = pkg_list.join(" ");
     let check_joined = check_list.join(" ");
+    // A declared version is compared with the installed one, not only the
+    // name: `dpkg -l` shows `ii` at any version. With no version, both
+    // inserts are empty and the script is unchanged.
+    let (need_version, post_version) = match version {
+        Some(v) => {
+            let vq = sh_squote(v);
+            (
+                format!(
+                    "[ \"$(dpkg-query -W -f='${{Version}}' \"$pkg\" 2>/dev/null)\" = {vq} ] || NEED_INSTALL=1\n"
+                ),
+                format!(
+                    "got=\"$(dpkg-query -W -f='${{Version}}' \"$pkg\" 2>/dev/null)\"\n\
+                     [ \"$got\" = {vq} ] || {{ echo \"forjar: $pkg installed $got, declared\" {vq} >&2; exit 1; }}\n"
+                ),
+            )
+        }
+        None => (String::new(), String::new()),
+    };
     format!(
         "set -euo pipefail\n\
          NEED_INSTALL=0\n\
          for pkg in {check_joined}; do\n\
            dpkg -l \"$pkg\" 2>/dev/null | grep -q '^ii ' || NEED_INSTALL=1\n\
+         {need_version}\
          done\n\
          if [ \"$NEED_INSTALL\" = \"1\" ]; then\n\
            if [ \"$(id -u)\" -ne 0 ]; then\n\
@@ -77,6 +96,7 @@ fn apply_apt_present(resource: &Resource) -> String {
          # Postcondition: all packages installed\n\
          for pkg in {check_joined}; do\n\
            dpkg -l \"$pkg\" 2>/dev/null | grep -q '^ii '\n\
+         {post_version}\
          done"
     )
 }
