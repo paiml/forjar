@@ -280,3 +280,30 @@ pub(crate) fn cmd_status_resource_graph(
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn format_age_string_zero_is_zero_minutes() {
+        assert_eq!(format_age_string(0), "0m");
+    }
+
+    #[test]
+    fn format_age_string_truncates_below_hour() {
+        assert_eq!(format_age_string(3599), "59m");
+    }
+
+    #[test]
+    fn format_age_string_hour_boundary() {
+        assert_eq!(format_age_string(3600), "1h");
+        assert_eq!(format_age_string(86399), "23h");
+    }
+
+    #[test]
+    fn format_age_string_day_boundary() {
+        assert_eq!(format_age_string(86400), "1d");
+        assert_eq!(format_age_string(172_805), "2d");
+    }
+}
