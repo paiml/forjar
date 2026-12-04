@@ -246,3 +246,39 @@ pub(crate) fn cmd_lock_verify_chain(
         ))
     }
 }
+
+#[cfg(test)]
+mod well_formed_sig_tests {
+    use super::*;
+
+    const HEX64: &str = "0123456789abcdefABCDEF0123456789abcdefABCDEF0123456789abcdefABCD";
+
+    #[test]
+    fn accepts_bare_and_prefixed_digest_and_returns_bare() {
+        assert_eq!(HEX64.len(), 64);
+        assert_eq!(well_formed_sig(HEX64), Some(HEX64));
+        let prefixed = format!("blake3:{HEX64}");
+        assert_eq!(well_formed_sig(&prefixed), Some(HEX64));
+    }
+
+    #[test]
+    fn rejects_wrong_length() {
+        assert_eq!(well_formed_sig(""), None);
+        assert_eq!(well_formed_sig(&HEX64[..63]), None);
+        let too_long = format!("{HEX64}0");
+        assert_eq!(well_formed_sig(&too_long), None);
+    }
+
+    #[test]
+    fn rejects_non_hex_char_at_correct_length() {
+        let bad = format!("{}g", &HEX64[..63]);
+        assert_eq!(bad.len(), 64);
+        assert_eq!(well_formed_sig(&bad), None);
+    }
+
+    #[test]
+    fn only_one_prefix_is_stripped() {
+        let doubled = format!("blake3:blake3:{HEX64}");
+        assert_eq!(well_formed_sig(&doubled), None);
+    }
+}
