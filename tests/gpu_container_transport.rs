@@ -102,6 +102,7 @@ fn cuda_machine_named(name: &str) -> Machine {
             gpus: Some("all".to_string()),
             devices: vec![],
             group_add: vec![],
+            cap_add: vec![],
             env: [("CUDA_VISIBLE_DEVICES".to_string(), "0".to_string())]
                 .into_iter()
                 .collect(),
@@ -134,6 +135,7 @@ fn rocm_machine_named(name: &str) -> Machine {
             gpus: None,
             devices: vec!["/dev/kfd".to_string(), "/dev/dri".to_string()],
             group_add: vec!["video".to_string(), "render".to_string()],
+            cap_add: vec![],
             env: [("ROCR_VISIBLE_DEVICES".to_string(), "0".to_string())]
                 .into_iter()
                 .collect(),

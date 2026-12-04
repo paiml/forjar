@@ -324,6 +324,11 @@ pub struct ContainerConfig {
     #[serde(default)]
     pub privileged: bool,
 
+    /// Named Linux capabilities via `--cap-add` (e.g., `NET_ADMIN` for ufw,
+    /// `CHOWN` for ownership). A narrow grant instead of `privileged`; `ALL` is refused.
+    #[serde(default)]
+    pub cap_add: Vec<String>,
+
     /// Run with `--init` for PID 1 reaping (default: true)
     #[serde(default = "default_true")]
     pub init: bool,

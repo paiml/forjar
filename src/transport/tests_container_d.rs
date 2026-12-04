@@ -23,6 +23,7 @@ fn test_fj021_ensure_with_volumes() {
             gpus: None,
             devices: vec![],
             group_add: vec![],
+            cap_add: vec![],
             env: std::collections::HashMap::new(),
             volumes: vec![
                 "/var/run/docker.sock:/var/run/docker.sock".to_string(),
