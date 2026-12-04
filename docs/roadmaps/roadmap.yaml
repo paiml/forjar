@@ -9388,3 +9388,21 @@ roadmap:
   - kind:docs
   notes: 'Removes the unmeasured comparison table, which meets the done test of #1564.'
   epic: 696
+- id: GH-1627
+  github_issue: 1627
+  item_type: task
+  title: 'main red: untyped-error ratchet lock_literals_outside_state 154 > 153 after #1614'
+  status: inprogress
+  priority: medium
+  assigned_to: null
+  created: 2026-12-04T11:31:09.195999184+00:00
+  updated: 2026-12-04T11:31:09.195999184+00:00
+  spec: null
+  acceptance_criteria: []
+  phases: []
+  subtasks: []
+  estimated_effort: null
+  labels:
+  - priority:p1
+  - NONE
+  notes: null

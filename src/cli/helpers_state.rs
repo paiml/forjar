@@ -208,7 +208,7 @@ pub(super) fn load_generation_locks(
                 continue;
             }
         }
-        let lock_path = entry.path().join("state.lock.yaml");
+        let lock_path = state::lock_file_path(gen_dir, &name);
         if let Ok(content) = std::fs::read_to_string(&lock_path) {
             if let Ok(lock) = serde_yaml_ng::from_str::<crate::core::types::StateLock>(&content) {
                 locks.insert(name, lock);
