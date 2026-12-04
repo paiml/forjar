@@ -319,3 +319,55 @@ fn matches_suffix(name: &str) -> bool {
     ];
     SUFFIXES.iter().any(|s| name.ends_with(s))
 }
+
+#[cfg(test)]
+mod classifier_tests {
+    use super::*;
+
+    #[test]
+    fn short_names_of_four_chars_or_fewer_are_exempt() {
+        assert!(is_auto_exempt("a"));
+        assert!(is_auto_exempt("abcd"));
+        // Length counts the underscore: "a_bc" is four chars, exempt before any pattern check.
+        assert!(is_auto_exempt("a_bc"));
+    }
+
+    #[test]
+    fn compound_name_just_over_the_short_limit_needs_a_pattern() {
+        // Five chars with an underscore and no matching prefix or suffix: not exempt.
+        assert!(!is_auto_exempt("ab_cd"));
+    }
+
+    #[test]
+    fn prefix_pattern_exempts_a_compound_name() {
+        assert!(matches_prefix("compute_grid_spacing"));
+        assert!(!matches_suffix("compute_grid_spacing"));
+        assert!(is_auto_exempt("compute_grid_spacing"));
+    }
+
+    #[test]
+    fn suffix_pattern_exempts_a_compound_name() {
+        assert!(!matches_prefix("grid_spacing_penalty"));
+        assert!(matches_suffix("grid_spacing_penalty"));
+        assert!(is_auto_exempt("grid_spacing_penalty"));
+    }
+
+    #[test]
+    fn compound_name_matching_neither_pattern_is_not_exempt() {
+        assert!(!matches_prefix("frobnicate_zeta"));
+        assert!(!matches_suffix("frobnicate_zeta"));
+        assert!(!is_auto_exempt("frobnicate_zeta"));
+    }
+
+    #[test]
+    fn single_word_length_boundary_is_fifteen() {
+        assert!(is_auto_exempt(&"a".repeat(15)));
+        assert!(!is_auto_exempt(&"a".repeat(16)));
+    }
+
+    #[test]
+    fn exact_list_matches_only_listed_single_words() {
+        assert!(is_exact_exempt("clone"));
+        assert!(!is_exact_exempt("frobnicate"));
+    }
+}
