@@ -106,6 +106,8 @@ mod tests_network_ufw;
 #[cfg(test)]
 mod tests_package;
 #[cfg(test)]
+mod tests_package_apt_version;
+#[cfg(test)]
 mod tests_package_b;
 #[cfg(test)]
 mod tests_package_c;
