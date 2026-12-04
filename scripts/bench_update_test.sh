@@ -15,6 +15,17 @@ if ! printf '%s\n' "$out" | grep -qxF -- "$want"; then
   printf '%s\n' "$out" >&2
   fail=1
 fi
+# Exact ties round half to even, as Python's f"{x:.1f}" did: 1.25ms -> 1.2ms, 1.75ms -> 1.8ms.
+tie_out=$(printf '%s' '[{"name":"y","target":"t","avg_us":1250,"p50_us":1750,"p95_us":1250,"status":"PASS"}]' | bash "$here/bench_update.sh") || {
+  echo "FAIL: bench_update.sh exited non-zero on tie fixture" >&2
+  exit 1
+}
+tie_want='| y | t | 1.2ms | 1.8ms | 1.2ms | PASS |'
+if ! printf '%s\n' "$tie_out" | grep -qxF -- "$tie_want"; then
+  echo "FAIL: tie rounding: missing row: $tie_want" >&2
+  printf '%s\n' "$tie_out" >&2
+  fail=1
+fi
 for marker in '<!-- BENCH-TABLE-START -->' '<!-- BENCH-TABLE-END -->' '# Benchmark Results'; do
   printf '%s\n' "$out" | grep -qF -- "$marker" || {
     echo "FAIL: missing $marker" >&2

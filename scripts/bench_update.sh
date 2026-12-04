@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # #1414: read `forjar bench --json` on stdin, write benchmarks/RESULTS.md body
-# to stdout. Replaces scripts/bench_update.py (python ban). Needs jq.
+# to stdout. Replaces scripts/bench_update.py (python ban). Needs jq and awk.
 set -euo pipefail
 
 if ! command -v jq >/dev/null 2>&1; then
@@ -15,22 +15,21 @@ echo '<!-- BENCH-TABLE-START -->'
 echo '| Operation | Target | Last Run | p50 | p95 | Status |'
 echo '|-----------|--------|----------|-----|-----|--------|'
 
-# fixed($d): render a number with exactly $d decimals (jq has no printf).
+# jq extracts the raw fields; awk formats them. awk's printf rounds from the
+# exact binary value with round-half-even on exact ties, matching Python's
+# f"{x:.1f}" (jq's round goes half away from zero and multiplies first, so it
+# drifts on values such as 1.055).
 # fmt_us: µs below 1000, ms below 1e6, else s, mirroring the Python original.
-jq -r '
-  def fixed($d):
-    (pow(10; $d)) as $p
-    | (. * $p | round) as $n
-    | ($n / $p | floor | tostring)
-      + (if $d > 0
-         then "." + ((($n % $p) | tostring) as $f
-                     | ("0" * ($d - ($f | length))) + $f)
-         else "" end);
-  def fmt_us:
-    if . >= 1000000 then (. / 1000000 | fixed(2)) + "s"
-    elif . >= 1000 then (. / 1000 | fixed(1)) + "ms"
-    else fixed(1) + "µs" end;
-  .[] | "| \(.name) | \(.target) | \(.avg_us | fmt_us) | \(.p50_us | fmt_us) | \(.p95_us | fmt_us) | \(.status) |"
-'
+jq -r '.[] | [.name, .target, .avg_us, .p50_us, .p95_us, .status] | @tsv' |
+  awk -F'\t' '
+    function fmt(v) {
+      if (v >= 1000000) return sprintf("%.2fs", v / 1000000)
+      if (v >= 1000) return sprintf("%.1fms", v / 1000)
+      return sprintf("%.1fµs", v)
+    }
+    {
+      printf "| %s | %s | %s | %s | %s | %s |\n", $1, $2, fmt($3), fmt($4), fmt($5), $6
+    }
+  '
 
 echo '<!-- BENCH-TABLE-END -->'
