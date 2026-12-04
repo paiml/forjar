@@ -198,6 +198,7 @@ fn test_transport_container_dispatch_priority() {
             gpus: None,
             devices: vec![],
             group_add: vec![],
+            cap_add: vec![],
             env: std::collections::HashMap::new(),
             volumes: vec![],
         }),

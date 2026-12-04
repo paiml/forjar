@@ -4,7 +4,7 @@
 //! Shares the same mechanism as local/SSH: pipe shell script to bash stdin.
 
 use super::ExecOutput;
-use crate::core::types::Machine;
+use crate::core::types::{ContainerConfig, Machine};
 use std::process::{Command, Stdio};
 
 /// Execute a shell script inside a running container.
@@ -79,53 +79,7 @@ pub fn ensure_container(machine: &Machine) -> Result<(), String> {
         )
     })?;
 
-    let mut args = vec!["run", "-d", "--name", &container_name];
-
-    if config.init {
-        args.push("--init");
-    }
-    if config.privileged {
-        args.push("--privileged");
-    }
-
-    let gpus_value;
-    if let Some(ref gpus) = config.gpus {
-        gpus_value = gpus.clone();
-        args.push("--gpus");
-        args.push(&gpus_value);
-    }
-
-    // Device passthrough (AMD ROCm: /dev/kfd, /dev/dri; Intel: /dev/dri)
-    let device_values: Vec<String> = config.devices.clone();
-    for dev in &device_values {
-        args.push("--device");
-        args.push(dev);
-    }
-
-    // Group-add for device access (e.g., video, render for AMD GPUs)
-    let group_values: Vec<String> = config.group_add.clone();
-    for grp in &group_values {
-        args.push("--group-add");
-        args.push(grp);
-    }
-
-    // Environment variables (CUDA_VISIBLE_DEVICES, ROCR_VISIBLE_DEVICES, etc.)
-    let env_pairs: Vec<String> = config.env.iter().map(|(k, v)| format!("{k}={v}")).collect();
-    for pair in &env_pairs {
-        args.push("--env");
-        args.push(pair);
-    }
-
-    // Volume mounts (Docker socket, data dirs, etc.)
-    let volume_values: Vec<String> = config.volumes.clone();
-    for vol in &volume_values {
-        args.push("-v");
-        args.push(vol);
-    }
-
-    args.push(image);
-    args.push("sleep");
-    args.push("infinity");
+    let args = run_args(config, &container_name, image)?;
 
     let run = Command::new(&config.runtime)
         .args(&args)
@@ -141,6 +95,74 @@ pub fn ensure_container(machine: &Machine) -> Result<(), String> {
     }
 
     Ok(())
+}
+
+/// FJ-021: the `<runtime> run` arguments that create a machine's container.
+///
+/// Each `cap_add` entry is one `--cap-add=NAME` argument, so a value can never
+/// be read as a separate flag. Only capability names are accepted; `ALL` is
+/// refused because it is `privileged` by another name.
+pub(crate) fn run_args(
+    config: &ContainerConfig,
+    container_name: &str,
+    image: &str,
+) -> Result<Vec<String>, String> {
+    let mut args: Vec<String> = vec![
+        "run".into(),
+        "-d".into(),
+        "--name".into(),
+        container_name.into(),
+    ];
+    if config.init {
+        args.push("--init".into());
+    }
+    if config.privileged {
+        args.push("--privileged".into());
+    }
+    for cap in &config.cap_add {
+        if !is_capability_name(cap) {
+            return Err(format!(
+                "container cap_add '{cap}' is not a capability name \
+                 (use e.g. NET_ADMIN; ALL is refused, set privileged instead)"
+            ));
+        }
+        args.push(format!("--cap-add={cap}"));
+    }
+    if let Some(gpus) = &config.gpus {
+        args.push("--gpus".into());
+        args.push(gpus.clone());
+    }
+    // Device passthrough (AMD ROCm: /dev/kfd, /dev/dri; Intel: /dev/dri)
+    for dev in &config.devices {
+        args.push("--device".into());
+        args.push(dev.clone());
+    }
+    // Group-add for device access (e.g., video, render for AMD GPUs)
+    for grp in &config.group_add {
+        args.push("--group-add".into());
+        args.push(grp.clone());
+    }
+    // Environment variables (CUDA_VISIBLE_DEVICES, ROCR_VISIBLE_DEVICES, etc.)
+    for (k, v) in &config.env {
+        args.push("--env".into());
+        args.push(format!("{k}={v}"));
+    }
+    // Volume mounts (Docker socket, data dirs, etc.)
+    for vol in &config.volumes {
+        args.push("-v".into());
+        args.push(vol.clone());
+    }
+    args.extend([image.to_string(), "sleep".into(), "infinity".into()]);
+    Ok(args)
+}
+
+/// An upper-case capability name such as `NET_ADMIN`; never `ALL`.
+fn is_capability_name(cap: &str) -> bool {
+    !cap.is_empty()
+        && cap != "ALL"
+        && cap
+            .bytes()
+            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
 }
 
 /// Remove a container (used for ephemeral cleanup).
