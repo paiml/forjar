@@ -177,9 +177,9 @@ more than one model family tried to refute the change
 
 <!-- BENCH-TABLE-END -->
 
-A four-row snapshot (Criterion.rs, 100 samples, 3 s warm-up). Running
-`scripts/update_bench_table.sh` replaces it with every row `cargo bench` reports.
-Fuller tables are in the [reference](docs/book/src/101-reference.md#benchmarks).
+A four-row snapshot (Criterion.rs, 100 samples, 3 s warm-up); run `cargo bench`
+to measure on your own hardware. Fuller tables are in the
+[reference](docs/book/src/101-reference.md#benchmarks).
 
 ## Documentation
 
