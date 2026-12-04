@@ -9367,3 +9367,24 @@ roadmap:
   - kind:code
   - priority:p2
   notes: null
+- id: PMAT-1701
+  github_issue: 1701
+  item_type: task
+  title: 'docs(readme): rewrite the README around provable IaC and harness and loop engineering'
+  status: inprogress
+  priority: medium
+  assigned_to: null
+  created: 2026-12-04T08:00:00Z
+  updated: 2026-12-04T08:00:00Z
+  spec: docs/specifications/provable-iac.md
+  acceptance_criteria:
+  - '[ ] README.md is a project page of about 150 lines with a provable IaC part and a harness and loop engineering part; unshipped crates are labelled roadmap.'
+  - '[ ] The old reference sections are in docs/book/src/101-reference.md, listed in SUMMARY.md.'
+  - '[ ] scripts/dogfood/docs.sh (gate D) passes with at least 15 fenced invocations.'
+  phases: []
+  subtasks: []
+  estimated_effort: null
+  labels:
+  - kind:docs
+  notes: 'Removes the unmeasured comparison table, which meets the done test of #1564.'
+  epic: 696
