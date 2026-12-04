@@ -319,3 +319,53 @@ fn matches_suffix(name: &str) -> bool {
     ];
     SUFFIXES.iter().any(|s| name.ends_with(s))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn short_names_are_exempt() {
+        assert!(is_auto_exempt("new"));
+        assert!(is_auto_exempt("abcd"));
+    }
+
+    #[test]
+    fn compound_name_with_known_prefix_is_exempt() {
+        assert!(is_auto_exempt("is_empty"));
+        assert!(is_auto_exempt("apply_patch"));
+    }
+
+    #[test]
+    fn compound_name_with_known_suffix_is_exempt() {
+        assert!(is_auto_exempt("value_at"));
+        assert!(is_auto_exempt("user_id"));
+    }
+
+    #[test]
+    fn compound_name_matching_no_pattern_is_not_exempt() {
+        assert!(!is_auto_exempt("xyzzy_plugh"));
+    }
+
+    #[test]
+    fn long_single_word_without_exact_match_is_not_exempt() {
+        assert!(!is_auto_exempt("abcdefghijklmnopq"));
+    }
+
+    #[test]
+    fn single_word_at_length_limit_is_exempt() {
+        assert!(is_auto_exempt("abcdefghijklmno"));
+    }
+
+    #[test]
+    fn matches_prefix_is_anchored_at_start() {
+        assert!(matches_prefix("apply_x"));
+        assert!(!matches_prefix("xapply_"));
+    }
+
+    #[test]
+    fn matches_suffix_is_anchored_at_end() {
+        assert!(matches_suffix("x_at"));
+        assert!(!matches_suffix("at_x"));
+    }
+}
