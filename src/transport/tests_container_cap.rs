@@ -69,6 +69,8 @@ fn test_fj021_cap_add_refuses_non_capability_names() {
         "net admin",
         "",
         "SYS_ADMIN --privileged",
+        "net_admin",
+        "NET-ADMIN",
     ] {
         let c = ContainerConfig {
             cap_add: vec![bad.to_string()],
