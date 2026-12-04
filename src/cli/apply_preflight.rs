@@ -22,8 +22,13 @@ use std::path::Path;
 /// A read-only probe, not an early acquire — see `locked_by_other_live_pid` for
 /// why. It does not replace the acquire; it only ensures the loser of the race
 /// has not written anything first.
-fn concurrent_writer_gate(state_dir: &Path) -> Result<(), String> {
-    match crate::core::state::locked_by_other_live_pid(state_dir) {
+fn concurrent_writer_gate(state_dir: &Path, machines: Option<&[String]>) -> Result<(), String> {
+    use crate::core::state::machine_lock as ml;
+    let held = match machines {
+        Some(ms) => ml::locked_machines_by_other_live_pid(state_dir, ms),
+        None => ml::any_machine_lock_held_by_other_live_pid(state_dir),
+    };
+    match held.or_else(|| crate::core::state::locked_by_other_live_pid(state_dir)) {
         Some(msg) => Err(msg),
         None => Ok(()),
     }
@@ -163,7 +168,7 @@ pub(super) fn apply_state_gates(
     dry_run: bool,
     verbose: bool,
 ) -> Result<(), String> {
-    concurrent_writer_gate(state_dir)?;
+    concurrent_writer_gate(state_dir, Some(machines))?;
     // `--dry-run` is exempt from the two write-side gates: it mutates nothing,
     // so an unwritable log costs nothing, and failing it would make the
     // read-only inspection path depend on write access. The budget gate is
@@ -199,7 +204,7 @@ pub(super) fn apply_state_gates(
 /// they have no lock — which is a new empty-machine-dir side effect that
 /// `list_state_machines` would then report as state.
 pub(super) fn lock_write_gates(state_dir: &Path, verbose: bool) -> Result<(), String> {
-    concurrent_writer_gate(state_dir)?;
+    concurrent_writer_gate(state_dir, None)?;
     super::apply_gates::check_state_integrity(state_dir, verbose)
 }
 
@@ -432,4 +437,25 @@ fn check_security_gate(config: &types::ForjarConfig) -> Result<(), String> {
         "security gate blocks apply: {} findings at or above '{threshold}'",
         findings.len()
     ))
+}
+
+#[cfg(test)]
+mod tests_pmat919_gate {
+    use super::*;
+    use crate::core::state::machine_lock::machine_lock_path;
+
+    #[test]
+    fn gate_refuses_only_the_locked_machine() {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::write(
+            machine_lock_path(d.path(), "intel"),
+            "pid: 1\nmachine: intel\n",
+        )
+        .unwrap();
+        let lambda = vec!["lambda".to_string()];
+        let both = vec!["lambda".to_string(), "intel".to_string()];
+        assert!(concurrent_writer_gate(d.path(), Some(&lambda)).is_ok());
+        assert!(concurrent_writer_gate(d.path(), Some(&both)).is_err());
+        assert!(concurrent_writer_gate(d.path(), None).is_err());
+    }
 }

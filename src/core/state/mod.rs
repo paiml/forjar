@@ -2,6 +2,9 @@
 
 pub mod ephemeral;
 pub mod integrity;
+pub mod machine_lock;
+#[cfg(test)]
+mod machine_lock_tests;
 pub mod process_lock;
 pub mod reconstruct;
 pub mod rulebook_log;

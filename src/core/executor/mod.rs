@@ -96,6 +96,7 @@ pub use plan_scope::PlanScope;
 pub(crate) use crate::tripwire::eventlog::log_tripwire;
 pub(crate) use helpers::{build_resource_details, compute_resource_waves, copia_apply_file};
 pub(crate) use machine::apply_machine;
+use machine::lock_target_names;
 pub(crate) use resource_meta::{check_task_input_cache, settle_cached_row, update_run_meta};
 pub(crate) use resource_ops::{record_failure, record_success, RecordCtx, ResourceOutcome};
 pub(crate) use strategies::{
@@ -366,16 +367,14 @@ pub fn apply_scoped(
 ) -> Result<Vec<ApplyResult>, String> {
     let start = Instant::now();
 
-    // FJ-266: State locking
+    let all_machines = collect_machines(cfg.config);
+    // PMAT-919: lock only the machines this apply converges.
+    let lock_machines = lock_target_names(cfg, &all_machines, scope);
     if !cfg.dry_run {
-        if cfg.force_unlock {
-            state::force_unlock(cfg.state_dir)?;
-        }
-        state::acquire_process_lock(cfg.state_dir)?;
+        state::machine_lock::lock_for_apply(cfg.state_dir, &lock_machines, cfg.force_unlock)?;
     }
 
     let execution_order = resolver::build_execution_order(cfg.config)?;
-    let all_machines = collect_machines(cfg.config);
     let mut locks = load_machine_locks(cfg, &all_machines)?;
 
     // FJ-310: Snapshot locks for rollback
@@ -468,7 +467,7 @@ pub fn apply_scoped(
     }
 
     if !cfg.dry_run {
-        state::release_process_lock(cfg.state_dir);
+        state::machine_lock::release_machine_locks(cfg.state_dir, &lock_machines);
     }
 
     result

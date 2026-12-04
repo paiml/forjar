@@ -143,14 +143,14 @@ fn test_fj011_stdin_piping_design() {
 fn test_fj011_build_args_count_without_key() {
     let m = make_machine("10.0.0.1", "root", None);
     let args = build_ssh_args(&m);
-    assert_eq!(args.len(), 8, "6 option args + user@host + bash");
+    assert_eq!(args.len(), 12, "10 option args + user@host + bash");
 }
 
 #[test]
 fn test_fj011_build_args_count_with_key() {
     let m = make_machine("10.0.0.1", "root", Some("/root/.ssh/key"));
     let args = build_ssh_args(&m);
-    assert_eq!(args.len(), 10, "6 option args + -i key + user@host + bash");
+    assert_eq!(args.len(), 14, "10 option args + -i key + user@host + bash");
 }
 
 #[test]
@@ -434,7 +434,7 @@ fn test_cov_control_master_args_options_count() {
     // 12 option tokens (6 `-o VALUE` pairs) + `-N` + `-f` + dest = 15.
     let m = make_machine("10.0.0.7", "root", None);
     let args = build_control_master_args(&m, "/tmp/sock-g");
-    assert_eq!(args.len(), 15, "args: {args:?}");
+    assert_eq!(args.len(), 19, "args: {args:?}");
 }
 
 #[test]
@@ -458,4 +458,28 @@ fn test_cov_start_control_master_errors_on_unreachable_host() {
         result.unwrap_err().contains("ControlMaster"),
         "error should mention ControlMaster"
     );
+}
+
+#[test]
+fn pmat919_ssh_args_have_keepalive_so_a_dead_peer_cannot_hang_forever() {
+    let m = Machine {
+        hostname: "h".into(),
+        addr: "10.0.0.1".into(),
+        user: "u".into(),
+        arch: "x86_64".into(),
+        ssh_key: None,
+        roles: vec![],
+        transport: None,
+        container: None,
+        pepita: None,
+        cost: 0,
+        allowed_operators: vec![],
+    };
+    for args in [
+        build_ssh_args(&m),
+        super::ssh::build_control_master_args(&m, "/tmp/s"),
+    ] {
+        assert!(args.contains(&"ServerAliveInterval=15".to_string()));
+        assert!(args.contains(&"ServerAliveCountMax=3".to_string()));
+    }
 }

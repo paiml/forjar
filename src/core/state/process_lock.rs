@@ -117,7 +117,7 @@ fn try_create_lock(lock_path: &Path, content: &str) -> Result<(), LockAcquireErr
 
 /// Outcome of evaluating a pre-existing lock file.
 #[derive(Debug)]
-enum ReapOutcome {
+pub(super) enum ReapOutcome {
     /// The lock was stale (or vanished, or replaced) — the caller may retry the
     /// atomic create.
     Retry,
@@ -154,7 +154,7 @@ fn classify_lock_owner(content: &str, is_running: impl Fn(u32) -> bool) -> LockO
 /// acquirer replaced it with a fresh (valid) lock in the meantime, the content
 /// won't match and we leave it alone (returning `Retry`), so we can never
 /// unlink a winner's freshly-acquired lock and let two applies run.
-fn reap_or_reject_stale_lock(lock_path: &Path) -> Result<ReapOutcome, String> {
+pub(super) fn reap_or_reject_stale_lock(lock_path: &Path) -> Result<ReapOutcome, String> {
     // The file may have vanished between create_new and read (the holder
     // released it) — treat a missing file as "retry the create".
     let content = match std::fs::read_to_string(lock_path) {

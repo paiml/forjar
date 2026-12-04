@@ -117,7 +117,7 @@ pub(crate) fn apply_machine(
         machine_name,
         tripwire: cfg.config.policy.tripwire,
         failure_policy: &cfg.config.policy.failure,
-        timeout_secs: cfg.resource_timeout.or(cfg.timeout_secs),
+        timeout_secs: effective_resource_timeout(cfg.resource_timeout, cfg.timeout_secs),
     };
 
     let result = execute_machine_changes(
@@ -280,4 +280,37 @@ fn get_operator_identity() -> String {
         .map(|h| h.trim().to_string())
         .unwrap_or_else(|_| "unknown".to_string());
     format!("{user}@{host}")
+}
+
+/// PMAT-919: no apply may hang forever. An unset resource/apply timeout used to
+/// mean "wait indefinitely" (a stuck ssh child pinned a state lock for 43m+).
+/// Unset now means this ceiling; an explicit value always wins.
+pub(crate) const DEFAULT_RESOURCE_TIMEOUT_SECS: u64 = 3600;
+
+pub(crate) fn effective_resource_timeout(resource: Option<u64>, apply: Option<u64>) -> Option<u64> {
+    resource.or(apply).or(Some(DEFAULT_RESOURCE_TIMEOUT_SECS))
+}
+
+/// PMAT-919: names of the machines an apply converges (the lock set).
+pub(super) fn lock_target_names(
+    cfg: &ApplyConfig,
+    all_machines: &[String],
+    scope: Option<&PlanScope>,
+) -> Vec<String> {
+    super::build_target_machines(cfg, all_machines, scope)
+        .into_iter()
+        .cloned()
+        .collect()
+}
+
+#[cfg(test)]
+mod tests_pmat919_deadline {
+    use super::*;
+
+    #[test]
+    fn unset_is_bounded_explicit_wins() {
+        assert_eq!(effective_resource_timeout(None, None), Some(3600));
+        assert_eq!(effective_resource_timeout(Some(5), Some(9)), Some(5));
+        assert_eq!(effective_resource_timeout(None, Some(9)), Some(9));
+    }
 }
