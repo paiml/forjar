@@ -97,12 +97,21 @@ pub(crate) fn parse_baseline_table(content: &str) -> Vec<BaselineEntry> {
 /// Parse a duration literal such as `148.7µs`, `1.2ms` or `2s` to microseconds.
 pub(crate) fn parse_duration_to_us(s: &str) -> Option<f64> {
     let s = s.trim();
+    let finite = |v: f64| v.is_finite().then_some(v);
     if let Some(v) = s.strip_suffix("µs").or_else(|| s.strip_suffix("us")) {
-        v.trim().parse().ok()
+        v.trim().parse::<f64>().ok().and_then(finite)
     } else if let Some(v) = s.strip_suffix("ms") {
-        v.trim().parse::<f64>().ok().map(|v| v * 1000.0)
+        v.trim()
+            .parse::<f64>()
+            .ok()
+            .and_then(finite)
+            .map(|v| v * 1000.0)
     } else if let Some(v) = s.strip_suffix('s') {
-        v.trim().parse::<f64>().ok().map(|v| v * 1_000_000.0)
+        v.trim()
+            .parse::<f64>()
+            .ok()
+            .and_then(finite)
+            .map(|v| v * 1_000_000.0)
     } else {
         None
     }
@@ -233,5 +242,15 @@ mod tests {
         assert_eq!(parse_duration_to_us("1.5ms"), Some(1500.0));
         assert_eq!(parse_duration_to_us("3µs"), Some(3.0));
         assert_eq!(parse_duration_to_us("nope"), None);
+    }
+
+    #[test]
+    fn duration_parser_rejects_non_finite_values() {
+        // Rust's f64 parser accepts NaN and inf, so "NaNs" and "infms" used to
+        // yield Some(NaN) / Some(inf). A NaN baseline made `delta > REGRESSION_PCT`
+        // false, so that operation's regressions were never reported.
+        assert_eq!(parse_duration_to_us("NaNs"), None);
+        assert_eq!(parse_duration_to_us("infms"), None);
+        assert_eq!(parse_duration_to_us("-inf us"), None);
     }
 }
