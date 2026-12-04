@@ -336,3 +336,34 @@ fn detect_curl_pipe(val: &serde_yaml_ng::Value) -> bool {
     let s = serde_yaml_ng::to_string(val).unwrap_or_default();
     (s.contains("curl") && s.contains("bash")) || (s.contains("wget") && s.contains("sh"))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_min_purity_accepts_each_level() {
+        assert_eq!(parse_min_purity("pure"), Ok(PurityLevel::Pure));
+        assert_eq!(parse_min_purity("pinned"), Ok(PurityLevel::Pinned));
+        assert_eq!(
+            parse_min_purity("constrained"),
+            Ok(PurityLevel::Constrained)
+        );
+        assert_eq!(parse_min_purity("impure"), Ok(PurityLevel::Impure));
+    }
+
+    #[test]
+    fn parse_min_purity_is_case_insensitive() {
+        assert_eq!(parse_min_purity("PINNED"), Ok(PurityLevel::Pinned));
+        assert_eq!(parse_min_purity("Impure"), Ok(PurityLevel::Impure));
+    }
+
+    #[test]
+    fn parse_min_purity_rejects_unknown_and_lowercases_echo() {
+        let err = parse_min_purity("STRICT").unwrap_err();
+        assert_eq!(
+            err,
+            "unknown purity level `strict` (expected pure, pinned, constrained or impure)"
+        );
+    }
+}
