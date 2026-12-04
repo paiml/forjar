@@ -142,3 +142,6 @@ pub fn apply_tail(resource: &Resource, name: &str) -> Vec<String> {
     )));
     out
 }
+
+#[cfg(test)]
+mod tests;
