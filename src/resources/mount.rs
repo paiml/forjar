@@ -99,11 +99,20 @@ fn detach_stack(t: &str, lazy: bool) -> String {
     )
 }
 
+/// The mount(8) invocation for a plain (non-automount) declaration. A bind
+/// mount is `--bind`, never `-t bind`, which mount(8) rejects (forjar-cookbook#53).
+fn mount_command(fstype: &str, t: &str, o: &str, s: &str) -> String {
+    match fstype {
+        "bind" | "rbind" => format!("mount --{fstype} -o {o} {s} {t}"),
+        _ => format!("mount -t {} -o {o} {s} {t}", sh_squote(fstype)),
+    }
+}
+
 /// Detach whatever is at `t` and mount the declared filesystem. An automount
 /// entry is mounted BY systemd (#648): reload its unit from the fstab already
 /// written BEFORE detaching, so a re-trigger mid-detach mounts the declared
 /// options, then touch the path instead of racing systemd with our own `mount`.
-fn remount(t: &str, ft: &str, o: &str, s: &str, automount: bool, lazy: bool) -> String {
+fn remount(t: &str, fstype: &str, o: &str, s: &str, automount: bool, lazy: bool) -> String {
     let detach = detach_stack(t, lazy);
     if automount {
         // A FRESH entry has no trigger yet: daemon-reload generates the
@@ -116,7 +125,7 @@ fn remount(t: &str, ft: &str, o: &str, s: &str, automount: bool, lazy: bool) -> 
              ls {t} >/dev/null"
         )
     } else {
-        format!("{detach}\n  mount -t {ft} -o {o} {s} {t}")
+        format!("{detach}\n  {}", mount_command(fstype, t, o, s))
     }
 }
 
@@ -307,7 +316,7 @@ fn push_mounted_lines(lines: &mut Vec<String>, resource: &Resource) {
          if [ \"$_fj_cur\" != {s} ]; then\n  \
          {}\n\
          fi",
-        remount(&t, &ft, &o, &s, automount, !automount)
+        remount(&t, fstype, &o, &s, automount, !automount)
     ));
 
     // #642: the right share mounted with the wrong owner or modes, and
@@ -324,7 +333,7 @@ fn push_mounted_lines(lines: &mut Vec<String>, resource: &Resource) {
         "if [ \"$(findmnt -n -o SOURCE {t} 2>/dev/null | tail -1 || true)\" = {s} ] && {{ {drift}; }}; then\n  \
          {}\n\
          fi",
-        remount(&t, &ft, &o, &s, automount, false)
+        remount(&t, fstype, &o, &s, automount, false)
     ));
 }
 
@@ -410,6 +419,24 @@ mod tests {
         // Asserts the declared fstab LINE is emitted, not the command emitting
         // it. `echo ... >> /etc/fstab` was only correct on a bare host.
         assert!(script.contains("'nas:/export /mnt/data nfs rw,noatime 0 0'"));
+    }
+
+    #[test]
+    fn fj_bind_mount_uses_bind_flag_not_fstype() {
+        // forjar-cookbook#53 (recipe 68): mount(8) rejects `-t bind`; a bind
+        // mount is `mount --bind`, and an rbind is `mount --rbind`.
+        for (ft, flag) in [("bind", "--bind"), ("rbind", "--rbind")] {
+            let mut r = mount_resource();
+            r.source = Some("/srv/src".to_string());
+            r.fs_type = Some(ft.to_string());
+            r.options = Some("ro".to_string());
+            let script = apply_script(&r);
+            assert!(!script.contains("mount -t"), "{ft}: {script}");
+            assert!(
+                script.contains(&format!("mount {flag} -o 'ro' '/srv/src' '/mnt/data'")),
+                "{ft}: {script}"
+            );
+        }
     }
 
     #[test]
