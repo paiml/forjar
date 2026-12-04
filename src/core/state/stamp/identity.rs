@@ -114,3 +114,31 @@ pub(super) fn records_config_file(
         .as_deref()
         .is_some_and(|recorded| same_config_file(recorded, state_dir, current))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rel(base: &str, target: &str) -> Option<PathBuf> {
+        relative_to(Path::new(base), Path::new(target))
+    }
+
+    #[test]
+    fn relative_to_descends_and_climbs() {
+        assert_eq!(rel("/a/b", "/a/b/c"), Some(PathBuf::from("c")));
+        assert_eq!(rel("/a/b", "/a/c/d"), Some(PathBuf::from("../c/d")));
+        assert_eq!(rel("/a/b/c", "/a/x"), Some(PathBuf::from("../../x")));
+    }
+
+    #[test]
+    fn relative_to_same_path_is_empty() {
+        assert_eq!(rel("/a/b", "/a/b"), Some(PathBuf::new()));
+    }
+
+    #[test]
+    fn relative_to_only_root_shared_is_none() {
+        // One shared component is the filesystem root: no common tree.
+        assert_eq!(rel("/a/b", "/c/d"), None);
+        assert_eq!(rel("/a", "/b/c"), None);
+    }
+}
