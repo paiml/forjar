@@ -74,7 +74,7 @@ pub fn rerun_paths(dir: &Path) -> Vec<String> {
 /// levels — the number of `/` in the ref name, so the climb stops at `refs/`
 /// and can never reach the git dir itself (cargo scans a watched directory
 /// recursively, and the git dir changes on every `git status`).
-fn nearest_existing_dir(path: &str, max_up: usize) -> Option<String> {
+pub fn nearest_existing_dir(path: &str, max_up: usize) -> Option<String> {
     let mut cur = Path::new(path);
     for _ in 0..max_up {
         cur = cur.parent()?;

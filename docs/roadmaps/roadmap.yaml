@@ -9324,3 +9324,46 @@ roadmap:
   - release:v1.34.2
   notes: 'data only: the PR merged without a ticket; this row cites issue #1254'
   release: 1.34.2
+- id: PMAT-1699
+  github_issue: 1699
+  item_type: task
+  title: 'test(build): direct tests for build_git nearest_existing_dir'
+  status: planned
+  priority: medium
+  assigned_to: null
+  created: 2026-12-04T07:31:44Z
+  updated: 2026-12-04T07:31:44Z
+  spec: null
+  acceptance_criteria:
+  - '[ ] A test calls nearest_existing_dir for a path whose first parent exists and asserts that parent is returned.'
+  - '[ ] A test asserts None when max_up is 0 or every ancestor within max_up is missing.'
+  - '[ ] The test lives in tests/build_git_nearest_dir.rs and is run by cargo test -p forjar --test build_git_nearest_dir.'
+  phases: []
+  subtasks: []
+  estimated_effort: null
+  labels:
+  - kind:code
+  notes: null
+  epic: 913
+- id: GH-1699
+  github_issue: 1699
+  item_type: task
+  title: 'test(build): direct tests for build_git nearest_existing_dir'
+  status: inprogress
+  priority: medium
+  assigned_to: null
+  created: 2026-12-04T07:31:50.081506556+00:00
+  updated: 2026-12-04T07:31:50.081506556+00:00
+  spec: null
+  acceptance_criteria:
+  - '[ ] A test calls nearest_existing_dir for a path whose first parent exists and asserts that parent is returned.'
+  - '[ ] A test asserts None when max_up is 0 or every ancestor within max_up is missing.'
+  - '[ ] The test lives in tests/build_git_nearest_dir.rs and is run by cargo test -p forjar --test build_git_nearest_dir.'
+  phases: []
+  subtasks: []
+  estimated_effort: null
+  labels:
+  - triaged
+  - kind:code
+  - priority:p2
+  notes: null
