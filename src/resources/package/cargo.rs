@@ -454,3 +454,7 @@ pub(crate) fn state_query(packages: &[String]) -> String {
     // DRIFT, so its blindness costs a re-apply on every run (forjar#489).
     format!("{}\n{}", path_prelude(), queries)
 }
+
+#[cfg(test)]
+#[path = "cargo_guard_tests.rs"]
+mod guard_tests;
