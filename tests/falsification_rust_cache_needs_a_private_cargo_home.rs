@@ -170,3 +170,183 @@ fn quorum_without_its_private_cargo_home_is_refused_by_name() {
         "the lint failed, but not naming quorum.yml job `receipt`:\n{text}"
     );
 }
+
+fn run_lint_in_temp(tag: &str, files: &[(&str, &str)]) -> (i32, String) {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let script = root.join("scripts/lint-rust-cache-guard.sh");
+    let tmp = std::env::temp_dir().join(format!(
+        "forjar-lint-rust-cache-{tag}-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&tmp);
+    let wf = tmp.join(".github/workflows");
+    std::fs::create_dir_all(&wf).expect("temp workflows dir");
+    for (name, body) in files {
+        std::fs::write(wf.join(name), body).expect("write fixture workflow");
+    }
+    let out = Command::new("bash")
+        .arg(&script)
+        .current_dir(&tmp)
+        .output()
+        .expect("bash must run");
+    let _ = std::fs::remove_dir_all(&tmp);
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    (out.status.code().unwrap_or(-1), text)
+}
+
+const CLEAN_SELF_HOSTED: &str = "\
+on: [push]
+jobs:
+  ok_job:
+    runs-on: [self-hosted, clean-room]
+    steps:
+      - run: cargo test
+";
+
+#[test]
+fn quoted_and_lowercase_cache_action_is_refused() {
+    let quoted = "\
+on: [push]
+jobs:
+  q:
+    runs-on: [self-hosted, clean-room]
+    steps:
+      - uses: \"Swatinem/rust-cache@v2\"
+";
+    let (rc_q, out_q) = run_lint_in_temp("quoted", &[("ci.yml", quoted)]);
+    assert_ne!(
+        rc_q, 0,
+        "quoted Swatinem/rust-cache on self-hosted passed:\n{out_q}"
+    );
+
+    let lower = "\
+on: [push]
+jobs:
+  l:
+    runs-on: [self-hosted, clean-room]
+    steps:
+      - uses: swatinem/rust-cache@v2
+";
+    let (rc_l, out_l) = run_lint_in_temp("lower", &[("ci.yml", lower)]);
+    assert_ne!(
+        rc_l, 0,
+        "lowercase swatinem/rust-cache on self-hosted passed:\n{out_l}"
+    );
+}
+
+#[test]
+fn four_space_indented_job_and_steps_are_scanned() {
+    let four_space = "\
+on: [push]
+jobs:
+    deep_job:
+        runs-on: [self-hosted, clean-room]
+        steps:
+            - uses: Swatinem/rust-cache@v2
+";
+    let (rc, out) = run_lint_in_temp(
+        "indent4",
+        &[("clean.yml", CLEAN_SELF_HOSTED), ("deep.yml", four_space)],
+    );
+    assert_ne!(
+        rc, 0,
+        "4-space indented self-hosted rust-cache job was silently skipped:\n{out}"
+    );
+}
+
+#[test]
+fn root_cargo_home_and_expr_home_are_shared() {
+    let root_home = "\
+on: [push]
+jobs:
+  r:
+    runs-on: [self-hosted, clean-room]
+    env:
+      CARGO_HOME: /root/.cargo
+    steps:
+      - uses: Swatinem/rust-cache@v2
+";
+    let (rc_r, out_r) = run_lint_in_temp("root-home", &[("ci.yml", root_home)]);
+    assert_ne!(
+        rc_r, 0,
+        "CARGO_HOME=/root/.cargo was treated as private:\n{out_r}"
+    );
+
+    let expr_home = "\
+on: [push]
+jobs:
+  e:
+    runs-on: [self-hosted, clean-room]
+    env:
+      CARGO_HOME: ${{ env.HOME }}/.cargo
+    steps:
+      - uses: Swatinem/rust-cache@v2
+";
+    let (rc_e, out_e) = run_lint_in_temp("expr-home", &[("ci.yml", expr_home)]);
+    assert_ne!(
+        rc_e, 0,
+        "CARGO_HOME=${{{{ env.HOME }}}}/.cargo was treated as private:\n{out_e}"
+    );
+}
+
+#[test]
+fn step_env_does_not_leak_across_sibling_keys() {
+    let leaked = "\
+on: [push]
+jobs:
+  t:
+    runs-on: [self-hosted, clean-room]
+    steps:
+      - uses: Swatinem/rust-cache@v2
+        env:
+          RUST_LOG: info
+        with:
+          CARGO_HOME: /srv/not-an-env
+";
+    let (rc, out) = run_lint_in_temp("step-env-leak", &[("ci.yml", leaked)]);
+    assert_ne!(
+        rc, 0,
+        "CARGO_HOME under with: after env: exonerated the cache step:\n{out}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn unreadable_workflow_file_fails_closed() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let script = root.join("scripts/lint-rust-cache-guard.sh");
+    let tmp = std::env::temp_dir().join(format!(
+        "forjar-lint-rust-cache-unreadable-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&tmp);
+    let wf = tmp.join(".github/workflows");
+    std::fs::create_dir_all(&wf).expect("temp workflows dir");
+    std::fs::write(wf.join("clean.yml"), CLEAN_SELF_HOSTED).expect("write clean");
+    let secret = wf.join("unreadable.yml");
+    std::fs::write(&secret, CLEAN_SELF_HOSTED).expect("write unreadable");
+    std::fs::set_permissions(&secret, std::fs::Permissions::from_mode(0o000)).expect("chmod 000");
+
+    let out = Command::new("bash")
+        .arg(&script)
+        .current_dir(&tmp)
+        .output()
+        .expect("bash must run");
+    let _ = std::fs::set_permissions(&secret, std::fs::Permissions::from_mode(0o644));
+    let _ = std::fs::remove_dir_all(&tmp);
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_ne!(
+        out.status.code(),
+        Some(0),
+        "unreadable workflow file was silently skipped and lint exited 0:\n{text}"
+    );
+}
