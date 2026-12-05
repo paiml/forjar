@@ -67,7 +67,7 @@ pub(super) fn validate_resource_type(
         | ResourceType::ServiceIdentity
         | ResourceType::LogSink => errors.push(ValidationError {
             message: format!(
-                "resource '{id}' ({}): declared in W01, not yet validated",
+                "resource '{id}' ({}): neutral type has no provider yet (FJ-SERVERLESS-001 W03)",
                 resource.resource_type
             ),
         }),

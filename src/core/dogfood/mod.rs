@@ -121,7 +121,7 @@ pub const fn coverage(t: &ResourceType) -> Coverage {
         | ResourceType::Workflow
         | ResourceType::ServiceIdentity
         | ResourceType::LogSink => {
-            Coverage::NotApplicable("W01: declaration only; no provider renders it yet")
+            Coverage::NotApplicable("FJ-SERVERLESS-001 W01: neutral declaration only")
         }
         ResourceType::Ec2SpotSeat => {
             Coverage::NotApplicable("talks to AWS and GitHub; tested against fakes")
