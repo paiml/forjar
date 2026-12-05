@@ -183,6 +183,7 @@ fn run_fake_aws(script: String, mode: &str) -> (i32, String) {
         &aws,
         "#!/bin/sh\n\
          denied='An error occurred (AccessDenied) when calling the operation'\n\
+         if [ \"$FAKE_AWS\" = warn ]; then echo 'WARNING: a retry happened' >&2; fi\n\
          if [ \"$2\" = get-queue-attributes ]; then\n  \
          case \"$FAKE_AWS\" in\n    \
          attrs_denied) echo \"$denied\" >&2; exit 255;;\n    \
@@ -190,7 +191,7 @@ fn run_fake_aws(script: String, mode: &str) -> (i32, String) {
          esac\n\
          fi\n\
          case \"$FAKE_AWS\" in\n\
-         ok|attrs_denied) echo https://sqs.us-east-1.amazonaws.com/1/gh-agents; exit 0;;\n\
+         ok|attrs_denied|warn) echo https://sqs.us-east-1.amazonaws.com/1/gh-agents; exit 0;;\n\
          missing) echo 'An error occurred (AWS.SimpleQueueService.NonExistentQueue) when calling the GetQueueUrl operation' >&2; exit 254;;\n\
          *) echo \"$denied\" >&2; exit 255;;\n\
          esac\n",
@@ -219,6 +220,21 @@ fn run_fake_aws(script: String, mode: &str) -> (i32, String) {
 #[test]
 fn state_query_found_reports_the_live_attributes() {
     let (code, text) = run_fake_aws(state_query_script(&res()), "ok");
+    assert_eq!(code, 0, "{text}");
+    assert!(
+        text.contains(
+            "queue=gh-agents present=yes visibility_timeout_s=30 retention_s=345600 receive_wait_s=0"
+        ),
+        "{text}"
+    );
+}
+
+/// A successful AWS call may still write to stderr (a retry notice). That text must not
+/// be read as part of the answer: the queue URL and the attributes stay clean.
+#[cfg(unix)]
+#[test]
+fn state_query_success_ignores_stderr_noise() {
+    let (code, text) = run_fake_aws(state_query_script(&res()), "warn");
     assert_eq!(code, 0, "{text}");
     assert!(
         text.contains(
