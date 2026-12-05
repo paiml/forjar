@@ -72,6 +72,16 @@ pub enum ResourceType {
     AmiBake,
     /// forjar#1262: one EC2 spot box running GitHub runner seats from a pinned image.
     Ec2SpotSeat,
+    /// FJ-SERVERLESS-001 W01: neutral serverless function (provider-agnostic).
+    Function,
+    /// FJ-SERVERLESS-001 W01: neutral message queue (provider-agnostic).
+    Queue,
+    /// FJ-SERVERLESS-001 W01: neutral workflow (provider-agnostic).
+    Workflow,
+    /// FJ-SERVERLESS-001 W01: neutral service identity (provider-agnostic).
+    ServiceIdentity,
+    /// FJ-SERVERLESS-001 W01: neutral log sink (provider-agnostic).
+    LogSink,
 }
 
 impl fmt::Display for ResourceType {
@@ -105,6 +115,11 @@ impl fmt::Display for ResourceType {
             Self::SqsQueue => write!(f, "sqs_queue"),
             Self::AmiBake => write!(f, "ami_bake"),
             Self::Ec2SpotSeat => write!(f, "ec2_spot_seat"),
+            Self::Function => write!(f, "function"),
+            Self::Queue => write!(f, "queue"),
+            Self::Workflow => write!(f, "workflow"),
+            Self::ServiceIdentity => write!(f, "service_identity"),
+            Self::LogSink => write!(f, "log_sink"),
         }
     }
 }
@@ -241,9 +256,29 @@ mod tests {
             (ResourceType::SqsQueue, "sqs_queue"),
             (ResourceType::AmiBake, "ami_bake"),
             (ResourceType::Ec2SpotSeat, "ec2_spot_seat"),
+            (ResourceType::Function, "function"),
+            (ResourceType::Queue, "queue"),
+            (ResourceType::Workflow, "workflow"),
+            (ResourceType::ServiceIdentity, "service_identity"),
+            (ResourceType::LogSink, "log_sink"),
         ];
         for (variant, expected) in &cases {
             assert_eq!(variant.to_string(), *expected);
+        }
+    }
+
+    #[test]
+    fn test_neutral_serverless_variants_serde_roundtrip() {
+        for (yaml, expected) in [
+            ("function", ResourceType::Function),
+            ("queue", ResourceType::Queue),
+            ("workflow", ResourceType::Workflow),
+            ("service_identity", ResourceType::ServiceIdentity),
+            ("log_sink", ResourceType::LogSink),
+        ] {
+            let rt: ResourceType = serde_yaml_ng::from_str(yaml).unwrap();
+            assert_eq!(rt, expected);
+            assert_eq!(serde_yaml_ng::to_string(&rt).unwrap().trim(), yaml);
         }
     }
 
