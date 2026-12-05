@@ -88,6 +88,11 @@ fn handlers(resource_type: &ResourceType) -> Option<ScriptHandlers> {
         | ResourceType::SqsQueue
         | ResourceType::AmiBake
         | ResourceType::IamRole
+        | ResourceType::Function
+        | ResourceType::Queue
+        | ResourceType::Workflow
+        | ResourceType::ServiceIdentity
+        | ResourceType::LogSink
         | ResourceType::Ec2SpotSeat => handlers_fleet(resource_type),
 
         // A recipe is expanded into concrete resources before codegen runs.
@@ -123,6 +128,11 @@ fn handlers_host(resource_type: &ResourceType) -> Option<ScriptHandlers> {
         | ResourceType::Image
         | ResourceType::AmiBake
         | ResourceType::IamRole
+        | ResourceType::Function
+        | ResourceType::Queue
+        | ResourceType::Workflow
+        | ResourceType::ServiceIdentity
+        | ResourceType::LogSink
         | ResourceType::Build
         | ResourceType::GithubRelease
         | ResourceType::OverlayInterface
@@ -172,6 +182,11 @@ fn handlers_workload(resource_type: &ResourceType) -> Option<ScriptHandlers> {
         | ResourceType::SqsQueue
         | ResourceType::AmiBake
         | ResourceType::IamRole
+        | ResourceType::Function
+        | ResourceType::Queue
+        | ResourceType::Workflow
+        | ResourceType::ServiceIdentity
+        | ResourceType::LogSink
         | ResourceType::Ec2SpotSeat
         | ResourceType::Recipe => return None,
     };
@@ -211,6 +226,11 @@ fn handlers_fleet(resource_type: &ResourceType) -> Option<ScriptHandlers> {
         | ResourceType::Image
         | ResourceType::AmiBake
         | ResourceType::IamRole
+        | ResourceType::Function
+        | ResourceType::Queue
+        | ResourceType::Workflow
+        | ResourceType::ServiceIdentity
+        | ResourceType::LogSink
         | ResourceType::Recipe => return None,
     };
     Some(row)
