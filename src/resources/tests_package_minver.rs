@@ -6,9 +6,12 @@
 //! Script-text assertions, plus a real `bash` run of the generated script with stub
 //! `sudo`, `dpkg`, `dpkg-query` and `apt-get` on PATH, so the upgrade is observed.
 //!
-//! The stubs behave like the real tools: `dpkg-query -W` and `dpkg -l` exit 1 with no
-//! output for a package that is not in the database, and `dpkg-query -W` with a format
-//! that has no newline prints every installed architecture's version back to back.
+//! The stubs render what the real tools would print. `dpkg-query -W -f=FORMAT` substitutes
+//! `${db:Status-Abbrev}` and `${Version}` into FORMAT for each installed record and prints
+//! `\n` as a newline; a format with no `\n` prints the records back to back. `dpkg-query`
+//! and `dpkg -l` exit 1 with a diagnostic and no stdout for a package not in the database.
+//! A field the stub does not know is refused with a non-zero exit (the real tool prints it
+//! empty and exits 0; the stub is stricter on purpose, so a new field cannot pass silently).
 
 use super::package::*;
 use super::tests_package::make_apt_resource;
@@ -60,6 +63,64 @@ fn a_minimum_version_compares_the_installed_version_with_dpkg() {
     assert!(s.contains(&format!("'{PIN}'")), "{s}");
 }
 
+/// The stub programs `sandbox` writes into its bin directory: (file name, script body).
+const STUBS: &[(&str, &str)] = &[
+    ("sudo", "#!/bin/sh\nexec \"$@\"\n"),
+    (
+        "dpkg",
+        r##"#!/bin/bash
+if [ "$1" = "-l" ]; then
+  if ! grep -q '^ii ' "$STATE" 2>/dev/null; then
+    echo "dpkg-query: no packages found matching $2" >&2; exit 1
+  fi
+  while read -r st v; do
+    if [ "$st" = "ii" ]; then echo "ii  $2 $v"; fi
+  done < "$STATE"
+  exit 0
+fi
+exec /usr/bin/dpkg "$@"
+"##,
+    ),
+    (
+        "dpkg-query",
+        r##"#!/bin/bash
+[ -z "${QUERY_FAIL:-}" ] || exit 1
+fmt=""; pkg=""
+for a in "$@"; do
+  case "$a" in
+    -W|--show) ;;
+    -f=*) fmt="${a#-f=}" ;;
+    -*) echo "dpkg-query stub: unknown option $a" >&2; exit 2 ;;
+    *) pkg="$a" ;;
+  esac
+done
+t="$fmt"; t="${t//\$\{db:Status-Abbrev\}/}"; t="${t//\$\{Version\}/}"
+case "$t" in *'${'*) echo "dpkg-query stub: unknown field in format: $fmt" >&2; exit 2 ;; esac
+if [ ! -s "$STATE" ]; then echo "dpkg-query: no packages found matching $pkg" >&2; exit 1; fi
+while read -r st v; do
+  r="$fmt"
+  r="${r//\$\{db:Status-Abbrev\}/$st }"
+  r="${r//\$\{Version\}/$v}"
+  r="${r//\\n/$'\n'}"
+  printf '%s' "$r"
+done < "$STATE"
+"##,
+    ),
+    (
+        "apt-get",
+        r##"#!/bin/bash
+echo "$*" >> "$LOG"
+case " $* " in
+  *" install "*) ;;
+  *) exit 0 ;;
+esac
+if [ ! -s "$CANDIDATE" ]; then echo "E: Unable to locate package" >&2; exit 100; fi
+if [ -z "${STUCK:-}" ]; then cat "$CANDIDATE" > "$STATE"; fi
+exit 0
+"##,
+    ),
+];
+
 /// A stub tool tree: the stubs read the database from $STATE (one record per line, as the
 /// real format prints it), and `apt-get install` writes $CANDIDATE there unless $STUCK is set.
 fn sandbox(name: &str) -> PathBuf {
@@ -67,33 +128,7 @@ fn sandbox(name: &str) -> PathBuf {
     let _ = fs::remove_dir_all(&dir);
     let bin = dir.join("bin");
     fs::create_dir_all(&bin).unwrap();
-    let stubs = [
-        ("sudo", "#!/bin/sh\nexec \"$@\"\n"),
-        (
-            "dpkg",
-            "#!/bin/sh\n\
-             if [ \"$1\" = \"-l\" ]; then\n\
-               grep -q '^ii ' \"$STATE\" 2>/dev/null || exit 1\n\
-               echo \"ii  $2 stub\"; exit 0\n\
-             fi\n\
-             exec /usr/bin/dpkg \"$@\"\n",
-        ),
-        (
-            "dpkg-query",
-            "#!/bin/sh\n\
-             [ -z \"${QUERY_FAIL:-}\" ] || exit 1\n\
-             [ -s \"$STATE\" ] || exit 1\n\
-             case \"$*\" in\n\
-               *Status-Abbrev*) cat \"$STATE\" ;;\n\
-               *) cut -d' ' -f2 \"$STATE\" | tr -d '\\n' ;;\n\
-             esac\n",
-        ),
-        (
-            "apt-get",
-            "#!/bin/sh\necho \"$*\" >> \"$LOG\"\nif [ -z \"${STUCK:-}\" ]; then cat \"$CANDIDATE\" > \"$STATE\"; fi\nexit 0\n",
-        ),
-    ];
-    for (file, body) in stubs {
+    for (file, body) in STUBS {
         let p = bin.join(file);
         fs::write(&p, body).unwrap();
         fs::set_permissions(&p, fs::Permissions::from_mode(0o755)).unwrap();
@@ -160,6 +195,91 @@ fn stderr(r: &Run) -> String {
     String::from_utf8_lossy(&r.out.stderr).into_owned()
 }
 
+/// Runs the `dpkg-query` stub directly with `args` against `installed` records.
+fn query_stub(name: &str, installed: &str, args: &[&str]) -> (bool, String, String) {
+    let dir = sandbox(name);
+    let state = dir.join("state");
+    fs::write(&state, installed).unwrap();
+    let out = Command::new(dir.join("bin").join("dpkg-query"))
+        .args(args)
+        .env("STATE", &state)
+        .env_remove("QUERY_FAIL")
+        .output()
+        .expect("stub runs");
+    (
+        out.status.success(),
+        String::from_utf8_lossy(&out.stdout).into_owned(),
+        String::from_utf8_lossy(&out.stderr).into_owned(),
+    )
+}
+
+/// Real `dpkg-query -W -f='${db:Status-Abbrev} ${Version}\n' libc6` on a multi-arch host
+/// prints one line per architecture; the stub renders the same lines.
+#[test]
+fn the_dpkg_query_stub_renders_a_newline_format_one_line_per_record() {
+    let installed = format!("{}{}", row("3.2a-4ubuntu0.2"), row("3.2a-4ubuntu0.4"));
+    let (ok, out, _) = query_stub(
+        "render-nl",
+        &installed,
+        &["-W", "-f=${db:Status-Abbrev} ${Version}\\n", "tmux"],
+    );
+    assert!(ok);
+    assert_eq!(out, "ii  3.2a-4ubuntu0.2\nii  3.2a-4ubuntu0.4\n");
+}
+
+/// Real: `dpkg-query -W -f='${db:Status-Abbrev} ${Version}' libc6` prints
+/// `ii  2.35-0ubuntu3.11ii  2.35-0ubuntu3.11` (no newline, no separator).
+#[test]
+fn the_dpkg_query_stub_prints_records_back_to_back_without_a_newline() {
+    let installed = format!("{}{}", row("3.2a-4ubuntu0.2"), row("3.2a-4ubuntu0.4"));
+    let (ok, out, _) = query_stub(
+        "render-flat",
+        &installed,
+        &["-W", "-f=${db:Status-Abbrev} ${Version}", "tmux"],
+    );
+    assert!(ok);
+    assert_eq!(out, "ii  3.2a-4ubuntu0.2ii  3.2a-4ubuntu0.4");
+}
+
+/// Real: `dpkg-query -W -f='${Version}' libc6` prints `2.35-0ubuntu3.112.35-0ubuntu3.11`.
+#[test]
+fn the_dpkg_query_stub_version_only_format_runs_records_together() {
+    let installed = format!("{}{}", row("3.2a-4ubuntu0.2"), row("3.2a-4ubuntu0.4"));
+    let (ok, out, _) = query_stub(
+        "render-version",
+        &installed,
+        &["-W", "-f=${Version}", "tmux"],
+    );
+    assert!(ok);
+    assert_eq!(out, "3.2a-4ubuntu0.23.2a-4ubuntu0.4");
+}
+
+#[test]
+fn the_dpkg_query_stub_refuses_a_field_it_does_not_know() {
+    let (ok, out, err) = query_stub(
+        "render-unknown",
+        &row(PIN),
+        &["-W", "-f=${Package}\\n", "tmux"],
+    );
+    assert!(!ok, "an unknown field must not pass silently");
+    assert!(out.is_empty(), "{out:?}");
+    assert!(err.contains("unknown field"), "{err}");
+}
+
+/// Real: `dpkg-query -W` for a package that is not installed exits 1 and prints
+/// `dpkg-query: no packages found matching <pkg>` on stderr.
+#[test]
+fn the_dpkg_query_stub_exits_1_for_an_absent_package() {
+    let (ok, out, err) = query_stub(
+        "render-absent",
+        "",
+        &["-W", "-f=${db:Status-Abbrev} ${Version}\\n", "tmux"],
+    );
+    assert!(!ok);
+    assert!(out.is_empty(), "{out:?}");
+    assert!(err.contains("no packages found matching tmux"), "{err}");
+}
+
 #[test]
 fn a_host_below_the_minimum_upgrades_to_the_candidate() {
     let r = run(
@@ -220,7 +340,7 @@ fn an_absent_package_with_a_minimum_installs_the_candidate_and_ends_rc_0() {
 
 #[test]
 fn an_absent_package_whose_install_does_not_reach_the_minimum_fails_loud() {
-    let r = run("absent-stuck", &min_script(), "", "", true);
+    let r = run("absent-stuck", &min_script(), "", &row(PIN), true);
     assert!(!r.out.status.success(), "must fail, not converge");
     assert!(
         stderr(&r).contains("forjar: tmux"),
@@ -277,8 +397,26 @@ fn a_multi_arch_package_with_every_architecture_at_the_minimum_runs_nothing() {
 }
 
 #[test]
+fn a_multi_arch_package_whose_second_architecture_is_below_the_minimum_is_upgraded() {
+    let installed = format!("{}{}", row(PIN), row("3.2a-4ubuntu0.2"));
+    let r = run(
+        "multiarch-second",
+        &min_script(),
+        &installed,
+        &row(PIN),
+        false,
+    );
+    assert!(r.out.status.success(), "{}", stderr(&r));
+    assert!(
+        r.log.contains("install"),
+        "the second architecture below must install: {:?}",
+        r.log
+    );
+}
+
+#[test]
 fn an_exact_pin_whose_absent_package_does_not_install_fails_loud() {
-    let r = run("pin-absent-stuck", &pin_script(), "", "", true);
+    let r = run("pin-absent-stuck", &pin_script(), "", &row(PIN), true);
     assert!(!r.out.status.success(), "must fail, not converge");
     assert!(
         stderr(&r).contains("forjar: tmux"),
@@ -289,7 +427,7 @@ fn an_exact_pin_whose_absent_package_does_not_install_fails_loud() {
 
 #[test]
 fn a_latest_package_whose_absent_install_does_not_arrive_fails_loud() {
-    let r = run("latest-absent-stuck", &latest_script(), "", "", true);
+    let r = run("latest-absent-stuck", &latest_script(), "", &row(PIN), true);
     assert!(!r.out.status.success(), "must fail, not converge");
     assert!(
         stderr(&r).contains("forjar: tmux"),
@@ -418,7 +556,7 @@ fn mutant_postcondition_without_named_diagnostic_is_detected() {
         ("m-post-latest", latest_script()),
     ] {
         let m = mutate(&script, from, to);
-        let r = run(name, &m, "", "", true);
+        let r = run(name, &m, "", &row(PIN), true);
         assert!(
             (r.out.status.success() || !stderr(&r).contains("forjar: tmux")),
             "{name}: the absent-install test must catch this mutant: {:?}",
@@ -427,15 +565,17 @@ fn mutant_postcondition_without_named_diagnostic_is_detected() {
     }
 }
 
+/// Mutant: the format loses its `\n`, so the real tool prints every architecture on one line.
+/// The stub renders that same single line, so the multi-arch test sees a spec violation.
 #[test]
-fn mutant_single_line_version_query_is_detected() {
+fn mutant_version_query_without_newline_is_detected() {
     let m = mutate(
         &min_script(),
         "${db:Status-Abbrev} ${Version}\\n",
-        "${Version}\\n",
+        "${db:Status-Abbrev} ${Version}",
     );
     let r = run(
-        "m-multiarch",
+        "m-no-newline",
         &m,
         &format!("{}{}", row("3.2a-4ubuntu0.2"), row("3.2a-4ubuntu0.4")),
         &row(PIN),
@@ -444,6 +584,46 @@ fn mutant_single_line_version_query_is_detected() {
     assert!(
         !(r.out.status.success() && r.log.contains("install")),
         "the multi-arch test must catch this mutant: {:?}",
+        r.log
+    );
+}
+
+/// Mutant: the status field is dropped, so every record reads as not installed and a host at
+/// the minimum is reinstalled. The at-minimum test must catch it.
+#[test]
+fn mutant_version_query_without_status_is_detected() {
+    let m = mutate(
+        &min_script(),
+        "${db:Status-Abbrev} ${Version}\\n",
+        "${Version}\\n",
+    );
+    let r = run("m-no-status", &m, &row(PIN), &row(PIN), false);
+    assert!(
+        r.log.contains("install"),
+        "the at-minimum test must catch this mutant (it installs): {:?}",
+        r.log
+    );
+}
+
+/// Mutant: the loop stops after the first installed architecture. A host whose first arch is
+/// at the minimum and whose second is below must still be upgraded; this mutant does not.
+#[test]
+fn mutant_first_architecture_only_is_detected() {
+    let m = mutate(
+        &min_script(),
+        "while read -r st v; do\n",
+        "while read -r st v; do\nif [ \"$installed\" = 1 ]; then break; fi\n",
+    );
+    let r = run(
+        "m-first-arch",
+        &m,
+        &format!("{}{}", row(PIN), row("3.2a-4ubuntu0.2")),
+        &row(PIN),
+        false,
+    );
+    assert!(
+        !r.log.contains("install"),
+        "the second-architecture test must catch this mutant (it installs nothing): {:?}",
         r.log
     );
 }
