@@ -56,3 +56,112 @@ fn a_page_that_is_not_an_array_of_prs_is_unmeasured() {
         r.assert_says("one JSON array of PRs");
     }
 }
+
+#[test]
+fn a_450_pr_window_uses_constant_jq_calls_and_preserves_multiline_fields() {
+    use std::os::unix::fs::PermissionsExt;
+    let fx = fixture(Some(&good_impl_receipt()), Some(good_quorum_receipt()));
+    let ct = |r: &str| -> i64 {
+        stdout_of(&git(&fx.root, &["log", "-1", "--format=%ct", r]))
+            .parse()
+            .unwrap()
+    };
+    let n = 450usize;
+    let (a, b) = (ct(&fx.tagged), ct(&fx.head) + 86_400);
+    let mut rows = Vec::with_capacity(n);
+    for i in 0..n {
+        let num = i + 1;
+        let t = a + 1 + (i as i64) * (b - a - 2) / (n as i64 - 1);
+        let h = &fx.head;
+        if num == n {
+            // Final PR carries ticket only in a multiline body with tabs/quotes.
+            rows.push(format!(
+                r#"{{"number":{num},"t":{t},"mergedAt":"x","mergeCommit":{{"oid":"{h}"}},"headRefName":"chore/no-id-in-branch","title":"no id\t\"quoted\"","body":"line 1\nrefs {TICKET}\nline 3"}}"#
+            ));
+        } else {
+            rows.push(format!(
+                r#"{{"number":{num},"t":{t},"mergedAt":"x","mergeCommit":{{"oid":"{h}"}},"headRefName":"{HEAD_REF}","title":"t","body":"b"}}"#
+            ));
+        }
+    }
+    let dir = fx.root.parent().expect("dir");
+    let gh = stub_gh_paged(dir, &format!("[{}]", rows.join(",")), "honest");
+    let shim_dir = dir.join("jq-shim");
+    std::fs::create_dir_all(&shim_dir).expect("mkdir shim");
+    let log = dir.join("jq-calls.log");
+    let real_jq = stdout_of(
+        &std::process::Command::new("which")
+            .arg("jq")
+            .output()
+            .expect("which jq"),
+    );
+    let shim = shim_dir.join("jq");
+    std::fs::write(
+        &shim,
+        format!(
+            "#!/usr/bin/env bash\necho x >> '{}'\nexec '{}' \"$@\"\n",
+            log.display(),
+            real_jq
+        ),
+    )
+    .expect("write jq shim");
+    std::fs::set_permissions(&shim, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    let path_env = format!(
+        "{}:{}",
+        shim_dir.display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    let r = run_env(&fx, "harness.sh", &gh, &[("PATH", &path_env)]);
+    r.assert_green("A", "450 PRs including multiline body ticket must pass");
+    r.assert_says("450 of 450");
+    let jq_calls = std::fs::read_to_string(&log).map_or(0, |s| s.lines().count());
+    assert!(
+        jq_calls <= 50,
+        "450-PR window forked jq {jq_calls} times (O(N^2) per-PR rescanning); expected <= 50"
+    );
+}
+
+#[test]
+fn a_450_pr_window_still_fails_when_the_last_pr_lacks_its_receipt() {
+    let fx = fixture(Some(&good_impl_receipt()), Some(good_quorum_receipt()));
+    write(
+        &fx.root,
+        "docs/roadmaps/roadmap.yaml",
+        &roadmap(&[(TICKET, &[]), ("PMAT-888", &[])]),
+    );
+    git(&fx.root, &["add", "docs/roadmaps/roadmap.yaml"]);
+    git(&fx.root, &["commit", "-qm", "add PMAT-888 row"]);
+    let head = stdout_of(&git(&fx.root, &["rev-parse", "HEAD"]));
+    let ct = |r: &str| -> i64 {
+        stdout_of(&git(&fx.root, &["log", "-1", "--format=%ct", r]))
+            .parse()
+            .unwrap()
+    };
+    let n = 450usize;
+    let (a, b) = (ct(&fx.tagged), ct(&head) + 86_400);
+    let mut rows = Vec::with_capacity(n);
+    for i in 0..n {
+        let num = i + 1;
+        let t = a + 1 + (i as i64) * (b - a - 2) / (n as i64 - 1);
+        let href = if num == n {
+            "PMAT-888/missing-receipt"
+        } else {
+            HEAD_REF
+        };
+        rows.push(format!(
+            r#"{{"number":{num},"t":{t},"mergedAt":"x","mergeCommit":{{"oid":"{head}"}},"headRefName":"{href}","title":"t","body":"b"}}"#
+        ));
+    }
+    let gh = stub_gh_paged(
+        fx.root.parent().expect("dir"),
+        &format!("[{}]", rows.join(",")),
+        "honest",
+    );
+    let r = run(&fx, "harness.sh", &gh);
+    r.assert_not_green(
+        "A",
+        "PR #450 missing impl-PMAT-888-receipt.md must still fail",
+    );
+    r.assert_says("#450");
+    r.assert_says("PMAT-888");
+}
