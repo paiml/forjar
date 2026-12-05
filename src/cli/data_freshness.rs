@@ -231,3 +231,28 @@ fn print_freshness_text(
         println!("\n  {} All artifacts within freshness SLA", green("✓"));
     }
 }
+
+#[cfg(test)]
+mod format_age_tests {
+    use super::format_age;
+
+    #[test]
+    fn format_age_is_minutes_below_one_hour() {
+        assert_eq!(format_age(0), "0m");
+        assert_eq!(format_age(59), "0m");
+        assert_eq!(format_age(60), "1m");
+        assert_eq!(format_age(3599), "59m");
+    }
+
+    #[test]
+    fn format_age_is_hours_below_one_day() {
+        assert_eq!(format_age(3600), "1h");
+        assert_eq!(format_age(86399), "23h");
+    }
+
+    #[test]
+    fn format_age_is_days_from_one_day_up() {
+        assert_eq!(format_age(86400), "1d");
+        assert_eq!(format_age(2 * 86400 + 5), "2d");
+    }
+}

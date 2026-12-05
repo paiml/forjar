@@ -69,3 +69,102 @@ fn bad_declarations_are_refused() {
         assert!(spec_of(&r).is_err(), "{label} must be refused");
     }
 }
+
+#[test]
+fn check_script_probes_the_named_queue_in_its_region() {
+    let s = check_script(&res());
+    assert!(
+        s.contains("aws sqs get-queue-url --queue-name 'gh-agents' --region 'us-east-1'"),
+        "{s}"
+    );
+    assert!(!s.contains("not implemented yet"), "{s}");
+}
+
+#[test]
+fn check_script_refuses_a_bad_declaration() {
+    let mut r = res();
+    r.sqs.queue = Some("a'b".into());
+    let s = check_script(&r);
+    assert!(s.starts_with("echo 'REFUSED"), "{s}");
+    assert!(s.ends_with("exit 2"), "{s}");
+    assert!(!s.contains("exit 1"), "{s}");
+}
+
+#[cfg(unix)]
+#[test]
+fn check_script_refusal_runs_to_exit_2() {
+    let mut r = res();
+    r.sqs.queue = Some("a'b".into());
+    let out = std::process::Command::new("sh")
+        .arg("-c")
+        .arg(check_script(&r))
+        .output()
+        .unwrap();
+    assert_eq!(
+        out.status.code(),
+        Some(2),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+/// Runs the generated check with a fake `aws` whose answer is `mode`:
+/// `ok` (queue found), `missing` (NonExistentQueue) or `denied` (any other error).
+#[cfg(unix)]
+fn run_check(mode: &str) -> (i32, String) {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = std::env::temp_dir().join(format!("forjar-sqs-check-{}-{mode}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let aws = dir.join("aws");
+    std::fs::write(
+        &aws,
+        "#!/bin/sh\ncase \"$FAKE_AWS\" in\n\
+         ok) echo https://sqs.us-east-1.amazonaws.com/1/gh-agents; exit 0;;\n\
+         missing) echo 'An error occurred (AWS.SimpleQueueService.NonExistentQueue) when calling the GetQueueUrl operation' >&2; exit 254;;\n\
+         *) echo 'An error occurred (AccessDenied) when calling the GetQueueUrl operation' >&2; exit 255;;\n\
+         esac\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&aws, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let path = format!(
+        "{}:{}",
+        dir.display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    let out = std::process::Command::new("sh")
+        .arg("-c")
+        .arg(check_script(&res()))
+        .env("PATH", path)
+        .env("FAKE_AWS", mode)
+        .output()
+        .unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    let text =
+        String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr);
+    (out.status.code().unwrap_or(-1), text)
+}
+
+#[cfg(unix)]
+#[test]
+fn check_found_queue_converges() {
+    let (code, text) = run_check("ok");
+    assert_eq!(code, 0, "{text}");
+    assert!(text.contains("present=yes"), "{text}");
+}
+
+#[cfg(unix)]
+#[test]
+fn check_missing_queue_is_drift_not_error() {
+    let (code, text) = run_check("missing");
+    assert_eq!(code, 1, "{text}");
+    assert!(text.contains("present=no"), "{text}");
+}
+
+#[cfg(unix)]
+#[test]
+fn check_denied_lookup_is_an_error_never_absent() {
+    let (code, text) = run_check("denied");
+    assert_eq!(code, 2, "{text}");
+    assert!(text.contains("queue-lookup-failed"), "{text}");
+    assert!(!text.contains("present=no"), "{text}");
+}

@@ -10,7 +10,7 @@
 use std::path::Path;
 use std::process::Command;
 
-fn git_out(dir: &Path, args: &[&str]) -> Option<String> {
+pub fn git_out(dir: &Path, args: &[&str]) -> Option<String> {
     let out = Command::new("git")
         .current_dir(dir)
         .args(args)

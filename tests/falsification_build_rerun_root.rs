@@ -7,6 +7,8 @@
 //! compiled the root crate three times a job for it (main run 45351530443:
 //! 9m01s, 6m34s, 6m22s).
 
+// This target does not call every helper in the shared module (build_binding_watches_root does).
+#[allow(dead_code)]
 #[path = "../build_binding.rs"]
 mod build_binding;
 
