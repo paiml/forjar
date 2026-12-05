@@ -83,6 +83,14 @@ dogfood_load_window
 # "this one is fine", and a forgotten roadmap row must never be papered over by
 # an older ticket the body happens to mention.
 
+has_trailer_floor=0
+if git rev-parse --verify "${TRAILER_FLOOR}^{commit}" >/dev/null 2>&1; then
+  has_trailer_floor=1
+fi
+declare -A _H_FLOOR_CACHE=()
+declare -A _H_CLAIMS_CACHE=()
+declare -A _H_RECEIPT_OK=()
+
 i=0
 checked=0
 while [ "$i" -lt "$DOGFOOD_PR_COUNT" ]; do
@@ -148,60 +156,48 @@ while [ "$i" -lt "$DOGFOOD_PR_COUNT" ]; do
   # looser: a typo, a shallow clone or a fixture repository all mean no PR is
   # excused, which is the direction that cannot hide a defect.
   frc=1
-  if git rev-parse --verify "${TRAILER_FLOOR}^{commit}" >/dev/null 2>&1; then
-    frc=0
-    git merge-base --is-ancestor "$merge" "$TRAILER_FLOOR" >/dev/null 2>&1 || frc=$?
+  if [ "$has_trailer_floor" -eq 1 ]; then
+    if [ -n "${_H_FLOOR_CACHE[$merge]+x}" ]; then
+      frc="${_H_FLOOR_CACHE[$merge]}"
+    else
+      frc=0
+      git merge-base --is-ancestor "$merge" "$TRAILER_FLOOR" >/dev/null 2>&1 || frc=$?
+      if [ "$frc" -le 1 ]; then
+        _H_FLOOR_CACHE["$merge"]="$frc"
+      fi
+    fi
   fi
   if [ "$frc" -eq 0 ]; then
     echo "GATE A #${num} ${id} predates the trailer floor ${TRAILER_FLOOR} — not judged on what its commits claim"
   elif [ "$frc" -gt 1 ]; then
     fail "git merge-base --is-ancestor exited ${frc} comparing PR #${num}'s merge commit ${merge} with the trailer floor ${TRAILER_FLOOR} — UNMEASURED"
   else
-    mrc=0
-    mmsg="$(git log -1 --format=%B "$merge")" || mrc=$?
-    if [ "$mrc" -ne 0 ]; then
-      fail "git log -1 on PR #${num}'s merge commit ${merge} exited ${mrc}, so what its commits claim cannot be read — UNMEASURED"
+    if [ -n "${_H_CLAIMS_CACHE[$merge]+x}" ]; then
+      resolved="${_H_CLAIMS_CACHE[$merge]}"
+    else
+      mrc=0
+      mmsg="$(git log -1 --format=%B "$merge")" || mrc=$?
+      if [ "$mrc" -ne 0 ]; then
+        fail "git log -1 on PR #${num}'s merge commit ${merge} exited ${mrc}, so what its commits claim cannot be read — UNMEASURED"
+      fi
+      crc=0
+      claims="$(printf '%s\n' "$mmsg" \
+        | sed -n 's/^[[:space:]]*[Pp][Mm][Aa][Tt]-[Tt][Ii][Cc][Kk][Ee][Tt]:[[:space:]]*//p' \
+        | tr -d '\r' | tr ',' ' ' | tr '\n' ' ' | tr -s ' ')" || crc=$?
+      if [ "$crc" -ne 0 ]; then
+        fail "reading the Pmat-Ticket lines out of PR #${num}'s merge commit ${merge} exited ${crc} — UNMEASURED"
+      fi
+      resolved=""
+      for claim in $claims; do
+        dogfood_resolve_id "$claim"
+        claim="${DOGFOOD_ROW:-$claim}"
+        case " $resolved " in
+          *" $claim "*) ;;
+          *) resolved="${resolved:+$resolved }$claim" ;;
+        esac
+      done
+      _H_CLAIMS_CACHE["$merge"]="$resolved"
     fi
-    # Normalised exactly as scripts/quorum-gate.sh normalises it, and for the
-    # same measured reasons: a CRLF message glues \r to the id, a
-    # `Pmat-Ticket: PMAT-1, PMAT-2` line is two claims, and being stricter than
-    # the commit-msg hook about indentation or case can only invent refusals.
-    # Guarded, because `set -euo pipefail` turns a failure anywhere in this
-    # pipeline into a bare exit -- and an exit code with no `GATE A` line is a
-    # death rather than a verdict, which this file refuses everywhere else.
-    crc=0
-    claims="$(printf '%s\n' "$mmsg" \
-      | sed -n 's/^[[:space:]]*[Pp][Mm][Aa][Tt]-[Tt][Ii][Cc][Kk][Ee][Tt]:[[:space:]]*//p' \
-      | tr -d '\r' | tr ',' ' ' | tr '\n' ' ' | tr -s ' ')" || crc=$?
-    if [ "$crc" -ne 0 ]; then
-      fail "reading the Pmat-Ticket lines out of PR #${num}'s merge commit ${merge} exited ${crc} — UNMEASURED"
-    fi
-    # Resolve each claim the way the PR's own id was resolved, so an id that a
-    # roadmap row declares as its `alias:` compares equal to the row. PR #496's
-    # branch says PMAT-218 and its commits say PMAT-219, and PMAT-219's row
-    # declares the misnomer -- that PR is correctly filed and must not be red.
-    # Deduplicated: a squash message repeats the trailer once per squashed
-    # commit, and "claims PMAT-531 PMAT-531 PMAT-531 PMAT-531 PMAT-531" tells a
-    # reader nothing the first one did not.
-    resolved=""
-    for claim in $claims; do
-      dogfood_resolve_id "$claim"
-      claim="${DOGFOOD_ROW:-$claim}"
-      case " $resolved " in
-        *" $claim "*) ;;
-        *) resolved="${resolved:+$resolved }$claim" ;;
-      esac
-    done
-    # ONLY when the commits claim SOMETHING. A merge commit carrying no
-    # `Pmat-Ticket:` line at all is the commit-msg hook's finding and CB-2113's,
-    # not this gate's, and an arm that also reported it would be saying someone
-    # else's finding in its own words.
-    #
-    # This is a real exemption and it is stated as one: a PR whose merge commit
-    # claims nothing PASSES here. None of the thirty most recently merged PRs is
-    # in that shape, and two other checks already judge it, but "the merge
-    # commit claims the ticket" is not what this arm enforces -- it enforces
-    # "does not claim a DIFFERENT one".
     if [ -n "$resolved" ]; then
       case " $resolved " in
         *" $id "*) ;;
@@ -212,28 +208,31 @@ while [ "$i" -lt "$DOGFOOD_PR_COUNT" ]; do
   fi
 
   receipt="docs/audits/impl-${id}-receipt.md"
-  if ! git cat-file -e "HEAD:${receipt}" 2>/dev/null; then
-    fail "PR #${num} (${id}) merged with no ${receipt} at HEAD: nothing records that this work went through the implementation harness, and an absent receipt is not a passed one"
-  fi
+  if [ -z "${_H_RECEIPT_OK[$id]+x}" ]; then
+    if ! git cat-file -e "HEAD:${receipt}" 2>/dev/null; then
+      fail "PR #${num} (${id}) merged with no ${receipt} at HEAD: nothing records that this work went through the implementation harness, and an absent receipt is not a passed one"
+    fi
 
-  grc=0
-  text="$(git show "HEAD:${receipt}")" || grc=$?
-  if [ "$grc" -ne 0 ]; then
-    fail "git show HEAD:${receipt} exited ${grc} for PR #${num}, so the receipt cannot be read — UNMEASURED"
-  fi
+    grc=0
+    text="$(git show "HEAD:${receipt}")" || grc=$?
+    if [ "$grc" -ne 0 ]; then
+      fail "git show HEAD:${receipt} exited ${grc} for PR #${num}, so the receipt cannot be read — UNMEASURED"
+    fi
 
-  last="$(printf '%s\n' "$text" | tail -n 1)"
-  if [ "$last" != "IMPL-${id}-RECEIPT-END" ]; then
-    fail "PR #${num}: the last line of ${receipt} is \"${last}\", not IMPL-${id}-RECEIPT-END — the marker is what makes a truncated receipt detectable rather than silent, and without it the half that mattered may simply be missing"
-  fi
+    last="$(printf '%s\n' "$text" | tail -n 1)"
+    if [ "$last" != "IMPL-${id}-RECEIPT-END" ]; then
+      fail "PR #${num}: the last line of ${receipt} is \"${last}\", not IMPL-${id}-RECEIPT-END — the marker is what makes a truncated receipt detectable rather than silent, and without it the half that mattered may simply be missing"
+    fi
 
-  vrc=0
-  verdicts="$(printf '%s\n' "$text" | grep -cE '^[Vv]erdict:')" || vrc=$?
-  if [ "$vrc" -gt 1 ]; then
-    fail "grep exited ${vrc} counting the verdict lines of ${receipt} — UNMEASURED"
-  fi
-  if [ "$verdicts" -ne 1 ]; then
-    fail "PR #${num}: ${receipt} has ${verdicts} line(s) matching ^verdict: — exactly one is required, because zero is a receipt that reached no verdict and two is a receipt whose reader cannot tell which verdict the run reached"
+    vrc=0
+    verdicts="$(printf '%s\n' "$text" | grep -cE '^[Vv]erdict:')" || vrc=$?
+    if [ "$vrc" -gt 1 ]; then
+      fail "grep exited ${vrc} counting the verdict lines of ${receipt} — UNMEASURED"
+    fi
+    if [ "$verdicts" -ne 1 ]; then
+      fail "PR #${num}: ${receipt} has ${verdicts} line(s) matching ^verdict: — exactly one is required, because zero is a receipt that reached no verdict and two is a receipt whose reader cannot tell which verdict the run reached"
+    fi
+    _H_RECEIPT_OK["$id"]=1
   fi
 
   echo "GATE A #${num} ${id} ${receipt} ok"
