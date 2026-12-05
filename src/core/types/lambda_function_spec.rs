@@ -35,7 +35,85 @@ pub struct LambdaSpec {
 /// Check a `lambda_function` declaration. Returns the first problem found, phrased for
 /// the user. Absent optional fields take their defaults before the range check.
 pub fn validate_lambda_spec(spec: &LambdaSpec) -> Result<(), String> {
-    Err(String::from("not implemented"))
+    check_required(spec)?;
+    check_name(spec.lambda_function.as_deref().unwrap_or_default())?;
+    check_arch(spec.lambda_arch.as_deref().unwrap_or_default())?;
+    check_role(spec.lambda_role.as_deref().unwrap_or_default())?;
+    let memory = spec.lambda_memory.unwrap_or(128);
+    if !(128..=10240).contains(&memory) {
+        return Err(format!("lambda_memory {memory} must be 128..=10240"));
+    }
+    let timeout = spec.lambda_timeout.unwrap_or(30);
+    if !(1..=900).contains(&timeout) {
+        return Err(format!("lambda_timeout {timeout} must be 1..=900"));
+    }
+    spec.lambda_env.keys().try_for_each(|k| check_env_key(k))
+}
+
+fn check_required(spec: &LambdaSpec) -> Result<(), String> {
+    let required = [
+        ("lambda_function", &spec.lambda_function),
+        ("lambda_region", &spec.lambda_region),
+        ("lambda_arch", &spec.lambda_arch),
+        ("lambda_crate", &spec.lambda_crate),
+        ("lambda_bin", &spec.lambda_bin),
+        ("lambda_role", &spec.lambda_role),
+    ];
+    match required.iter().find(|(_, v)| v.is_none()) {
+        Some((key, _)) => Err(format!("{key} is required")),
+        None => Ok(()),
+    }
+}
+
+fn check_name(name: &str) -> Result<(), String> {
+    let ok = !name.is_empty()
+        && name.len() <= 64
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-');
+    if ok {
+        Ok(())
+    } else {
+        Err(format!(
+            "lambda_function '{name}' must be 1-64 of A-Za-z0-9_-"
+        ))
+    }
+}
+
+fn check_arch(arch: &str) -> Result<(), String> {
+    match arch {
+        "x86_64" | "arm64" => Ok(()),
+        other => Err(format!("lambda_arch '{other}' must be x86_64 or arm64")),
+    }
+}
+
+fn check_role(role: &str) -> Result<(), String> {
+    let ok = role
+        .strip_prefix("arn:aws:iam::")
+        .and_then(|rest| rest.split_once(":role/"))
+        .is_some_and(|(account, path)| {
+            account.len() == 12 && account.bytes().all(|b| b.is_ascii_digit()) && !path.is_empty()
+        });
+    if ok {
+        Ok(())
+    } else {
+        Err(format!(
+            "lambda_role '{role}' must be arn:aws:iam::<12 digits>:role/<name>"
+        ))
+    }
+}
+
+fn check_env_key(key: &str) -> Result<(), String> {
+    if key.starts_with("AWS_") {
+        return Err(format!("lambda_env key '{key}' is reserved (AWS_)"));
+    }
+    let mut chars = key.chars();
+    let first_ok = chars.next().is_some_and(|c| c.is_ascii_alphabetic());
+    if first_ok && chars.all(|c| c.is_ascii_alphanumeric() || c == '_') {
+        Ok(())
+    } else {
+        Err(format!("lambda_env key '{key}' is not a valid name"))
+    }
 }
 
 #[cfg(test)]
