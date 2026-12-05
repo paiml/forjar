@@ -37,36 +37,9 @@ pub fn check_script(resource: &Resource) -> String {
     )
 }
 
-/// Read-only state of one queue: `present=no` when it is absent (state, not an error),
-/// else the three attributes the declaration sets. A lookup or attribute read that is
-/// refused exits 2 and never reports `present=no`.
-pub fn state_query_script(resource: &Resource) -> String {
-    let s = match spec_of(resource) {
-        Ok(s) => s,
-        Err(e) => return reject(&e),
-    };
-    format!(
-        "LC_ALL=C; export LC_ALL\n\
-         if url=\"$(aws sqs get-queue-url --queue-name {q} --region {r} --query QueueUrl --output text 2>&1)\"; then\n  \
-         if attrs=\"$(aws sqs get-queue-attributes --queue-url \"$url\" --region {r} \
-         --attribute-names VisibilityTimeout MessageRetentionPeriod ReceiveMessageWaitTimeSeconds \
-         --query 'Attributes.[VisibilityTimeout,MessageRetentionPeriod,ReceiveMessageWaitTimeSeconds]' \
-         --output text 2>&1)\"; then\n    \
-         set -- $attrs\n    \
-         echo {prefix}\" present=yes visibility_timeout_s=$1 retention_s=$2 receive_wait_s=$3\"\n  \
-         else\n    \
-         echo 'queue-attributes-failed' >&2; echo \"$attrs\" >&2; exit 2\n  \
-         fi\n\
-         else\n  \
-         case \"$url\" in\n    \
-         *'(AWS.SimpleQueueService.NonExistentQueue)'*) echo {prefix}' present=no';;\n    \
-         *) echo 'queue-lookup-failed' >&2; echo \"$url\" >&2; exit 2;;\n  \
-         esac\n\
-         fi\n",
-        q = sh_squote(&s.queue),
-        r = sh_squote(&s.region),
-        prefix = sh_squote(&format!("queue={}", s.queue)),
-    )
+/// Not implemented yet (W04b later slice).
+pub fn state_query_script(_resource: &Resource) -> String {
+    NOT_YET.to_string()
 }
 
 /// Not implemented yet (W04b later slice).
