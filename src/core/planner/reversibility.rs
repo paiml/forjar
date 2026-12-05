@@ -80,6 +80,11 @@ fn classify_destroy(resource: &Resource) -> Reversibility {
         ResourceType::SqsQueue => Reversibility::Irreversible,
         ResourceType::AmiBake => Reversibility::Irreversible,
         ResourceType::IamRole => Reversibility::Reversible,
+        ResourceType::Function => Reversibility::Reversible,
+        ResourceType::Queue => Reversibility::Reversible,
+        ResourceType::Workflow => Reversibility::Reversible,
+        ResourceType::ServiceIdentity => Reversibility::Reversible,
+        ResourceType::LogSink => Reversibility::Reversible,
         // A spot box is stateless and lifetime-bounded; teardown ships evidence first.
         ResourceType::Ec2SpotSeat => Reversibility::Reversible,
     }

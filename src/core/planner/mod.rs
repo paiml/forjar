@@ -190,6 +190,11 @@ fn default_state(resource_type: &ResourceType) -> &'static str {
         | ResourceType::SqsQueue
         | ResourceType::AmiBake
         | ResourceType::IamRole
+        | ResourceType::Function
+        | ResourceType::Queue
+        | ResourceType::Workflow
+        | ResourceType::ServiceIdentity
+        | ResourceType::LogSink
         | ResourceType::Ec2SpotSeat => "present",
     }
 }

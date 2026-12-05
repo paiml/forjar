@@ -61,6 +61,16 @@ pub(super) fn validate_resource_type(
         ResourceType::IamRole => errors.push(ValidationError {
             message: format!("resource '{id}' (iam_role): not yet validated (W05a part 2)"),
         }),
+        ResourceType::Function
+        | ResourceType::Queue
+        | ResourceType::Workflow
+        | ResourceType::ServiceIdentity
+        | ResourceType::LogSink => errors.push(ValidationError {
+            message: format!(
+                "resource '{id}' ({}): neutral type has no provider yet (FJ-SERVERLESS-001 W03)",
+                resource.resource_type
+            ),
+        }),
         ResourceType::SqsQueue => validate_sqs_queue(id, resource, errors),
         ResourceType::AmiBake => validate_ami_bake(id, resource, errors),
         ResourceType::Ec2SpotSeat => validate_ec2_spot_seat(id, resource, errors),

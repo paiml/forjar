@@ -64,6 +64,11 @@ fn classify_create(rtype: &ResourceType) -> ProofObligation {
         ResourceType::SqsQueue => ProofObligation::Idempotent,
         ResourceType::AmiBake => ProofObligation::Idempotent,
         ResourceType::IamRole => ProofObligation::Idempotent,
+        ResourceType::Function => ProofObligation::Idempotent,
+        ResourceType::Queue => ProofObligation::Idempotent,
+        ResourceType::Workflow => ProofObligation::Idempotent,
+        ResourceType::ServiceIdentity => ProofObligation::Idempotent,
+        ResourceType::LogSink => ProofObligation::Idempotent,
         // Launch adopts by client token, caps refuse, teardown reads back 0: idempotent.
         ResourceType::Ec2SpotSeat => ProofObligation::Idempotent,
         // Convergent: repeated passes drive coverage toward the declared
@@ -108,6 +113,11 @@ fn classify_destroy(rtype: &ResourceType) -> ProofObligation {
         ResourceType::AmiBake => ProofObligation::Destructive,
         // Removing a role breaks whatever assumes it: destroy is destructive.
         ResourceType::IamRole => ProofObligation::Destructive,
+        ResourceType::Function => ProofObligation::Destructive,
+        ResourceType::Queue => ProofObligation::Destructive,
+        ResourceType::Workflow => ProofObligation::Destructive,
+        ResourceType::ServiceIdentity => ProofObligation::Destructive,
+        ResourceType::LogSink => ProofObligation::Destructive,
         ResourceType::Ec2SpotSeat => ProofObligation::Destructive,
         ResourceType::OverlayInterface
         | ResourceType::DiskBudget

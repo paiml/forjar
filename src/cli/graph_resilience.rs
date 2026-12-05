@@ -19,6 +19,11 @@ fn type_cost(rt: &types::ResourceType) -> u32 {
         R::SqsQueue => 3,
         R::AmiBake => 3,
         R::IamRole => 3,
+        R::Function => 3,
+        R::Queue => 3,
+        R::Workflow => 3,
+        R::ServiceIdentity => 3,
+        R::LogSink => 3,
         R::Ec2SpotSeat => 3,
         // Archival installs a script + two units; the move itself is the timer's.
         R::Service
