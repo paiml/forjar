@@ -47,21 +47,27 @@ pub fn state_query_script(resource: &Resource) -> String {
     };
     format!(
         "LC_ALL=C; export LC_ALL\n\
-         if url=\"$(aws sqs get-queue-url --queue-name {q} --region {r} --query QueueUrl --output text 2>&1)\"; then\n  \
+         errf=\"$(mktemp)\"\n\
+         if url=\"$(aws sqs get-queue-url --queue-name {q} --region {r} --query QueueUrl --output text 2>\"$errf\")\"; then\n  \
          if attrs=\"$(aws sqs get-queue-attributes --queue-url \"$url\" --region {r} \
          --attribute-names VisibilityTimeout MessageRetentionPeriod ReceiveMessageWaitTimeSeconds \
          --query 'Attributes.[VisibilityTimeout,MessageRetentionPeriod,ReceiveMessageWaitTimeSeconds]' \
-         --output text 2>&1)\"; then\n    \
+         --output text 2>\"$errf\")\"; then\n    \
          set -- $attrs\n    \
+         if [ \"$#\" -ne 3 ]; then\n      \
+         rm -f \"$errf\"; echo 'queue-attributes-malformed' >&2; exit 2\n    \
+         fi\n    \
+         rm -f \"$errf\"\n    \
          echo {prefix}\" present=yes visibility_timeout_s=$1 retention_s=$2 receive_wait_s=$3\"\n  \
          else\n    \
-         echo 'queue-attributes-failed' >&2; echo \"$attrs\" >&2; exit 2\n  \
+         cat \"$errf\" >&2; rm -f \"$errf\"; echo 'queue-attributes-failed' >&2; exit 2\n  \
          fi\n\
          else\n  \
-         case \"$url\" in\n    \
-         *'(AWS.SimpleQueueService.NonExistentQueue)'*) echo {prefix}' present=no';;\n    \
-         *) echo 'queue-lookup-failed' >&2; echo \"$url\" >&2; exit 2;;\n  \
-         esac\n\
+         if grep -q 'AWS.SimpleQueueService.NonExistentQueue' \"$errf\"; then\n    \
+         rm -f \"$errf\"; echo {prefix}' present=no'\n  \
+         else\n    \
+         cat \"$errf\" >&2; rm -f \"$errf\"; echo 'queue-lookup-failed' >&2; exit 2\n  \
+         fi\n\
          fi\n",
         q = sh_squote(&s.queue),
         r = sh_squote(&s.region),

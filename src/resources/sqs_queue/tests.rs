@@ -172,7 +172,8 @@ fn check_denied_lookup_is_an_error_never_absent() {
 /// Runs a generated script with a fake `aws` that dispatches on the subcommand.
 /// `FAKE_AWS` modes: `ok` (queue found, attributes read), `missing`
 /// (NonExistentQueue), `denied` (lookup refused), `attrs_denied` (lookup ok,
-/// attribute read refused).
+/// attribute read refused), `warn` (both calls exit 0 but write a warning to
+/// stderr), `attrs_empty` (attribute read exits 0 with no output).
 #[cfg(unix)]
 fn run_fake_aws(script: String, mode: &str) -> (i32, String) {
     use std::os::unix::fs::PermissionsExt;
@@ -186,11 +187,14 @@ fn run_fake_aws(script: String, mode: &str) -> (i32, String) {
          if [ \"$2\" = get-queue-attributes ]; then\n  \
          case \"$FAKE_AWS\" in\n    \
          attrs_denied) echo \"$denied\" >&2; exit 255;;\n    \
+         warn) echo 'WARNING: deprecated flag' >&2; printf '30\\t345600\\t0\\n'; exit 0;;\n    \
+         attrs_empty) exit 0;;\n    \
          *) printf '30\\t345600\\t0\\n'; exit 0;;\n  \
          esac\n\
          fi\n\
          case \"$FAKE_AWS\" in\n\
-         ok|attrs_denied) echo https://sqs.us-east-1.amazonaws.com/1/gh-agents; exit 0;;\n\
+         warn) echo 'WARNING: deprecated flag' >&2; echo https://sqs.us-east-1.amazonaws.com/1/gh-agents; exit 0;;\n\
+         ok|attrs_denied|attrs_empty) echo https://sqs.us-east-1.amazonaws.com/1/gh-agents; exit 0;;\n\
          missing) echo 'An error occurred (AWS.SimpleQueueService.NonExistentQueue) when calling the GetQueueUrl operation' >&2; exit 254;;\n\
          *) echo \"$denied\" >&2; exit 255;;\n\
          esac\n",
@@ -248,6 +252,31 @@ fn state_query_denied_lookup_is_an_error_never_absent() {
 #[test]
 fn state_query_denied_attribute_read_is_an_error() {
     let (code, text) = run_fake_aws(state_query_script(&res()), "attrs_denied");
+    assert_eq!(code, 2, "{text}");
+    assert!(!text.contains("present=yes"), "{text}");
+}
+
+#[cfg(unix)]
+#[test]
+fn state_query_stderr_warning_on_success_is_not_read_as_a_field() {
+    let (code, text) = run_fake_aws(state_query_script(&res()), "warn");
+    assert_eq!(code, 0, "{text}");
+    assert!(
+        text.contains(
+            "queue=gh-agents present=yes visibility_timeout_s=30 retention_s=345600 receive_wait_s=0"
+        ),
+        "{text}"
+    );
+    assert!(
+        !text.contains("present=yes visibility_timeout_s=WARNING"),
+        "{text}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn state_query_empty_attributes_is_an_error_never_present() {
+    let (code, text) = run_fake_aws(state_query_script(&res()), "attrs_empty");
     assert_eq!(code, 2, "{text}");
     assert!(!text.contains("present=yes"), "{text}");
 }
