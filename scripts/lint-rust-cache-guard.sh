@@ -95,23 +95,26 @@ classify_jobs() { # stdin: stripped workflow text
     function key(s) { t = s; sub(/^ *(- )?/, "", t); return t }
     function shared(v) {
         gsub(/^[ \t"\047]+|[ \t"\047]+$/, "", v)
-        return (v == "" || v ~ /^(~|\$\{?HOME\}?|\/home\/[^\/]+|\/Users\/[^\/]+)\/\.cargo/)
+        return (v == "" || v ~ /^(~|\$\{?HOME\}?|\$\{\{[ \t]*env\.HOME[ \t]*\}\}|\/root|\/home\/[^\/]+|\/Users\/[^\/]+)\/\.cargo/)
     }
     function hosted(v) { return (v ~ /(ubuntu|macos|windows)-/ && v !~ /self-hosted|clean-room/) }
-    function end_step() { if (s_uses) printf "USE %d %d\n", s_uses, (wf_priv || j_priv || s_priv); s_uses = 0; s_priv = 0; in_senv = 0 }
-    function end_job() { end_step(); if (job != "") printf "JOB %s %d\n", job, (ro_seen ? !ro_hosted : 1); job = ""; j_priv = 0; ro_seen = 0; ro_hosted = 1; in_jenv = 0; in_steps = 0; in_ro = 0 }
+    function end_step() { if (s_uses) printf "USE %d %d\n", s_uses, (wf_priv || j_priv || s_priv); s_uses = 0; s_priv = 0; in_senv = 0; senv_ind = -1 }
+    function end_job() { end_step(); if (job != "") printf "JOB %s %d\n", job, (ro_seen ? !ro_hosted : 1); job = ""; j_priv = 0; pind = -1; ro_seen = 0; ro_hosted = 1; in_jenv = 0; in_steps = 0; in_ro = 0 }
+    BEGIN { actions_lc = tolower(ACTIONS); jobs_ind = -1; pind = -1; senv_ind = -1 }
     {
         line = $0
         if (line ~ /^[ \t]*$/) next
         i = ind(line); k = key(line)
         if (i == 0) {
-            end_job(); in_jobs = (k ~ /^jobs:/); in_wfenv = (k ~ /^env:/); next
+            end_job(); in_jobs = (k ~ /^jobs:/); in_wfenv = (k ~ /^env:/); jobs_ind = -1; next
         }
         if (in_wfenv) { if (k ~ /^CARGO_HOME:/) { v = k; sub(/^CARGO_HOME:/, "", v); if (!shared(v)) wf_priv = 1 }; next }
         if (!in_jobs) next
-        if (i == 2 && k ~ /^[A-Za-z0-9_-]+:[ \t]*$/) { end_job(); job = k; sub(/:.*/, "", job); jind = i; next }
+        if (jobs_ind < 0 && k ~ /^[A-Za-z0-9_-]+:[ \t]*$/) jobs_ind = i
+        if (i == jobs_ind && k ~ /^[A-Za-z0-9_-]+:[ \t]*$/) { end_job(); job = k; sub(/:.*/, "", job); jind = i; pind = -1; next }
         if (job == "") next
-        if (i == jind + 2) {
+        if (pind < 0 && i > jind) pind = i
+        if (i == pind) {
             end_step(); in_jenv = 0; in_steps = 0; in_ro = 0
             if (k ~ /^env:/) { in_jenv = 1; next }
             if (k ~ /^steps:/) { in_steps = 1; next }
@@ -125,9 +128,14 @@ classify_jobs() { # stdin: stripped workflow text
         if (in_jenv) { if (k ~ /^CARGO_HOME:/) { v = k; sub(/^CARGO_HOME:/, "", v); if (!shared(v)) j_priv = 1 }; next }
         if (in_steps) {
             if (line ~ /^ *- /) { end_step(); sind = i }
-            if (k ~ ("^uses:[ \t]*(" ACTIONS ")")) s_uses = NR
-            if (k ~ /^env:/ && i > sind) { in_senv = 1; next }
-            if (in_senv && k ~ /^CARGO_HOME:/) { v = k; sub(/^CARGO_HOME:/, "", v); if (!shared(v)) s_priv = 1 }
+            if (in_senv && i <= senv_ind) in_senv = 0
+            if (k ~ /^uses:[ \t]*/) {
+                uval = k; sub(/^uses:[ \t]*/, "", uval)
+                gsub(/^[ \t"\047]+|[ \t"\047]+$/, "", uval)
+                if (tolower(uval) ~ ("^(" actions_lc ")")) s_uses = NR
+            }
+            if (k ~ /^env:[ \t]*$/ && i >= sind) { in_senv = 1; senv_ind = i; next }
+            if (in_senv && i > senv_ind && k ~ /^CARGO_HOME:/) { v = k; sub(/^CARGO_HOME:/, "", v); if (!shared(v)) s_priv = 1 }
         }
     }
     END { end_job() }'
@@ -137,9 +145,17 @@ scan() { # $1 = directory holding .github/workflows
     local root="$1" wf out kind a b
     local scanned=0 selfhosted=0 uses=0 failed=0
     for wf in "$root"/.github/workflows/*.yml "$root"/.github/workflows/*.yaml; do
-        [ -f "$wf" ] || continue
+        [ -e "$wf" ] || [ -L "$wf" ] || continue
+        [ -d "$wf" ] && continue
+        if [ ! -f "$wf" ] || [ ! -r "$wf" ]; then
+            printf 'ERROR: %s is unreadable — refusing to skip an unmeasured workflow\n' "$wf" >&2
+            return 1
+        fi
         scanned=$((scanned + 1))
-        out=$(sed -e 's/[[:space:]]#.*$//' -e 's/^#.*$//' "$wf" | classify_jobs)
+        if ! out=$(sed -e 's/[[:space:]]#.*$//' -e 's/^#.*$//' "$wf" | classify_jobs); then
+            printf 'ERROR: failed to scan %s — unmeasured is not clean\n' "$wf" >&2
+            return 1
+        fi
         # USE lines precede their job's JOB line; hold them until the verdict on the job.
         local pending=""
         while read -r kind a b; do
@@ -356,12 +372,78 @@ jobs:
     steps:
       - uses: Swatinem/rust-cache@v2
 YML
+    case_scan 'quoted-cache-action' fail <<'YML'
+on: [push]
+jobs:
+  t:
+    runs-on: [self-hosted, clean-room]
+    steps:
+      - uses: "Swatinem/rust-cache@v2"
+YML
+    case_scan 'lowercase-cache-action' fail <<'YML'
+on: [push]
+jobs:
+  t:
+    runs-on: [self-hosted, clean-room]
+    steps:
+      - uses: swatinem/rust-cache@v2
+YML
+    case_scan 'four-space-indented-job' fail <<'YML'
+on: [push]
+jobs:
+    t:
+        runs-on: [self-hosted, clean-room]
+        steps:
+            - uses: Swatinem/rust-cache@v2
+YML
+    case_scan 'root-cargo-home-is-shared' fail <<'YML'
+on: [push]
+jobs:
+  t:
+    runs-on: [self-hosted, clean-room]
+    env:
+      CARGO_HOME: /root/.cargo
+    steps:
+      - uses: Swatinem/rust-cache@v2
+YML
+    case_scan 'expr-env-home-is-shared' fail <<'YML'
+on: [push]
+jobs:
+  t:
+    runs-on: [self-hosted, clean-room]
+    env:
+      CARGO_HOME: ${{ env.HOME }}/.cargo
+    steps:
+      - uses: Swatinem/rust-cache@v2
+YML
+    case_scan 'step-env-does-not-leak-into-with' fail <<'YML'
+on: [push]
+jobs:
+  t:
+    runs-on: [self-hosted, clean-room]
+    steps:
+      - uses: Swatinem/rust-cache@v2
+        env:
+          RUST_LOG: info
+        with:
+          CARGO_HOME: /srv/not-an-env
+YML
+    mkdir -p "$tmp/unreadable/.github/workflows"
+    cp "$tmp/good/.github/workflows/ci.yml" "$tmp/unreadable/.github/workflows/good.yml"
+    cp "$tmp/good/.github/workflows/ci.yml" "$tmp/unreadable/.github/workflows/locked.yml"
+    chmod 000 "$tmp/unreadable/.github/workflows/locked.yml"
+    if scan "$tmp/unreadable" >/dev/null 2>&1; then
+        printf '  FAIL unreadable workflow file was silently skipped\n'; rc=1
+    else
+        printf '  ok   unreadable-workflow-fails-closed -> fail\n'
+    fi
+    chmod 644 "$tmp/unreadable/.github/workflows/locked.yml"
 
     if [ "$rc" -ne 0 ]; then
         printf 'lint-rust-cache-guard --selftest: NO-GO — the instrument is broken\n' >&2
         return 1
     fi
-    printf 'lint-rust-cache-guard --selftest: OK (12 cases)\n'
+    printf 'lint-rust-cache-guard --selftest: OK (19 cases)\n'
     return 0
 }
 
