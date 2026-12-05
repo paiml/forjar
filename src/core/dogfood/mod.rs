@@ -116,6 +116,13 @@ pub const fn coverage(t: &ResourceType) -> Coverage {
         ResourceType::IamRole => {
             Coverage::NotApplicable("W05a: declaration only; aws CLI scripts land in W05b")
         }
+        ResourceType::Function
+        | ResourceType::Queue
+        | ResourceType::Workflow
+        | ResourceType::ServiceIdentity
+        | ResourceType::LogSink => {
+            Coverage::NotApplicable("W01: declaration only; no provider renders it yet")
+        }
         ResourceType::Ec2SpotSeat => {
             Coverage::NotApplicable("talks to AWS and GitHub; tested against fakes")
         }
