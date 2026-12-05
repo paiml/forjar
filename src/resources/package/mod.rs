@@ -49,11 +49,19 @@ pub fn apply_script(resource: &Resource) -> String {
 fn apply_apt_present(resource: &Resource) -> String {
     let packages = &resource.packages;
     let version = resource.version.as_deref();
+    // `version: ">=X"` is a MINIMUM (paiml/infra#6308): a host below X installs the candidate,
+    // a host at or above X is left alone (never downgraded), and an install that does not
+    // reach X fails. An exact version stays a pin.
+    let min = version
+        .and_then(|v| v.strip_prefix(">="))
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
     let pkg_list: Vec<String> = packages
         .iter()
-        .map(|p| match version {
-            Some(v) => sh_squote(&format!("{p}={v}")),
-            None => sh_squote(p),
+        .map(|p| match (version, min) {
+            (_, Some(_)) => sh_squote(p),
+            (Some(v), None) => sh_squote(&format!("{p}={v}")),
+            (None, None) => sh_squote(p),
         })
         .collect();
     let check_list: Vec<String> = packages.iter().map(|p| sh_squote(p)).collect();
@@ -62,20 +70,48 @@ fn apply_apt_present(resource: &Resource) -> String {
     // A declared version is compared with the installed one, not only the
     // name: `dpkg -l` shows `ii` at any version. With no version, both
     // inserts are empty and the script is unchanged.
-    let (need_version, post_version) = match version {
-        Some(v) => {
+    let (need_version, post_version) = match (version, min) {
+        // One record per installed architecture (`${db:Status-Abbrev}` then `${Version}`
+        // with a newline): a multi-arch package prints one version per arch, and
+        // `dpkg-query` without the newline runs them together. Every `ii` record must
+        // reach the minimum; no `ii` record at all means the package is absent.
+        (_, Some(m)) => {
+            let mq = sh_squote(m);
+            (
+                format!(
+                    "installed=0; ok=1\n\
+                     while read -r st v; do\n\
+                       if [ \"$st\" = \"ii\" ]; then installed=1; if dpkg --compare-versions \"$v\" lt {mq}; then ok=0; fi; fi\n\
+                     done <<EOF\n\
+                     $(dpkg-query -W -f='${{db:Status-Abbrev}} ${{Version}}\\n' \"$pkg\" 2>/dev/null || true)\n\
+                     EOF\n\
+                     if [ \"$installed\" = \"0\" ] || [ \"$ok\" = \"0\" ]; then NEED_INSTALL=1; fi\n"
+                ),
+                format!(
+                    "got=\n\
+                     installed=0; ok=1\n\
+                     while read -r st v; do\n\
+                       if [ \"$st\" = \"ii\" ]; then installed=1; got=\"$got $v\"; if ! dpkg --compare-versions \"$v\" ge {mq}; then ok=0; fi; fi\n\
+                     done <<EOF\n\
+                     $(dpkg-query -W -f='${{db:Status-Abbrev}} ${{Version}}\\n' \"$pkg\" 2>/dev/null || true)\n\
+                     EOF\n\
+                     if [ \"$installed\" = \"0\" ] || [ \"$ok\" = \"0\" ]; then echo \"forjar: $pkg installed${{got:- none}}, minimum\" {mq} >&2; exit 1; fi\n"
+                ),
+            )
+        }
+        (Some(v), None) => {
             let vq = sh_squote(v);
             (
                 format!(
                     "[ \"$(dpkg-query -W -f='${{Version}}' \"$pkg\" 2>/dev/null)\" = {vq} ] || NEED_INSTALL=1\n"
                 ),
                 format!(
-                    "got=\"$(dpkg-query -W -f='${{Version}}' \"$pkg\" 2>/dev/null)\"\n\
+                    "got=\"$(dpkg-query -W -f='${{Version}}' \"$pkg\" 2>/dev/null || true)\"\n\
                      [ \"$got\" = {vq} ] || {{ echo \"forjar: $pkg installed $got, declared\" {vq} >&2; exit 1; }}\n"
                 ),
             )
         }
-        None => (String::new(), String::new()),
+        (None, None) => (String::new(), String::new()),
     };
     format!(
         "set -euo pipefail\n\
@@ -95,7 +131,7 @@ fn apply_apt_present(resource: &Resource) -> String {
          fi\n\
          # Postcondition: all packages installed\n\
          for pkg in {check_joined}; do\n\
-           dpkg -l \"$pkg\" 2>/dev/null | grep -q '^ii '\n\
+           if ! dpkg -l \"$pkg\" 2>/dev/null | grep -q '^ii '; then echo \"forjar: $pkg is not installed\" >&2; exit 1; fi\n\
          {post_version}\
          done"
     )
@@ -133,7 +169,7 @@ fn apply_apt_latest(resource: &Resource) -> String {
          fi\n\
          # Postcondition: all packages installed (at latest available)\n\
          for pkg in {check_joined}; do\n\
-           dpkg -l \"$pkg\" 2>/dev/null | grep -q '^ii '\n\
+           if ! dpkg -l \"$pkg\" 2>/dev/null | grep -q '^ii '; then echo \"forjar: $pkg is not installed\" >&2; exit 1; fi\n\
          done"
     )
 }
