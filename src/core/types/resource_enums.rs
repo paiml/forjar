@@ -72,6 +72,16 @@ pub enum ResourceType {
     AmiBake,
     /// forjar#1262: one EC2 spot box running GitHub runner seats from a pinned image.
     Ec2SpotSeat,
+    /// FJ-SERVERLESS-001 W01: neutral function (spec `fn_*` keys).
+    Function,
+    /// FJ-SERVERLESS-001 W01: neutral queue (spec `queue_*` keys).
+    Queue,
+    /// FJ-SERVERLESS-001 W01: neutral workflow (spec `wf_*` keys).
+    Workflow,
+    /// FJ-SERVERLESS-001 W01: neutral service identity (spec `identity_*` keys).
+    ServiceIdentity,
+    /// FJ-SERVERLESS-001 W01: neutral log sink (spec `log_*` keys).
+    LogSink,
 }
 
 impl fmt::Display for ResourceType {
@@ -105,6 +115,11 @@ impl fmt::Display for ResourceType {
             Self::SqsQueue => write!(f, "sqs_queue"),
             Self::AmiBake => write!(f, "ami_bake"),
             Self::Ec2SpotSeat => write!(f, "ec2_spot_seat"),
+            Self::Function => write!(f, "function"),
+            Self::Queue => write!(f, "queue"),
+            Self::Workflow => write!(f, "workflow"),
+            Self::ServiceIdentity => write!(f, "service_identity"),
+            Self::LogSink => write!(f, "log_sink"),
         }
     }
 }

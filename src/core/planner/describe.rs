@@ -54,6 +54,11 @@ pub(super) fn describe_action(
             | ResourceType::SqsQueue
             | ResourceType::AmiBake
             | ResourceType::IamRole
+            | ResourceType::Function
+            | ResourceType::Queue
+            | ResourceType::Workflow
+            | ResourceType::ServiceIdentity
+            | ResourceType::LogSink
             | ResourceType::Ec2SpotSeat => format!("{resource_id}: create"),
         },
         PlanAction::Update => format!("{resource_id}: update (state changed)"),
