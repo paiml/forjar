@@ -198,6 +198,7 @@ mod make;
 mod makefile_cmd;
 mod makefile_import;
 mod makefile_parse;
+mod merge_queue;
 mod model_card;
 mod model_eval;
 mod multi_config;
@@ -386,6 +387,8 @@ mod tests_1010;
 /// `doctor --machine` — quoting, transcript parsing, and thresholds.
 #[cfg(test)]
 mod tests_446;
+#[cfg(test)]
+mod tests_merge_queue;
 
 /// FJ-2729: the phony filter, for the MCP layer.
 ///
