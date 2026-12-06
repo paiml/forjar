@@ -8,7 +8,7 @@ set -euo pipefail
 
 count=0
 refused=0
-while read -r name conclusion; do
+while read -r name conclusion || [ -n "${name:-}" ]; do
   [ -z "${name:-}" ] && continue
   count=$((count + 1))
   case "${conclusion:-null}" in

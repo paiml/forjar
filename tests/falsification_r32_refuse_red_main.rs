@@ -57,3 +57,10 @@ fn empty_input_refuses_the_build() {
         "no check runs means no proof of green"
     );
 }
+
+#[test]
+fn final_line_without_newline_still_refuses() {
+    // A red check on the last line, with no trailing newline, must not be dropped.
+    let out = guard("ci success\nlint failure");
+    assert!(!out.status.success(), "a red last line must refuse");
+}
