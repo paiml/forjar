@@ -314,6 +314,78 @@ jobs:
     );
 }
 
+#[test]
+fn bracket_expr_env_home_with_spaces_is_shared() {
+    let single = "\
+on: [push]
+jobs:
+  e:
+    runs-on: [self-hosted, clean-room]
+    env:
+      CARGO_HOME: ${{ env['HOME'] }}/.cargo
+    steps:
+      - uses: Swatinem/rust-cache@v2
+";
+    let (rc_s, out_s) = run_lint_in_temp("expr-bracket-single", &[("ci.yml", single)]);
+    assert_ne!(
+        rc_s, 0,
+        "CARGO_HOME=${{{{ env['HOME'] }}}}/.cargo was treated as private:\n{out_s}"
+    );
+
+    let double = "\
+on: [push]
+jobs:
+  e:
+    runs-on: [self-hosted, clean-room]
+    env:
+      CARGO_HOME: ${{ env[\"HOME\"] }}/.cargo
+    steps:
+      - uses: Swatinem/rust-cache@v2
+";
+    let (rc_d, out_d) = run_lint_in_temp("expr-bracket-double", &[("ci.yml", double)]);
+    assert_ne!(
+        rc_d, 0,
+        "CARGO_HOME=${{{{ env[\"HOME\"] }}}}/.cargo was treated as private:\n{out_d}"
+    );
+}
+
+#[test]
+fn multi_space_dash_tracks_exact_sibling_indent() {
+    let leak = "\
+on: [push]
+jobs:
+  t:
+    runs-on: [self-hosted, clean-room]
+    steps:
+      -   env:
+            RUST_LOG: info
+          uses: Swatinem/rust-cache@v2
+          with:
+            CARGO_HOME: /srv/not-an-env
+";
+    let (rc_leak, out_leak) = run_lint_in_temp("multi-dash-env-leak", &[("ci.yml", leak)]);
+    assert_ne!(
+        rc_leak, 0,
+        "-   env: let sibling with.CARGO_HOME clear the guard:\n{out_leak}"
+    );
+
+    let real_env = "\
+on: [push]
+jobs:
+  t:
+    runs-on: [self-hosted, clean-room]
+    steps:
+      -   uses: Swatinem/rust-cache@v2
+          env:
+            CARGO_HOME: /srv/job-private
+";
+    let (rc_env, out_env) = run_lint_in_temp("multi-dash-real-env", &[("ci.yml", real_env)]);
+    assert_eq!(
+        rc_env, 0,
+        "-   uses: missed real sibling env: at sind + 4:\n{out_env}"
+    );
+}
+
 #[cfg(unix)]
 #[test]
 fn unreadable_workflow_file_fails_closed() {
