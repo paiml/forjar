@@ -401,3 +401,71 @@ fn shadow_check_refuses_empty_short_faulty_violation_and_non_shadow() {
     assert_eq!(ok.span_secs, 7200);
     assert!(ok.reasons.is_empty());
 }
+
+#[test]
+fn unarmed_ineligible_and_in_flight_ready_and_behind_base_paths() {
+    let policy = default_policy();
+    // Unarmed draft -> Noop("draft"); unarmed hold/unmergeable/checks_red/checks_unmeasured -> Hold.
+    let mut draft = eligible_pr(1, SHA_1, 100);
+    draft.draft = true;
+    let mut hold = eligible_pr(2, SHA_1, 110);
+    hold.hold = true;
+    let mut unmergeable = eligible_pr(3, SHA_1, 120);
+    unmergeable.mergeable = false;
+    let mut red = eligible_pr(4, SHA_1, 130);
+    red.checks = CheckState::Red;
+    let mut unmeasured = eligible_pr(5, SHA_1, 140);
+    unmeasured.checks = CheckState::Unmeasured;
+
+    let plan = reconcile(
+        &policy,
+        &green_state(),
+        &[draft, hold, unmergeable, red, unmeasured],
+    );
+    assert!(plan.actions.contains(&ReconcileAction::Noop {
+        pr: 1,
+        reason: "draft".into(),
+    }));
+    assert!(plan.actions.contains(&ReconcileAction::Hold {
+        pr: 2,
+        reason: "hold".into(),
+    }));
+    assert!(plan.actions.contains(&ReconcileAction::Hold {
+        pr: 3,
+        reason: "not_mergeable".into(),
+    }));
+    assert!(plan.actions.contains(&ReconcileAction::Hold {
+        pr: 4,
+        reason: "checks_red".into(),
+    }));
+    assert!(plan.actions.contains(&ReconcileAction::Hold {
+        pr: 5,
+        reason: "checks_unmeasured".into(),
+    }));
+
+    // Open in_flight_pr that is unarmed + Green -> Arm("in_flight_ready");
+    // Open in_flight_pr that is behind_base -> UpdateBranch.
+    let mut state = green_state();
+    state.in_flight_pr = Some(30);
+    let pr30_ready = eligible_pr(30, SHA_1, 100);
+    let plan_ready = reconcile(&policy, &state, &[pr30_ready]);
+    assert_eq!(
+        plan_ready.actions,
+        vec![ReconcileAction::Arm {
+            pr: 30,
+            expected_head_sha: SHA_1.into(),
+            reason: "in_flight_ready".into(),
+        }]
+    );
+
+    let mut pr30_behind = eligible_pr(30, SHA_1, 100);
+    pr30_behind.behind_base = true;
+    let plan_behind = reconcile(&policy, &state, &[pr30_behind]);
+    assert_eq!(
+        plan_behind.actions,
+        vec![ReconcileAction::UpdateBranch {
+            pr: 30,
+            expected_head_sha: SHA_1.into(),
+        }]
+    );
+}

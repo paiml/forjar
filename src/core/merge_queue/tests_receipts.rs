@@ -365,3 +365,77 @@ fn invalid_pr_head_sha_fails_closed() {
     assert!(!eval.valid);
     assert_eq!(eval.reason.as_deref(), Some("invalid_head_sha"));
 }
+
+#[test]
+fn receipt_edge_cases_veto_without_lane_and_out_of_order_timestamps() {
+    let policy = policy_with_bots();
+    // Invalid expected_head_sha returns None.
+    let c = bot_comment(
+        "review-bot-a",
+        1001,
+        100,
+        &receipt_body("review-a", SHA_A, "PASS"),
+    );
+    assert!(parse_receipt(&c, "short").is_none());
+
+    // Unknown verdict token or missing lane on PASS returns None.
+    let unknown = bot_comment(
+        "review-bot-a",
+        1001,
+        100,
+        &receipt_body("review-a", SHA_A, "MAYBE"),
+    );
+    assert!(parse_receipt(&unknown, SHA_A).is_none());
+    let no_lane_pass = bot_comment(
+        "review-bot-a",
+        1001,
+        100,
+        &format!("HEAD: {SHA_A}\nVERDICT: PASS\n"),
+    );
+    assert!(parse_receipt(&no_lane_pass, SHA_A).is_none());
+
+    // Veto FAIL with matching HEAD but missing LANE still produces an unattributed fail.
+    let no_lane_fail = bot_comment(
+        "review-bot-a",
+        1001,
+        100,
+        &format!("HEAD: {SHA_A}\nVERDICT: FAIL\n"),
+    );
+    let parsed_fail = parse_receipt(&no_lane_fail, SHA_A).expect("unattributed fail");
+    assert_eq!(parsed_fail.lane, "_unattributed");
+    assert_eq!(parsed_fail.verdict, Verdict::Fail);
+
+    // Out-of-order comments: newer PASS first, older FAIL second -> newer PASS still wins;
+    // same-timestamp FAIL followed by PASS -> FAIL still wins!
+    let pr = base_pr(vec![
+        bot_comment(
+            "review-bot-a",
+            1001,
+            200,
+            &receipt_body("lane-x", SHA_A, "PASS"),
+        ),
+        bot_comment(
+            "review-bot-a",
+            1001,
+            100,
+            &receipt_body("lane-x", SHA_A, "FAIL"),
+        ),
+        bot_comment(
+            "review-bot-b",
+            1002,
+            150,
+            &receipt_body("lane-y", SHA_A, "FAIL"),
+        ),
+        bot_comment(
+            "review-bot-b",
+            1002,
+            150,
+            &receipt_body("lane-y", SHA_A, "PASS"),
+        ),
+        bot_comment("review-bot-a", 1001, 120, "unparseable chatter"),
+    ]);
+    let eval = evaluate_receipts(&policy, &pr);
+    assert!(!eval.valid);
+    assert_eq!(eval.uncleared_fails, vec!["lane-y"]);
+    assert_eq!(eval.non_author_passes, vec!["lane-x"]);
+}
