@@ -92,7 +92,8 @@ usage() { printf 'usage: lint-rust-cache-guard.sh [--selftest]\n'; }
 classify_jobs() { # stdin: stripped workflow text
     awk -v ACTIONS="$CACHE_ACTIONS" '
     function ind(s) { match(s, /^ */); return RLENGTH }
-    function key(s) { t = s; sub(/^ *(- )?/, "", t); return t }
+    function key(s) { t = s; sub(/^ *(- )?/, "", t); if (t ~ /^[\"\047][^\"\047]+[\"\047]:/) { sub(/^[\"\047]/, "", t); sub(/[\"\047]:/, ":", t) }; return t }
+    function unanchor(v) { while (v ~ /^(&[^ \t]+|![^ \t]*)[ \t]+/) sub(/^(&[^ \t]+|![^ \t]*)[ \t]+/, "", v); return v }
     function shared(v) {
         gsub(/^[ \t"\047]+|[ \t"\047]+$/, "", v)
         return (v == "" || v ~ /^(~|\$\{?HOME\}?|\$\{\{[ \t]*env\.HOME[ \t]*\}\}|\/root|\/home\/[^\/]+|\/Users\/[^\/]+)\/\.cargo/)
@@ -111,8 +112,8 @@ classify_jobs() { # stdin: stripped workflow text
         }
         if (in_wfenv) { if (k ~ /^CARGO_HOME:/) { v = k; sub(/^CARGO_HOME:/, "", v); if (!shared(v)) wf_priv = 1 }; next }
         if (!in_jobs) next
-        if (jobs_ind < 0 && k ~ /^["\047]?[A-Za-z0-9_.-]+["\047]?:[ \t]*$/) jobs_ind = i
-        if (i == jobs_ind && k ~ /^["\047]?[A-Za-z0-9_.-]+["\047]?:[ \t]*$/) { end_job(); job = k; sub(/:.*/, "", job); gsub(/["\047]/, "", job); jind = i; pind = -1; next }
+        if (jobs_ind < 0) jobs_ind = i   # first child line of jobs: fixes the job indent
+        if (i == jobs_ind && k ~ /^["\047]?[A-Za-z0-9_.-]+["\047]?:[ \t]*(&[^ \t]+[ \t]*)?$/) { end_job(); job = k; sub(/:.*/, "", job); gsub(/["\047]/, "", job); jind = i; pind = -1; next }
         if (job == "") next
         if (pind < 0 && i > jind) pind = i
         if (i == pind && !(in_steps && line ~ /^ *- /)) {   # an indentless steps: list has dash items at pind
@@ -131,7 +132,7 @@ classify_jobs() { # stdin: stripped workflow text
             if (line ~ /^ *- /) { end_step(); sind = i }
             if (in_senv && i <= senv_ind) in_senv = 0
             if (k ~ /^uses:[ \t]*/) {
-                uval = k; sub(/^uses:[ \t]*/, "", uval)
+                uval = k; sub(/^uses:[ \t]*/, "", uval); uval = unanchor(uval)
                 gsub(/^[ \t"\047]+|[ \t"\047]+$/, "", uval)
                 if (tolower(uval) ~ ("^(" actions_lc ")")) s_uses = NR
             }
@@ -485,6 +486,42 @@ jobs:
       - uses: Swatinem/rust-cache@v2
 YML
 )
+    case_scan 'quoted-uses-key-is-scanned' fail <<'YML'
+on: [push]
+jobs:
+  t:
+    runs-on: [self-hosted, clean-room]
+    steps:
+      - "uses": Swatinem/rust-cache@v2
+YML
+    case_scan 'anchored-uses-value-is-scanned' fail <<'YML'
+on: [push]
+jobs:
+  t:
+    runs-on: [self-hosted, clean-room]
+    steps:
+      - uses: &c Swatinem/rust-cache@v2
+YML
+    case_scan 'anchored-job-id-is-scanned' fail <<'YML'
+on: [push]
+jobs:
+  t: &t
+    runs-on: [self-hosted, clean-room]
+    steps:
+      - uses: Swatinem/rust-cache@v2
+YML
+    case_scan 'job-after-anchored-job-is-scanned' fail <<'YML'
+on: [push]
+jobs:
+  a: &a
+    runs-on: ubuntu-latest
+    steps:
+      - run: true
+  t:
+    runs-on: [self-hosted, clean-room]
+    steps:
+      - uses: Swatinem/rust-cache@v2
+YML
     mkdir -p "$tmp/unreadable/.github/workflows"
     cp "$tmp/good/.github/workflows/ci.yml" "$tmp/unreadable/.github/workflows/good.yml"
     cp "$tmp/good/.github/workflows/ci.yml" "$tmp/unreadable/.github/workflows/locked.yml"
@@ -500,7 +537,7 @@ YML
         printf 'lint-rust-cache-guard --selftest: NO-GO — the instrument is broken\n' >&2
         return 1
     fi
-    printf 'lint-rust-cache-guard --selftest: OK (20 cases)\n'
+    printf 'lint-rust-cache-guard --selftest: OK (24 cases)\n'
     return 0
 }
 
