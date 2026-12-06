@@ -327,7 +327,8 @@ check_repo() {
     fail_msg "DP-5b: release.yml publish-release must run gh release edit --draft=false --prerelease=false --latest and verify prerelease=false draft=false + releases/latest"
   fi
 
-  # 11. binary-release.yml (if present): must also reject nightly*/build-* and never pass --prerelease (bare or true).
+  # 11. binary-release.yml (if present): must reject nightly*/build-*, never pass --prerelease
+  #     (bare or true), and never pass unconditional --latest (PMAT-534: backfill must pass --latest=false).
   if [ -f "${bin_wf}" ]; then
     bin_runs=$(extract_run_lines "${bin_wf}")
     if ! awk -F '\t' '
@@ -349,6 +350,26 @@ check_repo() {
       END { exit(hit ? 0 : 1) }
     ' <<< "${bin_runs}"; then
       fail_msg "DP-5b: binary-release.yml must not pass --prerelease on stable backfill releases"
+    fi
+    if awk -F '\t' '
+      {
+        line = $2
+        if (line ~ /^[[:space:]]*(echo|printf)[[:space:]]/) next
+        if (line ~ /--latest([^=]|=true|$)/) hit = 1
+      }
+      END { exit(hit ? 0 : 1) }
+    ' <<< "${bin_runs}"; then
+      fail_msg "PMAT-534: binary-release.yml must not pass unconditional --latest on backfill releases (would hijack /releases/latest)"
+    fi
+    if ! awk -F '\t' '
+      {
+        line = $2
+        if (line ~ /^[[:space:]]*(echo|printf)[[:space:]]/) next
+        if (line ~ /gh[[:space:]]+release[[:space:]]+create/ && line ~ /--latest=false([[:space:]]|$)/) hit = 1
+      }
+      END { exit(hit ? 0 : 1) }
+    ' <<< "${bin_runs}"; then
+      fail_msg "PMAT-534: binary-release.yml gh release create must explicitly pass --latest=false"
     fi
   fi
 
@@ -457,7 +478,7 @@ jobs:
           esac
       - name: Create release
         run: |
-          gh release create "$TAG" --title "$TAG" --verify-tag --latest --repo "${{ github.repository }}"
+          gh release create "$TAG" --title "$TAG" --verify-tag --latest=false --repo "${{ github.repository }}"
 YAML
   cat > "${dir}/deploy/forjar/dp1-dp5-release.yaml" <<'YAML'
 version: "1.0"
@@ -598,8 +619,20 @@ run_self_test() {
   # 18. binary-release.yml with --prerelease must FAIL.
   d="${base}/bin_prerelease"
   write_good_fixture "${d}"
-  sed -i 's/--latest/--prerelease/' "${d}/.github/workflows/binary-release.yml"
+  sed -i 's/--latest=false/--latest=false --prerelease/' "${d}/.github/workflows/binary-release.yml"
   st_expect_rc "dp5b_binary_release_prerelease" 1 "${d}"
+
+  # 19. binary-release.yml with unconditional --latest must FAIL (PMAT-534).
+  d="${base}/bin_uncond_latest"
+  write_good_fixture "${d}"
+  sed -i 's/--latest=false/--latest/' "${d}/.github/workflows/binary-release.yml"
+  st_expect_rc "pmat534_binary_release_unconditional_latest" 1 "${d}"
+
+  # 20. binary-release.yml omitting --latest=false on gh release create must FAIL (PMAT-534).
+  d="${base}/bin_no_latest_false"
+  write_good_fixture "${d}"
+  sed -i 's/ --latest=false//' "${d}/.github/workflows/binary-release.yml"
+  st_expect_rc "pmat534_binary_release_missing_latest_false" 1 "${d}"
 
   printf 'lint-dp1-dp5-release --self-test: %s case(s), %s failure(s)\n' "${_ST_CASES}" "${_ST_FAILS}"
   [ "${_ST_FAILS}" -eq 0 ]
@@ -647,6 +680,20 @@ run_falsify_revert() {
   run_release_mutant "${base}" "${snap}" "remove ci.yml provenance check" '/workflows\/ci\.yml\/runs/d'
   run_release_mutant "${base}" "${snap}" "inject tag-time cargo test ceremony" 's/cargo package --locked --no-verify --workspace/cargo test --locked/'
   run_release_mutant "${base}" "${snap}" "remove nightly*/build-* tag rejection" '/nightly\*\|build-\*/d'
+
+  # Also test 1-line revert on binary-release.yml: unconditional --latest (PMAT-534)
+  local m_b rc_b=0
+  m_b="${base}/m_bin_latest"
+  _MUT_CASES=$((_MUT_CASES + 1))
+  cp -a "${snap}" "${m_b}"
+  sed -i 's/--latest=false/--latest/' "${m_b}/.github/workflows/binary-release.yml"
+  check_repo "${m_b}" >/dev/null 2>&1 || rc_b=$?
+  if [ "${rc_b}" -ne 0 ]; then
+    printf '  ok   1-line revert caught: binary-release.yml unconditional --latest (rc=%s)\n' "${rc_b}"
+  else
+    printf '  FAIL 1-line revert NOT caught: binary-release.yml unconditional --latest (rc=0)\n' >&2
+    _MUT_FAILS=$((_MUT_FAILS + 1))
+  fi
 
   # Also test 1-file revert: restoring nightly.yml
   m_n="${base}/m_nightly"

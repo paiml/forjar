@@ -391,15 +391,23 @@ fn rule7_binary_release_concurrency_and_backfill_prerelease() {
     );
 
     let ensure_release = job_block(&text, "ensure-release");
+    let has_bare_latest = ensure_release
+        .lines()
+        .filter(|l| !l.trim_start().starts_with('#'))
+        .any(|l| {
+            l.split_whitespace()
+                .any(|tok| tok == "--latest" || tok == "--latest=true")
+        });
     assert!(
         ensure_release.contains("gh release create")
-            && ensure_release.contains("--latest")
+            && ensure_release.contains("--latest=false")
+            && !has_bare_latest
             && !ensure_release
                 .lines()
                 .filter(|l| !l.trim_start().starts_with('#'))
                 .any(|l| l.contains("--prerelease")),
-        "DP-5 rule 7: binary-release.yml's backfill `gh release create` \
-         must carry `--latest` and must NOT carry `--prerelease`:\n{ensure_release}"
+        "PMAT-534/DP-5 rule 7: binary-release.yml's backfill `gh release create` \
+         must carry `--latest=false` (never unconditional `--latest` or `--prerelease`):\n{ensure_release}"
     );
 }
 

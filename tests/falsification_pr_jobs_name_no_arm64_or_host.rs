@@ -3,10 +3,11 @@
 //!
 //! On 2026-11-15 the reusable `ci` job (`with: runs_on:`) and `examples-validate`
 //! (`runs-on`) asked for ARM64 with no ARM64 runner online: every PR queued for
-//! hours. The aarch64 smoke now runs in `nightly.yml`.
+//! hours. The aarch64 smoke now runs in `ci.yml` as `arm64-smoke`, strictly
+//! guarded off `pull_request` (main push / `workflow_dispatch` only).
 //!
-//! The rule: in a PR-triggered workflow no job runner (`runs-on`, its matrix, a `with:`
-//! runner input) names an ARM architecture or a host label.
+//! The rule: in a PR-triggered workflow no PR-reachable job runner (`runs-on`,
+//! its matrix, a `with:` runner input) names an ARM architecture or a host label.
 
 use serde_yaml_ng::Value;
 use std::path::Path;
@@ -17,15 +18,94 @@ const HOST_LABELS: &str = "arm64 aarch64 gx10 intel yoga yoga-build mac-server t
                            framework framework16 t2fw13 lambda mini mini-builder \
                            macos perf-solo ada blackwell gb10";
 
-fn pr_triggered(doc: &Value) -> bool {
+const PR_EXCLUDE: &str = "github.event_name != 'pull_request'";
+
+fn has_trigger(doc: &Value, k: &str) -> bool {
     let on = doc.get("on").or_else(|| doc.get(Value::Bool(true)));
-    let has = |k: &str| match on {
+    match on {
         Some(Value::Mapping(m)) => m.contains_key(Value::from(k)),
         Some(Value::Sequence(s)) => s.iter().any(|v| v.as_str() == Some(k)),
         Some(Value::String(s)) => s == k,
         _ => false,
+    }
+}
+
+fn pr_triggered(doc: &Value) -> bool {
+    has_trigger(doc, "pull_request")
+        || has_trigger(doc, "merge_group")
+        || has_trigger(doc, "pull_request_target")
+}
+
+/// Fail-closed check: true ONLY when `job.if` is a single expression (no
+/// multi-block string interpolation, no top-level `||`, balanced parens and
+/// quotes) whose first top-level `&&` conjunct is `github.event_name != 'pull_request'`.
+fn if_excludes_pr(job: &Value) -> bool {
+    let Some(text) = job.get("if").and_then(Value::as_str) else {
+        return false;
     };
-    has("pull_request") || has("merge_group") || has("pull_request_target")
+    let whole = text.trim();
+    let expr = if whole.starts_with("${{") {
+        match whole.strip_prefix("${{").and_then(|r| r.strip_suffix("}}")) {
+            Some(inner) => inner.trim(),
+            None => return false,
+        }
+    } else {
+        whole
+    };
+    if expr.contains("${{") || expr.contains("}}") {
+        return false;
+    }
+    top_level_conjuncts(expr).is_some_and(|c| c.first() == Some(&PR_EXCLUDE))
+}
+
+#[derive(PartialEq)]
+enum Scan {
+    Plain,
+    And,
+}
+
+fn scan_byte(b: &[u8], i: usize, depth: &mut i32, quoted: &mut bool) -> Option<Scan> {
+    let top = *depth == 0 && !*quoted;
+    let next = b.get(i + 1);
+    match b[i] {
+        b'\'' => {
+            *quoted = !*quoted;
+            Some(Scan::Plain)
+        }
+        _ if *quoted => Some(Scan::Plain),
+        b'(' => {
+            *depth += 1;
+            Some(Scan::Plain)
+        }
+        b')' => {
+            *depth -= 1;
+            (*depth >= 0).then_some(Scan::Plain)
+        }
+        b'|' if top && next == Some(&b'|') => None,
+        b'&' if top && next == Some(&b'&') => Some(Scan::And),
+        _ => Some(Scan::Plain),
+    }
+}
+
+/// Splits `expr` on top-level `&&`; returns `None` on any top-level `||`,
+/// unbalanced parentheses, or unclosed single quote.
+fn top_level_conjuncts(expr: &str) -> Option<Vec<&str>> {
+    let b = expr.as_bytes();
+    let (mut depth, mut quoted, mut start, mut i) = (0i32, false, 0usize, 0usize);
+    let mut out = Vec::new();
+    while i < b.len() {
+        if scan_byte(b, i, &mut depth, &mut quoted)? == Scan::And {
+            out.push(expr[start..i].trim());
+            start = i + 2;
+            i += 1;
+        }
+        i += 1;
+    }
+    if depth != 0 || quoted {
+        return None;
+    }
+    out.push(expr[start..].trim());
+    Some(out)
 }
 
 /// Every label a job can end up on, as lower-case tokens: `runs-on`, its
@@ -65,6 +145,24 @@ fn offending(labels: &[String]) -> Vec<String> {
     labels.iter().filter(hit).cloned().collect()
 }
 
+fn scan_pr_workflow_jobs(name: &str, doc: &Value, findings: &mut Vec<String>) {
+    let skip_blocked = has_trigger(doc, "pull_request_target") || has_trigger(doc, "merge_group");
+    for (job, body) in doc
+        .get("jobs")
+        .and_then(Value::as_mapping)
+        .into_iter()
+        .flatten()
+    {
+        if !skip_blocked && if_excludes_pr(body) {
+            continue;
+        }
+        let job = job.as_str().unwrap_or("?");
+        for label in offending(&labels_of(body)) {
+            findings.push(format!("{name}:{job}: {label}"));
+        }
+    }
+}
+
 #[test]
 fn no_pull_request_job_names_arm64_or_a_host() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join(".github/workflows");
@@ -84,23 +182,13 @@ fn no_pull_request_job_names_arm64_or_a_host() {
             continue;
         }
         pr_workflows += 1;
-        for (job, body) in doc
-            .get("jobs")
-            .and_then(Value::as_mapping)
-            .into_iter()
-            .flatten()
-        {
-            let job = job.as_str().unwrap_or("?");
-            for label in offending(&labels_of(body)) {
-                findings.push(format!("{name}:{job}: {label}"));
-            }
-        }
+        scan_pr_workflow_jobs(&name, &doc, &mut findings);
     }
     assert!(pr_workflows >= 4, "found only {pr_workflows} PR workflows");
     assert!(
         findings.is_empty(),
         "a pull-request job names an ARM architecture or a host label; move it to a pool or \
-         to nightly.yml:\n{}",
+         guard it off pull_request (like ci.yml:arm64-smoke):\n{}",
         findings.join("\n")
     );
 }
@@ -127,17 +215,69 @@ fn the_scanner_sees_every_form_a_runner_is_named_in() {
     let nightly: Value =
         serde_yaml_ng::from_str("on:\n  schedule:\n    - cron: '0 4 * * *'\n").unwrap();
     assert!(!pr_triggered(&nightly));
+
+    // PR-exclusion guard checks: fail-closed on bypasses.
+    let guarded: Value = serde_yaml_ng::from_str(
+        "if: github.event_name != 'pull_request' && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch')\n",
+    )
+    .unwrap();
+    assert!(if_excludes_pr(&guarded));
+    let or_bypass: Value =
+        serde_yaml_ng::from_str("if: github.event_name != 'pull_request' || true\n").unwrap();
+    assert!(!if_excludes_pr(&or_bypass));
+    let interp_bypass: Value =
+        serde_yaml_ng::from_str("if: ${{ github.event_name != 'pull_request' }} extra\n").unwrap();
+    assert!(!if_excludes_pr(&interp_bypass));
+    assert!(!if_excludes_pr(&pool));
 }
 
 #[test]
-fn the_aarch64_smoke_runs_nightly_and_does_not_hold_the_release() {
+fn the_aarch64_smoke_runs_on_main_and_does_not_hold_the_release() {
     // R297/R298a: nightly.yml is retired so nightly prereleases cannot breach DP-5.
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(".github/workflows/nightly.yml");
+    let nightly = Path::new(env!("CARGO_MANIFEST_DIR")).join(".github/workflows/nightly.yml");
     assert!(
-        !path.exists(),
+        !nightly.exists(),
         "R297/R298a: nightly.yml must remain retired (found {})",
-        path.display()
+        nightly.display()
     );
+
+    // arm64-smoke coverage is preserved in ci.yml, strictly guarded off pull_request
+    // to main push / workflow_dispatch only.
+    let ci_path = Path::new(env!("CARGO_MANIFEST_DIR")).join(".github/workflows/ci.yml");
+    let ci: Value = serde_yaml_ng::from_str(&std::fs::read_to_string(ci_path).unwrap()).unwrap();
+    let smoke = &ci["jobs"]["arm64-smoke"];
+    assert!(
+        smoke.is_mapping(),
+        "ci.yml must preserve the arm64-smoke job after retiring nightly.yml"
+    );
+    assert!(
+        if_excludes_pr(smoke),
+        "ci.yml:arm64-smoke must provably exclude pull_request events"
+    );
+    let cond = smoke["if"].as_str().unwrap_or("");
+    assert!(
+        cond.contains("github.event_name == 'push'")
+            && cond.contains("github.ref == 'refs/heads/main'")
+            && cond.contains("github.event_name == 'workflow_dispatch'"),
+        "ci.yml:arm64-smoke must be scoped to main push or workflow_dispatch: {cond}"
+    );
+    assert!(
+        labels_of(smoke).iter().any(|l| l == "arm64"),
+        "ci.yml:arm64-smoke must target ARM64"
+    );
+    let run = serde_yaml_ng::to_string(&smoke["steps"]).unwrap();
+    assert!(run.contains("--test examples_validate"), "{run}");
+    assert!(run.contains("FORJAR_REQUIRE_SUDO_TESTS"), "{run}");
+    assert!(
+        run.contains("--test falsification_sudo_transport_survives_closefrom"),
+        "{run}"
+    );
+    let gate_needs = serde_yaml_ng::to_string(&ci["jobs"]["gate"]["needs"]).unwrap();
+    assert!(
+        !gate_needs.contains("arm64-smoke"),
+        "gate must not wait on arm64-smoke: {gate_needs}"
+    );
+
     // The macOS clippy legs (one seat) have their own nightly-only workflow.
     let mac = Path::new(env!("CARGO_MANIFEST_DIR")).join(".github/workflows/lint-macos.yml");
     let mac: Value = serde_yaml_ng::from_str(&std::fs::read_to_string(mac).unwrap()).unwrap();
