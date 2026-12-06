@@ -62,7 +62,7 @@ jobs:
     runs-on: [self-hosted, clean-room, X64, release]
     outputs:
       tag: ${{ steps.tag.outputs.tag }}
-      created: ${{ steps.create.outputs.created }}
+      owned: ${{ steps.create.outputs.owned }}
       latest_before: ${{ steps.create.outputs.latest_before }}
     steps:
       - name: Resolve release tag
@@ -88,8 +88,16 @@ jobs:
           TAG="${{ steps.tag.outputs.tag }}"
           # Mirrors release.yml create-release: never clobber an existing
           # release or its hand-written notes.
-          echo "latest_before=$(gh api "repos/${{ github.repository }}/releases/latest" --jq .tag_name 2>/dev/null || true)" >> "$GITHUB_OUTPUT"
-          echo "created=false" >> "$GITHUB_OUTPUT"
+          latest_before="$(gh api "repos/${{ github.repository }}/releases/latest" --jq .tag_name)"
+          [ -n "$latest_before" ] || { echo "::error::releases/latest is empty"; exit 1; }
+          echo "latest_before=$latest_before" >> "$GITHUB_OUTPUT"
+          echo "owned=false" >> "$GITHUB_OUTPUT"
+          # A draft left by an earlier failed dispatch of THIS workflow is ours to
+          # finish; a published release is left exactly as it is.
+          is_draft="$(gh release view "$TAG" --repo "${{ github.repository }}" --json isDraft --jq .isDraft 2>/dev/null || echo none)"
+          if [ "$is_draft" = true ]; then
+            echo "owned=true" >> "$GITHUB_OUTPUT"
+          fi
           if gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
             echo "Release $TAG already exists — leaving notes intact, will upload assets."
           else
@@ -100,7 +108,7 @@ jobs:
               --draft \
               --latest=false \
               --repo "${{ github.repository }}"
-            echo "created=true" >> "$GITHUB_OUTPUT"
+            echo "owned=true" >> "$GITHUB_OUTPUT"
           fi
 
   build:
@@ -420,19 +428,20 @@ jobs:
     name: Publish backfilled release
     needs: [ensure-release, build, checksums]
     runs-on: [self-hosted, clean-room, X64]
-    if: needs.ensure-release.outputs.created == 'true' && needs.build.result == 'success' && needs.checksums.result == 'success'
+    if: needs.ensure-release.outputs.owned == 'true' && needs.build.result == 'success' && needs.checksums.result == 'success'
     steps:
       - name: Un-draft the release THIS dispatch created, never moving Latest
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          LATEST_BEFORE: ${{ needs.ensure-release.outputs.latest_before }}
         run: |
           TAG="${{ needs.ensure-release.outputs.tag }}"
           gh release edit "$TAG" --draft=false --prerelease=false --latest=false --repo "${{ github.repository }}"
           state="$(gh release view "$TAG" --repo "${{ github.repository }}" --json isDraft,isPrerelease --jq '"draft=\(.isDraft) prerelease=\(.isPrerelease)"')"
           [ "$state" = "draft=false prerelease=false" ] || { echo "::error::$TAG is $state"; exit 1; }
-          latest="$(gh api "repos/${{ github.repository }}/releases/latest" --jq .tag_name 2>/dev/null || true)"
-          if [ "$latest" != "${{ needs.ensure-release.outputs.latest_before }}" ]; then
-            echo "::error::releases/latest moved from ${{ needs.ensure-release.outputs.latest_before }} to $latest"
+          latest="$(gh api "repos/${{ github.repository }}/releases/latest" --jq .tag_name)"
+          if [ -z "$latest" ] || [ "$latest" != "$LATEST_BEFORE" ]; then
+            echo "::error::releases/latest moved from $LATEST_BEFORE to ${latest:-empty}"
             exit 1
           fi
 

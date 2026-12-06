@@ -305,26 +305,62 @@ fn rule5_publish_release_job_shape() {
         );
     }
     let live = live.join("\n");
-    assert!(
-        !live.contains("*\"prerelease=true\"*"),
-        "FS-1540 rule 5: publish-release must not promote an existing prerelease:\n{job}"
-    );
-    assert!(
-        live.contains("promoted=1"),
-        "FS-1540 rule 5: the end-state gates apply only to a release this run promoted:\n{job}"
-    );
-    let api = live
+    // Table: (fragment that MUST be on a live line, why). The end-state and
+    // Latest gates are unconditional, so none of them may hang off a local flag.
+    let must: [(&str, &str); 6] = [
+        (
+            "\"prerelease=false draft=true\")",
+            "promote only a plain draft, never a prerelease+draft",
+        ),
+        (
+            "\"prerelease=false draft=false\") ;;",
+            "end state is a full published release",
+        ),
+        (
+            "gh api \"repos/${{ github.repository }}/releases/latest\" --jq .tag_name)\"",
+            "Latest is read, errors not swallowed",
+        ),
+        ("sort -V", "Latest must be this tag or newer"),
+        (
+            "[ -z \"$latest\" ] || [ \"$newest\" != \"$latest\" ]",
+            "empty or older Latest fails",
+        ),
+        (
+            "::error::releases/latest is",
+            "the Latest failure is reported",
+        ),
+    ];
+    for (frag, why) in must {
+        assert!(
+            live.contains(frag),
+            "FS-1540 rule 5: missing `{frag}` ({why}):\n{job}"
+        );
+    }
+    let banned: [(&str, &str); 5] = [
+        ("promoted", "no local flag may gate an end-state check"),
+        ("*\"draft=true\"", "a glob also promotes prerelease+draft"),
+        (
+            "*\"prerelease=true\"*",
+            "never promote an existing prerelease",
+        ),
+        ("|| true", "an API error must fail the job"),
+        ("2>/dev/null", "an API error must not be hidden"),
+    ];
+    for (frag, why) in banned {
+        assert!(
+            !live.contains(frag),
+            "FS-1540 rule 5: `{frag}` is banned ({why}):\n{job}"
+        );
+    }
+    // The Latest compare is followed by an `exit 1` inside the same `if`.
+    let cmp = live
         .lines()
-        .position(|l| l.contains("gh api") && l.contains("releases/latest"))
-        .expect("FS-1540 rule 5: no live `gh api ... releases/latest` call");
-    let after = live.lines().skip(api).collect::<Vec<_>>().join("\n");
+        .position(|l| l.contains("[ \"$newest\" != \"$latest\" ]"))
+        .expect("FS-1540 rule 5: no Latest compare");
+    let tail: Vec<&str> = live.lines().skip(cmp + 1).take(3).collect();
     assert!(
-        after.contains("\"$latest\" != \"$RELEASE_TAG\"") && after.contains("exit 1"),
-        "FS-1540 rule 5: releases/latest must be compared with the tag and fail:\n{job}"
-    );
-    assert!(
-        live.contains("\"prerelease=false draft=false\") ;;"),
-        "FS-1540 rule 5: a promoted release must end prerelease=false draft=false:\n{job}"
+        tail.iter().any(|l| l.trim() == "exit 1") && tail.iter().any(|l| l.trim() == "fi"),
+        "FS-1540 rule 5: the Latest compare must `exit 1` inside its if:\n{job}"
     );
     // PMAT-232 REPLACES PMAT-166's `prerelease=true draft=false` ASSERTION.
     //
@@ -463,10 +499,11 @@ fn rule7_binary_release_concurrency_and_backfill_prerelease() {
         "FS-1540 rule 7: backfill create must be neither a prerelease nor Latest: {create_cmd}"
     );
     for out in [
-        "created=true",
-        "created=false",
+        "owned=true",
+        "owned=false",
         "latest_before=",
-        "created: ${{ steps.create.outputs.created }}",
+        "owned: ${{ steps.create.outputs.owned }}",
+        "isDraft",
     ] {
         assert!(
             ensure.contains(out),
@@ -489,18 +526,55 @@ fn rule7_binary_release_concurrency_and_backfill_prerelease() {
     for need in [
         "timeout-minutes:",
         "needs: [ensure-release, build, checksums]",
-        "needs.ensure-release.outputs.created == 'true'",
+        "needs.ensure-release.outputs.owned == 'true'",
         "needs.build.result == 'success'",
         "needs.checksums.result == 'success'",
-        "latest_before",
-        "!= \"${{ needs.ensure-release.outputs.latest_before }}\"",
-        "exit 1",
+        "LATEST_BEFORE: ${{ needs.ensure-release.outputs.latest_before }}",
+        "[ -z \"$latest\" ] || [ \"$latest\" != \"$LATEST_BEFORE\" ]",
+        "releases/latest\" --jq .tag_name)",
     ] {
         assert!(
             live.contains(need),
             "FS-1540 rule 7: publish-backfill lacks `{need}`:\n{publish}"
         );
     }
+    for (name, body) in [("ensure-release", &ensure), ("publish-backfill", &live)] {
+        assert!(
+            !body.contains("|| true"),
+            "FS-1540 rule 7: `|| true` in {name}"
+        );
+        assert!(
+            !body
+                .lines()
+                .any(|l| l.contains("gh api") && l.contains("2>/dev/null")),
+            "FS-1540 rule 7: a `gh api` error is hidden in {name}"
+        );
+        assert!(
+            !body.contains("${{ needs.ensure-release.outputs.latest_before }}\"")
+                || name == "ensure-release",
+            "FS-1540 rule 7: latest_before is interpolated into run: in {name}; use env:"
+        );
+    }
+    let cmp = live
+        .lines()
+        .position(|l| l.contains("[ \"$latest\" != \"$LATEST_BEFORE\" ]"))
+        .expect("FS-1540 rule 7: no Latest-invariance compare");
+    assert!(
+        live.lines()
+            .skip(cmp + 1)
+            .take(3)
+            .any(|l| l.trim() == "exit 1"),
+        "FS-1540 rule 7: the invariance compare must `exit 1`:\n{publish}"
+    );
+    let ifline = live
+        .lines()
+        .find(|l| l.trim_start().starts_with("if: "))
+        .expect("no if:");
+    assert_eq!(
+        ifline.trim(),
+        "if: needs.ensure-release.outputs.owned == 'true' && needs.build.result == 'success' && needs.checksums.result == 'success'",
+        "FS-1540 rule 7: publish-backfill `if:` must be exactly the fail-closed conjunction"
+    );
     let summary = live_of("summary");
     assert!(
         summary.contains("needs: [ensure-release, build, publish-backfill]"),

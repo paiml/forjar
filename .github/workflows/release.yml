@@ -551,12 +551,10 @@ jobs:
           # is published, a published release is left exactly as it is, so a
           # re-dispatch over a release an operator has already promoted to a
           # full release cannot demote it back to a prerelease.
-          promoted=0
           state="$(gh release view "$RELEASE_TAG" --repo "${{ github.repository }}" --json isPrerelease,isDraft --jq '"prerelease=\(.isPrerelease) draft=\(.isDraft)"')"
           echo "release $RELEASE_TAG before: $state"
           case "$state" in
-            *"draft=true")
-              promoted=1
+            "prerelease=false draft=true")
               gh release edit "$RELEASE_TAG" --draft=false --prerelease=false --latest --repo "${{ github.repository }}"
               ;;
           esac
@@ -571,21 +569,23 @@ jobs:
               exit 1
               ;;
           esac
-          # Only a release THIS run promoted must be Latest: a re-run over an older
-          # full tag, or a backfill (--latest=false), must not fail or move the pointer.
-          if [ "$promoted" = 1 ]; then
-            case "$state" in
-              "prerelease=false draft=false") ;;
-              *)
-                echo "::error::release $RELEASE_TAG is not a full published release after the asset jobs: $state"
-                exit 1
-                ;;
-            esac
+          # Unconditional end state: a full, published release. A retry after the
+          # un-draft, a re-run, and a prerelease+draft (never promoted above) all
+          # land here and are judged by what the release IS, not by who edited it.
+          case "$state" in
+            "prerelease=false draft=false") ;;
+            *)
+              echo "::error::release $RELEASE_TAG is not a full published release after the asset jobs: $state"
+              exit 1
+              ;;
+          esac
+          # Latest must be this tag or a NEWER one (a re-run of an older full tag is
+          # fine); an API error fails the job, it is never swallowed.
           latest="$(gh api "repos/${{ github.repository }}/releases/latest" --jq .tag_name)"
-          if [ "$latest" != "$RELEASE_TAG" ]; then
-            echo "::error::releases/latest is $latest, not $RELEASE_TAG"
+          newest="$(printf '%s\n%s\n' "$latest" "$RELEASE_TAG" | sort -V | tail -n 1)"
+          if [ -z "$latest" ] || [ "$newest" != "$latest" ]; then
+            echo "::error::releases/latest is ${latest:-empty}, older than $RELEASE_TAG"
             exit 1
-          fi
           fi
           # NAME THE COMMAND, AND SAY WHY IT NEEDS --latest (PMAT-534).
           #
