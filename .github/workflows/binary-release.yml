@@ -92,6 +92,7 @@ jobs:
               --title "$TAG" \
               --generate-notes \
               --verify-tag \
+              --draft \
               --latest=false \
               --repo "${{ github.repository }}"
           fi
@@ -407,6 +408,23 @@ jobs:
           for f in *.tar.gz; do sha256sum -- "$f" > "$f.sha256"; done
           cat SHA256SUMS
           gh release upload "$TAG" SHA256SUMS ./*.tar.gz.sha256 --clobber --repo "${{ github.repository }}"
+
+  publish-backfill:
+    name: Publish backfilled release
+    needs: [ensure-release, build, checksums]
+    runs-on: [self-hosted, clean-room, X64]
+    steps:
+      - name: Un-draft a release THIS dispatch created, never moving Latest
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ needs.ensure-release.outputs.tag }}"
+          state="$(gh release view "$TAG" --repo "${{ github.repository }}" --json isDraft --jq .isDraft)"
+          if [ "$state" = "true" ]; then
+            gh release edit "$TAG" --draft=false --prerelease=false --latest=false --repo "${{ github.repository }}"
+          fi
+          state="$(gh release view "$TAG" --repo "${{ github.repository }}" --json isDraft,isPrerelease --jq "\"draft=\(.isDraft) prerelease=\(.isPrerelease)\"")"
+          [ "$state" = "draft=false prerelease=false" ] || { echo "::error::$TAG is $state"; exit 1; }
 
   summary:
     timeout-minutes: 15

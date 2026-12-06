@@ -293,13 +293,38 @@ fn rule5_publish_release_job_shape() {
          `!contains(needs.*.result, 'failure')`:\n{job}"
     );
 
+    let live: Vec<&str> = non_comment_lines(job).collect();
+    let edit_line = live
+        .iter()
+        .find(|l| l.contains("gh release edit"))
+        .expect("FS-1540 rule 5: no live `gh release edit` line");
+    for t in ["--draft=false", "--prerelease=false", "--latest"] {
+        assert!(
+            edit_line.split_whitespace().any(|x| x == t),
+            "FS-1540 rule 5: the live `gh release edit` line lacks `{t}`: {edit_line}"
+        );
+    }
+    let live = live.join("\n");
     assert!(
-        job.contains("gh release edit")
-            && job.contains("--draft=false")
-            && job.contains("--prerelease=false")
-            && job.contains("--latest"),
-        "FS-1540 rule 5: publish-release must un-draft via \
-         `gh release edit ... --draft=false --prerelease=false --latest`:\n{job}"
+        !live.contains("*\"prerelease=true\"*"),
+        "FS-1540 rule 5: publish-release must not promote an existing prerelease:\n{job}"
+    );
+    assert!(
+        live.contains("promoted=1"),
+        "FS-1540 rule 5: the end-state gates apply only to a release this run promoted:\n{job}"
+    );
+    let api = live
+        .lines()
+        .position(|l| l.contains("gh api") && l.contains("releases/latest"))
+        .expect("FS-1540 rule 5: no live `gh api ... releases/latest` call");
+    let after = live.lines().skip(api).collect::<Vec<_>>().join("\n");
+    assert!(
+        after.contains("\"$latest\" != \"$RELEASE_TAG\"") && after.contains("exit 1"),
+        "FS-1540 rule 5: releases/latest must be compared with the tag and fail:\n{job}"
+    );
+    assert!(
+        live.contains("\"prerelease=false draft=false\") ;;"),
+        "FS-1540 rule 5: a promoted release must end prerelease=false draft=false:\n{job}"
     );
     // PMAT-232 REPLACES PMAT-166's `prerelease=true draft=false` ASSERTION.
     //
@@ -344,11 +369,6 @@ fn rule5_publish_release_job_shape() {
             && code.contains("exit 1"),
         "PMAT-232 rule 5: publish-release must re-read the release after the edit \
          and exit non-zero with an ::error:: if it is still a draft:\n{job}"
-    );
-    assert!(
-        code.contains("\"prerelease=false draft=false\"") && code.contains("releases/latest"),
-        "FS-1540 rule 5: publish-release must assert the end state is a full published release \
-and that releases/latest resolves to the tag:\n{job}"
     );
     for guard in ["needs.create-release.outputs.created", "outputs.created"] {
         assert!(
@@ -422,9 +442,26 @@ fn rule7_binary_release_concurrency_and_backfill_prerelease() {
     assert!(
         ensure_release.contains("gh release create")
             && ensure_release.contains("--latest=false")
+            && ensure_release.contains("--draft")
             && !ensure_release.contains("--prerelease"),
         "PMAT-166 rule 7: binary-release.yml's backfill `gh release create` \
          must carry `--latest=false` and no `--prerelease`:\n{ensure_release}"
+    );
+    let publish = job_block(&text, "publish-backfill");
+    let live: Vec<&str> = non_comment_lines(&publish).collect();
+    let edit = live
+        .iter()
+        .find(|l| l.contains("gh release edit"))
+        .expect("FS-1540 rule 7: publish-backfill has no live `gh release edit`");
+    for t in ["--draft=false", "--prerelease=false", "--latest=false"] {
+        assert!(
+            edit.split_whitespace().any(|x| x == t),
+            "FS-1540 rule 7: publish-backfill edit lacks `{t}`: {edit}"
+        );
+    }
+    assert!(
+        publish.contains("needs: [ensure-release, build, checksums]"),
+        "FS-1540 rule 7: publish-backfill must wait for the assets and checksums:\n{publish}"
     );
 }
 
