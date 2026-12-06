@@ -124,12 +124,72 @@ fn arguments_are_refused_not_ignored() {
     );
     let out = Command::new("bash")
         .arg(script)
-        .arg("--self-test")
+        .arg("--bogus")
         .stdin(Stdio::null())
         .output()
         .expect("run guard");
     assert!(
         !out.status.success(),
-        "an argument must refuse, not be ignored"
+        "an unknown argument must refuse, not be ignored"
     );
+}
+
+fn run_self_test() -> std::process::Output {
+    let script = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/scripts/r32-refuse-red-main.sh"
+    );
+    Command::new("bash")
+        .arg(script)
+        .arg("--self-test")
+        .stdin(Stdio::null())
+        .output()
+        .expect("run guard self-test")
+}
+
+#[test]
+fn self_test_passes_its_known_good_and_known_bad_inputs() {
+    let out = run_self_test();
+    assert!(
+        out.status.success(),
+        "--self-test must pass: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+#[test]
+fn empty_check_name_refuses() {
+    // A malformed line with no name before the conclusion must not pass.
+    let out = guard(" success\nci success\n");
+    assert!(!out.status.success(), "an empty check name must refuse");
+}
+
+#[test]
+fn whitespace_only_check_name_refuses() {
+    let out = guard("   success\nci success\n");
+    assert!(!out.status.success(), "a whitespace-only name must refuse");
+}
+
+#[test]
+fn line_without_a_space_has_no_conclusion_and_refuses() {
+    // "success" alone is a name with no conclusion: it must not read as green.
+    let out = guard("success\nci success\n");
+    assert!(
+        !out.status.success(),
+        "a line with no conclusion must refuse"
+    );
+}
+
+#[test]
+fn whitespace_only_stdin_refuses_as_no_check_runs() {
+    let out = guard("   \n\t\n");
+    assert!(!out.status.success(), "blank stdin carries no check runs");
+}
+
+#[test]
+fn stale_and_startup_failure_refuse() {
+    for state in ["stale", "startup_failure"] {
+        let out = guard(&format!("ci success\nlint {state}\n"));
+        assert!(!out.status.success(), "{state} must refuse");
+    }
 }
