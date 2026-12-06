@@ -126,7 +126,9 @@ dogfood_prs_between() {
   DOGFOOD_PR_OUTSIDE=0
   DOGFOOD_PR_PREVIOUS=0
   while IFS=$'\x1f' read -r num oid; do
-    [ -n "$num" ] || continue
+    # An empty number is a PR the window cannot place. Skipping it would
+    # drop the PR from the count silently, so it is refused UNMEASURED.
+    [ -n "$num" ] || fail "GitHub returned a PR with no number inside the window ${lower}..${upper} — UNMEASURED"
     if [ "$oid" = "-" ] || [ -z "$oid" ]; then
       fail "GitHub reports PR #${num} merged since ${lower} with no merge commit, so whether it is inside this window cannot be decided — UNMEASURED"
     fi
@@ -208,7 +210,8 @@ dogfood_load_window() {
 # so a caller decides what a missing field means rather than inheriting jq's
 # "null".
 _dogfood_pr_index() {
-  [ "${_DOGFOOD_PR_IDX_SRC:-}" = "$DOGFOOD_PR_JSON" ] && return 0
+  # An empty source is never a cache hit: two empty values must not match.
+  [ -n "${_DOGFOOD_PR_IDX_SRC:-}" ] && [ "${_DOGFOOD_PR_IDX_SRC}" = "$DOGFOOD_PR_JSON" ] && return 0
   _DF_NUM=(); _DF_HREF=(); _DF_TITLE=(); _DF_BODY=(); _DF_MOID=(); _DF_HOID=()
   local _n _h _t _b _m _o
   while IFS= read -r -d '' _n && IFS= read -r -d '' _h && IFS= read -r -d '' _t \

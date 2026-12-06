@@ -36,6 +36,14 @@ _dogfood_store_cleanup() {
   fi
 }
 
+# Chains onto a caller's EXIT trap instead of replacing it: a library that
+# clobbers EXIT breaks whoever sourced it.
+_dogfood_store_arm_cleanup() {
+  local prior
+  prior="$(trap -p EXIT | sed -n "s/^trap -- '\(.*\)' EXIT$/\\1/p")"
+  trap "_dogfood_store_cleanup${prior:+; $prior}" EXIT
+}
+
 dogfood_store_check() {
   local pr="$1" head="$2" merge="$3" parent base jdir out rc=0 file why blob pb_key
   DOGFOOD_STORE_TOKEN=missing
@@ -53,6 +61,12 @@ dogfood_store_check() {
   fi
   if [ -z "${QUORUM_STORE:-}" ]; then
     DOGFOOD_STORE_WHY="QUORUM_STORE is unset or empty (the gate's built-in default is never read)"
+    return 0
+  fi
+  # An empty key is a bad array subscript in bash, which aborts the caller.
+  # It is a verdict, not a crash.
+  if [ -z "$merge" ]; then
+    DOGFOOD_STORE_WHY="PR #${pr} has no merge commit, so the judge cannot be placed on its base"
     return 0
   fi
   if [ -n "${_DF_STORE_PARENT[$merge]+x}" ]; then
@@ -79,7 +93,7 @@ dogfood_store_check() {
   else
     if [ -z "${_DF_STORE_JUDGE_ROOT:-}" ]; then
       _DF_STORE_JUDGE_ROOT="$(mktemp -d)"
-      trap _dogfood_store_cleanup EXIT
+      _dogfood_store_arm_cleanup
     fi
     jdir="$(mktemp -d -p "$_DF_STORE_JUDGE_ROOT")"
     if ! { git show "${parent}:scripts/quorum-store-gate.sh" >"${jdir:?}/quorum-store-gate.sh" 2>/dev/null \
