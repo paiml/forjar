@@ -122,3 +122,103 @@ pub struct QueueSpec {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub queue_is_dead_letter: Option<bool>,
 }
+
+/// `type: workflow` (spec 2.1 `wf_*` keys).
+///
+/// `wf_steps` bodies stay as raw YAML here: the neutral step set (task,
+/// choice, pass, map, catch, ...) is validated by the W13 workflow model, not
+/// by this declaration layer.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorkflowSpec {
+    /// Deployed workflow name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wf_name: Option<String>,
+    /// `short` or `durable`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wf_class: Option<String>,
+    /// Identity resource the workflow runs as (a `service_identity`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wf_identity: Option<String>,
+    /// Log sink resource the workflow writes to (a `log_sink`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wf_log_sink: Option<String>,
+    /// Emit trace spans.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wf_tracing: Option<bool>,
+    /// Release channel the live alias points at.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wf_release_channel: Option<String>,
+    /// Routing table: one row per consumer.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub wf_routes: Vec<WfRoute>,
+    /// Name of the first step.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wf_start_at: Option<String>,
+    /// Step bodies, keyed by step name.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub wf_steps: BTreeMap<String, serde_yaml_ng::Value>,
+}
+
+/// One row of a workflow's `wf_routes:` table.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WfRoute {
+    /// Consumer name.
+    #[serde(default)]
+    pub consumer: String,
+    /// Queue resource the consumer reads.
+    #[serde(default)]
+    pub queue: String,
+    /// Dead-letter queue resource for this consumer.
+    #[serde(default)]
+    pub dead_letter: String,
+    /// Ordering key template, e.g. `repository#pr_number`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub order_by: Option<String>,
+    /// Ordering key used when the event carries no PR number.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub order_by_fallback: Option<String>,
+    /// Event names routed to this consumer.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub events: Vec<String>,
+}
+
+/// `type: service_identity` (spec 2.1 `identity_*` keys).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ServiceIdentitySpec {
+    /// Provider-side identity name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub identity_name: Option<String>,
+    /// What the identity runs: `function`, `workflow`, `compute`, `consumer` or `merge`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub identity_for: Option<String>,
+    /// Access grants, one per target.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub identity_grants: Vec<IdentityGrant>,
+}
+
+/// One entry of a service identity's `identity_grants:` list.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct IdentityGrant {
+    /// Target: a declared resource, a `secret:` name, or `tracing`.
+    #[serde(default)]
+    pub to: String,
+    /// Permitted verbs, e.g. `start`, `write`, `read`.
+    #[serde(default)]
+    pub verbs: Vec<String>,
+}
+
+/// `type: log_sink` (spec 2.1 `log_*` keys).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LogSinkSpec {
+    /// Log group name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub log_name: Option<String>,
+    /// Retention in days.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub log_retention_days: Option<u32>,
+}
