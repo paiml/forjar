@@ -291,15 +291,18 @@ fn run_logged_aws(script: String, mode: &str) -> (i32, String) {
     static SEQ: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let dir = std::env::temp_dir().join(format!(
-        "forjar-sqs-apply-{}-{seq}-{mode}",
-        std::process::id()
+        "forjar-sqs-apply-{}-{seq}-{}",
+        std::process::id(),
+        mode.chars()
+            .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+            .collect::<String>()
     ));
     std::fs::create_dir_all(&dir).unwrap();
     let aws = dir.join("aws");
     std::fs::write(
         &aws,
         "#!/bin/sh\n\
-         echo \"$*\" >> \"$FAKE_LOG\"\n\
+         printf '%s\\n' \"$*\" >> \"$FAKE_LOG\"\n\
          case \"$2\" in\n  \
          get-queue-url)\n    \
          if [ \"$FAKE_AWS\" = missing ]; then\n      \
@@ -308,7 +311,8 @@ fn run_logged_aws(script: String, mode: &str) -> (i32, String) {
          echo https://sqs.us-east-1.amazonaws.com/1/gh-agents; exit 0;;\n  \
          get-queue-attributes) printf '30\\t345600\\t0\\n'; exit 0;;\n  \
          create-queue) echo https://sqs.us-east-1.amazonaws.com/1/gh-agents; exit 0;;\n  \
-         set-queue-attributes|delete-queue) exit 0;;\n  \
+         list-queue-tags) if [ \"$FAKE_TAG\" = FAIL ]; then echo boom >&2; exit 1; fi; printf '%s\\n' \"$FAKE_TAG\"; exit 0;;\n  \
+         set-queue-attributes|delete-queue|tag-queue) exit 0;;\n  \
          *) exit 255;;\n\
          esac\n",
     )
@@ -326,6 +330,7 @@ fn run_logged_aws(script: String, mode: &str) -> (i32, String) {
         .env("PATH", path)
         .env("FAKE_AWS", mode)
         .env("FAKE_LOG", &log)
+        .env("FAKE_TAG", mode.strip_prefix("tags=").unwrap_or("None"))
         .output()
         .unwrap();
     let calls = std::fs::read_to_string(&log).unwrap_or_default();
@@ -380,4 +385,69 @@ fn apply_absent_on_a_missing_queue_makes_no_writes() {
     assert_eq!(rc, 0, "{log}");
     assert!(!log.contains("delete-queue"), "{log}");
     assert!(log.contains("queue=gh-agents absent"), "{log}");
+}
+
+#[cfg(unix)]
+#[test]
+fn create_passes_declared_tags_as_json() {
+    let mut r = res();
+    r.sqs.tags.insert("Owner".into(), "team a".into());
+    let (rc, log) = run_logged_aws(apply_script(&r), "missing");
+    assert_eq!(rc, 0, "{log}");
+    assert!(log.contains(r#"--tags {"Owner":"team a"}"#), "{log}");
+}
+
+#[cfg(unix)]
+#[test]
+fn present_queue_with_matching_tags_makes_no_writes() {
+    let mut r = res();
+    r.sqs.tags.insert("Owner".into(), "team a".into());
+    let (rc, log) = run_logged_aws(apply_script(&r), "tags=team a");
+    assert_eq!(rc, 0, "{log}");
+    assert!(!log.contains("tag-queue"), "{log}");
+    assert!(log.contains("queue=gh-agents unchanged"), "{log}");
+}
+
+#[cfg(unix)]
+#[test]
+fn present_queue_with_a_drifted_tag_is_retagged_with_all_declared_tags() {
+    let mut r = res();
+    r.sqs.tags.insert("Owner".into(), "team a".into());
+    let (rc, log) = run_logged_aws(apply_script(&r), "tags=team b");
+    assert_eq!(rc, 0, "{log}");
+    assert!(log.contains(r#"tag-queue --queue-url"#), "{log}");
+    assert!(log.contains(r#"--tags {"Owner":"team a"}"#), "{log}");
+    assert!(log.contains("queue=gh-agents changed=tags"), "{log}");
+}
+
+#[cfg(unix)]
+#[test]
+fn hostile_tag_value_reaches_the_cli_as_one_escaped_json_string() {
+    let mut r = res();
+    r.sqs.tags.insert("K".into(), r#"a"b\c 'd'"#.into());
+    let (rc, log) = run_logged_aws(apply_script(&r), "tags=other");
+    assert_eq!(rc, 0, "{log}");
+    let want = serde_json::to_string(&r.sqs.tags).unwrap();
+    assert!(log.contains(&want), "want {want} in {log}");
+}
+
+#[cfg(unix)]
+#[test]
+fn tag_read_failure_exits_two_and_writes_nothing() {
+    let mut r = res();
+    r.sqs.tags.insert("Owner".into(), "team a".into());
+    let (rc, log) = run_logged_aws(apply_script(&r), "tags=FAIL");
+    assert_eq!(rc, 2, "{log}");
+    assert!(!log.contains("tag-queue"), "{log}");
+    assert!(log.contains("tags-read-failed"), "{log}");
+}
+
+#[test]
+fn tag_keys_outside_the_aws_alphabet_and_the_none_value_are_refused() {
+    let mut r = res();
+    r.sqs.tags.insert("bad\"key".into(), "v".into());
+    assert!(super::spec_of(&r).is_err());
+    let mut r = res();
+    r.sqs.tags.insert("Owner".into(), "None".into());
+    assert!(super::spec_of(&r).is_err());
 }

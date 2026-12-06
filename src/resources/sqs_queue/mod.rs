@@ -19,6 +19,7 @@ pub struct SqsQueue {
     pub retention_s: u32,
     pub receive_wait_s: u32,
     pub dlq: Option<(String, u32)>,
+    pub tags: std::collections::BTreeMap<String, String>,
     pub absent: bool,
 }
 
@@ -90,9 +91,7 @@ pub fn spec_of(resource: &Resource) -> Result<SqsQueue, String> {
         );
     }
     let dlq = dlq_of(s, queue, fifo)?;
-    if let Some((k, _)) = s.tags.iter().find(|(k, v)| !is_tag(k, v)) {
-        return Err(format!("sqs_queue: tag `{k}` is not a valid key or value"));
-    }
+    validate_tags(&s.tags)?;
     match resource.state.as_deref() {
         None | Some("present" | "absent") => {}
         Some(other) => {
@@ -109,6 +108,7 @@ pub fn spec_of(resource: &Resource) -> Result<SqsQueue, String> {
         retention_s,
         receive_wait_s,
         dlq,
+        tags: s.tags.clone(),
         absent: resource.state.as_deref() == Some("absent"),
     })
 }
@@ -127,4 +127,27 @@ fn dlq_of(
         (Some(_), Some(_)) => Err("sqs_queue: `sqs_dlq` must be another queue of the same FIFO kind; `sqs_max_receive` 1..=1000".into()),
         _ => Err("sqs_queue: `sqs_dlq` and `sqs_max_receive` must be set together".into()),
     }
+}
+
+/// Refuse a tag that cannot round-trip. Length and control-character rules come first;
+/// then the key alphabet (the read-back query quotes each key), then the value `None`,
+/// which `--output text` prints for an absent tag and so cannot be read back exactly.
+fn validate_tags(tags: &std::collections::BTreeMap<String, String>) -> Result<(), String> {
+    if let Some((k, _)) = tags.iter().find(|(k, v)| !is_tag(k, v)) {
+        return Err(format!("sqs_queue: tag `{k}` is not a valid key or value"));
+    }
+    if let Some(k) = tags.keys().find(|k| {
+        !k.chars()
+            .all(|c| c.is_ascii_alphanumeric() || " _.:/=+-@".contains(c))
+    }) {
+        return Err(format!(
+            "sqs_queue: tag key `{k}` is outside the AWS tag-key alphabet"
+        ));
+    }
+    if let Some((k, _)) = tags.iter().find(|(_, v)| v.as_str() == "None") {
+        return Err(format!(
+            "sqs_queue: tag `{k}` value `None` is refused (read-back ambiguity)"
+        ));
+    }
+    Ok(())
 }

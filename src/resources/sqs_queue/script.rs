@@ -107,10 +107,35 @@ fn delete_script(s: &super::SqsQueue) -> String {
     )
 }
 
+/// The declared tags as a JSON object, the form `--tags` takes. serde escapes quotes and
+/// backslashes, so a hostile value reaches the aws CLI as one literal argument.
+fn tags_json(s: &super::SqsQueue) -> String {
+    serde_json::to_string(&s.tags).unwrap_or_else(|_| "{}".into())
+}
+
+/// One read-back check per declared tag. A value that differs, or a tag that is missing
+/// (`text` prints `None`, which `spec_of` refuses as a declared value), sets `tags_drift`.
+/// A failed read exits 2 and never reaches a write.
+fn tag_checks(s: &super::SqsQueue) -> String {
+    s.tags
+        .iter()
+        .map(|(k, v)| {
+            format!(
+                "cur=\"$(aws sqs list-queue-tags --queue-url \"$url\" --region {r} --query {query} --output text 2>\"$errt\")\" \
+                 || {{ cat \"$errt\" >&2; rm -f \"$errf\" \"$errt\"; echo 'tags-read-failed' >&2; exit 2; }}\n         \
+                 [ \"$cur\" = {val} ] || tags_drift=1\n         ",
+                r = sh_squote(&s.region),
+                query = sh_squote(&format!("Tags.\"{k}\"")),
+                val = sh_squote(v),
+            )
+        })
+        .collect()
+}
+
 /// Converge one queue to its declaration. A queue that is absent is created with its
-/// attributes; a present queue is written only when one of the three attributes differs,
-/// so a second apply makes zero writes. A lookup or attribute read that fails for any
-/// other reason exits 2 and never creates a queue.
+/// attributes and tags; a present queue is written only when an attribute or a declared
+/// tag differs, so a second apply makes zero writes. A lookup or read that fails for any
+/// other reason exits 2 and never creates or writes.
 pub fn apply_script(resource: &Resource) -> String {
     let s = match spec_of(resource) {
         Ok(s) => s,
@@ -120,9 +145,15 @@ pub fn apply_script(resource: &Resource) -> String {
         return delete_script(&s);
     }
     let fifo_attr = if s.fifo { ",FifoQueue=true" } else { "" };
+    let create_tags = if s.tags.is_empty() {
+        String::new()
+    } else {
+        format!(" --tags {}", sh_squote(&tags_json(&s)))
+    };
     format!(
         "LC_ALL=C; export LC_ALL\n\
          errf=\"$(mktemp)\"\n\
+         errt=\"$(mktemp)\"\n\
          if url=\"$(aws sqs get-queue-url --queue-name {q} --region {r} --query QueueUrl --output text 2>\"$errf\")\"; then\n  \
          if attrs=\"$(aws sqs get-queue-attributes --queue-url \"$url\" --region {r} \
          --attribute-names VisibilityTimeout MessageRetentionPeriod ReceiveMessageWaitTimeSeconds \
@@ -130,27 +161,39 @@ pub fn apply_script(resource: &Resource) -> String {
          --output text 2>\"$errf\")\"; then\n    \
          set -- $attrs\n    \
          if [ \"$#\" -ne 3 ]; then\n      \
-         rm -f \"$errf\"; echo 'queue-attributes-malformed' >&2; exit 2\n    \
+         rm -f \"$errf\" \"$errt\"; echo 'queue-attributes-malformed' >&2; exit 2\n    \
          fi\n    \
          rm -f \"$errf\"\n    \
-         if [ \"$1\" = {vt} ] && [ \"$2\" = {ret} ] && [ \"$3\" = {rw} ]; then\n      \
+         changed=none\n    \
+         if [ \"$1\" != {vt} ] || [ \"$2\" != {ret} ] || [ \"$3\" != {rw} ]; then\n      \
+         aws sqs set-queue-attributes --queue-url \"$url\" --region {r} --attributes {attrs_decl} \
+         >/dev/null || {{ rm -f \"$errt\"; echo 'set-queue-attributes-failed' >&2; exit 2; }}\n      \
+         changed=attributes\n    \
+         fi\n    \
+         tags_drift=0\n    \
+         {tag_checks}\
+         if [ \"$tags_drift\" = 1 ]; then\n      \
+         aws sqs tag-queue --queue-url \"$url\" --region {r} --tags {tags_decl} >/dev/null \
+         || {{ rm -f \"$errt\"; echo 'tag-queue-failed' >&2; exit 2; }}\n      \
+         if [ \"$changed\" = none ]; then changed=tags; fi\n    \
+         fi\n    \
+         rm -f \"$errt\"\n    \
+         if [ \"$changed\" = none ]; then\n      \
          echo {unchanged}\n    \
          else\n      \
-         aws sqs set-queue-attributes --queue-url \"$url\" --region {r} --attributes {attrs_decl} \
-         >/dev/null || {{ echo 'set-queue-attributes-failed' >&2; exit 2; }}\n      \
-         echo {changed}\n    \
+         echo {queue_prefix}\" changed=$changed\"\n    \
          fi\n  \
          else\n    \
-         cat \"$errf\" >&2; rm -f \"$errf\"; echo 'queue-attributes-failed' >&2; exit 2\n  \
+         cat \"$errf\" >&2; rm -f \"$errf\" \"$errt\"; echo 'queue-attributes-failed' >&2; exit 2\n  \
          fi\n\
          else\n  \
          if grep -q 'AWS.SimpleQueueService.NonExistentQueue' \"$errf\"; then\n    \
-         rm -f \"$errf\"\n    \
-         aws sqs create-queue --queue-name {q} --region {r} --attributes {attrs_decl}{fifo} >/dev/null \
+         rm -f \"$errf\" \"$errt\"\n    \
+         aws sqs create-queue --queue-name {q} --region {r} --attributes {attrs_decl}{fifo}{create_tags} >/dev/null \
          || {{ echo 'create-queue-failed' >&2; exit 2; }}\n    \
          echo {created}\n  \
          else\n    \
-         cat \"$errf\" >&2; rm -f \"$errf\"; echo 'queue-lookup-failed' >&2; exit 2\n  \
+         cat \"$errf\" >&2; rm -f \"$errf\" \"$errt\"; echo 'queue-lookup-failed' >&2; exit 2\n  \
          fi\n\
          fi\n",
         q = sh_squote(&s.queue),
@@ -159,9 +202,12 @@ pub fn apply_script(resource: &Resource) -> String {
         ret = s.retention_s,
         rw = s.receive_wait_s,
         attrs_decl = sh_squote(&attr_pairs(&s)),
+        tags_decl = sh_squote(&tags_json(&s)),
+        tag_checks = tag_checks(&s),
         fifo = fifo_attr,
+        create_tags = create_tags,
         unchanged = sh_squote(&format!("queue={} unchanged", s.queue)),
-        changed = sh_squote(&format!("queue={} changed=attributes", s.queue)),
+        queue_prefix = sh_squote(&format!("queue={}", s.queue)),
         created = sh_squote(&format!("queue={} created", s.queue)),
     )
 }
