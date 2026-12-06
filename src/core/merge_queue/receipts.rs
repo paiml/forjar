@@ -38,8 +38,11 @@ pub fn is_trusted_poster(policy: &QueuePolicy, comment: &BotComment) -> bool {
         .any(|p| p.is_bot && p.login == comment.author_login && p.id == comment.author_id)
 }
 
+const VERDICT_PUNCT: &[char] = &[':', '.', ',', ';', '!', '(', ')', '[', ']', '*', '`'];
+
 fn parse_verdict_token(raw: &str) -> Option<Verdict> {
-    match raw.split_whitespace().next()? {
+    let token = raw.split_whitespace().next()?.trim_matches(VERDICT_PUNCT);
+    match token {
         "PASS" => Some(Verdict::Pass),
         "FAIL" => Some(Verdict::Fail),
         _ => None,

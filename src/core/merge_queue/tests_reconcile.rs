@@ -1,9 +1,9 @@
 //! Unit tests for the pure serial merge-queue reconciler and shadow verifier.
 
-use super::reconcile::{reconcile, verify_shadow_window};
+use super::reconcile::reconcile;
 use super::types::{
     BaseState, BotComment, CheckState, PrSnapshot, QueuePolicy, QueueState, ReconcileAction,
-    ShadowLedgerEntry, TrustedPoster,
+    TrustedPoster,
 };
 
 const SHA_1: &str = "1111111111111111111111111111111111111111";
@@ -314,108 +314,37 @@ fn excess_armed_prs_above_serial_cap_are_disarmed() {
     }));
 }
 
-fn ledger_entry(
-    ts: u64,
-    shadow: bool,
-    serial_violation: bool,
-    faults: Vec<&str>,
-) -> ShadowLedgerEntry {
-    ShadowLedgerEntry {
-        ts_epoch: ts,
-        repo: "acme/widget".into(),
-        shadow,
-        base_state: BaseState::Green,
-        in_flight_pr: None,
-        actions: vec![],
-        faults: faults.into_iter().map(String::from).collect(),
-        serial_violation,
-    }
-}
-
 #[test]
-fn shadow_check_refuses_empty_short_faulty_violation_and_non_shadow() {
-    // Anti-vacuity: empty ledger fails closed.
-    let empty = verify_shadow_window(&[], 7200);
-    assert!(!empty.passed);
-    assert!(empty.reasons.iter().any(|r| r.contains("empty_ledger")));
-
-    // Short span fails closed.
-    let short = verify_shadow_window(
-        &[
-            ledger_entry(1_000, true, false, vec![]),
-            ledger_entry(8_199, true, false, vec![]),
-        ],
-        7200,
+fn armed_and_behind_base_disarms_before_update() {
+    let policy = default_policy();
+    let mut pr = eligible_pr(10, SHA_1, 100);
+    pr.armed = true;
+    pr.behind_base = true;
+    let plan = reconcile(&policy, &green_state(), &[pr]);
+    assert_eq!(plan.in_flight_pr, Some(10));
+    assert!(!plan.serial_violation);
+    assert_eq!(
+        plan.actions,
+        vec![
+            ReconcileAction::Disarm {
+                pr: 10,
+                reason: "behind_base_before_update".into(),
+            },
+            ReconcileAction::UpdateBranch {
+                pr: 10,
+                expected_head_sha: SHA_1.into(),
+            },
+        ]
     );
-    assert!(!short.passed);
-    assert_eq!(short.span_secs, 7199);
 
-    // Faulty entry fails closed even when span >= min_secs.
-    let faulty = verify_shadow_window(
-        &[
-            ledger_entry(1_000, true, false, vec![]),
-            ledger_entry(9_000, true, false, vec!["invalid_policy"]),
-        ],
-        7200,
-    );
-    assert!(!faulty.passed);
-    assert!(faulty.reasons.iter().any(|r| r.contains("faults_recorded")));
-
-    // Serial violation fails closed.
-    let serial = verify_shadow_window(
-        &[
-            ledger_entry(1_000, true, true, vec![]),
-            ledger_entry(9_000, true, false, vec![]),
-        ],
-        7200,
-    );
-    assert!(!serial.passed);
-    assert!(serial
-        .reasons
-        .iter()
-        .any(|r| r.contains("serial_violation")));
-
-    // Non-shadow entry fails closed.
-    let non_shadow = verify_shadow_window(
-        &[
-            ledger_entry(1_000, false, false, vec![]),
-            ledger_entry(9_000, true, false, vec![]),
-        ],
-        7200,
-    );
-    assert!(!non_shadow.passed);
-    assert!(non_shadow
-        .reasons
-        .iter()
-        .any(|r| r.contains("non_shadow_entry")));
-
-    // Non-monotonic timestamps fail closed even when max_ts - min_ts >= min_secs.
-    let non_monotonic = verify_shadow_window(
-        &[
-            ledger_entry(1_000, true, false, vec![]),
-            ledger_entry(5_000, true, false, vec![]),
-            ledger_entry(4_999, true, false, vec![]),
-            ledger_entry(8_200, true, false, vec![]),
-        ],
-        7200,
-    );
-    assert!(!non_monotonic.passed);
-    assert!(non_monotonic
-        .reasons
-        .iter()
-        .any(|r| r.contains("non_monotonic_timestamp")));
-
-    // Exact boundary span with clean shadow entries passes!
-    let ok = verify_shadow_window(
-        &[
-            ledger_entry(1_000, true, false, vec![]),
-            ledger_entry(8_200, true, false, vec![]),
-        ],
-        7200,
-    );
-    assert!(ok.passed);
-    assert_eq!(ok.span_secs, 7200);
-    assert!(ok.reasons.is_empty());
+    // Same guarantee when the PR is also tracked via `state.in_flight_pr`.
+    let mut state = green_state();
+    state.in_flight_pr = Some(10);
+    let mut pr_in_flight = eligible_pr(10, SHA_1, 100);
+    pr_in_flight.armed = true;
+    pr_in_flight.behind_base = true;
+    let plan_if = reconcile(&policy, &state, &[pr_in_flight]);
+    assert_eq!(plan_if.actions, plan.actions);
 }
 
 #[test]

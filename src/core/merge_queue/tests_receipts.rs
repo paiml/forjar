@@ -439,3 +439,28 @@ fn receipt_edge_cases_veto_without_lane_and_out_of_order_timestamps() {
     assert_eq!(eval.uncleared_fails, vec!["lane-y"]);
     assert_eq!(eval.non_author_passes, vec!["lane-x"]);
 }
+
+#[test]
+fn punctuated_fail_tokens_recognized_in_header_and_body_veto() {
+    let policy = policy_with_bots();
+    for raw in ["FAIL:", "FAIL.", "FAIL!", "**FAIL**", "`FAIL`"] {
+        let header_fail = bot_comment(
+            "review-bot-a",
+            1001,
+            100,
+            &receipt_body("lane-x", SHA_A, raw),
+        );
+        let parsed = parse_receipt(&header_fail, SHA_A).expect("punctuated header FAIL");
+        assert_eq!(parsed.verdict, Verdict::Fail, "raw={raw}");
+
+        let body_veto = bot_comment(
+            "review-bot-a",
+            1001,
+            200,
+            &format!("LANE: lane-x\nHEAD: {SHA_A}\nVERDICT: PASS\ndetails\nVERDICT: {raw}\n"),
+        );
+        let eval = evaluate_receipts(&policy, &base_pr(vec![body_veto]));
+        assert!(!eval.valid, "veto failed for raw={raw}");
+        assert_eq!(eval.uncleared_fails, vec!["lane-x"]);
+    }
+}

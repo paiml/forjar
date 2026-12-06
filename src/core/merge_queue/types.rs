@@ -15,6 +15,7 @@ fn default_true() -> bool {
 
 /// A pinned trusted bot account allowed to emit review verdict receipts.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct TrustedPoster {
     pub login: String,
     pub id: u64,
@@ -24,6 +25,7 @@ pub struct TrustedPoster {
 
 /// Merge queue reconciliation policy loaded from YAML/JSON.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct QueuePolicy {
     /// Maximum concurrently in-flight / armed PRs (default 1: strict serial).
     #[serde(default = "default_one")]
@@ -91,6 +93,7 @@ pub enum CheckState {
 
 /// A comment observed on a PR.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct BotComment {
     pub author_login: String,
     pub author_id: u64,
@@ -101,6 +104,7 @@ pub struct BotComment {
 
 /// Snapshot of a single open PR at a reconcile tick.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct PrSnapshot {
     pub number: u64,
     pub head_sha: String,
@@ -128,6 +132,7 @@ pub struct PrSnapshot {
 
 /// Repository-level merge queue state at one reconcile tick.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct QueueState {
     pub repo: String,
     pub base_state: BaseState,
@@ -138,6 +143,7 @@ pub struct QueueState {
 
 /// Combined JSON input accepted on stdin by `forjar merge-queue reconcile`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct QueueInput {
     pub state: QueueState,
     #[serde(default)]
@@ -235,6 +241,7 @@ impl ReconcilePlan {
 
 /// One JSONL record appended to the merge-queue shadow ledger.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ShadowLedgerEntry {
     pub ts_epoch: u64,
     pub repo: String,

@@ -43,30 +43,45 @@ fn eligibility_blocker(
     None
 }
 
-fn action_for_in_flight(pr: &PrSnapshot) -> ReconcileAction {
+fn push_in_flight_actions(
+    pr: &PrSnapshot,
+    disarms: &mut Vec<ReconcileAction>,
+    slot_actions: &mut Vec<ReconcileAction>,
+) {
     if pr.behind_base {
-        return ReconcileAction::UpdateBranch {
+        // TOCTOU guard: disarm auto-merge BEFORE updating branch HEAD so an
+        // unreviewed post-update commit can never merge automatically.
+        if pr.armed {
+            disarms.push(ReconcileAction::Disarm {
+                pr: pr.number,
+                reason: "behind_base_before_update".to_string(),
+            });
+        }
+        slot_actions.push(ReconcileAction::UpdateBranch {
             pr: pr.number,
             expected_head_sha: pr.head_sha.clone(),
-        };
+        });
+        return;
     }
     if pr.armed {
-        return ReconcileAction::Noop {
+        slot_actions.push(ReconcileAction::Noop {
             pr: pr.number,
             reason: "already_armed".to_string(),
-        };
+        });
+        return;
     }
     if pr.checks == CheckState::Green {
-        return ReconcileAction::Arm {
+        slot_actions.push(ReconcileAction::Arm {
             pr: pr.number,
             expected_head_sha: pr.head_sha.clone(),
             reason: "in_flight_ready".to_string(),
-        };
+        });
+        return;
     }
-    ReconcileAction::Noop {
+    slot_actions.push(ReconcileAction::Noop {
         pr: pr.number,
         reason: "checks_pending".to_string(),
-    }
+    });
 }
 
 fn action_for_eligible_unarmed(
@@ -117,7 +132,7 @@ fn claim_existing_slots(
     {
         handled.insert(pr.number);
         active_slots.push(pr.number);
-        slot_actions.push(action_for_in_flight(pr));
+        push_in_flight_actions(pr, disarms, slot_actions);
     }
 
     for pr in eligible.iter().copied() {
@@ -126,7 +141,7 @@ fn claim_existing_slots(
         }
         if active_slots.len() < policy.max_in_flight {
             active_slots.push(pr.number);
-            slot_actions.push(action_for_in_flight(pr));
+            push_in_flight_actions(pr, disarms, slot_actions);
         } else {
             disarms.push(ReconcileAction::Disarm {
                 pr: pr.number,
@@ -136,6 +151,22 @@ fn claim_existing_slots(
     }
 
     (active_slots, handled)
+}
+
+fn count_post_reconcile_armed(prs: &[PrSnapshot], actions: &[ReconcileAction]) -> usize {
+    let mut armed: BTreeSet<u64> = prs.iter().filter(|p| p.armed).map(|p| p.number).collect();
+    for action in actions {
+        match action {
+            ReconcileAction::Disarm { pr, .. } => {
+                armed.remove(pr);
+            }
+            ReconcileAction::Arm { pr, .. } => {
+                armed.insert(*pr);
+            }
+            _ => {}
+        }
+    }
+    armed.len()
 }
 
 /// Compute the deterministic merge-queue reconcile plan for one tick.
@@ -196,10 +227,14 @@ pub fn reconcile(policy: &QueuePolicy, state: &QueueState, prs: &[PrSnapshot]) -
         ));
     }
 
-    let serial_violation = active_slots.len() > policy.max_in_flight;
     let mut actions = disarms;
     actions.extend(slot_actions);
     actions.extend(other_actions);
+
+    let input_armed_count = prs.iter().filter(|p| p.armed).count();
+    let post_armed_count = count_post_reconcile_armed(prs, &actions);
+    let serial_violation =
+        input_armed_count > policy.max_in_flight || post_armed_count > policy.max_in_flight;
 
     ReconcilePlan {
         repo: state.repo.clone(),
@@ -212,7 +247,36 @@ pub fn reconcile(policy: &QueuePolicy, state: &QueueState, prs: &[PrSnapshot]) -
     }
 }
 
-fn check_ledger_entry(entry: &ShadowLedgerEntry, prev_ts: Option<u64>, reasons: &mut Vec<String>) {
+fn check_entry_repo(
+    entry: &ShadowLedgerEntry,
+    expected_repo: &mut Option<String>,
+    reasons: &mut Vec<String>,
+) {
+    let repo = entry.repo.trim();
+    if repo.is_empty() {
+        reasons.push(format!(
+            "empty_repo: entry at ts={} has empty repo",
+            entry.ts_epoch
+        ));
+        return;
+    }
+    match expected_repo.as_deref() {
+        Some(first) if repo != first => reasons.push(format!(
+            "mixed_repo: entry at ts={} has repo '{repo}' != '{first}'",
+            entry.ts_epoch
+        )),
+        Some(_) => {}
+        None => *expected_repo = Some(repo.to_string()),
+    }
+}
+
+fn check_ledger_entry(
+    entry: &ShadowLedgerEntry,
+    prev_ts: Option<u64>,
+    expected_repo: &mut Option<String>,
+    reasons: &mut Vec<String>,
+) {
+    check_entry_repo(entry, expected_repo, reasons);
     if let Some(prev) = prev_ts.filter(|&p| entry.ts_epoch < p) {
         reasons.push(format!(
             "non_monotonic_timestamp: entry ts={} < previous ts={prev}",
@@ -245,6 +309,7 @@ fn check_ledger_entry(entry: &ShadowLedgerEntry, prev_ts: Option<u64>, reasons: 
 ///
 /// Fails closed if:
 /// - `entries` is empty (anti-vacuity),
+/// - any entry has an empty `repo` or a different `repo` than the first entry,
 /// - any entry timestamp moves backwards (`entry.ts_epoch < prev_ts`),
 /// - timestamp span `max_ts - min_ts < min_secs`,
 /// - any entry has `shadow == false`,
@@ -264,12 +329,13 @@ pub fn verify_shadow_window(entries: &[ShadowLedgerEntry], min_secs: u64) -> Sha
     let mut min_ts = u64::MAX;
     let mut max_ts = 0u64;
     let mut prev_ts: Option<u64> = None;
+    let mut expected_repo: Option<String> = None;
     let mut reasons = Vec::new();
 
     for entry in entries {
         min_ts = min_ts.min(entry.ts_epoch);
         max_ts = max_ts.max(entry.ts_epoch);
-        check_ledger_entry(entry, prev_ts, &mut reasons);
+        check_ledger_entry(entry, prev_ts, &mut expected_repo, &mut reasons);
         prev_ts = Some(entry.ts_epoch);
     }
 

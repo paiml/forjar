@@ -18,3 +18,5 @@ pub use types::{
 mod tests_receipts;
 #[cfg(test)]
 mod tests_reconcile;
+#[cfg(test)]
+mod tests_shadow;
