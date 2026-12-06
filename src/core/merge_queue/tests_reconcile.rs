@@ -389,6 +389,22 @@ fn shadow_check_refuses_empty_short_faulty_violation_and_non_shadow() {
         .iter()
         .any(|r| r.contains("non_shadow_entry")));
 
+    // Non-monotonic timestamps fail closed even when max_ts - min_ts >= min_secs.
+    let non_monotonic = verify_shadow_window(
+        &[
+            ledger_entry(1_000, true, false, vec![]),
+            ledger_entry(5_000, true, false, vec![]),
+            ledger_entry(4_999, true, false, vec![]),
+            ledger_entry(8_200, true, false, vec![]),
+        ],
+        7200,
+    );
+    assert!(!non_monotonic.passed);
+    assert!(non_monotonic
+        .reasons
+        .iter()
+        .any(|r| r.contains("non_monotonic_timestamp")));
+
     // Exact boundary span with clean shadow entries passes!
     let ok = verify_shadow_window(
         &[

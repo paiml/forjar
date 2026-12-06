@@ -37,7 +37,7 @@ fn sample_input(now_epoch: u64) -> QueueInput {
                 author_login: "review-bot-a".into(),
                 author_id: 1001,
                 is_bot: true,
-                created_at_epoch: now_epoch - 5,
+                created_at_epoch: now_epoch.saturating_sub(5),
                 body: format!("LANE: review-a\nHEAD: {SHA_1}\nVERDICT: PASS\n"),
             }],
             hold: false,
@@ -48,14 +48,15 @@ fn sample_input(now_epoch: u64) -> QueueInput {
 }
 
 #[test]
-fn reconcile_writes_plan_appends_ledger_and_shadow_check_passes() {
+fn reconcile_stamps_wall_clock_and_rejects_forged_stdin_window() {
     let dir = tempfile::tempdir().expect("tempdir");
     let policy_path = dir.path().join("policy.yaml");
     let ledger_path = dir.path().join("nested").join("ledger.jsonl");
     std::fs::write(&policy_path, sample_policy_yaml()).expect("write policy");
 
-    for ts in [1_000u64, 8_200u64] {
-        let json_in = serde_json::to_string(&sample_input(ts)).expect("json");
+    // Supplying forged stdin timestamps (0 and 7200) must NOT forge a 7200s ledger span.
+    for forged_ts in [0u64, 7_200u64] {
+        let json_in = serde_json::to_string(&sample_input(forged_ts)).expect("json");
         let mut reader = Cursor::new(json_in.as_bytes());
         let mut out = Vec::new();
         run_reconcile(
@@ -73,11 +74,43 @@ fn reconcile_writes_plan_appends_ledger_and_shadow_check_passes() {
 
     let entries = read_ledger_entries(&ledger_path).expect("read ledger");
     assert_eq!(entries.len(), 2);
+    assert!(entries[0].ts_epoch > 1_000_000_000);
+    assert!(entries[1].ts_epoch >= entries[0].ts_epoch);
 
-    let mut check_out = Vec::new();
-    run_shadow_check(&ledger_path, 7200, &mut check_out).expect("shadow check pass");
-    let check_json = String::from_utf8(check_out).expect("utf8");
-    assert!(check_json.contains("\"passed\": true"));
+    let mut check_fail = Vec::new();
+    let err =
+        run_shadow_check(&ledger_path, 7200, &mut check_fail).expect_err("forged span must fail");
+    assert!(err.contains("insufficient_window"));
+
+    let mut check_zero = Vec::new();
+    run_shadow_check(&ledger_path, 0, &mut check_zero).expect("zero min_secs passes");
+    assert!(String::from_utf8(check_zero)
+        .expect("utf8")
+        .contains("\"passed\": true"));
+
+    // A genuine monotonic ledger spanning 7200s passes shadow-check.
+    let soak_ledger = dir.path().join("soak.jsonl");
+    for ts in [1_000u64, 8_200u64] {
+        append_ledger_entry(
+            &soak_ledger,
+            &ShadowLedgerEntry {
+                ts_epoch: ts,
+                repo: "acme/widget".into(),
+                shadow: true,
+                base_state: BaseState::Green,
+                in_flight_pr: None,
+                actions: vec![],
+                faults: vec![],
+                serial_violation: false,
+            },
+        )
+        .expect("append");
+    }
+    let mut check_soak = Vec::new();
+    run_shadow_check(&soak_ledger, 7200, &mut check_soak).expect("7200s soak passes");
+    assert!(String::from_utf8(check_soak)
+        .expect("utf8")
+        .contains("\"passed\": true"));
 }
 
 #[test]

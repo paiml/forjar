@@ -152,6 +152,9 @@ pub fn reconcile(policy: &QueuePolicy, state: &QueueState, prs: &[PrSnapshot]) -
         };
     }
 
+    // FIFO among eligible PRs: oldest ready PR by (created_at_epoch, number)
+    // wins the serial slot; pending or ineligible older PRs do not head-of-line
+    // block ready PRs.
     let mut sorted: Vec<&PrSnapshot> = prs.iter().collect();
     sorted.sort_by_key(|p| (p.created_at_epoch, p.number));
 
@@ -209,10 +212,40 @@ pub fn reconcile(policy: &QueuePolicy, state: &QueueState, prs: &[PrSnapshot]) -
     }
 }
 
+fn check_ledger_entry(entry: &ShadowLedgerEntry, prev_ts: Option<u64>, reasons: &mut Vec<String>) {
+    if let Some(prev) = prev_ts.filter(|&p| entry.ts_epoch < p) {
+        reasons.push(format!(
+            "non_monotonic_timestamp: entry ts={} < previous ts={prev}",
+            entry.ts_epoch
+        ));
+    }
+    if !entry.shadow {
+        reasons.push(format!(
+            "non_shadow_entry: entry at ts={} had shadow=false",
+            entry.ts_epoch
+        ));
+    }
+    if entry.serial_violation {
+        reasons.push(format!(
+            "serial_violation: entry at ts={} violated serial cap",
+            entry.ts_epoch
+        ));
+    }
+    if !entry.faults.is_empty() {
+        reasons.push(format!(
+            "faults_recorded: entry at ts={} had {} fault(s): {}",
+            entry.ts_epoch,
+            entry.faults.len(),
+            entry.faults.join(", ")
+        ));
+    }
+}
+
 /// Verify that a shadow ledger satisfies the soak duration with zero faults.
 ///
 /// Fails closed if:
 /// - `entries` is empty (anti-vacuity),
+/// - any entry timestamp moves backwards (`entry.ts_epoch < prev_ts`),
 /// - timestamp span `max_ts - min_ts < min_secs`,
 /// - any entry has `shadow == false`,
 /// - any entry has `serial_violation == true`, or
@@ -230,31 +263,14 @@ pub fn verify_shadow_window(entries: &[ShadowLedgerEntry], min_secs: u64) -> Sha
 
     let mut min_ts = u64::MAX;
     let mut max_ts = 0u64;
+    let mut prev_ts: Option<u64> = None;
     let mut reasons = Vec::new();
 
     for entry in entries {
         min_ts = min_ts.min(entry.ts_epoch);
         max_ts = max_ts.max(entry.ts_epoch);
-        if !entry.shadow {
-            reasons.push(format!(
-                "non_shadow_entry: entry at ts={} had shadow=false",
-                entry.ts_epoch
-            ));
-        }
-        if entry.serial_violation {
-            reasons.push(format!(
-                "serial_violation: entry at ts={} violated serial cap",
-                entry.ts_epoch
-            ));
-        }
-        if !entry.faults.is_empty() {
-            reasons.push(format!(
-                "faults_recorded: entry at ts={} had {} fault(s): {}",
-                entry.ts_epoch,
-                entry.faults.len(),
-                entry.faults.join(", ")
-            ));
-        }
+        check_ledger_entry(entry, prev_ts, &mut reasons);
+        prev_ts = Some(entry.ts_epoch);
     }
 
     let span_secs = max_ts.saturating_sub(min_ts);

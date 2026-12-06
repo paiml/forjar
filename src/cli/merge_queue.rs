@@ -1,7 +1,9 @@
 //! Thin CLI handlers for `forjar merge-queue`.
 //!
 //! All merge-queue decision logic lives in `crate::core::merge_queue`.
-//! This module handles YAML/JSON/JSONL I/O only and never mutates GitHub.
+//! This module handles YAML/JSON/JSONL I/O only and never mutates GitHub:
+//! `--apply` emits a live-mode plan (`shadow = false`) on stdout for an
+//! external adapter to actuate.
 
 use super::commands::MergeQueueCmd;
 use crate::core::merge_queue::{
@@ -11,6 +13,7 @@ use crate::core::merge_queue::{
 use std::fs::{self, OpenOptions};
 use std::io::{self, Read, Write};
 use std::path::Path;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Dispatch `forjar merge-queue <subcommand>`.
 pub(crate) fn dispatch_merge_queue(cmd: MergeQueueCmd) -> Result<(), String> {
@@ -23,6 +26,8 @@ pub(crate) fn dispatch_merge_queue(cmd: MergeQueueCmd) -> Result<(), String> {
         } => {
             let mut stdin = io::stdin().lock();
             let mut stdout = io::stdout().lock();
+            // `--apply` emits a live-mode plan (`shadow = false`) without mutating
+            // GitHub directly; an external adapter performs actuation.
             run_reconcile(&policy, ledger.as_deref(), !apply, &mut stdin, &mut stdout)
         }
         MergeQueueCmd::ShadowCheck { ledger, min_secs } => {
@@ -85,7 +90,18 @@ fn write_shadow_check_json(result: &ShadowCheckResult, out: &mut dyn Write) -> R
     writeln!(out, "{json}").map_err(|e| format!("failed to write shadow-check result: {e}"))
 }
 
+fn host_wall_clock_epoch() -> Result<u64, String> {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .map_err(|e| format!("host wall clock precedes UNIX_EPOCH: {e}"))
+}
+
 /// Execute `merge-queue reconcile` with injectable reader/writer for testing.
+///
+/// Ledger entries are always stamped from the host wall clock (`SystemTime::now`),
+/// never from caller-supplied `input.state.now_epoch`, so shadow soak windows
+/// cannot be forged via stdin timestamps.
 pub(crate) fn run_reconcile(
     policy_path: &Path,
     ledger_path: Option<&Path>,
@@ -107,7 +123,8 @@ pub(crate) fn run_reconcile(
     write_plan_json(&plan, writer)?;
 
     if let Some(path) = ledger_path {
-        append_ledger_entry(path, &plan.to_ledger_entry(input.state.now_epoch))?;
+        let wall_ts = host_wall_clock_epoch()?;
+        append_ledger_entry(path, &plan.to_ledger_entry(wall_ts))?;
     }
 
     if !plan.faults.is_empty() {

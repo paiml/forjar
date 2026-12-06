@@ -17,7 +17,7 @@ pub enum MergeQueueCmd {
         /// Run in shadow mode (default; never authorizes live mutations)
         #[arg(long, conflicts_with = "apply")]
         shadow: bool,
-        /// Emit an apply-mode plan (pure stdout JSON; never mutates GitHub)
+        /// Emit a live-mode plan (shadow=false) without mutating GitHub directly; external adapter performs actuation
         #[arg(long, conflicts_with = "shadow")]
         apply: bool,
     },

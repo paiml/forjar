@@ -89,13 +89,14 @@ fn queue_input_json(now_epoch: u64) -> String {
 }
 
 #[test]
-fn cli_reconcile_defaults_to_shadow_and_shadow_check_verifies_window() {
+fn cli_reconcile_stamps_wall_clock_so_forged_stdin_cannot_pass_7200s_shadow_check() {
     let dir = tempfile::tempdir().expect("tempdir");
     let policy = dir.path().join("policy.yaml");
     let ledger = dir.path().join("shadow.jsonl");
     std::fs::write(&policy, policy_yaml()).expect("write policy");
 
-    for ts in [1_000u64, 8_200u64] {
+    // Two reconcile runs supplying forged stdin now_epoch values (0 and 7200).
+    for forged_ts in [0u64, 7_200u64] {
         let mut child = Command::new(forjar_bin())
             .args([
                 "merge-queue",
@@ -104,6 +105,7 @@ fn cli_reconcile_defaults_to_shadow_and_shadow_check_verifies_window() {
                 policy.to_str().expect("utf8"),
                 "--ledger",
                 ledger.to_str().expect("utf8"),
+                "--shadow",
             ])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -114,7 +116,7 @@ fn cli_reconcile_defaults_to_shadow_and_shadow_check_verifies_window() {
             .stdin
             .as_mut()
             .expect("stdin")
-            .write_all(queue_input_json(ts).as_bytes())
+            .write_all(queue_input_json(forged_ts).as_bytes())
             .expect("write stdin");
         let output = child.wait_with_output().expect("wait");
         assert!(
@@ -130,7 +132,32 @@ fn cli_reconcile_defaults_to_shadow_and_shadow_check_verifies_window() {
         assert_eq!(plan["actions"][1]["action"], "wait_in_flight");
     }
 
-    // Default --min-secs (7200) must PASS on [1000, 8200].
+    // Wall-clock span is ~0s, so --min-secs 7200 MUST FAIL CLOSED!
+    let forged_fail = Command::new(forjar_bin())
+        .args([
+            "merge-queue",
+            "shadow-check",
+            "--ledger",
+            ledger.to_str().expect("utf8"),
+            "--min-secs",
+            "7200",
+        ])
+        .output()
+        .expect("shadow-check");
+    assert!(!forged_fail.status.success());
+    let stderr = String::from_utf8_lossy(&forged_fail.stderr);
+    assert!(stderr.contains("insufficient_window"), "stderr: {stderr}");
+}
+
+#[test]
+fn cli_shadow_check_verifies_monotonic_7200s_ledger_and_rejects_backwards_ts() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let ledger = dir.path().join("soak.jsonl");
+    let line_a = r#"{"ts_epoch":1000,"repo":"acme/widget","shadow":true,"base_state":"green","in_flight_pr":null,"actions":[],"faults":[],"serial_violation":false}"#;
+    let line_b = r#"{"ts_epoch":8200,"repo":"acme/widget","shadow":true,"base_state":"green","in_flight_pr":null,"actions":[],"faults":[],"serial_violation":false}"#;
+    std::fs::write(&ledger, format!("{line_a}\n{line_b}\n")).expect("write soak ledger");
+
+    // Default --min-secs (7200) must PASS on monotonic [1000, 8200].
     let ok = Command::new(forjar_bin())
         .args([
             "merge-queue",
@@ -165,6 +192,27 @@ fn cli_reconcile_defaults_to_shadow_and_shadow_check_verifies_window() {
     assert!(!fail.status.success());
     let stderr = String::from_utf8_lossy(&fail.stderr);
     assert!(stderr.contains("insufficient_window"), "stderr: {stderr}");
+
+    // Non-monotonic ledger [8200, 1000] must FAIL even though span is 7200.
+    let reversed = dir.path().join("reversed.jsonl");
+    std::fs::write(&reversed, format!("{line_b}\n{line_a}\n")).expect("write reversed");
+    let rev_fail = Command::new(forjar_bin())
+        .args([
+            "merge-queue",
+            "shadow-check",
+            "--ledger",
+            reversed.to_str().expect("utf8"),
+            "--min-secs",
+            "7200",
+        ])
+        .output()
+        .expect("shadow-check");
+    assert!(!rev_fail.status.success());
+    let rev_stderr = String::from_utf8_lossy(&rev_fail.stderr);
+    assert!(
+        rev_stderr.contains("non_monotonic_timestamp"),
+        "stderr: {rev_stderr}"
+    );
 }
 
 #[test]
