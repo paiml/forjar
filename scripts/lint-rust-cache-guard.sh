@@ -949,13 +949,18 @@ YML
     mkdir -p "$tmp/unreadable/.github/workflows"
     cp "$tmp/good/.github/workflows/ci.yml" "$tmp/unreadable/.github/workflows/good.yml"
     cp "$tmp/good/.github/workflows/ci.yml" "$tmp/unreadable/.github/workflows/locked.yml"
-    chmod 000 "$tmp/unreadable/.github/workflows/locked.yml"
-    if scan "$tmp/unreadable" >/dev/null 2>&1; then
+    # A dangling link, not chmod 000: root reads a mode-000 file, so a chmod case
+    # passes or fails by who runs it. Require the named unreadable refusal.
+    rm -f "${tmp:?}/unreadable/.github/workflows/locked.yml"
+    ln -s "${tmp:?}/unreadable/no-such-target.yml" "${tmp:?}/unreadable/.github/workflows/locked.yml"
+    local ur urc=0
+    ur=$(scan "$tmp/unreadable" 2>&1) || urc=$?
+    if [ "$urc" -eq 0 ]; then
         printf '  FAIL unreadable workflow file was silently skipped\n'; rc=1
     else
-        printf '  ok   unreadable-workflow-fails-closed -> fail\n'
+        case "$ur" in *'is unreadable'*) printf '  ok   unreadable-workflow-fails-closed -> fail\n' ;;
+            *) printf '  FAIL unreadable workflow not named as unreadable\n'; rc=1 ;; esac
     fi
-    chmod 644 "$tmp/unreadable/.github/workflows/locked.yml"
 
     if [ "$rc" -ne 0 ]; then
         printf 'lint-rust-cache-guard --selftest: NO-GO — the instrument is broken\n' >&2
