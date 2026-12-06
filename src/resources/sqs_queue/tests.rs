@@ -305,11 +305,12 @@ fn run_logged_aws(script: String, mode: &str) -> (i32, String) {
          printf '%s\\n' \"$*\" >> \"$FAKE_LOG\"\n\
          case \"$2\" in\n  \
          get-queue-url)\n    \
+         case \"$*\" in *gh-dlq*) echo https://sqs.us-east-1.amazonaws.com/1/gh-dlq; exit 0;; esac\n    \
          if [ \"$FAKE_AWS\" = missing ]; then\n      \
          echo 'An error occurred (AWS.SimpleQueueService.NonExistentQueue) when calling the GetQueueUrl operation' >&2; exit 254\n    \
          fi\n    \
          echo https://sqs.us-east-1.amazonaws.com/1/gh-agents; exit 0;;\n  \
-         get-queue-attributes) printf '30\\t345600\\t0\\n'; exit 0;;\n  \
+         get-queue-attributes) case \"$*\" in *QueueArn*) echo arn:aws:sqs:us-east-1:1:gh-dlq; exit 0;; esac; printf '30\\t345600\\t0\\n'; exit 0;;\n  \
          create-queue) echo https://sqs.us-east-1.amazonaws.com/1/gh-agents; exit 0;;\n  \
          list-queue-tags) if [ \"$FAKE_TAG\" = FAIL ]; then echo boom >&2; exit 1; fi; printf '%s\\n' \"$FAKE_TAG\"; exit 0;;\n  \
          set-queue-attributes|delete-queue|tag-queue) exit 0;;\n  \
@@ -450,4 +451,30 @@ fn tag_keys_outside_the_aws_alphabet_and_the_none_value_are_refused() {
     let mut r = res();
     r.sqs.tags.insert("Owner".into(), "None".into());
     assert!(super::spec_of(&r).is_err());
+}
+
+#[cfg(unix)]
+#[test]
+fn create_with_a_dlq_sets_the_redrive_policy_from_the_dlq_arn() {
+    let mut r = res();
+    r.sqs.dlq = Some("gh-dlq".into());
+    r.sqs.max_receive = Some(5);
+    let (rc, log) = run_logged_aws(apply_script(&r), "missing");
+    assert_eq!(rc, 0, "{log}");
+    assert!(log.contains("arn:aws:sqs:us-east-1:1:gh-dlq"), "{log}");
+    assert!(log.contains("RedrivePolicy"), "{log}");
+    assert!(log.contains("maxReceiveCount"), "{log}");
+}
+
+#[cfg(unix)]
+#[test]
+fn present_queue_without_the_redrive_policy_gets_it_written() {
+    let mut r = res();
+    r.sqs.dlq = Some("gh-dlq".into());
+    r.sqs.max_receive = Some(5);
+    let (rc, log) = run_logged_aws(apply_script(&r), "present");
+    assert_eq!(rc, 0, "{log}");
+    assert!(log.contains("set-queue-attributes"), "{log}");
+    assert!(log.contains("maxReceiveCount"), "{log}");
+    assert!(log.contains("queue=gh-agents changed=redrive"), "{log}");
 }
