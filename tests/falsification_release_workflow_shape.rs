@@ -481,104 +481,110 @@ fn rule7_binary_release_concurrency_and_backfill_prerelease() {
             .join("\n")
     };
     let ensure = live_of("ensure-release");
-    let create = ensure
-        .lines()
-        .position(|l| l.contains("gh release create"))
-        .expect("FS-1540 rule 7: ensure-release has no live `gh release create`");
-    let create_cmd = ensure.lines().skip(create).collect::<Vec<_>>().join(" ");
-    let create_cmd = create_cmd.split("fi").next().unwrap_or("");
-    for t in ["--draft", "--latest=false", "--verify-tag"] {
-        assert!(
-            create_cmd.split_whitespace().any(|x| x == t),
-            "FS-1540 rule 7: backfill create lacks `{t}`: {create_cmd}"
-        );
-    }
-    assert!(
-        !create_cmd.contains("--prerelease")
-            && !create_cmd.split_whitespace().any(|x| x == "--latest"),
-        "FS-1540 rule 7: backfill create must be neither a prerelease nor Latest: {create_cmd}"
-    );
-    for out in [
-        "owned=true",
-        "owned=false",
-        "latest_before=",
-        "owned: ${{ steps.create.outputs.owned }}",
-        "isDraft",
-    ] {
-        assert!(
-            ensure.contains(out),
-            "FS-1540 rule 7: ensure-release lacks `{out}`:\n{ensure}"
-        );
-    }
+    let publish = live_of("publish-backfill");
+    let summary = live_of("summary");
 
-    let publish = job_block(&text, "publish-backfill");
-    let live = live_of("publish-backfill");
-    let edit = live
+    // Table: (job text, fragment that MUST be on a live line, why).
+    let must: [(&str, &str, &str); 24] = [
+        (&ensure, "owned: ${{ steps.create.outputs.owned }}", "owned output wired"),
+        (&ensure, "latest_before: ${{ steps.create.outputs.latest_before }}", "latest_before output wired"),
+        (&ensure, "latest_before=\"$(gh api \"repos/$REPO/releases/latest\" --jq .tag_name)\"", "latest_before is read, error not swallowed"),
+        (&ensure, "[ -n \"$latest_before\" ] || { echo \"::error::releases/latest is empty\"; exit 1; }", "empty latest_before fails"),
+        (&ensure, "echo \"latest_before=$latest_before\" >> \"$GITHUB_OUTPUT\"", "latest_before is exported"),
+        (&ensure, "echo \"owned=false\" >> \"$GITHUB_OUTPUT\"", "owned defaults false"),
+        (&ensure, "gh release list --repo \"$REPO\" --limit 1000 --json tagName,isDraft,isPrerelease", "one read of draft AND prerelease state"),
+        (&ensure, "\"prerelease=false draft=true\")", "only a plain draft is finished"),
+        (&ensure, "\"prerelease=true draft=true\")", "a prerelease draft is refused"),
+        (&ensure, "never promotes one", "the refusal is reported"),
+        (&ensure, "\"\")", "an absent release is created"),
+        (&ensure, "gh release create \"$TAG\"", "create"),
+        (&ensure, "TAG: ${{ steps.tag.outputs.tag }}", "tag via env"),
+        (&publish, "TAG: ${{ needs.ensure-release.outputs.tag }}", "tag via env"),
+        (&publish, "LATEST_BEFORE: ${{ needs.ensure-release.outputs.latest_before }}", "latest_before via env"),
+        (&publish, "gh release edit \"$TAG\" --draft=false --prerelease=false --latest=false --repo \"$REPO\"", "un-draft, never Latest"),
+        (&publish, "[ \"$state\" = \"draft=false prerelease=false\" ] || { echo \"::error::$TAG is $state\"; exit 1; }", "post-edit state is asserted"),
+        (&publish, "latest=\"$(gh api \"repos/$REPO/releases/latest\" --jq .tag_name)\"", "Latest re-read, error not swallowed"),
+        (&publish, "if [ -z \"$latest\" ] || [ \"$latest\" != \"$LATEST_BEFORE\" ]; then", "Latest invariance"),
+        (&publish, "timeout-minutes:", "bounded"),
+        (&publish, "needs: [ensure-release, build, checksums]", "waits for assets"),
+        (&publish, "if: needs.ensure-release.outputs.owned == 'true' && needs.build.result == 'success' && needs.checksums.result == 'success'", "fail-closed if"),
+        (&summary, "needs: [ensure-release, build, publish-backfill]", "summary waits"),
+        (&ensure, "--latest=false", "backfill is never Latest"),
+    ];
+    for (body, frag, why) in must {
+        assert!(
+            body.contains(frag),
+            "FS-1540 rule 7: missing `{frag}` ({why})"
+        );
+    }
+    // Banned in either job: swallowed errors, a `--prerelease` flag, a bare
+    // `--latest`, and the old isDraft-only read.
+    for (name, body) in [("ensure-release", &ensure), ("publish-backfill", &publish)] {
+        for banned in [
+            "|| true",
+            "|| echo",
+            "2>/dev/null",
+            "--prerelease \\",
+            "--json isDraft --jq",
+            "${{ needs.ensure-release.outputs.tag }}\"",
+            "${{ steps.tag.outputs.tag }}\"",
+        ] {
+            assert!(
+                !body.contains(banned),
+                "FS-1540 rule 7: `{banned}` in {name}"
+            );
+        }
+        for l in body
+            .lines()
+            .filter(|l| l.contains("gh release create") || l.contains("gh release edit"))
+        {
+            assert!(
+                !l.split_whitespace().any(|x| x == "--latest"),
+                "bare --latest in {name}: {l}"
+            );
+        }
+        // No expression is interpolated into run: text; env: lines only.
+        for l in body.lines().filter(|l| l.contains("${{")) {
+            let t = l.trim_start();
+            assert!(
+                t.starts_with("TAG:")
+                    || t.starts_with("INPUT_TAG:")
+                    || t.starts_with("REPO:")
+                    || t.starts_with("LATEST_BEFORE:")
+                    || t.starts_with("GH_TOKEN:")
+                    || t.starts_with("owned:")
+                    || t.starts_with("latest_before:")
+                    || t.starts_with("tag:")
+                    || t.starts_with("if:")
+                    || t.starts_with("name:"),
+                "FS-1540 rule 7: `${{{{` interpolated into a script line in {name}: {l}"
+            );
+        }
+    }
+    // Both `exit 1`s after the Latest compare, and the create sits in the "" arm.
+    let cmp = publish
         .lines()
-        .find(|l| l.contains("gh release edit"))
-        .expect("FS-1540 rule 7: publish-backfill has no live `gh release edit`");
-    for t in ["--draft=false", "--prerelease=false", "--latest=false"] {
-        assert!(
-            edit.split_whitespace().any(|x| x == t),
-            "FS-1540 rule 7: publish-backfill edit lacks `{t}`: {edit}"
-        );
-    }
-    for need in [
-        "timeout-minutes:",
-        "needs: [ensure-release, build, checksums]",
-        "needs.ensure-release.outputs.owned == 'true'",
-        "needs.build.result == 'success'",
-        "needs.checksums.result == 'success'",
-        "LATEST_BEFORE: ${{ needs.ensure-release.outputs.latest_before }}",
-        "[ -z \"$latest\" ] || [ \"$latest\" != \"$LATEST_BEFORE\" ]",
-        "releases/latest\" --jq .tag_name)",
-    ] {
-        assert!(
-            live.contains(need),
-            "FS-1540 rule 7: publish-backfill lacks `{need}`:\n{publish}"
-        );
-    }
-    for (name, body) in [("ensure-release", &ensure), ("publish-backfill", &live)] {
-        assert!(
-            !body.contains("|| true"),
-            "FS-1540 rule 7: `|| true` in {name}"
-        );
-        assert!(
-            !body
-                .lines()
-                .any(|l| l.contains("gh api") && l.contains("2>/dev/null")),
-            "FS-1540 rule 7: a `gh api` error is hidden in {name}"
-        );
-        assert!(
-            !body.contains("${{ needs.ensure-release.outputs.latest_before }}\"")
-                || name == "ensure-release",
-            "FS-1540 rule 7: latest_before is interpolated into run: in {name}; use env:"
-        );
-    }
-    let cmp = live
-        .lines()
-        .position(|l| l.contains("[ \"$latest\" != \"$LATEST_BEFORE\" ]"))
-        .expect("FS-1540 rule 7: no Latest-invariance compare");
+        .position(|l| l.contains("if [ -z \"$latest\" ]"))
+        .expect("FS-1540 rule 7: no invariance compare");
     assert!(
-        live.lines()
+        publish
+            .lines()
             .skip(cmp + 1)
             .take(3)
             .any(|l| l.trim() == "exit 1"),
-        "FS-1540 rule 7: the invariance compare must `exit 1`:\n{publish}"
+        "FS-1540 rule 7: the invariance compare must `exit 1`"
     );
-    let ifline = live
+    let arm = ensure
         .lines()
-        .find(|l| l.trim_start().starts_with("if: "))
-        .expect("no if:");
-    assert_eq!(
-        ifline.trim(),
-        "if: needs.ensure-release.outputs.owned == 'true' && needs.build.result == 'success' && needs.checksums.result == 'success'",
-        "FS-1540 rule 7: publish-backfill `if:` must be exactly the fail-closed conjunction"
-    );
-    let summary = live_of("summary");
+        .position(|l| l.trim() == "\"\")")
+        .expect("no empty arm");
+    let create = ensure
+        .lines()
+        .position(|l| l.contains("gh release create"))
+        .expect("no create");
     assert!(
-        summary.contains("needs: [ensure-release, build, publish-backfill]"),
-        "FS-1540 rule 7: summary must wait on publish-backfill:\n{summary}"
+        create > arm,
+        "FS-1540 rule 7: create must sit in the absent-release arm"
     );
 }
 
