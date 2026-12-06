@@ -187,7 +187,6 @@ jobs:
               --generate-notes \
               --verify-tag \
               --draft \
-              --latest \
               --repo "${{ github.repository }}"
             echo "created=true" >> "$GITHUB_OUTPUT"
           fi
@@ -555,7 +554,7 @@ jobs:
           state="$(gh release view "$RELEASE_TAG" --repo "${{ github.repository }}" --json isPrerelease,isDraft --jq '"prerelease=\(.isPrerelease) draft=\(.isDraft)"')"
           echo "release $RELEASE_TAG before: $state"
           case "$state" in
-            *"draft=true")
+            *"draft=true"|*"prerelease=true"*)
               gh release edit "$RELEASE_TAG" --draft=false --prerelease=false --latest --repo "${{ github.repository }}"
               ;;
           esac
@@ -570,6 +569,18 @@ jobs:
               exit 1
               ;;
           esac
+          case "$state" in
+            "prerelease=false draft=false") ;;
+            *)
+              echo "::error::release $RELEASE_TAG is not a full published release after the asset jobs: $state"
+              exit 1
+              ;;
+          esac
+          latest="$(gh api "repos/${{ github.repository }}/releases/latest" --jq .tag_name)"
+          if [ "$latest" != "$RELEASE_TAG" ]; then
+            echo "::error::releases/latest is $latest, not $RELEASE_TAG"
+            exit 1
+          fi
           # NAME THE COMMAND, AND SAY WHY IT NEEDS --latest (PMAT-534).
           #
           # "Promotion is the operator's step" was the whole of the instruction

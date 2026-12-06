@@ -204,13 +204,17 @@ fn rule3_create_release_step_creates_a_draft_prerelease_and_records_created() {
     );
 
     let create_step = step_block(job, "Create or update GitHub Release");
-    for needle in ["--draft", "--latest", "--verify-tag"] {
+    for needle in ["--draft", "--verify-tag"] {
         assert!(
             create_step.contains(needle),
             "PMAT-166 rule 3: the `gh release create` invocation in \
              create-release must carry `{needle}`:\n{create_step}"
         );
     }
+    assert!(
+        !create_step.contains("--prerelease") && !create_step.contains("--latest"),
+        "FS-1540 rule 3: create-release makes a FULL draft; Latest is set only at publish:\n{create_step}"
+    );
     assert!(
         create_step.contains("gh release create"),
         "PMAT-166 rule 3: create-release must actually invoke `gh release create`:\n{create_step}"
@@ -341,6 +345,11 @@ fn rule5_publish_release_job_shape() {
         "PMAT-232 rule 5: publish-release must re-read the release after the edit \
          and exit non-zero with an ::error:: if it is still a draft:\n{job}"
     );
+    assert!(
+        code.contains("\"prerelease=false draft=false\"") && code.contains("releases/latest"),
+        "FS-1540 rule 5: publish-release must assert the end state is a full published release \
+and that releases/latest resolves to the tag:\n{job}"
+    );
     for guard in ["needs.create-release.outputs.created", "outputs.created"] {
         assert!(
             !code.contains(guard),
@@ -412,10 +421,10 @@ fn rule7_binary_release_concurrency_and_backfill_prerelease() {
     let ensure_release = job_block(&text, "ensure-release");
     assert!(
         ensure_release.contains("gh release create")
-            && ensure_release.contains("--latest")
+            && ensure_release.contains("--latest=false")
             && !ensure_release.contains("--prerelease"),
         "PMAT-166 rule 7: binary-release.yml's backfill `gh release create` \
-         must carry `--prerelease`:\n{ensure_release}"
+         must carry `--latest=false` and no `--prerelease`:\n{ensure_release}"
     );
 }
 

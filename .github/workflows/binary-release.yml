@@ -92,7 +92,7 @@ jobs:
               --title "$TAG" \
               --generate-notes \
               --verify-tag \
-              --latest \
+              --latest=false \
               --repo "${{ github.repository }}"
           fi
 
