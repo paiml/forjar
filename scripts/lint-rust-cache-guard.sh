@@ -101,18 +101,23 @@ classify_jobs() { # stdin: stripped workflow text
         gsub(/^[ \t"\047]+|[ \t"\047]+$/, "", v)
         gsub(/\/+/, "/", v)
         while (v ~ /\/\.\//) gsub(/\/\.\//, "/", v)
-        if (v ~ /^(null|Null|NULL|~|[|>].*)$/) return 1
+        while (v ~ /\/[^\/]+\/\.\.(\/|$)/) sub(/\/[^\/]+\/\.\.(\/|$)/, "/", v)
+        if (v ~ /^(null|Null|NULL|~|[|>].*|\*.*)$/) return 1
         return (v == "" || v ~ /^(~|\$\{?HOME\}?|\$\{\{[ \t]*[Ee][Nn][Vv][ \t]*\.[ \t]*[Hh][Oo][Mm][Ee][ \t]*\}\}|\$\{\{[ \t]*[Ee][Nn][Vv][ \t]*\[[ \t]*["\047][Hh][Oo][Mm][Ee]["\047][ \t]*\][ \t]*\}\}|\/root|\/home\/[^\/]+|\/Users\/[^\/]+)\/\.cargo/)
     }
     function hosted(v) { return (v ~ /(ubuntu|macos|windows)-/ && v !~ /self-hosted|clean-room/) }
     function end_step() { if (s_uses) printf "USE %d %d\n", s_uses, (wf_priv || j_priv || s_priv); s_uses = 0; s_priv = 0; in_senv = 0; senv_ind = -1; skcol = -1 }
     function end_job() { end_step(); if (job != "") printf "JOB %s %d\n", job, (ro_seen ? !ro_hosted : 1); job = ""; j_priv = 0; pind = -1; ro_seen = 0; ro_hosted = 1; in_jenv = 0; in_steps = 0; in_ro = 0 }
-    BEGIN { actions_lc = tolower(ACTIONS); jobs_ind = -1; pind = -1; senv_ind = -1; skcol = -1 }
+    BEGIN { actions_lc = tolower(ACTIONS); jobs_ind = -1; pind = -1; senv_ind = -1; skcol = -1; bs_ind = -1 }
     {
         line = $0
         sub(/\r$/, "", line)   # CRLF workflows: a trailing CR must not hide a key
         if (line ~ /^[ \t]*$/) next
         i = ind(line); k = key(line)
+        # A block scalar (key: |  or  key: >) owns every deeper line: its text is
+        # content, never keys, so a CARGO_HOME: inside NOTE: | exonerates nothing.
+        if (bs_ind >= 0) { if (i > bs_ind) next; bs_ind = -1 }
+        if (k ~ /:[ \t]*[|>][-+0-9]*[ \t]*$/) { kc = i; if (match(line, /^ *-[ \t]+/)) kc = i + RLENGTH; bs_ind = kc }
         if (i == 0) {
             end_job(); in_jobs = (k ~ /^jobs:/); in_wfenv = (k ~ /^env:/); jobs_ind = -1; next
         }
@@ -127,7 +132,7 @@ classify_jobs() { # stdin: stripped workflow text
             if (k ~ /^env:/) { in_jenv = 1; next }
             if (k ~ /^steps:/) { in_steps = 1; stepdash = -1; next }
             if (k ~ /^runs-on:/) {
-                v = k; sub(/^runs-on:[ \t]*/, "", v); ro_seen = 1
+                v = k; sub(/^runs-on:[ \t]*/, "", v); v = unanchor(v); ro_seen = 1
                 if (v == "") { in_ro = 1; ro_hosted = 1; ro_items = "" } else ro_hosted = hosted(v)
             }
             next
@@ -297,7 +302,10 @@ YML
     case_scan() { # $1 name, $2 want pass|fail, stdin = workflow
         ncase=$((ncase + 1))
         mkdir -p "$tmp/c/$1/.github/workflows"; cat > "$tmp/c/$1/.github/workflows/ci.yml"
-        local got=fail; scan "$tmp/c/$1" >/dev/null 2>&1 && got=pass
+        # A fail case must be a real per-job ERROR, not a NO-GO (a classifier that
+        # finds no self-hosted job also exits non-zero, which masked broken cases).
+        local got=fail out; out=$(scan "$tmp/c/$1" 2>&1) && got=pass
+        if [ "$got" = fail ]; then case "$out" in *'ERROR:'*) ;; *) got=no-error ;; esac; fi
         if [ "$got" = "$2" ]; then printf '  ok   %s -> %s\n' "$1" "$2"; else printf '  FAIL %s -> %s, wanted %s\n' "$1" "$got" "$2"; rc=1; fi
     }
     case_scan 'two-self-hosted-jobs-only-one-private' fail <<'YML'
@@ -483,6 +491,53 @@ jobs:
         with:
           CARGO_HOME: /srv/cargo
         uses: Swatinem/rust-cache@v2
+YML
+    case_scan 'anchored-runs-on-list-names-the-self-hosted-job' fail <<'YML'
+on: [push]
+jobs:
+  ok:
+    runs-on: [self-hosted, clean-room]
+    env:
+      CARGO_HOME: /srv/cargo
+    steps:
+      - uses: Swatinem/rust-cache@v2
+  t:
+    runs-on: &ubuntu-runner
+    - self-hosted
+    steps:
+      - uses: Swatinem/rust-cache@v2
+YML
+    case_scan 'dotdot-segment-cargo-home-is-shared' fail <<'YML'
+on: [push]
+jobs:
+  t:
+    runs-on: [self-hosted, clean-room]
+    env:
+      CARGO_HOME: /root/a/../.cargo
+    steps:
+      - uses: Swatinem/rust-cache@v2
+YML
+    case_scan 'alias-cargo-home-is-unverified-so-not-private' fail <<'YML'
+on: [push]
+x: &shared /srv/cargo
+jobs:
+  t:
+    runs-on: [self-hosted, clean-room]
+    env:
+      CARGO_HOME: *shared
+    steps:
+      - uses: Swatinem/rust-cache@v2
+YML
+    case_scan 'block-scalar-env-content-is-not-env-keys' fail <<'YML'
+on: [push]
+jobs:
+  t:
+    runs-on: [self-hosted, clean-room]
+    env:
+      NOTE: |
+        CARGO_HOME: /srv/cargo
+    steps:
+      - uses: Swatinem/rust-cache@v2
 YML
     case_scan 'hosted-cache-beside-a-clean-self-hosted-job' pass <<'YML'
 on: [push]

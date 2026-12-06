@@ -195,7 +195,15 @@ fn run_lint_in_temp(tag: &str, files: &[(&str, &str)]) -> (i32, String) {
         String::from_utf8_lossy(&out.stdout),
         String::from_utf8_lossy(&out.stderr)
     );
-    (out.status.code().unwrap_or(-1), text)
+    let rc = out.status.code().unwrap_or(-1);
+    // A non-zero exit is a refusal only when it names a job. A NO-GO (no
+    // self-hosted job found, or a broken classifier) also exits non-zero, and
+    // used to pass every `assert_ne!(rc, 0)` below: a vacuous green.
+    assert!(
+        rc == 0 || text.contains("ERROR:"),
+        "lint exited {rc} without a per-job ERROR (a NO-GO, not a refusal):\n{text}"
+    );
+    (rc, text)
 }
 
 const CLEAN_SELF_HOSTED: &str = "\
