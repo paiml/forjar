@@ -31,11 +31,12 @@ declare -gA _DF_STORE_JUDGE=()
 _DF_STORE_JUDGE_ROOT=""
 
 _dogfood_store_cleanup() {
-  local rc=$?
+  # Best-effort and always 0: under the caller's set -e a failing command here
+  # would abort this trap before the chained caller handler runs.
   if [ -n "${_DF_STORE_JUDGE_ROOT:-}" ] && [ -d "${_DF_STORE_JUDGE_ROOT}" ]; then
-    rm -rf "${_DF_STORE_JUDGE_ROOT:?}"
+    rm -rf -- "${_DF_STORE_JUDGE_ROOT:?}" 2>/dev/null || true
   fi
-  return "$rc"
+  return 0
 }
 
 # Chains onto a caller's EXIT trap instead of replacing it: a library that

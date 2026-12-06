@@ -23,6 +23,7 @@ bad()  { failn=$((failn + 1)); echo "FAIL $1: $2"; }
 jroot="$(mktemp -d)"
 rc=0
 out="$(bash -c '
+  set -euo pipefail
   source "$1/store.sh"
   declare -F _dogfood_store_arm_cleanup >/dev/null || { echo NO_ARM_HELPER; exit 4; }
   trap "echo CALLER_TRAP_RAN" EXIT
@@ -41,6 +42,7 @@ fi
 jroot="$(mktemp -d)"
 rc=0
 out="$(bash -c '
+  set -euo pipefail
   source "$1/store.sh"
   trap "echo '\''SINGLE_QUOTE_TRAP_RAN'\''" EXIT
   _DF_STORE_JUDGE_ROOT="$2"
@@ -58,6 +60,7 @@ fi
 jroot="$(mktemp -d)"
 rc=0
 out="$(bash -c '
+  set -euo pipefail
   source "$1/store.sh"
   trap $'\''echo MULTILINE_LINE_1\necho '\''\'\'''\''MULTILINE_LINE_2'\''\'\'''\'''\'' EXIT
   _DF_STORE_JUDGE_ROOT="$2"
@@ -75,16 +78,20 @@ fi
 
 # B: an empty merge ref is a verdict (DOGFOOD_STORE_WHY), not a shell abort.
 rc=0
+# The head is a REAL commit so the check gets past the head checks and reaches
+# the empty-merge guard; only then is the "no merge commit" verdict meaningful.
 out="$(bash -c '
+  set -euo pipefail
   source "$1/store.sh"
   DOGFOOD_STORE_WHY=""
   QUORUM_STORE=/nonexistent
-  dogfood_store_check 1 0123456789abcdef0123456789abcdef01234567 ""
+  cd "$2"
+  dogfood_store_check 1 "$(git rev-parse HEAD)" ""
   echo "rc=$? WHY=$DOGFOOD_STORE_WHY"
-' _ "$lib" 2>&1)" || rc=$?
+' _ "$lib" "$here/../.." 2>&1)" || rc=$?
 if printf '%s\n' "$out" | grep -q "bad array subscript"; then
   bad "B empty merge gives a verdict" "shell aborted: ${out:0:200}"
-elif [ "$rc" -eq 0 ] && printf '%s\n' "$out" | grep -q "WHY=."; then
+elif [ "$rc" -eq 0 ] && printf '%s\n' "$out" | grep -q "WHY=.*no merge commit"; then
   ok "B empty merge gives a verdict"
 else
   bad "B empty merge gives a verdict" "rc=$rc no DOGFOOD_STORE_WHY set: ${out:0:200}"
