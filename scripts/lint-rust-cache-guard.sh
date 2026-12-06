@@ -101,7 +101,7 @@ classify_jobs() { # stdin: stripped workflow text
         gsub(/^[ \t"\047]+|[ \t"\047]+$/, "", v)
         gsub(/\/+/, "/", v)
         while (v ~ /\/\.\//) gsub(/\/\.\//, "/", v)
-        while (v ~ /\/[^\/]+\/\.\.(\/|$)/) sub(/\/[^\/]+\/\.\.(\/|$)/, "/", v)
+        while (v ~ /\/[^\/]+\/\.\.(\/|$)/ || v ~ /^\/\.\.(\/|$)/) { if (v ~ /\/[^\/]+\/\.\.(\/|$)/) sub(/\/[^\/]+\/\.\.(\/|$)/, "/", v); else sub(/^\/\.\.(\/|$)/, "/", v) }
         if (v ~ /^(null|Null|NULL|~|[|>].*|\*.*)$/) return 1
         return (v == "" || v ~ /^(~|\$\{?HOME\}?|\$\{\{[ \t]*[Ee][Nn][Vv][ \t]*\.[ \t]*[Hh][Oo][Mm][Ee][ \t]*\}\}|\$\{\{[ \t]*[Ee][Nn][Vv][ \t]*\[[ \t]*["\047][Hh][Oo][Mm][Ee]["\047][ \t]*\][ \t]*\}\}|\/root|\/home\/[^\/]+|\/Users\/[^\/]+)\/\.cargo/)
     }
@@ -117,7 +117,7 @@ classify_jobs() { # stdin: stripped workflow text
         # A block scalar (key: |  or  key: >) owns every deeper line: its text is
         # content, never keys, so a CARGO_HOME: inside NOTE: | exonerates nothing.
         if (bs_ind >= 0) { if (i > bs_ind) next; bs_ind = -1 }
-        if (k ~ /:[ \t]*[|>][-+0-9]*[ \t]*$/) { kc = i; if (match(line, /^ *-[ \t]+/)) kc = i + RLENGTH; bs_ind = kc }
+        if (k ~ /:[ \t]*([&!][^ \t]+[ \t]*)*[|>][-+0-9]*[ \t]*$/) { kc = i; if (match(line, /^ *-[ \t]+/)) kc = RLENGTH; bs_ind = kc }
         if (i == 0) {
             end_job(); in_jobs = (k ~ /^jobs:/); in_wfenv = (k ~ /^env:/); jobs_ind = -1; next
         }
@@ -141,7 +141,10 @@ classify_jobs() { # stdin: stripped workflow text
         if (in_jenv) { if (k ~ /^CARGO_HOME:/) { v = k; sub(/^CARGO_HOME:/, "", v); if (!shared(v)) j_priv = 1 }; next }
         if (in_steps) {
             if (isdash(line) && stepdash < 0) stepdash = i
-            if (isdash(line) && i == stepdash) { end_step(); if (match(line, /^ *-[ \t]+[^ \t]/)) skcol = RLENGTH - 1; else skcol = i + 2 }
+            if (isdash(line) && i == stepdash) { end_step(); if (match(line, /^ *-[ \t]+[^ \t]/)) skcol = RLENGTH - 1 }
+            # A bare dash (no key on its line) takes its key column from the first
+            # child line, not from a fixed offset from the dash.
+            if (skcol < 0 && stepdash >= 0 && i > stepdash && !isdash(line)) skcol = i
             if (in_senv && i <= senv_ind) in_senv = 0
             if (k ~ /^uses:[ \t]*/) {
                 uval = k; sub(/^uses:[ \t]*/, "", uval); uval = unanchor(uval)
@@ -536,6 +539,58 @@ jobs:
     env:
       NOTE: |
         CARGO_HOME: /srv/cargo
+    steps:
+      - uses: Swatinem/rust-cache@v2
+YML
+    case_scan 'tagged-block-scalar-body-is-not-env-keys' fail <<'YML'
+on: [push]
+jobs:
+  t:
+    runs-on: [self-hosted, clean-room]
+    env:
+      NOTE: !!str |
+        CARGO_HOME: /srv/cargo
+    steps:
+      - uses: Swatinem/rust-cache@v2
+YML
+    case_scan 'run-block-body-with-indent-is-not-a-key' pass <<'YML'
+on: [push]
+jobs:
+  t:
+    runs-on: [self-hosted, clean-room]
+    steps:
+      - run: |
+          uses: Swatinem/rust-cache@v2
+YML
+    case_scan 'one-space-bare-dash-does-not-use-a-fixed-env-column' fail <<'YML'
+on: [push]
+jobs:
+  t:
+    runs-on: [self-hosted, clean-room]
+    steps:
+     -
+      uses: Swatinem/rust-cache@v2
+      with:
+       env:
+         CARGO_HOME: /srv/cargo
+YML
+    case_scan 'leading-dotdot-cargo-home-is-shared' fail <<'YML'
+on: [push]
+jobs:
+  t:
+    runs-on: [self-hosted, clean-room]
+    env:
+      CARGO_HOME: /../root/.cargo
+    steps:
+      - uses: Swatinem/rust-cache@v2
+YML
+    case_scan 'nested-leading-dotdot-cargo-home-is-shared' fail <<'YML'
+on: [push]
+jobs:
+  t:
+    runs-on: [self-hosted, clean-room]
+    env:
+      CARGO_HOME: /a/../../root/.cargo
     steps:
       - uses: Swatinem/rust-cache@v2
 YML
