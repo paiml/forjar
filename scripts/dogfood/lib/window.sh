@@ -125,33 +125,35 @@ dogfood_prs_between() {
 
   DOGFOOD_PR_OUTSIDE=0
   DOGFOOD_PR_PREVIOUS=0
-  while IFS=$'\x1f' read -r num oid; do
-    # An empty number is a PR the window cannot place. Skipping it would
-    # drop the PR from the count silently, so it is refused UNMEASURED.
-    [ -n "$num" ] || fail "GitHub returned a PR with no number inside the window ${lower}..${upper} — UNMEASURED"
-    if [ "$oid" = "-" ] || [ -z "$oid" ]; then
-      fail "GitHub reports PR #${num} merged since ${lower} with no merge commit, so whether it is inside this window cannot be decided — UNMEASURED"
-    fi
-    dogfood_pr_member_of "$num" "$oid" "$lower" "$upper"
-    if [ "$DOGFOOD_PR_MEMBER" = previous ]; then
-      echo "  #${num} ${oid} is inside ${lower} (the previous release) — not counted" >&2
-      DOGFOOD_PR_PREVIOUS=$((DOGFOOD_PR_PREVIOUS + 1))
-      continue
-    fi
-    case "$DOGFOOD_PR_MEMBER" in
-      member)
-        if [ -z "${keep_set[$oid]+x}" ]; then
-          keep_set["$oid"]=1
-          keep_lines="${keep_lines}${oid}"$'\n'
-        fi
-        ;;
-      after)
-        echo "  #${num} ${oid} is outside ${upper} (merged after it) — not counted" >&2
-        DOGFOOD_PR_OUTSIDE=$((DOGFOOD_PR_OUTSIDE + 1))
-        ;;
-      *) fail "dogfood_pr_member_of left DOGFOOD_PR_MEMBER='${DOGFOOD_PR_MEMBER:-}' for PR #${num}: its place in this window is UNMEASURED" ;;
-    esac
-  done <<<"$rows"
+  if [ -n "$rows" ]; then
+    while IFS=$'\x1f' read -r num oid; do
+      # An empty number is a PR the window cannot place. Skipping it would
+      # drop the PR from the count silently, so it is refused UNMEASURED.
+      [ -n "$num" ] || fail "GitHub returned a PR with no number inside the window ${lower}..${upper} — UNMEASURED"
+      if [ "$oid" = "-" ] || [ -z "$oid" ]; then
+        fail "GitHub reports PR #${num} merged since ${lower} with no merge commit, so whether it is inside this window cannot be decided — UNMEASURED"
+      fi
+      dogfood_pr_member_of "$num" "$oid" "$lower" "$upper"
+      if [ "$DOGFOOD_PR_MEMBER" = previous ]; then
+        echo "  #${num} ${oid} is inside ${lower} (the previous release) — not counted" >&2
+        DOGFOOD_PR_PREVIOUS=$((DOGFOOD_PR_PREVIOUS + 1))
+        continue
+      fi
+      case "$DOGFOOD_PR_MEMBER" in
+        member)
+          if [ -z "${keep_set[$oid]+x}" ]; then
+            keep_set["$oid"]=1
+            keep_lines="${keep_lines}${oid}"$'\n'
+          fi
+          ;;
+        after)
+          echo "  #${num} ${oid} is outside ${upper} (merged after it) — not counted" >&2
+          DOGFOOD_PR_OUTSIDE=$((DOGFOOD_PR_OUTSIDE + 1))
+          ;;
+        *) fail "dogfood_pr_member_of left DOGFOOD_PR_MEMBER='${DOGFOOD_PR_MEMBER:-}' for PR #${num}: its place in this window is UNMEASURED" ;;
+      esac
+    done <<<"$rows"
+  fi
 
   if [ -n "$keep_lines" ]; then
     keep="$(printf '%s' "$keep_lines" | jq -Rsc 'split("\n") | map(select(length > 0))')"

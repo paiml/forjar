@@ -31,17 +31,27 @@ declare -gA _DF_STORE_JUDGE=()
 _DF_STORE_JUDGE_ROOT=""
 
 _dogfood_store_cleanup() {
+  local rc=$?
   if [ -n "${_DF_STORE_JUDGE_ROOT:-}" ] && [ -d "${_DF_STORE_JUDGE_ROOT}" ]; then
     rm -rf "${_DF_STORE_JUDGE_ROOT:?}"
   fi
+  return "$rc"
 }
 
 # Chains onto a caller's EXIT trap instead of replacing it: a library that
-# clobbers EXIT breaks whoever sourced it.
+# clobbers EXIT breaks whoever sourced it. Unescapes bash's single-quoted
+# `trap -p EXIT` output in pure bash so embedded single quotes and multiline
+# handlers survive intact.
 _dogfood_store_arm_cleanup() {
-  local prior
-  prior="$(trap -p EXIT | sed -n "s/^trap -- '\(.*\)' EXIT$/\\1/p")"
-  trap "_dogfood_store_cleanup${prior:+; $prior}" EXIT
+  local raw prior="" sq="'" esc="'\\''" nl=$'\n'
+  raw="$(trap -p EXIT)"
+  if [[ "$raw" == "trap -- '"*"' EXIT" ]]; then
+    prior="${raw#"trap -- '"}"
+    prior="${prior%"' EXIT"}"
+    prior="${prior//"$esc"/$sq}"
+  fi
+  # shellcheck disable=SC2064
+  trap "_dogfood_store_cleanup${prior:+$nl$prior}" EXIT
 }
 
 dogfood_store_check() {
