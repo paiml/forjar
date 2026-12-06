@@ -280,3 +280,77 @@ fn state_query_empty_attributes_is_an_error_never_present() {
     assert_eq!(code, 2, "{text}");
     assert!(!text.contains("present=yes"), "{text}");
 }
+
+/// Fake `aws` that records every call in `$FAKE_LOG`. `missing` answers the lookup with
+/// NonExistentQueue; `present` answers it with the queue URL and attributes that match
+/// the declaration (30, 345600, 0).
+#[cfg(unix)]
+fn run_logged_aws(script: String, mode: &str) -> (i32, String) {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = std::env::temp_dir().join(format!("forjar-sqs-apply-{}-{mode}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let aws = dir.join("aws");
+    std::fs::write(
+        &aws,
+        "#!/bin/sh\n\
+         echo \"$*\" >> \"$FAKE_LOG\"\n\
+         case \"$2\" in\n  \
+         get-queue-url)\n    \
+         if [ \"$FAKE_AWS\" = missing ]; then\n      \
+         echo 'An error occurred (AWS.SimpleQueueService.NonExistentQueue) when calling the GetQueueUrl operation' >&2; exit 254\n    \
+         fi\n    \
+         echo https://sqs.us-east-1.amazonaws.com/1/gh-agents; exit 0;;\n  \
+         get-queue-attributes) printf '30\\t345600\\t0\\n'; exit 0;;\n  \
+         create-queue) echo https://sqs.us-east-1.amazonaws.com/1/gh-agents; exit 0;;\n  \
+         set-queue-attributes) exit 0;;\n  \
+         *) exit 255;;\n\
+         esac\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&aws, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let log = dir.join("calls.log");
+    let path = format!(
+        "{}:{}",
+        dir.display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    let out = std::process::Command::new("sh")
+        .arg("-c")
+        .arg(script)
+        .env("PATH", path)
+        .env("FAKE_AWS", mode)
+        .env("FAKE_LOG", &log)
+        .output()
+        .unwrap();
+    let calls = std::fs::read_to_string(&log).unwrap_or_default();
+    let _ = std::fs::remove_dir_all(&dir);
+    let text = format!(
+        "{}{}\ncalls:\n{calls}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    (out.status.code().unwrap_or(-1), text)
+}
+
+#[cfg(unix)]
+#[test]
+fn apply_creates_a_missing_queue_with_its_attributes() {
+    let (rc, log) = run_logged_aws(apply_script(&res()), "missing");
+    assert_eq!(rc, 0, "{log}");
+    assert!(
+        log.contains("sqs create-queue --queue-name gh-agents"),
+        "{log}"
+    );
+    assert!(log.contains("VisibilityTimeout=30"), "{log}");
+    assert!(log.contains("MessageRetentionPeriod=345600"), "{log}");
+    assert!(log.contains("ReceiveMessageWaitTimeSeconds=0"), "{log}");
+}
+
+#[cfg(unix)]
+#[test]
+fn apply_on_a_converged_queue_makes_no_writes() {
+    let (rc, log) = run_logged_aws(apply_script(&res()), "present");
+    assert_eq!(rc, 0, "{log}");
+    assert!(!log.contains("create-queue"), "{log}");
+    assert!(!log.contains("set-queue-attributes"), "{log}");
+}
