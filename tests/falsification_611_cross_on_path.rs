@@ -125,12 +125,11 @@ fn cross_resolves_in_next_step(step_run: &str, target: &str) -> (bool, String) {
 #[test]
 fn discovery_finds_the_release_and_nightly_cross_installs() {
     let labels: Vec<String> = cross_install_steps().into_iter().map(|(l, _)| l).collect();
-    for want in ["release.yml:build-binaries:Install target prerequisites (Linux)"] {
-        assert!(
-            labels.iter().any(|l| l == want),
-            "discovery lost {want:?}; found {labels:?}"
-        );
-    }
+    let want = "release.yml:build-binaries:Install target prerequisites (Linux)";
+    assert!(
+        labels.iter().any(|l| l == want),
+        "discovery lost {want:?}; found {labels:?}"
+    );
 }
 
 fn every_cross_install_puts_cross_on_path(target: &str) {
