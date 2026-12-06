@@ -113,6 +113,27 @@ else
   bad "C1 empty PR number emits specific no-number refusal" "rc=$rc out=${out:0:200}"
 fi
 
+# C1b: a PR whose number is JSON null or absent must ALSO be refused UNMEASURED
+# (never turned into "-" by `.number // "-"`).
+for c1_case in 'null:{"number":null,"mergedAt":"2026-12-05T00:00:00Z","mergeCommit":{"oid":"abc"}}' 'absent:{"mergedAt":"2026-12-05T00:00:00Z","mergeCommit":{"oid":"abc"}}'; do
+  c1_name="${c1_case%%:*}"
+  c1_item="${c1_case#*:}"
+  rc=0
+  out="$(bash -c '
+    set -euo pipefail
+    fail() { echo "FAIL_CALLED: $*"; exit 3; }
+    source "$1/window.sh"
+    _c1_item="$2"
+    dogfood_pr_fetch() { DOGFOOD_PR_RAW="[$_c1_item]"; }
+    dogfood_prs_between HEAD HEAD
+  ' _ "$lib" "$c1_item" 2>&1)" || rc=$?
+  if [ "$rc" -eq 3 ] && grep -q "GitHub returned a PR with no number" <<<"$out"; then
+    ok "C1b $c1_name PR number emits specific no-number refusal"
+  else
+    bad "C1b $c1_name PR number emits specific no-number refusal" "rc=$rc out=${out:0:200}"
+  fi
+done
+
 # C2: a PR field carrying a NUL byte must be refused with the specific unpack
 # refusal message rather than shifting fields across columns.
 rc=0
