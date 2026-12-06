@@ -62,11 +62,15 @@ jobs:
     runs-on: [self-hosted, clean-room, X64, release]
     outputs:
       tag: ${{ steps.tag.outputs.tag }}
+      owned: ${{ steps.create.outputs.owned }}
+      latest_before: ${{ steps.create.outputs.latest_before }}
     steps:
       - name: Resolve release tag
         id: tag
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
         run: |
-          TAG="${{ inputs.tag }}"
+          TAG="$INPUT_TAG"
           if [ -z "$TAG" ]; then
             echo "::error::No tag resolved (release event missing tag_name and no dispatch input)"
             exit 1
@@ -79,22 +83,46 @@ jobs:
           echo "Releasing forjar $TAG"
 
       - name: Create GitHub Release if missing (idempotent)
+        id: create
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.tag.outputs.tag }}
+          REPO: ${{ github.repository }}
         run: |
-          TAG="${{ steps.tag.outputs.tag }}"
           # Mirrors release.yml create-release: never clobber an existing
           # release or its hand-written notes.
-          if gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
-            echo "Release $TAG already exists — leaving notes intact, will upload assets."
-          else
-            gh release create "$TAG" \
-              --title "$TAG" \
-              --generate-notes \
-              --verify-tag \
-              --prerelease \
-              --repo "${{ github.repository }}"
-          fi
+          latest_before="$(gh api "repos/$REPO/releases/latest" --jq .tag_name)"
+          [ -n "$latest_before" ] || { echo "::error::releases/latest is empty"; exit 1; }
+          echo "latest_before=$latest_before" >> "$GITHUB_OUTPUT"
+          echo "owned=false" >> "$GITHUB_OUTPUT"
+          # One read, no swallowed error: an API failure fails the job, an empty
+          # answer means the release does not exist. A draft left by an earlier
+          # failed dispatch of THIS workflow is ours to finish; a published release
+          # is left exactly as it is; a prerelease+draft is never promoted.
+          state="$(gh release list --repo "$REPO" --limit 1000 --json tagName,isDraft,isPrerelease --jq ".[] | select(.tagName == \"$TAG\") | \"prerelease=\(.isPrerelease) draft=\(.isDraft)\"")"
+          case "$state" in
+            "prerelease=false draft=true")
+              echo "owned=true" >> "$GITHUB_OUTPUT"
+              echo "Release $TAG is an unfinished draft — will upload assets and publish it."
+              ;;
+            "prerelease=true draft=true")
+              echo "::error::release $TAG is a prerelease draft; this workflow never promotes one"
+              exit 1
+              ;;
+            "")
+              gh release create "$TAG" \
+                --title "$TAG" \
+                --generate-notes \
+                --verify-tag \
+                --draft \
+                --latest=false \
+                --repo "$REPO"
+              echo "owned=true" >> "$GITHUB_OUTPUT"
+              ;;
+            *)
+              echo "Release $TAG already exists ($state) — leaving notes intact, will upload assets."
+              ;;
+          esac
 
   build:
     timeout-minutes: 120
@@ -408,10 +436,33 @@ jobs:
           cat SHA256SUMS
           gh release upload "$TAG" SHA256SUMS ./*.tar.gz.sha256 --clobber --repo "${{ github.repository }}"
 
+  publish-backfill:
+    timeout-minutes: 15
+    name: Publish backfilled release
+    needs: [ensure-release, build, checksums]
+    runs-on: [self-hosted, clean-room, X64]
+    if: needs.ensure-release.outputs.owned == 'true' && needs.build.result == 'success' && needs.checksums.result == 'success'
+    steps:
+      - name: Un-draft the release THIS dispatch created, never moving Latest
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          LATEST_BEFORE: ${{ needs.ensure-release.outputs.latest_before }}
+          TAG: ${{ needs.ensure-release.outputs.tag }}
+          REPO: ${{ github.repository }}
+        run: |
+          gh release edit "$TAG" --draft=false --prerelease=false --latest=false --repo "$REPO"
+          state="$(gh release view "$TAG" --repo "$REPO" --json isDraft,isPrerelease --jq '"draft=\(.isDraft) prerelease=\(.isPrerelease)"')"
+          [ "$state" = "draft=false prerelease=false" ] || { echo "::error::$TAG is $state"; exit 1; }
+          latest="$(gh api "repos/$REPO/releases/latest" --jq .tag_name)"
+          if [ -z "$latest" ] || [ "$latest" != "$LATEST_BEFORE" ]; then
+            echo "::error::releases/latest moved from $LATEST_BEFORE to ${latest:-empty}"
+            exit 1
+          fi
+
   summary:
     timeout-minutes: 15
     name: Summary
-    needs: [ensure-release, build]
+    needs: [ensure-release, build, publish-backfill]
     runs-on: [self-hosted, clean-room, X64]
     if: always()
     steps:

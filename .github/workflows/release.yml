@@ -187,7 +187,6 @@ jobs:
               --generate-notes \
               --verify-tag \
               --draft \
-              --prerelease \
               --repo "${{ github.repository }}"
             echo "created=true" >> "$GITHUB_OUTPUT"
           fi
@@ -202,8 +201,8 @@ jobs:
           # before this run (re-run of an old tag) is reported, never touched.
           state="$(gh release view "$RELEASE_TAG" --repo "${{ github.repository }}" --json isPrerelease,isDraft --jq '"prerelease=\(.isPrerelease) draft=\(.isDraft)"')"
           echo "release $RELEASE_TAG: $state (created by this run: ${{ steps.create.outputs.created }})"
-          if [ "${{ steps.create.outputs.created }}" = "true" ] && [ "$state" != "prerelease=true draft=true" ]; then
-            echo "::error::release $RELEASE_TAG was created by this run but is not a draft prerelease: $state"
+          if [ "${{ steps.create.outputs.created }}" = "true" ] && [ "$state" != "prerelease=false draft=true" ]; then
+            echo "::error::release $RELEASE_TAG was created by this run but is not a draft full release: $state"
             exit 1
           fi
 
@@ -555,8 +554,8 @@ jobs:
           state="$(gh release view "$RELEASE_TAG" --repo "${{ github.repository }}" --json isPrerelease,isDraft --jq '"prerelease=\(.isPrerelease) draft=\(.isDraft)"')"
           echo "release $RELEASE_TAG before: $state"
           case "$state" in
-            *"draft=true")
-              gh release edit "$RELEASE_TAG" --draft=false --prerelease --repo "${{ github.repository }}"
+            "prerelease=false draft=true")
+              gh release edit "$RELEASE_TAG" --draft=false --prerelease=false --latest --repo "${{ github.repository }}"
               ;;
           esac
           state="$(gh release view "$RELEASE_TAG" --repo "${{ github.repository }}" --json isPrerelease,isDraft --jq '"prerelease=\(.isPrerelease) draft=\(.isDraft)"')"
@@ -570,6 +569,24 @@ jobs:
               exit 1
               ;;
           esac
+          # Unconditional end state: a full, published release. A retry after the
+          # un-draft, a re-run, and a prerelease+draft (never promoted above) all
+          # land here and are judged by what the release IS, not by who edited it.
+          case "$state" in
+            "prerelease=false draft=false") ;;
+            *)
+              echo "::error::release $RELEASE_TAG is not a full published release after the asset jobs: $state"
+              exit 1
+              ;;
+          esac
+          # Latest must be this tag or a NEWER one (a re-run of an older full tag is
+          # fine); an API error fails the job, it is never swallowed.
+          latest="$(gh api "repos/${{ github.repository }}/releases/latest" --jq .tag_name)"
+          newest="$(printf '%s\n%s\n' "$latest" "$RELEASE_TAG" | sort -V | tail -n 1)"
+          if [ -z "$latest" ] || [ "$newest" != "$latest" ]; then
+            echo "::error::releases/latest is ${latest:-empty}, older than $RELEASE_TAG"
+            exit 1
+          fi
           # NAME THE COMMAND, AND SAY WHY IT NEEDS --latest (PMAT-534).
           #
           # "Promotion is the operator's step" was the whole of the instruction
@@ -583,7 +600,6 @@ jobs:
           # `gh release edit <tag> --prerelease=false` alone clears the flag and
           # leaves the pointer exactly where it was. Gate R now refuses a full
           # release that /releases/latest does not point at.
-          echo "Promotion to a full release is the operator's step after 'make dogfood-published VERSION=' passes:"
-          echo "  gh release edit $RELEASE_TAG --repo ${{ github.repository }} --prerelease=false --latest"
-          echo "and 'make release-check' refuses a full release that repos/${{ github.repository }}/releases/latest does not resolve to."
+          echo "FS-1540: published as a full release marked Latest by this job (no operator promotion step)."
+          echo "'make release-check' refuses a full release that repos/${{ github.repository }}/releases/latest does not resolve to."
 

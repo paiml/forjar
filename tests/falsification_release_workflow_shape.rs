@@ -204,13 +204,17 @@ fn rule3_create_release_step_creates_a_draft_prerelease_and_records_created() {
     );
 
     let create_step = step_block(job, "Create or update GitHub Release");
-    for needle in ["--draft", "--prerelease", "--verify-tag"] {
+    for needle in ["--draft", "--verify-tag"] {
         assert!(
             create_step.contains(needle),
             "PMAT-166 rule 3: the `gh release create` invocation in \
              create-release must carry `{needle}`:\n{create_step}"
         );
     }
+    assert!(
+        !create_step.contains("--prerelease") && !create_step.contains("--latest"),
+        "FS-1540 rule 3: create-release makes a FULL draft; Latest is set only at publish:\n{create_step}"
+    );
     assert!(
         create_step.contains("gh release create"),
         "PMAT-166 rule 3: create-release must actually invoke `gh release create`:\n{create_step}"
@@ -240,13 +244,13 @@ fn rule4_assert_step_requires_exact_draft_prerelease_string_when_created() {
     );
 
     assert!(
-        assert_step.contains("prerelease=true draft=true"),
+        assert_step.contains("prerelease=false draft=true"),
         "PMAT-166 rule 4: the assert step must require the exact string \
-         `prerelease=true draft=true`:\n{assert_step}"
+         `prerelease=false draft=true`:\n{assert_step}"
     );
     assert!(
         assert_step.contains("steps.create.outputs.created"),
-        "PMAT-166 rule 4: the `prerelease=true draft=true` assertion must be \
+        "PMAT-166 rule 4: the `prerelease=false draft=true` assertion must be \
          gated on `steps.create.outputs.created` (only a release THIS run \
          created is asserted; a pre-existing release is left alone):\n{assert_step}"
     );
@@ -289,12 +293,74 @@ fn rule5_publish_release_job_shape() {
          `!contains(needs.*.result, 'failure')`:\n{job}"
     );
 
+    let live: Vec<&str> = non_comment_lines(job).collect();
+    let edit_line = live
+        .iter()
+        .find(|l| l.contains("gh release edit"))
+        .expect("FS-1540 rule 5: no live `gh release edit` line");
+    for t in ["--draft=false", "--prerelease=false", "--latest"] {
+        assert!(
+            edit_line.split_whitespace().any(|x| x == t),
+            "FS-1540 rule 5: the live `gh release edit` line lacks `{t}`: {edit_line}"
+        );
+    }
+    let live = live.join("\n");
+    // Table: (fragment that MUST be on a live line, why). The end-state and
+    // Latest gates are unconditional, so none of them may hang off a local flag.
+    let must: [(&str, &str); 6] = [
+        (
+            "\"prerelease=false draft=true\")",
+            "promote only a plain draft, never a prerelease+draft",
+        ),
+        (
+            "\"prerelease=false draft=false\") ;;",
+            "end state is a full published release",
+        ),
+        (
+            "gh api \"repos/${{ github.repository }}/releases/latest\" --jq .tag_name)\"",
+            "Latest is read, errors not swallowed",
+        ),
+        ("sort -V", "Latest must be this tag or newer"),
+        (
+            "[ -z \"$latest\" ] || [ \"$newest\" != \"$latest\" ]",
+            "empty or older Latest fails",
+        ),
+        (
+            "::error::releases/latest is",
+            "the Latest failure is reported",
+        ),
+    ];
+    for (frag, why) in must {
+        assert!(
+            live.contains(frag),
+            "FS-1540 rule 5: missing `{frag}` ({why}):\n{job}"
+        );
+    }
+    let banned: [(&str, &str); 5] = [
+        ("promoted", "no local flag may gate an end-state check"),
+        ("*\"draft=true\"", "a glob also promotes prerelease+draft"),
+        (
+            "*\"prerelease=true\"*",
+            "never promote an existing prerelease",
+        ),
+        ("|| true", "an API error must fail the job"),
+        ("2>/dev/null", "an API error must not be hidden"),
+    ];
+    for (frag, why) in banned {
+        assert!(
+            !live.contains(frag),
+            "FS-1540 rule 5: `{frag}` is banned ({why}):\n{job}"
+        );
+    }
+    // The Latest compare is followed by an `exit 1` inside the same `if`.
+    let cmp = live
+        .lines()
+        .position(|l| l.contains("[ \"$newest\" != \"$latest\" ]"))
+        .expect("FS-1540 rule 5: no Latest compare");
+    let tail: Vec<&str> = live.lines().skip(cmp + 1).take(3).collect();
     assert!(
-        job.contains("gh release edit")
-            && job.contains("--draft=false")
-            && job.contains("--prerelease"),
-        "PMAT-166 rule 5: publish-release must un-draft via \
-         `gh release edit ... --draft=false --prerelease`:\n{job}"
+        tail.iter().any(|l| l.trim() == "exit 1") && tail.iter().any(|l| l.trim() == "fi"),
+        "FS-1540 rule 5: the Latest compare must `exit 1` inside its if:\n{job}"
     );
     // PMAT-232 REPLACES PMAT-166's `prerelease=true draft=false` ASSERTION.
     //
@@ -408,11 +474,117 @@ fn rule7_binary_release_concurrency_and_backfill_prerelease() {
          triggers are gone):\n{text}"
     );
 
-    let ensure_release = job_block(&text, "ensure-release");
+    // Live (non-comment) lines only: a comment cannot satisfy any assert below.
+    let live_of = |name: &str| -> String {
+        non_comment_lines(&job_block(&text, name))
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let ensure = live_of("ensure-release");
+    let publish = live_of("publish-backfill");
+    let summary = live_of("summary");
+
+    // Table: (job text, fragment that MUST be on a live line, why).
+    let must: [(&str, &str, &str); 24] = [
+        (&ensure, "owned: ${{ steps.create.outputs.owned }}", "owned output wired"),
+        (&ensure, "latest_before: ${{ steps.create.outputs.latest_before }}", "latest_before output wired"),
+        (&ensure, "latest_before=\"$(gh api \"repos/$REPO/releases/latest\" --jq .tag_name)\"", "latest_before is read, error not swallowed"),
+        (&ensure, "[ -n \"$latest_before\" ] || { echo \"::error::releases/latest is empty\"; exit 1; }", "empty latest_before fails"),
+        (&ensure, "echo \"latest_before=$latest_before\" >> \"$GITHUB_OUTPUT\"", "latest_before is exported"),
+        (&ensure, "echo \"owned=false\" >> \"$GITHUB_OUTPUT\"", "owned defaults false"),
+        (&ensure, "gh release list --repo \"$REPO\" --limit 1000 --json tagName,isDraft,isPrerelease", "one read of draft AND prerelease state"),
+        (&ensure, "\"prerelease=false draft=true\")", "only a plain draft is finished"),
+        (&ensure, "\"prerelease=true draft=true\")", "a prerelease draft is refused"),
+        (&ensure, "never promotes one", "the refusal is reported"),
+        (&ensure, "\"\")", "an absent release is created"),
+        (&ensure, "gh release create \"$TAG\"", "create"),
+        (&ensure, "TAG: ${{ steps.tag.outputs.tag }}", "tag via env"),
+        (&publish, "TAG: ${{ needs.ensure-release.outputs.tag }}", "tag via env"),
+        (&publish, "LATEST_BEFORE: ${{ needs.ensure-release.outputs.latest_before }}", "latest_before via env"),
+        (&publish, "gh release edit \"$TAG\" --draft=false --prerelease=false --latest=false --repo \"$REPO\"", "un-draft, never Latest"),
+        (&publish, "[ \"$state\" = \"draft=false prerelease=false\" ] || { echo \"::error::$TAG is $state\"; exit 1; }", "post-edit state is asserted"),
+        (&publish, "latest=\"$(gh api \"repos/$REPO/releases/latest\" --jq .tag_name)\"", "Latest re-read, error not swallowed"),
+        (&publish, "if [ -z \"$latest\" ] || [ \"$latest\" != \"$LATEST_BEFORE\" ]; then", "Latest invariance"),
+        (&publish, "timeout-minutes:", "bounded"),
+        (&publish, "needs: [ensure-release, build, checksums]", "waits for assets"),
+        (&publish, "if: needs.ensure-release.outputs.owned == 'true' && needs.build.result == 'success' && needs.checksums.result == 'success'", "fail-closed if"),
+        (&summary, "needs: [ensure-release, build, publish-backfill]", "summary waits"),
+        (&ensure, "--latest=false", "backfill is never Latest"),
+    ];
+    for (body, frag, why) in must {
+        assert!(
+            body.contains(frag),
+            "FS-1540 rule 7: missing `{frag}` ({why})"
+        );
+    }
+    // Banned in either job: swallowed errors, a `--prerelease` flag, a bare
+    // `--latest`, and the old isDraft-only read.
+    for (name, body) in [("ensure-release", &ensure), ("publish-backfill", &publish)] {
+        for banned in [
+            "|| true",
+            "|| echo",
+            "2>/dev/null",
+            "--prerelease \\",
+            "--json isDraft --jq",
+            "${{ needs.ensure-release.outputs.tag }}\"",
+            "${{ steps.tag.outputs.tag }}\"",
+        ] {
+            assert!(
+                !body.contains(banned),
+                "FS-1540 rule 7: `{banned}` in {name}"
+            );
+        }
+        for l in body
+            .lines()
+            .filter(|l| l.contains("gh release create") || l.contains("gh release edit"))
+        {
+            assert!(
+                !l.split_whitespace().any(|x| x == "--latest"),
+                "bare --latest in {name}: {l}"
+            );
+        }
+        // No expression is interpolated into run: text; env: lines only.
+        for l in body.lines().filter(|l| l.contains("${{")) {
+            let t = l.trim_start();
+            assert!(
+                t.starts_with("TAG:")
+                    || t.starts_with("INPUT_TAG:")
+                    || t.starts_with("REPO:")
+                    || t.starts_with("LATEST_BEFORE:")
+                    || t.starts_with("GH_TOKEN:")
+                    || t.starts_with("owned:")
+                    || t.starts_with("latest_before:")
+                    || t.starts_with("tag:")
+                    || t.starts_with("if:")
+                    || t.starts_with("name:"),
+                "FS-1540 rule 7: `${{{{` interpolated into a script line in {name}: {l}"
+            );
+        }
+    }
+    // Both `exit 1`s after the Latest compare, and the create sits in the "" arm.
+    let cmp = publish
+        .lines()
+        .position(|l| l.contains("if [ -z \"$latest\" ]"))
+        .expect("FS-1540 rule 7: no invariance compare");
     assert!(
-        ensure_release.contains("gh release create") && ensure_release.contains("--prerelease"),
-        "PMAT-166 rule 7: binary-release.yml's backfill `gh release create` \
-         must carry `--prerelease`:\n{ensure_release}"
+        publish
+            .lines()
+            .skip(cmp + 1)
+            .take(3)
+            .any(|l| l.trim() == "exit 1"),
+        "FS-1540 rule 7: the invariance compare must `exit 1`"
+    );
+    let arm = ensure
+        .lines()
+        .position(|l| l.trim() == "\"\")")
+        .expect("no empty arm");
+    let create = ensure
+        .lines()
+        .position(|l| l.contains("gh release create"))
+        .expect("no create");
+    assert!(
+        create > arm,
+        "FS-1540 rule 7: create must sit in the absent-release arm"
     );
 }
 
