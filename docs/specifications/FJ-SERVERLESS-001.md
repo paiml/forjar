@@ -1,10 +1,10 @@
 # FJ-SERVERLESS-001 (rev 3): provider-neutral functions, queues, workflows, merge queue and compute pools in forjar; AWS first, Kubernetes second, Google Cloud third
 
-Status: design plan, revision 3, 3 Dec 2026. Adds the cargo-lambda section, the merge queue, and Noah's four binding answers. Nothing was built or run. I had no checkout: I read paiml/forjar `main` and paiml/provable-contracts over raw.githubusercontent.com, so paths are repo-relative. Anything I did not read is "not measured". Statements about cargo-lambda, Kubernetes, NATS JetStream, Google Cloud and GitHub API behaviour come from general knowledge, not from anything read in this session, and are marked "to verify" where the design leans on them. aprender PR 7646 (MQ4 batch merge train with bisect on red) is cited from the brief; I did not read it.
+Status: design plan, revision 3, 3 Dec 2026. Adds the cargo-lambda section, the merge queue, and the operator's four binding answers. Nothing was built or run. I had no checkout: I read paiml/forjar `main` and paiml/provable-contracts over raw.githubusercontent.com, so paths are repo-relative. Anything I did not read is "not measured". Statements about cargo-lambda, Kubernetes, NATS JetStream, Google Cloud and GitHub API behaviour come from general knowledge, not from anything read in this session, and are marked "to verify" where the design leans on them. aprender PR 7646 (MQ4 batch merge train with bisect on red) is cited from the brief; I did not read it.
 
 ## 0. Decisions and repo facts
 
-### 0.1 Binding decisions (Noah, 3 Dec 2026)
+### 0.1 Binding decisions (the operator, 3 Dec 2026)
 
 | # | Decision |
 |---|---|
@@ -303,7 +303,7 @@ resources:
     mq_required_checks: [ci/test, ci/lint, ci/comply]
     mq_entry: {label: merge-queue, min_approvals: 1, receipt: prah-quorum, receipt_bound_to: head_sha, trailer: Pmat-Ticket}   # section 18, N23, C-25
     mq_priorities: [hotfix, normal]
-    mq_hotfix_actors: [arbiter-cop, noahgift]  # 13 item 4: only these may set hotfix
+    mq_hotfix_actors: [arbiter-cop, operator]  # 13 item 4: only these may set hotfix
     mq_batch_max: 8
     mq_speculation_depth: 2
     mq_bisect: parallel_prefix               # parallel_prefix | binary
@@ -502,7 +502,7 @@ fj:N21_MqEventFedNoPolling a sh:NodeShape ; sh:targetClass fj:MergeQueue ;
 
 fj:N22_MqHotfixActorsBounded a sh:NodeShape ; sh:targetClass fj:MergeQueue ;
   sh:property [ sh:path fj:priorities ; sh:in ( "hotfix" "normal" ) ] ;
-  sh:property [ sh:path fj:hotfixActors ; sh:minCount 1 ; sh:in ( "arbiter-cop" "noahgift" ) ] .
+  sh:property [ sh:path fj:hotfixActors ; sh:minCount 1 ; sh:in ( "arbiter-cop" "operator" ) ] .
 
 fj:N23_MqEntryReceiptBound a sh:NodeShape ; sh:targetClass fj:MergeQueue ;
   sh:property [ sh:path fj:entryReceipt ; sh:hasValue "prah-quorum" ] ;
@@ -653,7 +653,7 @@ Train workflow (`wf_class: durable`, one run per batch, written once in neutral 
 | flaky | A red check is retried `mq_flake_retries` times on the same commit before bisect. |
 | head moved | Discard results, rebuild, re-test. |
 
-Identity: merges are done by a GitHub App installation token held by the `merge` service identity (secret by name, read grant only). The App is on the branch protection bypass list; PR authors and agents cannot push to the base. State: event-sourced from the ordered queue into a journal on the controller. The controller is the merge-queue consumer process on the lab host (it pulls `mq-events` as `puller-id`); the journal is an append-only file there, and the durable workflow holds per-batch state. One train per repository: each repo in `mq_repos` has its own priority queue, its own base head and its own `mq/<repo>/<n>` refs; batches never span repos. Hotfix: the controller accepts `priority: hotfix` only when the labelling actor is in `mq_hotfix_actors` (arbiter-cop, Noah); anyone else is queued as normal and the attempt is logged (N22). A neutral state store type is deliberately not added (risk 9).
+Identity: merges are done by a GitHub App installation token held by the `merge` service identity (secret by name, read grant only). The App is on the branch protection bypass list; PR authors and agents cannot push to the base. State: event-sourced from the ordered queue into a journal on the controller. The controller is the merge-queue consumer process on the lab host (it pulls `mq-events` as `puller-id`); the journal is an append-only file there, and the durable workflow holds per-batch state. One train per repository: each repo in `mq_repos` has its own priority queue, its own base head and its own `mq/<repo>/<n>` refs; batches never span repos. Hotfix: the controller accepts `priority: hotfix` only when the labelling actor is in `mq_hotfix_actors` (arbiter-cop, the operator); anyone else is queued as normal and the attempt is logged (N22). A neutral state store type is deliberately not added (risk 9).
 
 Prior art: aprender's MQ4 batch merge train with bisect on red (PR 7646, per the brief; not read). Port its logic into `examples/merge-queue` and bind C-14 to C-18 to it, instead of writing a second algorithm.
 
@@ -880,17 +880,17 @@ Practices applied: least privilege per function, workflow, pool and merge identi
 18. **Keeper cutover.** Unlisted behaviour; shadow mode with decision-log comparison; no parity target yet.
 19. **Unverified provider behaviour.** Function URL with weighted alias, short-workflow history via logs only, gcp preemption notice length, lab Kubernetes state.
 
-## 13. Decisions on the former open questions (Noah 3 Dec 06:36 Madrid, binding)
+## 13. Decisions on the former open questions (the operator 3 Dec 06:36 local, binding)
 
 1. Agent work queues are ordered per pull request (repository plus PR number); the merge queue stays ordered per repository.
 2. Our own runner controller on Kubernetes, not Actions Runner Controller.
 3. Merge method: fast-forward the base branch to the tested merge commit (C-14 stays exact SHA equality).
-4. Priorities: `hotfix` and `normal`; only arbiter-cop or Noah may set `hotfix`.
+4. Priorities: `hotfix` and `normal`; only arbiter-cop or the operator may set `hotfix`.
 5. Measured 3 Dec 05:38Z: no Kubernetes on lambda, gx10 or intel (no kubectl, k3s, microk8s or kind; no kubelet units). The K set starts with a cluster bring-up PR. Lab registry today: the `localhost:5000` registry on spot boxes only; the lab registry for K is a decision inside K01.
 
 Answered and removed: seam (option A), code location (`examples/`), large payloads (trimmed envelope plus refetch), collector (OpenTelemetry Collector on the lab host forwarding to X-Ray).
 
-## 14. forjar versus Terraform: coverage and the cookbook (Noah 3 Dec 06:30 Madrid, binding)
+## 14. forjar versus Terraform: coverage and the cookbook (the operator 3 Dec 06:30 local, binding)
 
 forjar competes long term with Terraform.
 
@@ -915,13 +915,13 @@ Cookbook upkeep (owner cookbook-cop, Opus with Haiku workers): today 100 recipes
 |---|---|
 | 1. Massive over-scope: multi-cloud Terraform competitor, own Lambda emulator and workflow engine in about 60 PRs | Accepted as a sequencing rule: only W (webhooks) and M (merge queue) are committed now. S, K, G and the generator (G-GEN) start only after M10 measures merges per hour. Each set is a separate go or no-go. |
 | 2. Own merge queue: parallel prefix and speculation rest on unmeasured assumptions; race risk | M01 measures T and f per repo before any tuning. Races are covered by C-14 (merge only the tested SHA) and C-18 (head moved means re-test), and the base ref moves only by compare-and-swap on the parent. Port aprender MQ4 instead of writing a second algorithm. |
-| 3. Over-engineered compliance chain (RDF, SHACL, span contracts) | Kept: SHACL and pv are Noah's ruling and forjar's differentiator over Terraform. Cost cut: a small SHACL-core subset, shapes added only when an incident or a contract needs one. |
+| 3. Over-engineered compliance chain (RDF, SHACL, span contracts) | Kept: SHACL and pv are the operator's ruling and forjar's differentiator over Terraform. Cost cut: a small SHACL-core subset, shapes added only when an incident or a contract needs one. |
 | 4. Fragile andon: one span violation halts all applies and merges | Changed: the andon is scoped to the violating resource and its dependents, not the whole fleet. A collector outage blocks only the merge queue's runtime check (C-14 also holds at build and canary). A human clears with a logged reason. |
 | 5. Own emulators duplicate vendor maintenance | Kept, bounded: only the subset the neutral layer allows, each with a conformance suite run against the real service in a gated job. Unsupported features are rejected, not approximated. |
-| Cut: defer RDF/SHACL and contracts | Rejected (Noah ruling). Deferred instead: SHACL shapes for providers not yet shipping (K, G). |
-| Cut: use GitHub merge queue | Rejected (Noah 06:07 Madrid: no more GitHub dependence). |
+| Cut: defer RDF/SHACL and contracts | Rejected (the operator ruling). Deferred instead: SHACL shapes for providers not yet shipping (K, G). |
+| Cut: use GitHub merge queue | Rejected (the operator 06:07 local: no more GitHub dependence). |
 
-## 16. forjar for harness engineering, loop engineering and the USF (Noah 3 Dec 06:34 Madrid)
+## 16. forjar for harness engineering, loop engineering and the USF (the operator 3 Dec 06:34 local)
 
 The same neutral layer and enforcement chain can declare the software factory itself. Proposed follow-on spec FJ-USF-001, after W and M.
 
@@ -936,14 +936,14 @@ The same neutral layer and enforcement chain can declare the software factory it
 
 One YAML then describes the factory: agents, loops, queues, merge queue, pools. forjar plans it, checks it with the same seven stages, and replays it locally.
 
-### 13.1 Further decisions (Noah 3 Dec 06:39 Madrid, binding)
+### 13.1 Further decisions (the operator 3 Dec 06:39 local, binding)
 
-6. Merge identity: a NEW dedicated GitHub App with merge-only permissions, on the branch-protection bypass list of the 8 key repos; its key readable by the `merge` identity only, rotated; C-14 checked at runtime. Created in M08 (needs Noah's GitHub sudo approval on his phone).
+6. Merge identity: a NEW dedicated GitHub App with merge-only permissions, on the branch-protection bypass list of the 8 key repos; its key readable by the `merge` identity only, rotated; C-14 checked at runtime. Created in M08 (needs the operator's GitHub sudo approval on his phone).
 7. Live tests run in the CURRENT AWS account, isolated by tags (`forjar:stack`, `forjar:env=sandbox`) and resource-name prefixes; spot caps and quota are shared, so sandbox applies are refused when they would breach the spot cap (C-10).
 8. Secrets in AWS SSM Parameter Store (SecureString); forjar references parameter names only; each function's identity gets read on its own parameters only.
 9. FJ-USF-001 (agents, loops, checkouts, API budgets as forjar resources) is designed now in parallel; its build waits until W and M ship.
 
-## 17. Render farm on the neutral layer (Noah 3 Dec 06:41 Madrid)
+## 17. Render farm on the neutral layer (the operator 3 Dec 06:41 local)
 
 Timing (binding): the render farm keeps its phase 1 queue (directories on the lab RAID moved by atomic rename) through the edX deadline of 5 Dec. It moves onto the neutral layer after the merge queue ships, as the first consumer outside CI, behind its existing Rust trait (claim, heartbeat, complete, fail), so workers do not change.
 
@@ -977,7 +977,7 @@ Contracts:
 
 PRs: R-01 to R-06 after M10 and after 5 Dec: neutral render job type and shapes; queue adapter behind the existing trait; worker capability probe binding; assemble workflow; contracts C-19 to C-24 with property tests; shadow run against the RAID queue, then cutover.
 
-## 18. paiml-implement (prah, RAH-001) and the merge queue (Noah 3 Dec 06:43 Madrid)
+## 18. paiml-implement (prah, RAH-001) and the merge queue (the operator 3 Dec 06:43 local)
 
 prah is the agent harness, a separate private repo that forjar provisions on fleet hosts pinned to a tag; it is not merged into forjar. Measured 3 Dec: forjar has no prah dependency in `Cargo.toml`; forjar holds 189 `.quorum/` receipts written through prah's quorum-review skill; forjar's release gate E requires an unwaived receipt for every merged PR.
 
