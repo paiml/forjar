@@ -303,7 +303,7 @@ resources:
     mq_required_checks: [ci/test, ci/lint, ci/comply]
     mq_entry: {label: merge-queue, min_approvals: 1, receipt: prah-quorum, receipt_bound_to: head_sha, trailer: Pmat-Ticket}   # section 18, N23, C-25
     mq_priorities: [hotfix, normal]
-    mq_hotfix_actors: [arbiter-cop, operator]  # 13 item 4: only these may set hotfix
+    mq_hotfix_actors: [arbiter-cop, noahgift]  # 13 item 4: only these GitHub logins may set hotfix (the login of the operator)
     mq_batch_max: 8
     mq_speculation_depth: 2
     mq_bisect: parallel_prefix               # parallel_prefix | binary
@@ -502,7 +502,7 @@ fj:N21_MqEventFedNoPolling a sh:NodeShape ; sh:targetClass fj:MergeQueue ;
 
 fj:N22_MqHotfixActorsBounded a sh:NodeShape ; sh:targetClass fj:MergeQueue ;
   sh:property [ sh:path fj:priorities ; sh:in ( "hotfix" "normal" ) ] ;
-  sh:property [ sh:path fj:hotfixActors ; sh:minCount 1 ; sh:in ( "arbiter-cop" "operator" ) ] .
+  sh:property [ sh:path fj:hotfixActors ; sh:minCount 1 ; sh:in ( "arbiter-cop" "noahgift" ) ] .
 
 fj:N23_MqEntryReceiptBound a sh:NodeShape ; sh:targetClass fj:MergeQueue ;
   sh:property [ sh:path fj:entryReceipt ; sh:hasValue "prah-quorum" ] ;
