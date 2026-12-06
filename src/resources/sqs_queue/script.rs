@@ -81,6 +81,32 @@ fn attr_pairs(s: &super::SqsQueue) -> String {
     )
 }
 
+/// Converge an absent queue: delete it when present; a `NonExistentQueue` lookup is
+/// already converged and makes no write. Any other lookup failure exits 2.
+fn delete_script(s: &super::SqsQueue) -> String {
+    format!(
+        "LC_ALL=C; export LC_ALL\n\
+         errf=\"$(mktemp)\"\n\
+         if url=\"$(aws sqs get-queue-url --queue-name {q} --region {r} --query QueueUrl --output text 2>\"$errf\")\"; then\n  \
+         rm -f \"$errf\"\n  \
+         aws sqs delete-queue --queue-url \"$url\" --region {r} >/dev/null \
+         || {{ echo 'delete-queue-failed' >&2; exit 2; }}\n  \
+         echo {deleted}\n\
+         else\n  \
+         if grep -q 'AWS.SimpleQueueService.NonExistentQueue' \"$errf\"; then\n    \
+         rm -f \"$errf\"\n    \
+         echo {absent}\n  \
+         else\n    \
+         cat \"$errf\" >&2; rm -f \"$errf\"; echo 'queue-lookup-failed' >&2; exit 2\n  \
+         fi\n\
+         fi\n",
+        q = sh_squote(&s.queue),
+        r = sh_squote(&s.region),
+        deleted = sh_squote(&format!("queue={} deleted", s.queue)),
+        absent = sh_squote(&format!("queue={} absent", s.queue)),
+    )
+}
+
 /// Converge one queue to its declaration. A queue that is absent is created with its
 /// attributes; a present queue is written only when one of the three attributes differs,
 /// so a second apply makes zero writes. A lookup or attribute read that fails for any
@@ -91,7 +117,7 @@ pub fn apply_script(resource: &Resource) -> String {
         Err(e) => return reject(&e),
     };
     if s.absent {
-        return reject("sqs_queue `state: absent` (delete) is a later slice of #1639");
+        return delete_script(&s);
     }
     let fifo_attr = if s.fifo { ",FifoQueue=true" } else { "" };
     format!(
