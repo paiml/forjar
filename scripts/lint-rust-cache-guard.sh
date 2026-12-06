@@ -92,13 +92,16 @@ usage() { printf 'usage: lint-rust-cache-guard.sh [--selftest]\n'; }
 classify_jobs() { # stdin: stripped workflow text
     awk -v ACTIONS="$CACHE_ACTIONS" '
     function ind(s) { match(s, /^ */); return RLENGTH }
-    function key(s) { t = s; sub(/^ *(- +)?/, "", t); if (t ~ /^["\047][^"\047]+["\047]:/) { sub(/^["\047]/, "", t); sub(/["\047]:/, ":", t) }; return t }
+    function isdash(s) { return (s ~ /^ *-([ \t]|$)/) }
+    function key(s) { t = s; sub(/^ *(-([ \t]+|$))?/, "", t); if (t ~ /^["\047][^"\047]+["\047]:/) { sub(/^["\047]/, "", t); sub(/["\047]:/, ":", t) }; return t }
     function unanchor(v) { while (v ~ /^(&[^ \t]+|![^ \t]*)[ \t]+/) sub(/^(&[^ \t]+|![^ \t]*)[ \t]+/, "", v); return v }
     function shared(v) {
         gsub(/^[ \t]+/, "", v)
         v = unanchor(v)
         gsub(/^[ \t"\047]+|[ \t"\047]+$/, "", v)
         gsub(/\/+/, "/", v)
+        gsub(/\/\.\//, "/", v)
+        if (v ~ /^(null|Null|NULL|~|[|>].*)$/) return 1
         return (v == "" || v ~ /^(~|\$\{?HOME\}?|\$\{\{[ \t]*[Ee][Nn][Vv][ \t]*\.[ \t]*[Hh][Oo][Mm][Ee][ \t]*\}\}|\$\{\{[ \t]*[Ee][Nn][Vv][ \t]*\[[ \t]*["\047][Hh][Oo][Mm][Ee]["\047][ \t]*\][ \t]*\}\}|\/root|\/home\/[^\/]+|\/Users\/[^\/]+)\/\.cargo/)
     }
     function hosted(v) { return (v ~ /(ubuntu|macos|windows)-/ && v !~ /self-hosted|clean-room/) }
@@ -116,10 +119,10 @@ classify_jobs() { # stdin: stripped workflow text
         if (in_wfenv) { if (k ~ /^CARGO_HOME:/) { v = k; sub(/^CARGO_HOME:/, "", v); if (!shared(v)) wf_priv = 1 }; next }
         if (!in_jobs) next
         if (jobs_ind < 0) jobs_ind = i   # first child line of jobs: fixes the job indent
-        if (i == jobs_ind && k ~ /^["\047]?[A-Za-z0-9_.-]+["\047]?:[ \t]*(&[^ \t]+[ \t]*)?$/) { end_job(); job = k; sub(/:.*/, "", job); gsub(/["\047]/, "", job); jind = i; pind = -1; next }
+        if (i == jobs_ind && k ~ /^["\047]?[A-Za-z0-9_.-]+["\047]?:[ \t]*([&!][^ \t]+[ \t]*)?$/) { end_job(); job = k; sub(/:.*/, "", job); gsub(/["\047]/, "", job); jind = i; pind = -1; next }
         if (job == "") next
         if (pind < 0 && i > jind) pind = i
-        if (i == pind && !((in_steps || in_ro) && line ~ /^ *- /)) {   # an indentless steps: list has dash items at pind
+        if (i == pind && !((in_steps || in_ro) && isdash(line))) {   # an indentless steps: list has dash items at pind
             end_step(); in_jenv = 0; in_steps = 0; in_ro = 0; stepdash = -1
             if (k ~ /^env:/) { in_jenv = 1; next }
             if (k ~ /^steps:/) { in_steps = 1; stepdash = -1; next }
@@ -132,8 +135,8 @@ classify_jobs() { # stdin: stripped workflow text
         if (in_ro) { ro_items = ro_items " " k; ro_hosted = hosted(ro_items); next }
         if (in_jenv) { if (k ~ /^CARGO_HOME:/) { v = k; sub(/^CARGO_HOME:/, "", v); if (!shared(v)) j_priv = 1 }; next }
         if (in_steps) {
-            if (line ~ /^ *- / && stepdash < 0) stepdash = i
-            if (line ~ /^ *- / && i == stepdash) { end_step(); match(line, /^ *- +/); skcol = RLENGTH }
+            if (isdash(line) && stepdash < 0) stepdash = i
+            if (isdash(line) && i == stepdash) { end_step(); match(line, /^ *- +/); skcol = RLENGTH }
             if (in_senv && i <= senv_ind) in_senv = 0
             if (k ~ /^uses:[ \t]*/) {
                 uval = k; sub(/^uses:[ \t]*/, "", uval); uval = unanchor(uval)
@@ -143,7 +146,7 @@ classify_jobs() { # stdin: stripped workflow text
             # A step own env: is either the dash line (dash env, whose keys sit
             # at skcol) or a non-dash key at the step column (skcol). A deeper
             # env: or a nested dash item under with: exonerates nothing.
-            if (k ~ /^env:[ \t]*$/ && line ~ /^ *- / && i == stepdash) { in_senv = 1; senv_ind = skcol; next }
+            if (k ~ /^env:[ \t]*$/ && isdash(line) && i == stepdash) { in_senv = 1; senv_ind = skcol; next }
             if (k ~ /^env:[ \t]*$/ && line !~ /^ *- / && i == skcol) { in_senv = 1; senv_ind = i; next }
             if (in_senv && i > senv_ind && k ~ /^CARGO_HOME:/) { v = k; sub(/^CARGO_HOME:/, "", v); if (!shared(v)) s_priv = 1 }
         }
@@ -377,6 +380,61 @@ jobs:
     runs-on:
     - ubuntu-latest
     - self-hosted
+    steps:
+      - uses: Swatinem/rust-cache@v2
+YML
+    case_scan 'bare-dash-step-does-not-inherit-a-private-home' fail <<'YML'
+on: [push]
+jobs:
+  t:
+    runs-on: [self-hosted, clean-room]
+    steps:
+      - env:
+          CARGO_HOME: /srv/cargo
+        run: true
+      -
+        uses: Swatinem/rust-cache@v2
+YML
+    case_scan 'null-cargo-home-is-shared' fail <<'YML'
+on: [push]
+jobs:
+  t:
+    runs-on: [self-hosted, clean-room]
+    env:
+      CARGO_HOME: null
+    steps:
+      - uses: Swatinem/rust-cache@v2
+YML
+    case_scan 'block-scalar-cargo-home-is-shared' fail <<'YML'
+on: [push]
+jobs:
+  t:
+    runs-on: [self-hosted, clean-room]
+    env:
+      CARGO_HOME: |
+        /srv/cargo
+    steps:
+      - uses: Swatinem/rust-cache@v2
+YML
+    case_scan 'dot-segment-cargo-home-is-shared' fail <<'YML'
+on: [push]
+jobs:
+  t:
+    runs-on: [self-hosted, clean-room]
+    env:
+      CARGO_HOME: /root/./.cargo
+    steps:
+      - uses: Swatinem/rust-cache@v2
+YML
+    case_scan 'tagged-job-mapping-is-scanned' fail <<'YML'
+on: [push]
+jobs:
+  a:
+    runs-on: ubuntu-latest
+    steps:
+      - run: true
+  t: !!map
+    runs-on: [self-hosted, clean-room]
     steps:
       - uses: Swatinem/rust-cache@v2
 YML
