@@ -204,7 +204,7 @@ fn rule3_create_release_step_creates_a_draft_prerelease_and_records_created() {
     );
 
     let create_step = step_block(job, "Create or update GitHub Release");
-    for needle in ["--draft", "--prerelease", "--verify-tag"] {
+    for needle in ["--draft", "--latest", "--verify-tag"] {
         assert!(
             create_step.contains(needle),
             "PMAT-166 rule 3: the `gh release create` invocation in \
@@ -240,13 +240,13 @@ fn rule4_assert_step_requires_exact_draft_prerelease_string_when_created() {
     );
 
     assert!(
-        assert_step.contains("prerelease=true draft=true"),
+        assert_step.contains("prerelease=false draft=true"),
         "PMAT-166 rule 4: the assert step must require the exact string \
-         `prerelease=true draft=true`:\n{assert_step}"
+         `prerelease=false draft=true`:\n{assert_step}"
     );
     assert!(
         assert_step.contains("steps.create.outputs.created"),
-        "PMAT-166 rule 4: the `prerelease=true draft=true` assertion must be \
+        "PMAT-166 rule 4: the `prerelease=false draft=true` assertion must be \
          gated on `steps.create.outputs.created` (only a release THIS run \
          created is asserted; a pre-existing release is left alone):\n{assert_step}"
     );
@@ -292,9 +292,10 @@ fn rule5_publish_release_job_shape() {
     assert!(
         job.contains("gh release edit")
             && job.contains("--draft=false")
-            && job.contains("--prerelease"),
-        "PMAT-166 rule 5: publish-release must un-draft via \
-         `gh release edit ... --draft=false --prerelease`:\n{job}"
+            && job.contains("--prerelease=false")
+            && job.contains("--latest"),
+        "FS-1540 rule 5: publish-release must un-draft via \
+         `gh release edit ... --draft=false --prerelease=false --latest`:\n{job}"
     );
     // PMAT-232 REPLACES PMAT-166's `prerelease=true draft=false` ASSERTION.
     //
@@ -410,7 +411,9 @@ fn rule7_binary_release_concurrency_and_backfill_prerelease() {
 
     let ensure_release = job_block(&text, "ensure-release");
     assert!(
-        ensure_release.contains("gh release create") && ensure_release.contains("--prerelease"),
+        ensure_release.contains("gh release create")
+            && ensure_release.contains("--latest")
+            && !ensure_release.contains("--prerelease"),
         "PMAT-166 rule 7: binary-release.yml's backfill `gh release create` \
          must carry `--prerelease`:\n{ensure_release}"
     );
