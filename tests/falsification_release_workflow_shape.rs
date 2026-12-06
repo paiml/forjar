@@ -438,19 +438,46 @@ fn rule7_binary_release_concurrency_and_backfill_prerelease() {
          triggers are gone):\n{text}"
     );
 
-    let ensure_release = job_block(&text, "ensure-release");
+    // Live (non-comment) lines only: a comment cannot satisfy any assert below.
+    let live_of = |name: &str| -> String {
+        non_comment_lines(&job_block(&text, name))
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let ensure = live_of("ensure-release");
+    let create = ensure
+        .lines()
+        .position(|l| l.contains("gh release create"))
+        .expect("FS-1540 rule 7: ensure-release has no live `gh release create`");
+    let create_cmd = ensure.lines().skip(create).collect::<Vec<_>>().join(" ");
+    let create_cmd = create_cmd.split("fi").next().unwrap_or("");
+    for t in ["--draft", "--latest=false", "--verify-tag"] {
+        assert!(
+            create_cmd.split_whitespace().any(|x| x == t),
+            "FS-1540 rule 7: backfill create lacks `{t}`: {create_cmd}"
+        );
+    }
     assert!(
-        ensure_release.contains("gh release create")
-            && ensure_release.contains("--latest=false")
-            && ensure_release.contains("--draft")
-            && !ensure_release.contains("--prerelease"),
-        "PMAT-166 rule 7: binary-release.yml's backfill `gh release create` \
-         must carry `--latest=false` and no `--prerelease`:\n{ensure_release}"
+        !create_cmd.contains("--prerelease")
+            && !create_cmd.split_whitespace().any(|x| x == "--latest"),
+        "FS-1540 rule 7: backfill create must be neither a prerelease nor Latest: {create_cmd}"
     );
+    for out in [
+        "created=true",
+        "created=false",
+        "latest_before=",
+        "created: ${{ steps.create.outputs.created }}",
+    ] {
+        assert!(
+            ensure.contains(out),
+            "FS-1540 rule 7: ensure-release lacks `{out}`:\n{ensure}"
+        );
+    }
+
     let publish = job_block(&text, "publish-backfill");
-    let live: Vec<&str> = non_comment_lines(&publish).collect();
+    let live = live_of("publish-backfill");
     let edit = live
-        .iter()
+        .lines()
         .find(|l| l.contains("gh release edit"))
         .expect("FS-1540 rule 7: publish-backfill has no live `gh release edit`");
     for t in ["--draft=false", "--prerelease=false", "--latest=false"] {
@@ -459,9 +486,25 @@ fn rule7_binary_release_concurrency_and_backfill_prerelease() {
             "FS-1540 rule 7: publish-backfill edit lacks `{t}`: {edit}"
         );
     }
+    for need in [
+        "timeout-minutes:",
+        "needs: [ensure-release, build, checksums]",
+        "needs.ensure-release.outputs.created == 'true'",
+        "needs.build.result == 'success'",
+        "needs.checksums.result == 'success'",
+        "latest_before",
+        "!= \"${{ needs.ensure-release.outputs.latest_before }}\"",
+        "exit 1",
+    ] {
+        assert!(
+            live.contains(need),
+            "FS-1540 rule 7: publish-backfill lacks `{need}`:\n{publish}"
+        );
+    }
+    let summary = live_of("summary");
     assert!(
-        publish.contains("needs: [ensure-release, build, checksums]"),
-        "FS-1540 rule 7: publish-backfill must wait for the assets and checksums:\n{publish}"
+        summary.contains("needs: [ensure-release, build, publish-backfill]"),
+        "FS-1540 rule 7: summary must wait on publish-backfill:\n{summary}"
     );
 }
 

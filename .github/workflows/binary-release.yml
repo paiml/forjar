@@ -62,6 +62,8 @@ jobs:
     runs-on: [self-hosted, clean-room, X64, release]
     outputs:
       tag: ${{ steps.tag.outputs.tag }}
+      created: ${{ steps.create.outputs.created }}
+      latest_before: ${{ steps.create.outputs.latest_before }}
     steps:
       - name: Resolve release tag
         id: tag
@@ -79,12 +81,15 @@ jobs:
           echo "Releasing forjar $TAG"
 
       - name: Create GitHub Release if missing (idempotent)
+        id: create
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           TAG="${{ steps.tag.outputs.tag }}"
           # Mirrors release.yml create-release: never clobber an existing
           # release or its hand-written notes.
+          echo "latest_before=$(gh api "repos/${{ github.repository }}/releases/latest" --jq .tag_name 2>/dev/null || true)" >> "$GITHUB_OUTPUT"
+          echo "created=false" >> "$GITHUB_OUTPUT"
           if gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
             echo "Release $TAG already exists — leaving notes intact, will upload assets."
           else
@@ -95,6 +100,7 @@ jobs:
               --draft \
               --latest=false \
               --repo "${{ github.repository }}"
+            echo "created=true" >> "$GITHUB_OUTPUT"
           fi
 
   build:
@@ -410,26 +416,30 @@ jobs:
           gh release upload "$TAG" SHA256SUMS ./*.tar.gz.sha256 --clobber --repo "${{ github.repository }}"
 
   publish-backfill:
+    timeout-minutes: 15
     name: Publish backfilled release
     needs: [ensure-release, build, checksums]
     runs-on: [self-hosted, clean-room, X64]
+    if: needs.ensure-release.outputs.created == 'true' && needs.build.result == 'success' && needs.checksums.result == 'success'
     steps:
-      - name: Un-draft a release THIS dispatch created, never moving Latest
+      - name: Un-draft the release THIS dispatch created, never moving Latest
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           TAG="${{ needs.ensure-release.outputs.tag }}"
-          state="$(gh release view "$TAG" --repo "${{ github.repository }}" --json isDraft --jq .isDraft)"
-          if [ "$state" = "true" ]; then
-            gh release edit "$TAG" --draft=false --prerelease=false --latest=false --repo "${{ github.repository }}"
-          fi
-          state="$(gh release view "$TAG" --repo "${{ github.repository }}" --json isDraft,isPrerelease --jq "\"draft=\(.isDraft) prerelease=\(.isPrerelease)\"")"
+          gh release edit "$TAG" --draft=false --prerelease=false --latest=false --repo "${{ github.repository }}"
+          state="$(gh release view "$TAG" --repo "${{ github.repository }}" --json isDraft,isPrerelease --jq '"draft=\(.isDraft) prerelease=\(.isPrerelease)"')"
           [ "$state" = "draft=false prerelease=false" ] || { echo "::error::$TAG is $state"; exit 1; }
+          latest="$(gh api "repos/${{ github.repository }}/releases/latest" --jq .tag_name 2>/dev/null || true)"
+          if [ "$latest" != "${{ needs.ensure-release.outputs.latest_before }}" ]; then
+            echo "::error::releases/latest moved from ${{ needs.ensure-release.outputs.latest_before }} to $latest"
+            exit 1
+          fi
 
   summary:
     timeout-minutes: 15
     name: Summary
-    needs: [ensure-release, build]
+    needs: [ensure-release, build, publish-backfill]
     runs-on: [self-hosted, clean-room, X64]
     if: always()
     steps:
