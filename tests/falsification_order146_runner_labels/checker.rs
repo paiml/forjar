@@ -48,6 +48,7 @@ pub(crate) fn check_sovereign(file: &str, key: &str, job: &Node, d: &mut Vec<Str
         Err(e) => d.push(format!("{ctx} runs_on {e}")),
         Ok(labels) if labels.is_empty() => d.push(format!("{ctx} runs_on names no labels")),
         Ok(labels) => {
+            check_r326b_outcomes(&ctx, std::slice::from_ref(&labels), d);
             if labels.iter().any(|x| x == CLEAN_ROOM) && !SIGNING_CALLERS.contains(&(file, key)) {
                 d.push(format!(
                     "{ctx} passes clean-room (only signing callers may)"
@@ -94,6 +95,7 @@ pub(crate) fn check_pr_job(
     }
     // Structural runs-on refusals apply to every job; `if_excludes_pr` skips only the PR label check.
     let pr = job_outcomes(&ctx, job, at.event, d);
+    check_r326b_outcomes(&ctx, &pr, d);
     if !at.target && if_excludes_pr(job) {
         return;
     }
@@ -314,6 +316,10 @@ pub(crate) fn check_workflow(file: &str, root: &Node, all: &[(String, Node)], d:
         }
         if RELEASE_JOBS.iter().any(|(f, j)| *f == file && *j == e.key) {
             check_release(file, &e.key, &e.value, d);
+        } else if e.value.get("runs-on").is_some() {
+            let ctx = format!("job {file} {}", e.key);
+            let out = job_outcomes(&ctx, &e.value, "push", d);
+            check_r326b_outcomes(&ctx, &out, d);
         }
     }
     for (f, j) in RELEASE_JOBS {

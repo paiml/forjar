@@ -428,11 +428,12 @@ jobs:
   # Builds forjar on aarch64 and runs the arch-sensitive integration targets plus the
   # live sudo closefrom falsifier. Guarded to main push / workflow_dispatch only — never
   # runs on pull_request or v* tags, and `gate` does not wait on it.
+  # R326b (paiml/infra#6542): gx10 is strictly opt-in and drops clean-room.
   arm64-smoke:
     name: arm64-smoke
     timeout-minutes: 60
     if: github.event_name != 'pull_request' && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch')
-    runs-on: [self-hosted, clean-room, ARM64]
+    runs-on: [self-hosted, Linux, ARM64, gx10]
     permissions:
       contents: read
     env:
@@ -442,9 +443,10 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
+      - name: Assert aarch64 host
+        run: test "$(uname -m)" = aarch64
       - name: Build and run the integration smoke on aarch64
         run: |
-          test "$(uname -m)" = aarch64
           cargo test --locked --test examples_validate \
             --test falsification_722_cache_key_arch \
             --test falsification_undo_actually_undoes \

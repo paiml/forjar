@@ -197,10 +197,10 @@ fn no_pull_request_job_names_arm64_or_a_host() {
 fn the_scanner_sees_every_form_a_runner_is_named_in() {
     let matrix: Value = serde_yaml_ng::from_str(
         "runs-on: ${{ matrix.runner }}\nstrategy:\n  matrix:\n    include:\n      \
-         - runner: [self-hosted, clean-room, ARM64]\n      - runner: [self-hosted, Intel]\n",
+         - runner: [self-hosted, Linux, ARM64, gx10]\n      - runner: [self-hosted, Intel]\n",
     )
     .unwrap();
-    assert_eq!(offending(&labels_of(&matrix)), ["arm64", "intel"]);
+    assert_eq!(offending(&labels_of(&matrix)), ["arm64", "gx10", "intel"]);
     // The form that queued every PR: a reusable workflow's runner input.
     let reusable: Value = serde_yaml_ng::from_str(
         "uses: o/r/.github/workflows/w.yml@abc\nwith:\n  \
@@ -261,9 +261,16 @@ fn the_aarch64_smoke_runs_on_main_and_does_not_hold_the_release() {
             && cond.contains("github.event_name == 'workflow_dispatch'"),
         "ci.yml:arm64-smoke must be scoped to main push or workflow_dispatch: {cond}"
     );
-    assert!(
-        labels_of(smoke).iter().any(|l| l == "arm64"),
-        "ci.yml:arm64-smoke must target ARM64"
+    let smoke_runs_on: Vec<&str> = smoke["runs-on"]
+        .as_sequence()
+        .expect("ci.yml:arm64-smoke runs-on must be a sequence")
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    assert_eq!(
+        smoke_runs_on,
+        ["self-hosted", "Linux", "ARM64", "gx10"],
+        "R326b: ci.yml:arm64-smoke must opt into gx10 without clean-room"
     );
     let run = serde_yaml_ng::to_string(&smoke["steps"]).unwrap();
     assert!(run.contains("--test examples_validate"), "{run}");
@@ -282,4 +289,178 @@ fn the_aarch64_smoke_runs_on_main_and_does_not_hold_the_release() {
     let mac = Path::new(env!("CARGO_MANIFEST_DIR")).join(".github/workflows/lint-macos.yml");
     let mac: Value = serde_yaml_ng::from_str(&std::fs::read_to_string(mac).unwrap()).unwrap();
     assert!(!pr_triggered(&mac) && labels_of(&mac["jobs"]["clippy"]).contains(&"macos".into()));
+}
+
+fn lower_json_list(s: &str) -> Option<Vec<String>> {
+    let list: Vec<String> = serde_json::from_str(s).ok()?;
+    Some(list.into_iter().map(|x| x.to_ascii_lowercase()).collect())
+}
+
+fn push_from_json_lists(s: &str, out: &mut Vec<Vec<String>>) {
+    let low = s.to_ascii_lowercase();
+    let mut at = 0;
+    while let Some(i) = low[at..].find("fromjson('") {
+        let start = at + i + "fromjson('".len();
+        let Some(end) = low[start..].find("')") else {
+            break;
+        };
+        if let Some(ls) = lower_json_list(&s[start..start + end]) {
+            out.push(ls);
+        }
+        at = start + end;
+    }
+}
+
+fn push_label_sets(v: &Value, out: &mut Vec<Vec<String>>) {
+    match v {
+        Value::Sequence(seq) => {
+            let ls: Vec<String> = seq
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_ascii_lowercase)
+                .collect();
+            if !ls.is_empty() {
+                out.push(ls);
+            }
+        }
+        Value::String(s) if s.to_ascii_lowercase().contains("fromjson('") => {
+            push_from_json_lists(s, out);
+        }
+        Value::String(s) if !s.contains("${{") => out.push(vec![s.to_ascii_lowercase()]),
+        Value::Mapping(m) => {
+            if let Some(ls) = m.get(Value::from("labels")) {
+                push_label_sets(ls, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn push_matrix_runner_sets(job: &Value, out: &mut Vec<Vec<String>>) {
+    let Some(inc) = job
+        .get("strategy")
+        .and_then(|s| s.get("matrix"))
+        .and_then(|m| m.get("include"))
+        .and_then(Value::as_sequence)
+    else {
+        return;
+    };
+    for leg in inc.iter().filter_map(Value::as_mapping) {
+        for (k, v) in leg {
+            let is_runner = k
+                .as_str()
+                .is_some_and(|n| n.eq_ignore_ascii_case("runner") || n.eq_ignore_ascii_case("os"));
+            if is_runner {
+                push_label_sets(v, out);
+            }
+        }
+    }
+}
+
+/// Extract per-leg lower-case label sets for one job so matrix legs are judged individually.
+fn label_sets_of(job: &Value) -> Vec<Vec<String>> {
+    let mut out = Vec::new();
+    if let Some(ro) = job.get("runs-on") {
+        push_label_sets(ro, &mut out);
+        if ro.as_str().is_some_and(|s| s.contains("matrix.")) {
+            push_matrix_runner_sets(job, &mut out);
+        }
+    }
+    if let Some(s) = job
+        .get("with")
+        .and_then(|w| w.get("runs_on"))
+        .and_then(Value::as_str)
+    {
+        if let Some(ls) = lower_json_list(s) {
+            out.push(ls);
+        }
+    }
+    out
+}
+
+/// R326b (paiml/infra#6542): gx10 drops `clean-room` and becomes strictly opt-in.
+/// No workflow job may combine `clean-room` + `ARM64` (stranded), and any Linux
+/// `self-hosted` + `ARM64` job must explicitly opt in via `gx10`.
+fn r326b_findings(name: &str, doc: &Value) -> Vec<String> {
+    let mut findings = Vec::new();
+    for (job, body) in doc
+        .get("jobs")
+        .and_then(Value::as_mapping)
+        .into_iter()
+        .flatten()
+    {
+        let job = job.as_str().unwrap_or("?");
+        for ls in label_sets_of(body) {
+            let has = |k: &str| ls.iter().any(|l| l == k);
+            if has("arm64") && has("clean-room") {
+                findings.push(format!(
+                    "{name}:{job}: stranded clean-room + ARM64 ({ls:?})"
+                ));
+            } else if has("self-hosted") && has("arm64") && !has("macos") && !has("gx10") {
+                findings.push(format!(
+                    "{name}:{job}: Linux ARM64 missing gx10 opt-in ({ls:?})"
+                ));
+            }
+        }
+    }
+    findings
+}
+
+#[test]
+fn r326b_no_workflow_strands_clean_room_arm64_and_gx10_jobs_opt_in() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join(".github/workflows");
+    let (mut scanned, mut findings) = (0usize, Vec::new());
+    for entry in std::fs::read_dir(&dir).expect("workflow directory is readable") {
+        let path = entry.expect("readable entry").path();
+        if !matches!(
+            path.extension().and_then(|e| e.to_str()),
+            Some("yml" | "yaml")
+        ) {
+            continue;
+        }
+        scanned += 1;
+        let name = path.file_name().unwrap().to_string_lossy().to_string();
+        let doc: Value = serde_yaml_ng::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        findings.extend(r326b_findings(&name, &doc));
+    }
+    assert!(
+        scanned >= 15,
+        "anti-vacuity: scanned only {scanned} workflows"
+    );
+    assert!(
+        findings.is_empty(),
+        "R326b violation (gx10 dropped clean-room and is strictly opt-in):\n{}",
+        findings.join("\n")
+    );
+
+    // Pin quorum.yml:receipt to the R326b opt-in gx10 + quorum-store selector.
+    let quorum: Value = serde_yaml_ng::from_str(
+        &std::fs::read_to_string(dir.join("quorum.yml")).expect("quorum.yml readable"),
+    )
+    .expect("quorum.yml parses");
+    let receipt_runs_on: Vec<&str> = quorum["jobs"]["receipt"]["runs-on"]
+        .as_sequence()
+        .expect("quorum.yml:receipt runs-on must be a sequence")
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    assert_eq!(
+        receipt_runs_on,
+        ["self-hosted", "Linux", "ARM64", "gx10", "quorum-store"],
+        "R326b: quorum.yml:receipt must opt into gx10 + quorum-store without clean-room"
+    );
+
+    // Discrimination controls: stranded and un-opted-in Linux ARM64 must fail; macOS ARM64 passes.
+    let stranded: Value =
+        serde_yaml_ng::from_str("jobs:\n  j:\n    runs-on: [self-hosted, clean-room, ARM64]\n")
+            .unwrap();
+    assert_eq!(r326b_findings("bad.yml", &stranded).len(), 1);
+    let missing_optin: Value =
+        serde_yaml_ng::from_str("jobs:\n  j:\n    runs-on: [self-hosted, Linux, ARM64]\n").unwrap();
+    assert_eq!(r326b_findings("bad.yml", &missing_optin).len(), 1);
+    let macos: Value = serde_yaml_ng::from_str(
+        "jobs:\n  j:\n    runs-on: [self-hosted, macOS, ARM64, mini-builder]\n",
+    )
+    .unwrap();
+    assert!(r326b_findings("mac.yml", &macos).is_empty());
 }

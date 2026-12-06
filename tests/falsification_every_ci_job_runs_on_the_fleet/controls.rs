@@ -5,7 +5,7 @@
 //! Split out of `main.rs` when that file reached this repository's 500-line
 //! gate.
 
-use crate::scan::{fixture, hosted_in, job_runs_cargo, linux_label};
+use crate::scan::{fixture, hosted_in, job_runs_cargo, linux_label, runner_labels};
 
 // ---------------------------------------------------------------------------
 // Controls. Every one of these is a shape a review lane claimed could hide a
@@ -190,4 +190,33 @@ jobs:
     assert!(!job_runs_cargo(
         doc.get("jobs").and_then(|j| j.get("plain")).unwrap()
     ));
+}
+
+/// R326b (paiml/infra#6542): gx10 opt-in ARM64 selectors drop `clean-room` and stay
+/// recognized as self-hosted fleet selectors (not hosted, carrying `ARM64` + `gx10`).
+#[test]
+fn r326b_gx10_opt_in_selectors_are_fleet_not_hosted() {
+    let doc = fixture(
+        r#"
+jobs:
+  arm64-smoke:
+    runs-on: [self-hosted, Linux, ARM64, gx10]
+  receipt:
+    runs-on: [self-hosted, Linux, ARM64, gx10, quorum-store]
+"#,
+    );
+    assert!(hosted_in(&doc).is_empty(), "{:?}", hosted_in(&doc));
+    for name in ["arm64-smoke", "receipt"] {
+        let labels = runner_labels(doc.get("jobs").and_then(|j| j.get(name)).unwrap());
+        assert!(
+            labels.iter().any(|l| l == "self-hosted"),
+            "{name}: {labels:?}"
+        );
+        assert!(labels.iter().any(|l| l == "ARM64"), "{name}: {labels:?}");
+        assert!(labels.iter().any(|l| l == "gx10"), "{name}: {labels:?}");
+        assert!(
+            !labels.iter().any(|l| l == "clean-room"),
+            "{name}: {labels:?}"
+        );
+    }
 }

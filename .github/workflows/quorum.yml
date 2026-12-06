@@ -35,7 +35,9 @@ jobs:
   receipt:
     timeout-minutes: 15
     name: quorum receipt
-    runs-on: [self-hosted, clean-room, ARM64]
+    # R326b (paiml/infra#6542): gx10 is strictly opt-in and drops clean-room.
+    # Matches paiml/infra fleet/routing.yaml declared_demand: "gx10 arm64 quorum-store".
+    runs-on: [self-hosted, Linux, ARM64, gx10, quorum-store]
     # A CARGO_HOME private to this job, matching behavior.yml, convergence.yml,
     # mutation.yml and binary-release.yml. This was the one self-hosted workflow
     # in the repo still on the SHARED /home/noah/.cargo, and the rust-cache step
