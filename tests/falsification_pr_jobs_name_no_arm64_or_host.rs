@@ -131,23 +131,15 @@ fn the_scanner_sees_every_form_a_runner_is_named_in() {
 
 #[test]
 fn the_aarch64_smoke_runs_nightly_and_does_not_hold_the_release() {
+    // R297/R298a: nightly.yml is retired so nightly prereleases cannot breach DP-5.
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(".github/workflows/nightly.yml");
-    let doc: Value = serde_yaml_ng::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
     assert!(
-        !pr_triggered(&doc),
-        "nightly.yml must not run on pull requests"
+        !path.exists(),
+        "R297/R298a: nightly.yml must remain retired (found {})",
+        path.display()
     );
-    let smoke = &doc["jobs"]["arm64-smoke"];
-    assert!(labels_of(smoke).iter().any(|l| l == "arm64"));
-    let run = serde_yaml_ng::to_string(&smoke["steps"]).unwrap();
-    assert!(run.contains("--test examples_validate"), "{run}");
     // The macOS clippy legs (one seat) have their own nightly-only workflow.
     let mac = Path::new(env!("CARGO_MANIFEST_DIR")).join(".github/workflows/lint-macos.yml");
     let mac: Value = serde_yaml_ng::from_str(&std::fs::read_to_string(mac).unwrap()).unwrap();
     assert!(!pr_triggered(&mac) && labels_of(&mac["jobs"]["clippy"]).contains(&"macos".into()));
-    let needs = serde_yaml_ng::to_string(&doc["jobs"]["release"]["needs"]).unwrap();
-    assert!(
-        !needs.contains("arm64-smoke"),
-        "release must not wait on it"
-    );
 }

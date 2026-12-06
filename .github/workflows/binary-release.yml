@@ -72,9 +72,15 @@ jobs:
             exit 1
           fi
           case "$TAG" in
-            v*) ;;
-            *) echo "::error::Resolved ref '$TAG' is not a v* tag"; exit 1 ;;
+            nightly*|build-*)
+              echo "::error::Tag '$TAG' is forbidden (DP-5: no nightly* or build-* release tags)"
+              exit 1
+              ;;
           esac
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Resolved ref '$TAG' is not a strict stable vX.Y.Z tag"
+            exit 1
+          fi
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "Releasing forjar $TAG"
 
@@ -92,7 +98,7 @@ jobs:
               --title "$TAG" \
               --generate-notes \
               --verify-tag \
-              --prerelease \
+              --latest \
               --repo "${{ github.repository }}"
           fi
 

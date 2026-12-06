@@ -150,11 +150,7 @@ fn outside_work_root(j: &CrossJob) -> Vec<String> {
 #[test]
 fn discovery_finds_every_known_cross_job() {
     let ids: Vec<String> = cross_jobs().into_iter().map(|j| j.id).collect();
-    for known in [
-        "binary-release.yml:build",
-        "nightly.yml:build",
-        "release.yml:build-binaries",
-    ] {
+    for known in ["binary-release.yml:build", "release.yml:build-binaries"] {
         assert!(
             ids.iter().any(|i| i == known),
             "discovery lost {known}; found {ids:?}"
@@ -336,8 +332,9 @@ fn every_job_that_sets_rustup_home_installs_a_toolchain_first() {
             .count();
         gaps.extend(toolchain_gaps(&file, &doc));
     }
-    // Every cross job sets it, so fewer than three means discovery broke.
-    assert!(checked >= 3, "only {checked} job(s) set RUSTUP_HOME");
+    // Every cross job sets it (release.yml:build-binaries and binary-release.yml:build;
+    // nightly.yml is retired per R297/R298a), so fewer than two means discovery broke.
+    assert!(checked >= 2, "only {checked} job(s) set RUSTUP_HOME");
     assert!(
         gaps.is_empty(),
         "#683: a per-job RUSTUP_HOME starts empty:\n  {}",

@@ -120,6 +120,10 @@ jobs:
         # against that overlay (cargo >= 1.90), which is exactly what
         # `cargo publish --workspace` does at release time.
         run: cargo package --locked --no-verify --workspace
+      - name: DP-1/DP-5 release guard
+        run: |
+          bash scripts/lint-dp1-dp5-release.sh --self-test
+          bash scripts/lint-dp1-dp5-release.sh
 
   # Regression guard (#179): every shipped standalone example config must pass
   # `forjar validate`. The sovereign-ci `test` job only runs `cargo test --lib`,

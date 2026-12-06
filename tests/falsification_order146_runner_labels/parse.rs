@@ -19,7 +19,6 @@ pub(crate) const RELEASE_JOBS: &[(&str, &str)] = &[
     ("binary-release.yml", "build"),
     ("binary-release.yml", "checksums"),
     ("binary-release.yml", "summary"),
-    ("nightly.yml", "release"),
 ];
 /// The BUILD legs of the release matrix: the only release jobs that may run on the macOS host.
 /// A build leg is a job whose matrix `runner` is one of its legs; publish and sign jobs are not
@@ -28,7 +27,7 @@ pub(crate) const BUILD_LEGS: &[(&str, &str)] = &[
     ("release.yml", "build-binaries"),
     ("binary-release.yml", "build"),
 ];
-pub(crate) const RELEASE_FILES: &[&str] = &["release.yml", "binary-release.yml", "nightly.yml"];
+pub(crate) const RELEASE_FILES: &[&str] = &["release.yml", "binary-release.yml"];
 /// Remote reusable workflows a pull_request job may call. sovereign-ci has its own rule.
 /// pr-gate.yml: its one job (`authorize`) runs on the gate seat, `[self-hosted, gate-light, gate-light-org]`,
 /// checked by reading paiml/.github at HEAD on 2026-12-03. Add a remote only with that check.

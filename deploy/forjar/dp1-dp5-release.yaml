@@ -1,0 +1,21 @@
+# Declarative Forjar guard for DP-1 (no tag-time ceremony) and DP-5
+# (no nightly prereleases; full non-draft --latest stable releases).
+# Verify: forjar validate -f deploy/forjar/dp1-dp5-release.yaml
+
+version: "1.0"
+name: forjar-dp1-dp5-release
+description: "Enforce DP-1 (R283/R311a) and DP-5 (R297/R298a + full --latest releases) in paiml/forjar."
+
+machines:
+  localhost:
+    hostname: localhost
+    addr: 127.0.0.1
+
+resources:
+  forjar-dp1-dp5-release-guard:
+    type: task
+    machine: localhost
+    task_mode: batch
+    command: "bash scripts/lint-dp1-dp5-release.sh --self-test && bash scripts/lint-dp1-dp5-release.sh"
+    completion_check: "bash scripts/lint-dp1-dp5-release.sh"
+    timeout: 120

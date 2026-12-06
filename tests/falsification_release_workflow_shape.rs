@@ -190,7 +190,7 @@ fn rule2_release_yml_is_the_only_v_star_tag_push_producer() {
 }
 
 // ---------------------------------------------------------------------
-// Rule 3: create-release creates a draft prerelease and records `created`.
+// Rule 3: create-release creates a non-prerelease staging draft and records `created`.
 // ---------------------------------------------------------------------
 #[test]
 fn rule3_create_release_step_creates_a_draft_prerelease_and_records_created() {
@@ -204,13 +204,20 @@ fn rule3_create_release_step_creates_a_draft_prerelease_and_records_created() {
     );
 
     let create_step = step_block(job, "Create or update GitHub Release");
-    for needle in ["--draft", "--prerelease", "--verify-tag"] {
+    for needle in ["--draft", "--verify-tag"] {
         assert!(
             create_step.contains(needle),
-            "PMAT-166 rule 3: the `gh release create` invocation in \
+            "DP-5 rule 3: the `gh release create` invocation in \
              create-release must carry `{needle}`:\n{create_step}"
         );
     }
+    assert!(
+        !create_step
+            .lines()
+            .filter(|l| !l.trim_start().starts_with('#'))
+            .any(|l| l.contains("--prerelease")),
+        "DP-5 rule 3: create-release must NOT pass --prerelease:\n{create_step}"
+    );
     assert!(
         create_step.contains("gh release create"),
         "PMAT-166 rule 3: create-release must actually invoke `gh release create`:\n{create_step}"
@@ -227,8 +234,8 @@ fn rule3_create_release_step_creates_a_draft_prerelease_and_records_created() {
 }
 
 // ---------------------------------------------------------------------
-// Rule 4: the assert step requires the exact draft-prerelease string, gated
-// on `steps.create.outputs.created`.
+// Rule 4: the assert step requires the exact non-prerelease staging draft
+// string, gated on `steps.create.outputs.created`.
 // ---------------------------------------------------------------------
 #[test]
 fn rule4_assert_step_requires_exact_draft_prerelease_string_when_created() {
@@ -236,19 +243,18 @@ fn rule4_assert_step_requires_exact_draft_prerelease_string_when_created() {
     let job = job_block(&text, "create-release");
     let assert_step = step_block(
         job,
-        "Assert the release this run created is a draft prerelease",
+        "Assert the release this run created is a non-prerelease staging draft",
     );
 
     assert!(
-        assert_step.contains("prerelease=true draft=true"),
-        "PMAT-166 rule 4: the assert step must require the exact string \
-         `prerelease=true draft=true`:\n{assert_step}"
+        assert_step.contains("prerelease=false draft=true"),
+        "DP-5 rule 4: the assert step must require the exact string \
+         `prerelease=false draft=true`:\n{assert_step}"
     );
     assert!(
         assert_step.contains("steps.create.outputs.created"),
-        "PMAT-166 rule 4: the `prerelease=true draft=true` assertion must be \
-         gated on `steps.create.outputs.created` (only a release THIS run \
-         created is asserted; a pre-existing release is left alone):\n{assert_step}"
+        "DP-5 rule 4: the `prerelease=false draft=true` assertion must be \
+         gated on `steps.create.outputs.created`:\n{assert_step}"
     );
 }
 
@@ -292,53 +298,29 @@ fn rule5_publish_release_job_shape() {
     assert!(
         job.contains("gh release edit")
             && job.contains("--draft=false")
-            && job.contains("--prerelease"),
-        "PMAT-166 rule 5: publish-release must un-draft via \
-         `gh release edit ... --draft=false --prerelease`:\n{job}"
+            && job.contains("--prerelease=false")
+            && job.contains("--latest"),
+        "DP-5 rule 5: publish-release must promote via \
+         `gh release edit ... --draft=false --prerelease=false --latest`:\n{job}"
     );
-    // PMAT-232 REPLACES PMAT-166's `prerelease=true draft=false` ASSERTION.
-    //
-    // The old one could only ever run for a release THIS run created, because
-    // both the edit and the assertion were guarded by
-    // `needs.create-release.outputs.created`. The v1.28.0 release is what that
-    // cost: the run that created the release died in dist-artifacts, and the
-    // re-dispatch that carried the fix reported success while doing nothing,
-    // leaving a draft nobody but its author could see. A release whose creating
-    // run fails after `create-release` could never be published at all.
-    //
-    // The property is now the one that matters and it is unconditional: after
-    // this job the release is not a draft. `prerelease=true` is deliberately
-    // NOT asserted here, because a re-dispatch over a release an operator has
-    // already promoted to a full release must leave it promoted — that is what
-    // `draft=true` gating the edit protects — and rule 4 already asserts
-    // `prerelease=true draft=true` for a run that creates one.
     let code = job
         .split("run: |")
         .nth(1)
-        .expect("PMAT-232 rule 5: publish-release has no `run:` block");
-    // The edit is conditional on the release being a draft, and the check
-    // comes BEFORE it: otherwise a re-dispatch over a release an operator has
-    // promoted to a full release demotes it back to a prerelease. Measured —
-    // an earlier version of this rule was satisfied by the `--draft=false` in
-    // the edit command itself and stayed green through both mutations.
+        .expect("DP-5 rule 5: publish-release has no `run:` block");
     let edit = code
         .find("gh release edit")
-        .expect("PMAT-232 rule 5: publish-release no longer runs `gh release edit`");
+        .expect("DP-5 rule 5: publish-release no longer runs `gh release edit`");
     let guard = code.find("draft=true").unwrap_or(usize::MAX);
     assert!(
         guard < edit,
-        "PMAT-232 rule 5: publish-release edits the release without first testing \
-         that it IS a draft, so a re-dispatch over a release already promoted to a \
-         full release demotes it back to a prerelease:\n{job}"
+        "DP-5 rule 5: publish-release must check draft/prerelease state before editing:\n{job}"
     );
-    // And it FAILS when the release is still a draft at the end. A job that
-    // reports success while doing nothing is the whole of PMAT-232.
     assert!(
-        code[edit..].contains("draft=false")
+        code[edit..].contains("prerelease=false draft=false")
+            && code[edit..].contains("releases/latest")
             && code.contains("::error::")
             && code.contains("exit 1"),
-        "PMAT-232 rule 5: publish-release must re-read the release after the edit \
-         and exit non-zero with an ::error:: if it is still a draft:\n{job}"
+        "DP-5 rule 5: publish-release must verify prerelease=false draft=false and /releases/latest:\n{job}"
     );
     for guard in ["needs.create-release.outputs.created", "outputs.created"] {
         assert!(
@@ -410,9 +392,14 @@ fn rule7_binary_release_concurrency_and_backfill_prerelease() {
 
     let ensure_release = job_block(&text, "ensure-release");
     assert!(
-        ensure_release.contains("gh release create") && ensure_release.contains("--prerelease"),
-        "PMAT-166 rule 7: binary-release.yml's backfill `gh release create` \
-         must carry `--prerelease`:\n{ensure_release}"
+        ensure_release.contains("gh release create")
+            && ensure_release.contains("--latest")
+            && !ensure_release
+                .lines()
+                .filter(|l| !l.trim_start().starts_with('#'))
+                .any(|l| l.contains("--prerelease")),
+        "DP-5 rule 7: binary-release.yml's backfill `gh release create` \
+         must carry `--latest` and must NOT carry `--prerelease`:\n{ensure_release}"
     );
 }
 
