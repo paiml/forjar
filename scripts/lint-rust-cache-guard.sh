@@ -92,11 +92,14 @@ usage() { printf 'usage: lint-rust-cache-guard.sh [--selftest]\n'; }
 classify_jobs() { # stdin: stripped workflow text
     awk -v ACTIONS="$CACHE_ACTIONS" '
     function ind(s) { match(s, /^ */); return RLENGTH }
-    function key(s) { t = s; sub(/^ *(- )?/, "", t); if (t ~ /^[\"\047][^\"\047]+[\"\047]:/) { sub(/^[\"\047]/, "", t); sub(/[\"\047]:/, ":", t) }; return t }
+    function key(s) { t = s; sub(/^ *(- +)?/, "", t); if (t ~ /^["\047][^"\047]+["\047]:/) { sub(/^["\047]/, "", t); sub(/["\047]:/, ":", t) }; return t }
     function unanchor(v) { while (v ~ /^(&[^ \t]+|![^ \t]*)[ \t]+/) sub(/^(&[^ \t]+|![^ \t]*)[ \t]+/, "", v); return v }
     function shared(v) {
+        gsub(/^[ \t]+/, "", v)
+        v = unanchor(v)
         gsub(/^[ \t"\047]+|[ \t"\047]+$/, "", v)
-        return (v == "" || v ~ /^(~|\$\{?HOME\}?|\$\{\{[ \t]*env\.HOME[ \t]*\}\}|\/root|\/home\/[^\/]+|\/Users\/[^\/]+)\/\.cargo/)
+        gsub(/\/+/, "/", v)
+        return (v == "" || v ~ /^(~|\$\{?HOME\}?|\$\{\{[ \t]*[Ee][Nn][Vv]\.[Hh][Oo][Mm][Ee][ \t]*\}\}|\$\{\{[ \t]*[Ee][Nn][Vv]\[[ \t]*["\047][Hh][Oo][Mm][Ee]["\047][ \t]*\]\}\}|\/root|\/home\/[^\/]+|\/Users\/[^\/]+)\/\.cargo/)
     }
     function hosted(v) { return (v ~ /(ubuntu|macos|windows)-/ && v !~ /self-hosted|clean-room/) }
     function end_step() { if (s_uses) printf "USE %d %d\n", s_uses, (wf_priv || j_priv || s_priv); s_uses = 0; s_priv = 0; in_senv = 0; senv_ind = -1 }
@@ -116,10 +119,10 @@ classify_jobs() { # stdin: stripped workflow text
         if (i == jobs_ind && k ~ /^["\047]?[A-Za-z0-9_.-]+["\047]?:[ \t]*(&[^ \t]+[ \t]*)?$/) { end_job(); job = k; sub(/:.*/, "", job); gsub(/["\047]/, "", job); jind = i; pind = -1; next }
         if (job == "") next
         if (pind < 0 && i > jind) pind = i
-        if (i == pind && !(in_steps && line ~ /^ *- /)) {   # an indentless steps: list has dash items at pind
-            end_step(); in_jenv = 0; in_steps = 0; in_ro = 0
+        if (i == pind && !((in_steps || in_ro) && line ~ /^ *- /)) {   # an indentless steps: list has dash items at pind
+            end_step(); in_jenv = 0; in_steps = 0; in_ro = 0; stepdash = -1
             if (k ~ /^env:/) { in_jenv = 1; next }
-            if (k ~ /^steps:/) { in_steps = 1; next }
+            if (k ~ /^steps:/) { in_steps = 1; stepdash = -1; next }
             if (k ~ /^runs-on:/) {
                 v = k; sub(/^runs-on:[ \t]*/, "", v); ro_seen = 1
                 if (v == "") { in_ro = 1; ro_hosted = 1; ro_items = "" } else ro_hosted = hosted(v)
@@ -129,7 +132,8 @@ classify_jobs() { # stdin: stripped workflow text
         if (in_ro) { ro_items = ro_items " " k; ro_hosted = hosted(ro_items); next }
         if (in_jenv) { if (k ~ /^CARGO_HOME:/) { v = k; sub(/^CARGO_HOME:/, "", v); if (!shared(v)) j_priv = 1 }; next }
         if (in_steps) {
-            if (line ~ /^ *- /) { end_step(); sind = i }
+            if (line ~ /^ *- / && stepdash < 0) stepdash = i
+            if (line ~ /^ *- / && i == stepdash) { end_step(); sind = i }
             if (in_senv && i <= senv_ind) in_senv = 0
             if (k ~ /^uses:[ \t]*/) {
                 uval = k; sub(/^uses:[ \t]*/, "", uval); uval = unanchor(uval)
@@ -139,7 +143,7 @@ classify_jobs() { # stdin: stripped workflow text
             # A step own env: is either the dash line (dash env, whose keys sit
             # two columns in) or a key at the step column (dash + 2). A deeper
             # env: is another step input (under with) and exonerates nothing.
-            if (k ~ /^env:[ \t]*$/ && line ~ /^ *- /) { in_senv = 1; senv_ind = i + 2; next }
+            if (k ~ /^env:[ \t]*$/ && line ~ /^ *- / && i == stepdash) { in_senv = 1; senv_ind = i + 2; next }
             if (k ~ /^env:[ \t]*$/ && i == sind + 2) { in_senv = 1; senv_ind = i; next }
             if (in_senv && i > senv_ind && k ~ /^CARGO_HOME:/) { v = k; sub(/^CARGO_HOME:/, "", v); if (!shared(v)) s_priv = 1 }
         }
@@ -303,6 +307,76 @@ jobs:
       - uses: Swatinem/rust-cache@v2
   b:
     runs-on: [self-hosted, clean-room]
+    steps:
+      - uses: Swatinem/rust-cache@v2
+YML
+    case_scan 'indentless-runs-on-list-with-self-hosted-is-scanned' fail <<'YML'
+on: [push]
+jobs:
+  t:
+    runs-on:
+    - self-hosted
+    - clean-room
+    steps:
+      - uses: Swatinem/rust-cache@v2
+YML
+    case_scan 'anchored-shared-cargo-home-is-not-private' fail <<'YML'
+on: [push]
+jobs:
+  t:
+    runs-on: [self-hosted, clean-room]
+    env:
+      CARGO_HOME: &ch /root/.cargo
+    steps:
+      - uses: Swatinem/rust-cache@v2
+YML
+    case_scan 'github-expr-env-home-upper-case-is-shared' fail <<'YML'
+on: [push]
+jobs:
+  t:
+    runs-on: [self-hosted, clean-room]
+    env:
+      CARGO_HOME: ${{ ENV.HOME }}/.cargo
+    steps:
+      - uses: Swatinem/rust-cache@v2
+YML
+    case_scan 'nested-dash-env-under-with-is-not-a-step-env' fail <<'YML'
+on: [push]
+jobs:
+  t:
+    runs-on: [self-hosted, clean-room]
+    steps:
+      - with:
+          list:
+            - env:
+                CARGO_HOME: /srv/cargo
+        uses: Swatinem/rust-cache@v2
+YML
+    case_scan 'four-space-dash-uses-is-scanned' fail <<'YML'
+on: [push]
+jobs:
+  t:
+    runs-on: [self-hosted, clean-room]
+    steps:
+    -   uses: Swatinem/rust-cache@v2
+YML
+    case_scan 'double-slash-shared-cargo-home-is-shared' fail <<'YML'
+on: [push]
+jobs:
+  t:
+    runs-on: [self-hosted, clean-room]
+    env:
+      CARGO_HOME: /root//.cargo
+    steps:
+      - uses: Swatinem/rust-cache@v2
+YML
+    case_scan 'hosted-first-then-self-hosted-runs-on-list-is-self-hosted' fail <<'YML'
+on: [push]
+jobs:
+  t:
+    runs-on:
+    - ubuntu-latest
+    - self-hosted
     steps:
       - uses: Swatinem/rust-cache@v2
 YML
@@ -537,7 +611,7 @@ YML
         printf 'lint-rust-cache-guard --selftest: NO-GO — the instrument is broken\n' >&2
         return 1
     fi
-    printf 'lint-rust-cache-guard --selftest: OK (24 cases)\n'
+    printf 'lint-rust-cache-guard --selftest: OK (31 cases)\n'
     return 0
 }
 
