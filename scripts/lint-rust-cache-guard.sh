@@ -93,7 +93,7 @@ classify_jobs() { # stdin: stripped workflow text
     awk -v ACTIONS="$CACHE_ACTIONS" '
     function ind(s) { match(s, /^ */); return RLENGTH }
     function isdash(s) { return (s ~ /^ *-([ \t]|$)/) }
-    function key(s) { t = s; sub(/^ *(-([ \t]+|$))?/, "", t); if (t ~ /^["\047][^"\047]+["\047]:/) { sub(/^["\047]/, "", t); sub(/["\047]:/, ":", t) }; return t }
+    function key(s) { t = s; sub(/^ *(-([ \t]+|$))?/, "", t); t = unanchor(t); if (t ~ /^["\047][^"\047]+["\047]:/) { sub(/^["\047]/, "", t); sub(/["\047]:/, ":", t) }; return t }
     function unanchor(v) { while (v ~ /^(&[^ \t]+|![^ \t]*)([ \t]+|$)/) sub(/^(&[^ \t]+|![^ \t]*)([ \t]+|$)/, "", v); return v }
     function shared(v) {
         gsub(/^[ \t]+/, "", v)
@@ -105,7 +105,34 @@ classify_jobs() { # stdin: stripped workflow text
         if (v ~ /^(null|Null|NULL|~|[|>].*|\*.*)$/) return 1
         return (v == "" || v ~ /^(~|\$\{?HOME\}?|\$\{\{[ \t]*[Ee][Nn][Vv][ \t]*\.[ \t]*[Hh][Oo][Mm][Ee][ \t]*\}\}|\$\{\{[ \t]*[Ee][Nn][Vv][ \t]*\[[ \t]*["\047][Hh][Oo][Mm][Ee]["\047][ \t]*\][ \t]*\}\}|\/root|\/home\/[^\/]+|\/Users\/[^\/]+)\/\.cargo/)
     }
-    function hosted(v) { v = tolower(v); return (v ~ /(ubuntu|macos|windows)-/ && v !~ /self-hosted|clean-room/) }
+    # hosted(v): a runs-on value (scalar, flow list, or several items) is hosted
+    # only if EVERY item is a hosted image. One custom label makes the job
+    # self-hosted. An empty value has no items and is not hosted here.
+    function hosted(v,   n, a, i, ok) {
+        gsub(/[][,]/, " ", v); gsub(/&[^ \t]*/, "", v); gsub(/["\047]/, "", v)
+        n = split(tolower(v), a, /[ \t]+/); ok = 0
+        for (i = 1; i <= n; i++) {
+            if (a[i] == "") continue
+            ok = 1
+            if (a[i] !~ /^(ubuntu|macos|windows)-/ || a[i] ~ /self-hosted|clean-room/) return 0
+        }
+        return ok
+    }
+    # qdone(s, q): does s (the text after an opening quote) close the scalar? A
+    # backslash escapes the next character in a double-quoted scalar; '' escapes
+    # a single quote in a single-quoted one.
+    function qdone(s, q) { if (q == "\"") { while (s ~ /\\./) sub(/\\./, "", s); return (s ~ /"/) }; gsub(/\047\047/, "", s); return (s ~ /\047/) }
+    # flow_use(s): 1 if an inline {uses: X} or [uses: X] item is a cache action or
+    # cannot be resolved. A flow mapping is not parsed further: it is a use.
+    function flow_use(s,   w, rest, val) {
+        w = s
+        while (match(w, /[{,[][ \t]*["\047]?uses["\047]?:/)) {
+            rest = substr(w, RSTART + RLENGTH); w = rest
+            val = rest; sub(/[,}\]].*$/, "", val); val = unanchor(val); gsub(/^[ \t"\047]+|[ \t"\047]+$/, "", val)
+            if (val == "" || val ~ /^[|>*]/ || tolower(val) ~ ("^(" actions_lc ")")) return 1
+        }
+        return 0
+    }
     function end_step() { if (s_uses) printf "USE %d %d\n", s_uses, (wf_priv || j_priv || s_priv); s_uses = 0; s_priv = 0; in_senv = 0; senv_ind = -1; skcol = -1 }
     function end_job() { end_step(); if (job != "") printf "JOB %s %d\n", job, (ro_seen ? !ro_hosted : 1); job = ""; j_priv = 0; pind = -1; ro_seen = 0; ro_hosted = 1; in_jenv = 0; in_steps = 0; in_ro = 0 }
     BEGIN { actions_lc = tolower(ACTIONS); jobs_ind = -1; pind = -1; senv_ind = -1; skcol = -1; bs_ind = -1 }
@@ -116,9 +143,19 @@ classify_jobs() { # stdin: stripped workflow text
         i = ind(line); k = key(line)
         # A block scalar (key: |  or  key: >) owns every deeper line: its text is
         # content, never keys, so a CARGO_HOME: inside NOTE: | exonerates nothing.
+        # A quoted scalar left open across lines owns every line until it closes,
+        # whatever their indent.
+        if (qopen) { if (qdone(line, qch)) qopen = 0; next }
         if (bs_ind >= 0) { if (i > bs_ind) next; bs_ind = -1 }
-        # A quoted scalar left open on its line (NOTE: "x) continues on deeper lines.
-        if (k ~ /:[ \t]*([&!][^ \t]*[ \t]*)*[|>][-+0-9]*[ \t]*$/ || k ~ /:[ \t]*([&!][^ \t]*[ \t]*)*(["][^"]*|[\047][^\047]*)$/) { kc = i; if (match(line, /^ *-[ \t]+/)) kc = RLENGTH; bs_ind = kc }
+        # Any non-empty scalar value owns its deeper lines: YAML forbids a child
+        # under `key: value`, so those lines are continuation text, never keys.
+        # A flow value ([ or {) is parsed by its own branches instead.
+        v = k; sub(/^[^:]*:[ \t]*/, "", v); v = unanchor(v)
+        if (k ~ /:/ && v != "" && v !~ /^[\[{]/) {
+            kc = i; if (match(line, /^ *-[ \t]+/)) kc = RLENGTH; bs_ind = kc
+            if (v ~ /^"/ && !qdone(substr(v, 2), "\"")) { qopen = 1; qch = "\"" }
+            else if (v ~ /^\047/ && !qdone(substr(v, 2), "\047")) { qopen = 1; qch = "\047" }
+        }
         if (i == 0) {
             end_job(); in_jobs = (k ~ /^jobs:/); in_wfenv = (k ~ /^env:/); jobs_ind = -1; next
         }
@@ -128,7 +165,13 @@ classify_jobs() { # stdin: stripped workflow text
         if (i == jobs_ind && k ~ /^["\047]?[A-Za-z0-9_.-]+["\047]?:[ \t]*([&!][^ \t]*[ \t]*)*$/) { end_job(); job = k; sub(/:.*/, "", job); gsub(/["\047]/, "", job); jind = i; pind = -1; next }
         if (job == "") next
         if (pind < 0 && i > jind) pind = i
-        if (i == pind && !((in_steps || in_ro) && isdash(line))) {   # an indentless steps: list has dash items at pind
+        # An inline {uses: ...} step on any job line (flow steps: [ ... ] or a
+        # dash item) is a cache use with no step env of its own, so it cannot be
+        # exonerated by a step-level CARGO_HOME. Jobs with private env still pass.
+        if (flow_use(k)) printf "USE %d %d\n", NR, (wf_priv || j_priv)
+        # An open flow runs-on list ([ubuntu-latest,) continues at the job-key
+        # column: those lines are items, not the next job key.
+        if (i == pind && !((in_steps || in_ro) && isdash(line)) && !(in_ro && ro_items ~ /^\[/ && ro_items !~ /\]/)) {   # an indentless steps: list has dash items at pind
             end_step(); in_jenv = 0; in_steps = 0; in_ro = 0; stepdash = -1
             if (k ~ /^env:/) { in_jenv = 1; next }
             if (k ~ /^steps:/) { in_steps = 1; stepdash = -1; next }
@@ -140,7 +183,7 @@ classify_jobs() { # stdin: stripped workflow text
             }
             next
         }
-        if (in_ro) { ro_items = ro_items " " k; ro_hosted = hosted(ro_items); next }
+        if (in_ro) { ro_items = ro_items " " k; if (!hosted(k)) ro_hosted = 0; next }
         if (in_jenv) { if (k ~ /^CARGO_HOME:/) { v = k; sub(/^CARGO_HOME:/, "", v); if (!shared(v)) j_priv = 1 }; next }
         if (in_steps) {
             if (isdash(line) && stepdash < 0) stepdash = i
@@ -674,6 +717,98 @@ jobs:
   t:
     runs-on: [ubuntu-latest,
       self-hosted]
+    steps:
+      - uses: Swatinem/rust-cache@v2
+YML
+    case_scan 'anchored-key-before-uses-is-scanned' fail <<'YML'
+on: [push]
+jobs:
+  clean:
+    runs-on: [self-hosted, clean-room]
+    steps:
+      - run: cargo test
+  t:
+    runs-on: [self-hosted, clean-room]
+    steps:
+      - &x uses: Swatinem/rust-cache@v2
+YML
+    case_scan 'escaped-quote-multiline-scalar-body-is-not-env-keys' fail <<'YML'
+on: [push]
+jobs:
+  clean:
+    runs-on: [self-hosted, clean-room]
+    steps:
+      - run: cargo test
+  t:
+    runs-on: [self-hosted, clean-room]
+    env:
+      NOTE: "a \" b
+        CARGO_HOME: /srv/cargo"
+    steps:
+      - uses: Swatinem/rust-cache@v2
+YML
+    case_scan 'flow-step-uses-is-scanned' fail <<'YML'
+on: [push]
+jobs:
+  clean:
+    runs-on: [self-hosted, clean-room]
+    steps:
+      - run: cargo test
+  t:
+    runs-on: [self-hosted, clean-room]
+    steps:
+      - { uses: Swatinem/rust-cache@v2 }
+YML
+    case_scan 'flow-steps-list-uses-is-scanned' fail <<'YML'
+on: [push]
+jobs:
+  clean:
+    runs-on: [self-hosted, clean-room]
+    steps:
+      - run: cargo test
+  t:
+    runs-on: [self-hosted, clean-room]
+    steps: [{ uses: Swatinem/rust-cache@v2 }]
+YML
+    case_scan 'flow-runs-on-continuation-at-key-column-is-self-hosted' fail <<'YML'
+on: [push]
+jobs:
+  clean:
+    runs-on: [self-hosted, clean-room]
+    steps:
+      - run: cargo test
+  t:
+    runs-on: [ubuntu-latest,
+    self-hosted]
+    steps:
+      - uses: Swatinem/rust-cache@v2
+YML
+    case_scan 'mixed-hosted-and-custom-label-list-is-self-hosted' fail <<'YML'
+on: [push]
+jobs:
+  clean:
+    runs-on: [self-hosted, clean-room]
+    steps:
+      - run: cargo test
+  t:
+    runs-on:
+      - &u ubuntu-24.04
+      - &s custom-runner
+    steps:
+      - uses: Swatinem/rust-cache@v2
+YML
+    case_scan 'plain-scalar-cargo-home-without-space-is-not-a-key' fail <<'YML'
+on: [push]
+jobs:
+  clean:
+    runs-on: [self-hosted, clean-room]
+    steps:
+      - run: cargo test
+  t:
+    runs-on: [self-hosted, clean-room]
+    env:
+      NOTE: plain
+        CARGO_HOME:/srv/cargo
     steps:
       - uses: Swatinem/rust-cache@v2
 YML
