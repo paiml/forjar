@@ -94,13 +94,13 @@ classify_jobs() { # stdin: stripped workflow text
     function ind(s) { match(s, /^ */); return RLENGTH }
     function isdash(s) { return (s ~ /^ *-([ \t]|$)/) }
     function key(s) { t = s; sub(/^ *(-([ \t]+|$))?/, "", t); if (t ~ /^["\047][^"\047]+["\047]:/) { sub(/^["\047]/, "", t); sub(/["\047]:/, ":", t) }; return t }
-    function unanchor(v) { while (v ~ /^(&[^ \t]+|![^ \t]*)[ \t]+/) sub(/^(&[^ \t]+|![^ \t]*)[ \t]+/, "", v); return v }
+    function unanchor(v) { while (v ~ /^(&[^ \t]+|![^ \t]*)([ \t]+|$)/) sub(/^(&[^ \t]+|![^ \t]*)([ \t]+|$)/, "", v); return v }
     function shared(v) {
         gsub(/^[ \t]+/, "", v)
         v = unanchor(v)
         gsub(/^[ \t"\047]+|[ \t"\047]+$/, "", v)
         gsub(/\/+/, "/", v)
-        gsub(/\/\.\//, "/", v)
+        while (v ~ /\/\.\//) gsub(/\/\.\//, "/", v)
         if (v ~ /^(null|Null|NULL|~|[|>].*)$/) return 1
         return (v == "" || v ~ /^(~|\$\{?HOME\}?|\$\{\{[ \t]*[Ee][Nn][Vv][ \t]*\.[ \t]*[Hh][Oo][Mm][Ee][ \t]*\}\}|\$\{\{[ \t]*[Ee][Nn][Vv][ \t]*\[[ \t]*["\047][Hh][Oo][Mm][Ee]["\047][ \t]*\][ \t]*\}\}|\/root|\/home\/[^\/]+|\/Users\/[^\/]+)\/\.cargo/)
     }
@@ -119,7 +119,7 @@ classify_jobs() { # stdin: stripped workflow text
         if (in_wfenv) { if (k ~ /^CARGO_HOME:/) { v = k; sub(/^CARGO_HOME:/, "", v); if (!shared(v)) wf_priv = 1 }; next }
         if (!in_jobs) next
         if (jobs_ind < 0) jobs_ind = i   # first child line of jobs: fixes the job indent
-        if (i == jobs_ind && k ~ /^["\047]?[A-Za-z0-9_.-]+["\047]?:[ \t]*([&!][^ \t]+[ \t]*)?$/) { end_job(); job = k; sub(/:.*/, "", job); gsub(/["\047]/, "", job); jind = i; pind = -1; next }
+        if (i == jobs_ind && k ~ /^["\047]?[A-Za-z0-9_.-]+["\047]?:[ \t]*([&!][^ \t]+[ \t]*)*$/) { end_job(); job = k; sub(/:.*/, "", job); gsub(/["\047]/, "", job); jind = i; pind = -1; next }
         if (job == "") next
         if (pind < 0 && i > jind) pind = i
         if (i == pind && !((in_steps || in_ro) && isdash(line))) {   # an indentless steps: list has dash items at pind
@@ -136,7 +136,7 @@ classify_jobs() { # stdin: stripped workflow text
         if (in_jenv) { if (k ~ /^CARGO_HOME:/) { v = k; sub(/^CARGO_HOME:/, "", v); if (!shared(v)) j_priv = 1 }; next }
         if (in_steps) {
             if (isdash(line) && stepdash < 0) stepdash = i
-            if (isdash(line) && i == stepdash) { end_step(); match(line, /^ *- +/); skcol = RLENGTH }
+            if (isdash(line) && i == stepdash) { end_step(); if (match(line, /^ *-[ \t]+[^ \t]/)) skcol = RLENGTH - 1; else skcol = i + 2 }
             if (in_senv && i <= senv_ind) in_senv = 0
             if (k ~ /^uses:[ \t]*/) {
                 uval = k; sub(/^uses:[ \t]*/, "", uval); uval = unanchor(uval)
@@ -147,7 +147,7 @@ classify_jobs() { # stdin: stripped workflow text
             # at skcol) or a non-dash key at the step column (skcol). A deeper
             # env: or a nested dash item under with: exonerates nothing.
             if (k ~ /^env:[ \t]*$/ && isdash(line) && i == stepdash) { in_senv = 1; senv_ind = skcol; next }
-            if (k ~ /^env:[ \t]*$/ && line !~ /^ *- / && i == skcol) { in_senv = 1; senv_ind = i; next }
+            if (k ~ /^env:[ \t]*$/ && !isdash(line) && i == skcol) { in_senv = 1; senv_ind = i; next }
             if (in_senv && i > senv_ind && k ~ /^CARGO_HOME:/) { v = k; sub(/^CARGO_HOME:/, "", v); if (!shared(v)) s_priv = 1 }
         }
     }
@@ -220,7 +220,7 @@ scan() { # $1 = directory holding .github/workflows
 # works. A lint whose corpus is a repo that has already been fixed is a lint
 # nobody has seen fail — which is indistinguishable from one that cannot.
 selftest() {
-    local tmp rc=0
+    local tmp rc=0 ncase=0
     tmp="$(mktemp -d)" || { printf 'selftest: no temp dir\n' >&2; return 2; }
     trap 'if [ -n "${tmp:-}" ] && [ -d "${tmp:-}" ]; then rm -rf "${tmp:?}"; fi' RETURN
     mkdir -p "$tmp/bad/.github/workflows" "$tmp/good/.github/workflows" \
@@ -295,6 +295,7 @@ YML
     # 5-12: one fixture per SHAPE, after review round 1 found the file-level
     # version wrong in three of them (5, 6, 7). Each is a whole workflow.
     case_scan() { # $1 name, $2 want pass|fail, stdin = workflow
+        ncase=$((ncase + 1))
         mkdir -p "$tmp/c/$1/.github/workflows"; cat > "$tmp/c/$1/.github/workflows/ci.yml"
         local got=fail; scan "$tmp/c/$1" >/dev/null 2>&1 && got=pass
         if [ "$got" = "$2" ]; then printf '  ok   %s -> %s\n' "$1" "$2"; else printf '  FAIL %s -> %s, wanted %s\n' "$1" "$got" "$2"; rc=1; fi
@@ -437,6 +438,51 @@ jobs:
     runs-on: [self-hosted, clean-room]
     steps:
       - uses: Swatinem/rust-cache@v2
+YML
+    case_scan 'repeated-dot-segments-cargo-home-is-shared' fail <<'YML'
+on: [push]
+jobs:
+  t:
+    runs-on: [self-hosted, clean-room]
+    env:
+      CARGO_HOME: /root/././.cargo
+    steps:
+      - uses: Swatinem/rust-cache@v2
+YML
+    case_scan 'anchored-and-tagged-job-after-a-private-job-is-scanned' fail <<'YML'
+on: [push]
+jobs:
+  a:
+    runs-on: [self-hosted, clean-room]
+    env:
+      CARGO_HOME: /srv/cargo
+    steps:
+      - uses: Swatinem/rust-cache@v2
+  t: &t !!map
+    runs-on: [self-hosted, clean-room]
+    steps:
+      - uses: Swatinem/rust-cache@v2
+YML
+    case_scan 'anchored-runs-on-over-a-self-hosted-list-is-self-hosted' fail <<'YML'
+on: [push]
+jobs:
+  t:
+    runs-on: &ubuntu-runner
+    - self-hosted
+    steps:
+      - uses: Swatinem/rust-cache@v2
+YML
+    case_scan 'tab-dash-step-env-does-not-leak-into-later-keys' fail <<'YML'
+on: [push]
+jobs:
+  t:
+    runs-on: [self-hosted, clean-room]
+    steps:
+      -	env:
+          FOO: bar
+        with:
+          CARGO_HOME: /srv/cargo
+        uses: Swatinem/rust-cache@v2
 YML
     case_scan 'hosted-cache-beside-a-clean-self-hosted-job' pass <<'YML'
 on: [push]
@@ -722,7 +768,7 @@ YML
         printf 'lint-rust-cache-guard --selftest: NO-GO — the instrument is broken\n' >&2
         return 1
     fi
-    printf 'lint-rust-cache-guard --selftest: OK (40 cases)\n'
+    printf 'lint-rust-cache-guard --selftest: OK (%d cases)\n' "$ncase"
     return 0
 }
 
