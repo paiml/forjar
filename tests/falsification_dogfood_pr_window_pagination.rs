@@ -195,3 +195,29 @@ echo "moid=${{_DF_MOID[0]:-}} hoid=${{_DF_HOID[0]:-}}"
     );
     assert!(!stdout.contains("AAAA"), "attacker oid was read: {stdout}");
 }
+
+/// Wire the standalone neon-1743 shell falsifier (covering store.sh EXIT trap
+/// chaining under `set -euo pipefail` on zero and non-zero exits, real-HEAD
+/// empty-merge guard, and window.sh empty-number/NUL/cache/empty-window checks)
+/// into `cargo test` so CI exercises it on every run.
+#[test]
+fn neon_1743_store_and_window_falsifier_script_passes() {
+    let manifest_dir = env!("CARGO_MANIFEST_DIR");
+    let script = format!("{manifest_dir}/scripts/dogfood/test-lib-neon-1743.sh");
+    let out = std::process::Command::new("bash")
+        .arg(&script)
+        .current_dir(manifest_dir)
+        .output()
+        .expect("bash test-lib-neon-1743.sh");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        out.status.success(),
+        "test-lib-neon-1743.sh failed (rc={:?}):\nstdout:\n{stdout}\nstderr:\n{stderr}",
+        out.status.code(),
+    );
+    assert!(
+        stdout.contains("fail=0") && stdout.contains("pass=12"),
+        "expected pass=12 fail=0 from test-lib-neon-1743.sh; got:\n{stdout}"
+    );
+}

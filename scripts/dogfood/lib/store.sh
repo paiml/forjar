@@ -30,12 +30,14 @@ declare -gA _DF_STORE_BASE=()
 declare -gA _DF_STORE_JUDGE=()
 _DF_STORE_JUDGE_ROOT=""
 
+# Always returns 0 so `set -e` in the caller never aborts the EXIT trap before
+# any chained prior handler runs; bash preserves the shell's exit status on its
+# own unless an EXIT trap calls `exit` explicitly.
 _dogfood_store_cleanup() {
-  local rc=$?
   if [ -n "${_DF_STORE_JUDGE_ROOT:-}" ] && [ -d "${_DF_STORE_JUDGE_ROOT}" ]; then
-    rm -rf "${_DF_STORE_JUDGE_ROOT:?}"
+    rm -rf "${_DF_STORE_JUDGE_ROOT:?}" || :
   fi
-  return "$rc"
+  return 0
 }
 
 # Chains onto a caller's EXIT trap instead of replacing it: a library that
