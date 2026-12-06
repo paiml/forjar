@@ -200,8 +200,8 @@ fn run_lint_in_temp(tag: &str, files: &[(&str, &str)]) -> (i32, String) {
     // self-hosted job found, or a broken classifier) also exits non-zero, and
     // used to pass every `assert_ne!(rc, 0)` below: a vacuous green.
     assert!(
-        rc == 0 || text.contains("ERROR:"),
-        "lint exited {rc} without a per-job ERROR (a NO-GO, not a refusal):\n{text}"
+        rc == 0 || text.contains("cache action on a self-hosted job"),
+        "lint exited {rc} without a per-job refusal (a NO-GO, not a refusal):\n{text}"
     );
     (rc, text)
 }
@@ -397,7 +397,6 @@ jobs:
 #[cfg(unix)]
 #[test]
 fn unreadable_workflow_file_fails_closed() {
-    use std::os::unix::fs::PermissionsExt;
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let script = root.join("scripts/lint-rust-cache-guard.sh");
     let tmp = std::env::temp_dir().join(format!(
@@ -408,16 +407,17 @@ fn unreadable_workflow_file_fails_closed() {
     let wf = tmp.join(".github/workflows");
     std::fs::create_dir_all(&wf).expect("temp workflows dir");
     std::fs::write(wf.join("clean.yml"), CLEAN_SELF_HOSTED).expect("write clean");
+    // A dangling symlink, not chmod 000: mode bits do not stop root (UID 0 in CI
+    // containers) from reading a file, so a chmod test passes or fails by who
+    // runs it. A dangling link is unreadable for every user.
     let secret = wf.join("unreadable.yml");
-    std::fs::write(&secret, CLEAN_SELF_HOSTED).expect("write unreadable");
-    std::fs::set_permissions(&secret, std::fs::Permissions::from_mode(0o000)).expect("chmod 000");
+    std::os::unix::fs::symlink(tmp.join("no-such-target.yml"), &secret).expect("dangling link");
 
     let out = Command::new("bash")
         .arg(&script)
         .current_dir(&tmp)
         .output()
         .expect("bash must run");
-    let _ = std::fs::set_permissions(&secret, std::fs::Permissions::from_mode(0o644));
     let _ = std::fs::remove_dir_all(&tmp);
     let text = format!(
         "{}{}",
@@ -428,5 +428,9 @@ fn unreadable_workflow_file_fails_closed() {
         out.status.code(),
         Some(0),
         "unreadable workflow file was silently skipped and lint exited 0:\n{text}"
+    );
+    assert!(
+        text.contains("is unreadable"),
+        "lint exited non-zero but did not name the unreadable file:\n{text}"
     );
 }
