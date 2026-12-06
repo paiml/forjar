@@ -120,8 +120,9 @@ dogfood_prs_between() {
   dogfood_pr_fetch "$lower" "$upper" number,mergedAt,mergeCommit,headRefName,headRefOid,title,body
   raw="$DOGFOOD_PR_RAW"
   # Unit separator, not tab: tab is IFS whitespace, so an empty field would
-  # collapse and shift the oid into the number.
-  rows="$(printf '%s' "$raw" | jq -r '.[] | "\(.number // "-")\u001f\(.mergeCommit.oid // "-")"')"
+  # collapse and shift the oid into the number. Keep null/absent number empty
+  # (never "-") so the `[ -n "$num" ]` guard below refuses it as UNMEASURED.
+  rows="$(printf '%s' "$raw" | jq -r '.[] | "\(.number // "")\u001f\(.mergeCommit.oid // "-")"')"
 
   DOGFOOD_PR_OUTSIDE=0
   DOGFOOD_PR_PREVIOUS=0
