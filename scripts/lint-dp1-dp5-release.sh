@@ -365,11 +365,22 @@ check_repo() {
       {
         line = $2
         if (line ~ /^[[:space:]]*(echo|printf)[[:space:]]/) next
-        if (line ~ /gh[[:space:]]+release[[:space:]]+create/ && line ~ /--latest=false([[:space:]]|$)/) hit = 1
+        if (line ~ /gh[[:space:]]+release[[:space:]]+create/ && line ~ /--latest=false([[:space:]]|$)/ && line ~ /--draft([[:space:]]|$)/) hit = 1
       }
       END { exit(hit ? 0 : 1) }
     ' <<< "${bin_runs}"; then
-      fail_msg "PMAT-534: binary-release.yml gh release create must explicitly pass --latest=false"
+      fail_msg "PMAT-534: binary-release.yml gh release create must explicitly pass --draft and --latest=false"
+    fi
+    if ! awk -F '\t' '
+      $1 == "checksums" {
+        line = $2
+        if (line ~ /^[[:space:]]*(echo|printf)[[:space:]]/) next
+        if (line ~ /--json[[:space:]]+isDraft/) hit_chk = 1
+        if (line ~ /gh[[:space:]]+release[[:space:]]+edit/ && line ~ /--draft=false([[:space:]]|$)/ && line ~ /--latest=false([[:space:]]|$)/) hit_edit = 1
+      }
+      END { exit((hit_chk && hit_edit) ? 0 : 1) }
+    ' <<< "${bin_runs}"; then
+      fail_msg "PMAT-232/534: binary-release.yml checksums must check live isDraft and un-draft with --draft=false --latest=false after uploading SHA256SUMS"
     fi
   fi
 
@@ -478,7 +489,16 @@ jobs:
           esac
       - name: Create release
         run: |
-          gh release create "$TAG" --title "$TAG" --verify-tag --latest=false --repo "${{ github.repository }}"
+          gh release create "$TAG" --draft --title "$TAG" --verify-tag --latest=false --repo "${{ github.repository }}"
+  checksums:
+    runs-on: [self-hosted, clean-room, X64, release]
+    steps:
+      - name: Un-draft after checksums
+        run: |
+          is_draft=$(gh release view "$TAG" --repo "${{ github.repository }}" --json isDraft --jq '.isDraft')
+          if [ "$is_draft" = "true" ]; then
+            gh release edit "$TAG" --draft=false --latest=false --repo "${{ github.repository }}"
+          fi
 YAML
   cat > "${dir}/deploy/forjar/dp1-dp5-release.yaml" <<'YAML'
 version: "1.0"
@@ -634,6 +654,18 @@ run_self_test() {
   sed -i 's/ --latest=false//' "${d}/.github/workflows/binary-release.yml"
   st_expect_rc "pmat534_binary_release_missing_latest_false" 1 "${d}"
 
+  # 21. binary-release.yml omitting --draft on gh release create must FAIL (draft-until-assets).
+  d="${base}/bin_no_draft"
+  write_good_fixture "${d}"
+  sed -i 's/ --draft / /' "${d}/.github/workflows/binary-release.yml"
+  st_expect_rc "draft_until_assets_binary_release_missing_draft" 1 "${d}"
+
+  # 22. binary-release.yml omitting checksums un-draft must FAIL.
+  d="${base}/bin_no_undraft"
+  write_good_fixture "${d}"
+  sed -i '/gh release edit/d' "${d}/.github/workflows/binary-release.yml"
+  st_expect_rc "pmat232_binary_release_missing_undraft" 1 "${d}"
+
   printf 'lint-dp1-dp5-release --self-test: %s case(s), %s failure(s)\n' "${_ST_CASES}" "${_ST_FAILS}"
   [ "${_ST_FAILS}" -eq 0 ]
 }
@@ -692,6 +724,20 @@ run_falsify_revert() {
     printf '  ok   1-line revert caught: binary-release.yml unconditional --latest (rc=%s)\n' "${rc_b}"
   else
     printf '  FAIL 1-line revert NOT caught: binary-release.yml unconditional --latest (rc=0)\n' >&2
+    _MUT_FAILS=$((_MUT_FAILS + 1))
+  fi
+
+  # Also test 1-line revert on binary-release.yml: drop --draft on backfill create
+  local m_bd rc_bd=0
+  m_bd="${base}/m_bin_draft"
+  _MUT_CASES=$((_MUT_CASES + 1))
+  cp -a "${snap}" "${m_bd}"
+  sed -i '/^[[:space:]]*--draft[[:space:]]*\\$/d' "${m_bd}/.github/workflows/binary-release.yml"
+  check_repo "${m_bd}" >/dev/null 2>&1 || rc_bd=$?
+  if [ "${rc_bd}" -ne 0 ]; then
+    printf '  ok   1-line revert caught: binary-release.yml drop --draft (rc=%s)\n' "${rc_bd}"
+  else
+    printf '  FAIL 1-line revert NOT caught: binary-release.yml drop --draft (rc=0)\n' >&2
     _MUT_FAILS=$((_MUT_FAILS + 1))
   fi
 

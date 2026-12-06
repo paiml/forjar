@@ -400,14 +400,17 @@ fn rule7_binary_release_concurrency_and_backfill_prerelease() {
         });
     assert!(
         ensure_release.contains("gh release create")
+            && ensure_release.contains("--draft")
             && ensure_release.contains("--latest=false")
             && !has_bare_latest
-            && !ensure_release
-                .lines()
-                .filter(|l| !l.trim_start().starts_with('#'))
-                .any(|l| l.contains("--prerelease")),
-        "PMAT-534/DP-5 rule 7: binary-release.yml's backfill `gh release create` \
-         must carry `--latest=false` (never unconditional `--latest` or `--prerelease`):\n{ensure_release}"
+            && !non_comment_lines(ensure_release).any(|l| l.contains("--prerelease")),
+        "PMAT-534/DP-5 rule 7: binary-release.yml backfill create must carry --draft and --latest=false:\n{ensure_release}"
+    );
+    let checksums = job_block(&text, "checksums");
+    assert!(
+        checksums.contains("isDraft") && checksums.contains("gh release edit")
+            && checksums.contains("--draft=false") && checksums.contains("--latest=false"),
+        "PMAT-232/534 rule 7: binary-release.yml checksums must un-draft live drafts with --latest=false:\n{checksums}"
     );
 }
 

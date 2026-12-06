@@ -94,11 +94,12 @@ jobs:
           if gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
             echo "Release $TAG already exists — leaving notes intact, will upload assets."
           else
-            # PMAT-534: never pass unconditional --latest on a manual backfill
-            # create; backfilling an older vX.Y.Z tag whose release is missing
-            # would hijack /releases/latest away from a newer release.
-            # release.yml is the sole setter of --latest on stable tag pushes.
+            # PMAT-534 + draft-until-assets: create as --draft with --latest=false
+            # so a backfill never exposes an empty public release before assets
+            # upload and never hijacks /releases/latest away from a newer tag.
+            # The checksums job un-drafts once all tarballs and SHA256SUMS exist.
             gh release create "$TAG" \
+              --draft \
               --title "$TAG" \
               --generate-notes \
               --verify-tag \
@@ -417,6 +418,13 @@ jobs:
           for f in *.tar.gz; do sha256sum -- "$f" > "$f.sha256"; done
           cat SHA256SUMS
           gh release upload "$TAG" SHA256SUMS ./*.tar.gz.sha256 --clobber --repo "${{ github.repository }}"
+          # Un-draft only after all archives and SHA256SUMS are uploaded and verified
+          # non-empty (PMAT-232: check live isDraft rather than outputs.created so a
+          # retry after an earlier failed run still publishes). Never hijack /releases/latest.
+          is_draft=$(gh release view "$TAG" --repo "${{ github.repository }}" --json isDraft --jq '.isDraft')
+          if [ "$is_draft" = "true" ]; then
+            gh release edit "$TAG" --draft=false --latest=false --repo "${{ github.repository }}"
+          fi
 
   summary:
     timeout-minutes: 15
