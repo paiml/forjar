@@ -1,68 +1,23 @@
 #!/usr/bin/env bash
-# The release window: the set of PRs merged into main since the last tag that
-# is reachable from HEAD — and, since PMAT-225, the window between ANY two
-# refs, and the ticket(s) a PR names.
-#
-# Gate A (scripts/dogfood/harness.sh) and gate E (scripts/dogfood/quorum.sh)
-# ask the same question of GitHub and then check a different file per answer.
-# Gate T (scripts/dogfood/tagged.sh) asks it once per tagged release. The
-# question lives here once, so that the gates cannot drift into checking
-# different windows and reporting the same word.
-#
-# SOURCED, NOT RUN. Sourcing this file defines functions and three constants
-# and does nothing else: no output, no git, no gh. A helper with a side effect
-# at source time would run before the caller's `fail()` exists, and would then
-# die with no verdict line.
-#
-# EVERYTHING COMES BACK IN A GLOBAL, NEVER ON STDOUT.
-#
-# The obvious shape — `tag="$(dogfood_prev_tag)"` — is a trap here. `fail()`
-# writes the verdict to stdout, and inside a command substitution that verdict
-# is CAPTURED into the variable instead of printed; the subshell's `exit 1`
-# then trips `set -e` in the caller, which dies silently with exit 1 and no
-# output. That is indistinguishable from a gate that never ran, which is the
-# one outcome this whole directory exists to refuse. So each function assigns
-# to a DOGFOOD_* global and a failure inside it kills the real script, loudly.
-#
-# The caller must define `fail()` (printing its own `GATE <letter> FAIL …`)
-# BEFORE sourcing this file.
+# The release window: PRs merged into main between any two refs, and the
+# ticket(s) each PR names (shared by gates A, E, T and release-goal.sh).
+# Sourced, never executed directly. All results return in DOGFOOD_* globals so
+# `fail()` always prints on stdout and exits the real script. Caller defines
+# `fail()` before sourcing.
 
 # shellcheck source=scripts/dogfood/lib/tags.sh
 . "${BASH_SOURCE[0]%/*}/tags.sh"
 # shellcheck source=scripts/dogfood/lib/prpage.sh
 . "${BASH_SOURCE[0]%/*}/prpage.sh"
 
-# The GitHub client. Named here because it is a REQUIREMENT of the gates, not
-# a convenience: the set of PRs merged since a tag is a fact only GitHub holds,
-# so a gh that cannot answer leaves the window unmeasured, and an unmeasured
-# window is a FAIL naming the tool — never a PASS over "no PRs found".
-# Overridable only so the falsification tests in
-# tests/falsification_dogfood_harness_and_quorum.rs can hand the gates a stub
-# instead of the network.
+# GitHub client (required; overridable only by offline falsification stubs).
 GH="${GH:-gh}"
-
-# The repository the PRs belong to, read the way scripts/dogfood/release-check.sh
-# reads it: a constant, so that a gate pointed at a fork cannot report on this
-# one.
 REPO="paiml/forjar"
-
-# The page the PR enumeration asks for. If GitHub fills it exactly, the window
-# may have been truncated and no gate knows the set it is checking.
 PR_PAGE_LIMIT=200
 
-# The newest release tag (lib/tags.sh) reachable from HEAD -> DOGFOOD_PREV_TAG.
-#
-# Reachability, not recency: a tag on a branch this checkout does not contain
-# says nothing about what is in this tree. No tag at all is UNMEASURED and not
-# "everything", because an unbounded window would make both gates vacuous on
-# the day the tag list fails to fetch.
+# Newest reachable release tag -> DOGFOOD_PREV_TAG.
 dogfood_prev_tag() {
-  local rc=0 tag
-  # PMAT-239: no pipe. `git tag … | head -1` has head exit after one line,
-  # git take SIGPIPE, and pipefail report 141 — the same defect that made this
-  # gate call a readable registry UNMEASURED at random. Capture, then take the
-  # first line with parameter expansion: one process, no signal.
-  local tags
+  local rc=0 tag tags
   tags="$(git tag --list 'v*' --sort=-v:refname --merged HEAD)" || rc=$?
   dogfood_release_tags "$tags"
   tag="${DOGFOOD_RELEASE_TAGS%%$'\n'*}"
@@ -75,11 +30,7 @@ dogfood_prev_tag() {
   DOGFOOD_PREV_TAG="$tag"
 }
 
-# The commit date of REF in UTC -> DOGFOOD_REF_DATE.
-#
-# UTC and not local time: the string is handed to GitHub's `merged:>=` search,
-# and a local-time bound silently moves the edge of the window by the offset,
-# which drops or admits whatever merged inside it.
+# Commit date of REF in UTC -> DOGFOOD_REF_DATE.
 dogfood_ref_date() {
   local rc=0 when
   when="$(TZ=UTC git log -1 --format=%cd --date=format-local:%Y-%m-%dT%H:%M:%SZ "$1")" || rc=$?
@@ -89,21 +40,12 @@ dogfood_ref_date() {
   DOGFOOD_REF_DATE="$when"
 }
 
-# The commit date of DOGFOOD_PREV_TAG in UTC -> DOGFOOD_PREV_TAG_DATE.
 dogfood_prev_tag_date() {
   dogfood_ref_date "$DOGFOOD_PREV_TAG"
   DOGFOOD_PREV_TAG_DATE="$DOGFOOD_REF_DATE"
 }
 
-# The moment TAG was CUT, in UTC -> DOGFOOD_TAG_DATE.
-#
-# `creatordate` is the tagger date of an annotated tag and the committer date
-# of a lightweight one. The release cadence (gate T) counts from here, not
-# from the commit date used above: a release commit can sit unreleased for a
-# day before anyone tags it, and the window bound is the commit while the
-# release clock is the tag. (Refuted by the PMAT-225 plan grill: measured
-# against the commit date, a Friday merge tagged on Monday would be overdue at
-# the moment it was cut.)
+# Moment TAG was cut, in UTC -> DOGFOOD_TAG_DATE.
 dogfood_tag_date() {
   local rc=0 when
   when="$(TZ=UTC git for-each-ref --format='%(creatordate:format-local:%Y-%m-%dT%H:%M:%SZ)' "refs/tags/$1")" || rc=$?
@@ -113,15 +55,25 @@ dogfood_tag_date() {
   DOGFOOD_TAG_DATE="$when"
 }
 
+declare -gA _DOGFOOD_MEMBER_CACHE=()
+declare -gA _DF_IS_ROW=()
+declare -gA _DF_ALIAS=()
+_DOGFOOD_PR_IDX_SRC=""
+
 # MEMBERSHIP (PMAT-1174), stated once: a PR is in (LOWER, UPPER] when its merge
 # commit is NOT inside LOWER and IS inside UPPER. The release PR merges a second
 # after its tag, so a time read returns it for the NEXT window; inside LOWER it
 # is `previous`. Sets DOGFOOD_PR_MEMBER to member | previous | after.
 dogfood_pr_member_of() {
-  local num="$1" oid="$2" lower="$3" upper="$4" prev_rc=0 arc=0
+  local num="$1" oid="$2" lower="$3" upper="$4" prev_rc=0 arc=0 key="${3}|${4}|${2}"
+  if [ -n "${_DOGFOOD_MEMBER_CACHE[$key]+x}" ]; then
+    DOGFOOD_PR_MEMBER="${_DOGFOOD_MEMBER_CACHE[$key]}"
+    return 0
+  fi
   git merge-base --is-ancestor "$oid" "$lower" >/dev/null 2>&1 || prev_rc=$?
   if [ "$prev_rc" -eq 0 ]; then
     DOGFOOD_PR_MEMBER=previous
+    _DOGFOOD_MEMBER_CACHE["$key"]=previous
     return 0
   fi
   if [ "$prev_rc" -ne 1 ]; then
@@ -129,8 +81,8 @@ dogfood_pr_member_of() {
   fi
   git merge-base --is-ancestor "$oid" "$upper" >/dev/null 2>&1 || arc=$?
   case "$arc" in
-    0) DOGFOOD_PR_MEMBER=member ;;
-    1) DOGFOOD_PR_MEMBER=after ;;
+    0) DOGFOOD_PR_MEMBER=member; _DOGFOOD_MEMBER_CACHE["$key"]=member ;;
+    1) DOGFOOD_PR_MEMBER=after; _DOGFOOD_MEMBER_CACHE["$key"]=after ;;
     *) fail "git merge-base --is-ancestor ${oid} ${upper} exited ${arc} for PR #${num}: the commit GitHub names is not in this checkout (run: git fetch origin), so membership of this window is UNMEASURED" ;;
   esac
 }
@@ -163,48 +115,52 @@ dogfood_prs_between() {
   # a release gate softened from outside is exactly the hole this must not
   # open. An argument cannot be inherited.
   local lower="$1" upper="$2" soft="${3:-}"
-  local raw n i=0 num oid keep='[]'
+  local raw rows num oid keep_lines="" keep='[]'
+  local -A keep_set=()
   dogfood_pr_fetch "$lower" "$upper" number,mergedAt,mergeCommit,headRefName,headRefOid,title,body
   raw="$DOGFOOD_PR_RAW"
-  n="$(printf '%s' "$raw" | jq -r 'length')"
+  # Unit separator, not tab: tab is IFS whitespace, so an empty field would
+  # collapse and shift the oid into the number.
+  rows="$(printf '%s' "$raw" | jq -r '.[] | "\(.number // "-")\u001f\(.mergeCommit.oid // "-")"')"
 
   DOGFOOD_PR_OUTSIDE=0
   DOGFOOD_PR_PREVIOUS=0
-  while [ "$i" -lt "$n" ]; do
-    num="$(printf '%s' "$raw" | jq -r ".[${i}].number // \"-\"")"
-    oid="$(printf '%s' "$raw" | jq -r ".[${i}].mergeCommit.oid // \"-\"")"
-    if [ "$oid" = "-" ] || [ -z "$oid" ]; then
-      fail "GitHub reports PR #${num} merged since ${lower} with no merge commit, so whether it is inside this window cannot be decided — UNMEASURED"
-    fi
-    # The previous release's own PR is merged at the very second its tag is
-    # cut, so `merged:>=<tag date>` returns it; its merge commit is an ancestor
-    # of (or is) the tag, which puts it in the PREVIOUS window, not this one.
-    dogfood_pr_member_of "$num" "$oid" "$lower" "$upper"
-    if [ "$DOGFOOD_PR_MEMBER" = previous ]; then
-      # PMAT-228: STDERR. This is a diagnostic about a PR that is NOT in the
-      # window, and `release-goal.sh cut` captures this function's stdout to
-      # build the row it writes into docs/roadmaps/releases.yaml — where the
-      # v1.28.0 booking carried this very line, made a YAML comment by the
-      # accident of its leading `#`, which is why nothing complained.
-      echo "  #${num} ${oid} is inside ${lower} (the previous release) — not counted" >&2
-      DOGFOOD_PR_PREVIOUS=$((DOGFOOD_PR_PREVIOUS + 1))
-      i=$((i + 1))
-      continue
-    fi
-    case "$DOGFOOD_PR_MEMBER" in
-      member) keep="$(printf '%s' "$keep" | jq -c --arg o "$oid" '. + [$o]')" ;;
-      after)
-        # PMAT-228: stderr, for the same reason as the note above.
-        echo "  #${num} ${oid} is outside ${upper} (merged after it) — not counted" >&2
-        DOGFOOD_PR_OUTSIDE=$((DOGFOOD_PR_OUTSIDE + 1))
-        ;;
-      *) fail "dogfood_pr_member_of left DOGFOOD_PR_MEMBER='${DOGFOOD_PR_MEMBER:-}' for PR #${num}: its place in this window is UNMEASURED" ;;
-    esac
-    i=$((i + 1))
-  done
+  if [ -n "$rows" ]; then
+    while IFS=$'\x1f' read -r num oid; do
+      # An empty number is a PR the window cannot place. Skipping it would
+      # drop the PR from the count silently, so it is refused UNMEASURED.
+      [ -n "$num" ] || fail "GitHub returned a PR with no number inside the window ${lower}..${upper} — UNMEASURED"
+      if [ "$oid" = "-" ] || [ -z "$oid" ]; then
+        fail "GitHub reports PR #${num} merged since ${lower} with no merge commit, so whether it is inside this window cannot be decided — UNMEASURED"
+      fi
+      dogfood_pr_member_of "$num" "$oid" "$lower" "$upper"
+      if [ "$DOGFOOD_PR_MEMBER" = previous ]; then
+        echo "  #${num} ${oid} is inside ${lower} (the previous release) — not counted" >&2
+        DOGFOOD_PR_PREVIOUS=$((DOGFOOD_PR_PREVIOUS + 1))
+        continue
+      fi
+      case "$DOGFOOD_PR_MEMBER" in
+        member)
+          if [ -z "${keep_set[$oid]+x}" ]; then
+            keep_set["$oid"]=1
+            keep_lines="${keep_lines}${oid}"$'\n'
+          fi
+          ;;
+        after)
+          echo "  #${num} ${oid} is outside ${upper} (merged after it) — not counted" >&2
+          DOGFOOD_PR_OUTSIDE=$((DOGFOOD_PR_OUTSIDE + 1))
+          ;;
+        *) fail "dogfood_pr_member_of left DOGFOOD_PR_MEMBER='${DOGFOOD_PR_MEMBER:-}' for PR #${num}: its place in this window is UNMEASURED" ;;
+      esac
+    done <<<"$rows"
+  fi
 
+  if [ -n "$keep_lines" ]; then
+    keep="$(printf '%s' "$keep_lines" | jq -Rsc 'split("\n") | map(select(length > 0))')"
+  fi
   DOGFOOD_PR_JSON="$(printf '%s' "$raw" | jq -c --argjson keep "$keep" '[ .[] | select((.mergeCommit.oid // "-") as $o | $keep | index($o) != null) ]')"
   DOGFOOD_PR_COUNT="$(printf '%s' "$DOGFOOD_PR_JSON" | jq -r 'length')"
+  _DOGFOOD_PR_IDX_SRC=""
   # An empty window is a fact only when nothing reached UPPER since LOWER.
   # Commits with no merged PR containing them are work that bypassed review
   # (or a window GitHub could not describe), and a gate that said "PASS 0 of
@@ -255,8 +211,47 @@ dogfood_load_window() {
 # $1 is the index, $2 a jq path. Absent or null reads back as the empty string,
 # so a caller decides what a missing field means rather than inheriting jq's
 # "null".
+_dogfood_pr_index() {
+  # An empty source is never a cache hit: two empty values must not match.
+  [ -n "${_DOGFOOD_PR_IDX_SRC:-}" ] && [ "${_DOGFOOD_PR_IDX_SRC}" = "$DOGFOOD_PR_JSON" ] && return 0
+  _DF_NUM=(); _DF_HREF=(); _DF_TITLE=(); _DF_BODY=(); _DF_MOID=(); _DF_HOID=()
+  local _n _h _t _b _m _o
+  while IFS= read -r -d '' _n && IFS= read -r -d '' _h && IFS= read -r -d '' _t \
+     && IFS= read -r -d '' _b && IFS= read -r -d '' _m && IFS= read -r -d '' _o; do
+    _DF_NUM+=("$_n"); _DF_HREF+=("$_h"); _DF_TITLE+=("$_t")
+    _DF_BODY+=("$_b"); _DF_MOID+=("$_m"); _DF_HOID+=("$_o")
+  # A field that carries a NUL byte would shift every later field of its row
+  # into the next slot (the framing is NUL). jq refuses it instead: the program
+  # stops, the unpacked count falls short of DOGFOOD_PR_COUNT, and the check
+  # below reports UNMEASURED. Nothing is read past the refusal.
+  done < <(printf '%s' "$DOGFOOD_PR_JSON" | jq -j '
+    def nonul: if type == "string" and contains("\u0000")
+      then error("a PR field carries a NUL byte") else . end;
+    .[] | [((.number // "") | tostring | nonul), ((.headRefName // "") | nonul),
+           ((.title // "") | nonul), ((.body // "") | nonul),
+           ((.mergeCommit.oid // "") | nonul), ((.headRefOid // "") | nonul)]
+        | join("\u0000") + "\u0000"')
+  if [ "${#_DF_NUM[@]}" -ne "${DOGFOOD_PR_COUNT:-0}" ]; then
+    fail "cannot unpack PR window fields (unpacked ${#_DF_NUM[@]} of ${DOGFOOD_PR_COUNT:-0}) — UNMEASURED"
+  fi
+  _DOGFOOD_PR_IDX_SRC="$DOGFOOD_PR_JSON"
+}
+
 dogfood_pr_field() {
   local rc=0 v
+  case "$2" in
+    .number|.headRefName|.title|.body|.mergeCommit.oid|.headRefOid)
+      _dogfood_pr_index
+      case "$2" in
+        .number) DOGFOOD_FIELD="${_DF_NUM[$1]:-}" ;;
+        .headRefName) DOGFOOD_FIELD="${_DF_HREF[$1]:-}" ;;
+        .title) DOGFOOD_FIELD="${_DF_TITLE[$1]:-}" ;;
+        .body) DOGFOOD_FIELD="${_DF_BODY[$1]:-}" ;;
+        .mergeCommit.oid) DOGFOOD_FIELD="${_DF_MOID[$1]:-}" ;;
+        .headRefOid) DOGFOOD_FIELD="${_DF_HOID[$1]:-}" ;;
+      esac
+      return 0 ;;
+  esac
   v="$(printf '%s' "$DOGFOOD_PR_JSON" | jq -r "(.[${1}]${2}) // \"\"")" || rc=$?
   if [ "$rc" -ne 0 ]; then
     fail "cannot read ${2} of PR index ${1} out of the window GitHub returned (jq exit ${rc}) — UNMEASURED"
@@ -315,6 +310,28 @@ dogfood_roadmap_rows() {
   DOGFOOD_ROW_STATUSES="$(printf '%s\n' "$text" | awk '
     /^- id: /        { id = $3; next }
     /^  status: /    { if (id != "") { print id " " $2; id = "" } next }')"
+  _DF_IS_ROW=()
+  _DF_ALIAS=()
+  local _rid _rlbl _al
+  while IFS= read -r _rid; do
+    if [ -n "$_rid" ]; then
+      _DF_IS_ROW["$_rid"]=1
+    fi
+  done <<<"$DOGFOOD_ROW_IDS"
+  while IFS=' ' read -r _rid _rlbl; do
+    case "$_rlbl" in
+      alias:*)
+        _al="${_rlbl#alias:}"
+        # A bare `alias:` names no alias; an empty subscript aborts bash.
+        [ -n "$_al" ] || continue
+        if [ -n "${_DF_ALIAS[$_al]:-}" ]; then
+          _DF_ALIAS["$_al"]="${_DF_ALIAS[$_al]} $_rid"
+        else
+          _DF_ALIAS["$_al"]="$_rid"
+        fi
+        ;;
+    esac
+  done <<<"$DOGFOOD_ROW_LABELS"
   DOGFOOD_ROW_IDS_LOADED=1
 }
 
@@ -335,19 +352,8 @@ dogfood_row_status() {
 
 # Is $1 a roadmap row? Exit 0 or 1 — usable in `if`, never under `$(...)`.
 dogfood_is_row() {
-  local rc=0
   dogfood_roadmap_rows
-  # PMAT-239: a HERE-STRING, never a pipe. `grep -q` exits at the first match
-  # and closes the pipe; `printf` then takes SIGPIPE, and under `set -o
-  # pipefail` the pipeline's status becomes 141. Measured on main: gate T
-  # reported `grep exited 141 looking PMAT-225 up in the ticket registry —
-  # UNMEASURED` on one run and passed on the next two, which is a gate that
-  # fails CI at random. A here-string has no second process to kill.
-  grep -q -x -F -- "$1" <<< "$DOGFOOD_ROW_IDS" || rc=$?
-  if [ "$rc" -gt 1 ]; then
-    fail "grep exited ${rc} looking $1 up in the ticket registry — UNMEASURED"
-  fi
-  return "$rc"
+  [ -n "${1:-}" ] && [ -n "${_DF_IS_ROW[$1]+x}" ]
 }
 
 # The labels of row $1 -> DOGFOOD_LABELS (space-separated, possibly empty).
@@ -378,35 +384,35 @@ dogfood_rows_with_label() {
 # DOGFOOD_IDS. "None" is a legitimate answer (grep exit 1); grep failing to
 # run (>= 2) is UNMEASURED.
 dogfood_ids_in() {
-  local rc=0 hits
-  hits="$(printf '%s\n' "$1" | grep -o -E 'PMAT-[0-9]+(/[0-9]+)*')" || rc=$?
-  if [ "$rc" -gt 1 ]; then
-    fail "grep exited ${rc} scanning a PR for ticket ids — UNMEASURED"
-  fi
-  DOGFOOD_IDS="$(printf '%s\n' "$hits" | awk -F'[-/]' 'NF > 1 { for (i = 2; i <= NF; i++) print "PMAT-" $i }')"
+  local rest="$1" out="" tok part nums re='PMAT-[0-9]+(/[0-9]+)*'
+  local -a parts
+  while [[ "$rest" =~ $re ]]; do
+    tok="${BASH_REMATCH[0]}"
+    rest="${rest#*"$tok"}"
+    nums="${tok#PMAT-}"
+    IFS='/' read -ra parts <<<"$nums"
+    for part in "${parts[@]}"; do
+      out="${out}PMAT-${part}"$'\n'
+    done
+  done
+  DOGFOOD_IDS="${out%$'\n'}"
 }
 
 # The row $1 resolves to -> DOGFOOD_ROW: $1 itself when it is a row; the one
-# row that declares the label `alias:$1` when $1 is not (PR #496's branch is
-# named PMAT-218, a ticket that never existed, and its title names PMAT-219 —
-# the row that owns the work declares the misnomer, and the declaration is in
-# the registry where a reader looks); empty when neither.
-#
-# A stray id is NEVER skipped in favour of the next one: the plan grill
-# refuted that rule by construction — a branch whose row was forgotten would
-# fall through to an older ticket named in the body, whose receipt already
-# exists, and gate A would pass over the missing work.
+# row that declares the label `alias:$1` when $1 is not; empty when neither.
 dogfood_resolve_id() {
   DOGFOOD_ROW=""
+  dogfood_roadmap_rows
   if dogfood_is_row "$1"; then
     DOGFOOD_ROW="$1"
     return 0
   fi
-  dogfood_rows_with_label "alias:$1"
-  case "$DOGFOOD_ROWS" in
+  local owners=""
+  [ -n "${1:-}" ] && owners="${_DF_ALIAS[$1]:-}"
+  case "$owners" in
     "") ;;
-    *" "*) fail "more than one roadmap row declares alias:$1 (${DOGFOOD_ROWS}), so the id resolves to no single ticket — a declaration that names two owners names none" ;;
-    *) DOGFOOD_ROW="$DOGFOOD_ROWS" ;;
+    *" "*) fail "more than one roadmap row declares alias:$1 (${owners}), so the id resolves to no single ticket — a declaration that names two owners names none" ;;
+    *) DOGFOOD_ROW="$owners" ;;
   esac
 }
 
@@ -488,7 +494,7 @@ dogfood_window_tickets() {
     [ -n "$DOGFOOD_TICKETS" ] || none="$none #${num}"
     i=$((i + 1))
   done
-  # shellcheck disable=SC2086 — $all is a list of ids, split on purpose
+  # shellcheck disable=SC2086
   DOGFOOD_WINDOW_TICKETS="$(printf '%s\n' $all | awk 'NF' | sort -u -V | tr '\n' ' ' | sed 's/ *$//')"
   DOGFOOD_WINDOW_STRAYS="${strays# }"
   DOGFOOD_WINDOW_UNTICKETED="${none# }"

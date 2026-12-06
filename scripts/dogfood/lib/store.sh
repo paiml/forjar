@@ -24,36 +24,98 @@ dogfood_store_require() {
   fi
 }
 
+declare -gA _DF_STORE_HEAD_OK=()
+declare -gA _DF_STORE_PARENT=()
+declare -gA _DF_STORE_BASE=()
+declare -gA _DF_STORE_JUDGE=()
+_DF_STORE_JUDGE_ROOT=""
+
+_dogfood_store_cleanup() {
+  # Best-effort and always 0: under the caller's set -e a failing command here
+  # would abort this trap before the chained caller handler runs.
+  if [ -n "${_DF_STORE_JUDGE_ROOT:-}" ] && [ -d "${_DF_STORE_JUDGE_ROOT}" ]; then
+    rm -rf -- "${_DF_STORE_JUDGE_ROOT:?}" 2>/dev/null || true
+  fi
+  return 0
+}
+
+# Chains onto a caller's EXIT trap instead of replacing it: a library that
+# clobbers EXIT breaks whoever sourced it. Unescapes bash's single-quoted
+# `trap -p EXIT` output in pure bash so embedded single quotes and multiline
+# handlers survive intact.
+_dogfood_store_arm_cleanup() {
+  local raw prior="" sq="'" esc="'\\''" nl=$'\n'
+  raw="$(trap -p EXIT)"
+  if [[ "$raw" == "trap -- '"*"' EXIT" ]]; then
+    prior="${raw#"trap -- '"}"
+    prior="${prior%"' EXIT"}"
+    prior="${prior//"$esc"/$sq}"
+  fi
+  # shellcheck disable=SC2064
+  trap "_dogfood_store_cleanup${prior:+$nl$prior}" EXIT
+}
+
 dogfood_store_check() {
-  local pr="$1" head="$2" merge="$3" parent base tmp out rc=0 file why blob
+  local pr="$1" head="$2" merge="$3" parent base jdir out rc=0 file why blob pb_key
   DOGFOOD_STORE_TOKEN=missing
   DOGFOOD_STORE_WHY=""
-  if ! [[ "$head" =~ ^[0-9a-f]{40}$ ]] || ! git cat-file -e "${head}^{commit}" 2>/dev/null; then
+  if ! [[ "$head" =~ ^[0-9a-f]{40}$ ]]; then
     DOGFOOD_STORE_WHY="headRefOid '${head}' of PR #${pr} is missing, not 40 lowercase hex, or not in this checkout (run: git fetch origin '+refs/pull/*/head:refs/remotes/origin/pr/*')"
     return 0
+  fi
+  if [ -z "${_DF_STORE_HEAD_OK[$head]+x}" ]; then
+    if ! git cat-file -e "${head}^{commit}" 2>/dev/null; then
+      DOGFOOD_STORE_WHY="headRefOid '${head}' of PR #${pr} is missing, not 40 lowercase hex, or not in this checkout (run: git fetch origin '+refs/pull/*/head:refs/remotes/origin/pr/*')"
+      return 0
+    fi
+    _DF_STORE_HEAD_OK["$head"]=1
   fi
   if [ -z "${QUORUM_STORE:-}" ]; then
     DOGFOOD_STORE_WHY="QUORUM_STORE is unset or empty (the gate's built-in default is never read)"
     return 0
   fi
-  parent="$(git rev-parse --verify -q "${merge}^1^{commit}" 2>/dev/null)" || {
-    DOGFOOD_STORE_WHY="cannot resolve ${merge}^1 for PR #${pr}, so the judge cannot be read from the base"
-    return 0
-  }
-  base="$(git merge-base "$parent" "$head" 2>/dev/null)" || {
-    DOGFOOD_STORE_WHY="no merge base between ${merge}^1 and ${head} for PR #${pr}"
-    return 0
-  }
-  tmp="$(mktemp -d)"
-  if ! { git show "${parent}:scripts/quorum-store-gate.sh" >"${tmp:?}/quorum-store-gate.sh" 2>/dev/null \
-    && git show "${parent}:scripts/quorum-models.json" >"${tmp:?}/quorum-models.json" 2>/dev/null; }; then
-    rm -rf "${tmp:?}"
-    DOGFOOD_STORE_WHY="scripts/quorum-store-gate.sh or quorum-models.json is not committed at ${merge}^1"
+  # An empty key is a bad array subscript in bash, which aborts the caller.
+  # It is a verdict, not a crash.
+  if [ -z "$merge" ]; then
+    DOGFOOD_STORE_WHY="PR #${pr} has no merge commit, so the judge cannot be placed on its base"
     return 0
   fi
+  if [ -n "${_DF_STORE_PARENT[$merge]+x}" ]; then
+    parent="${_DF_STORE_PARENT[$merge]}"
+  else
+    parent="$(git rev-parse --verify -q "${merge}^1^{commit}" 2>/dev/null)" || {
+      DOGFOOD_STORE_WHY="cannot resolve ${merge}^1 for PR #${pr}, so the judge cannot be read from the base"
+      return 0
+    }
+    _DF_STORE_PARENT["$merge"]="$parent"
+  fi
+  pb_key="${parent}|${head}"
+  if [ -n "${_DF_STORE_BASE[$pb_key]+x}" ]; then
+    base="${_DF_STORE_BASE[$pb_key]}"
+  else
+    base="$(git merge-base "$parent" "$head" 2>/dev/null)" || {
+      DOGFOOD_STORE_WHY="no merge base between ${merge}^1 and ${head} for PR #${pr}"
+      return 0
+    }
+    _DF_STORE_BASE["$pb_key"]="$base"
+  fi
+  if [ -n "${_DF_STORE_JUDGE[$parent]+x}" ]; then
+    jdir="${_DF_STORE_JUDGE[$parent]}"
+  else
+    if [ -z "${_DF_STORE_JUDGE_ROOT:-}" ]; then
+      _DF_STORE_JUDGE_ROOT="$(mktemp -d)"
+      _dogfood_store_arm_cleanup
+    fi
+    jdir="$(mktemp -d -p "$_DF_STORE_JUDGE_ROOT")"
+    if ! { git show "${parent}:scripts/quorum-store-gate.sh" >"${jdir:?}/quorum-store-gate.sh" 2>/dev/null \
+      && git show "${parent}:scripts/quorum-models.json" >"${jdir:?}/quorum-models.json" 2>/dev/null; }; then
+      DOGFOOD_STORE_WHY="scripts/quorum-store-gate.sh or quorum-models.json is not committed at ${merge}^1"
+      return 0
+    fi
+    _DF_STORE_JUDGE["$parent"]="$jdir"
+  fi
   out="$(env -u QUORUM_TEST_MODE -u PR_AUTHOR_MODELS QUORUM_REPO="$REPO" QUORUM_STORE="$QUORUM_STORE" \
-    PR_NUMBER="$pr" PR_HEAD_SHA="$head" PR_BASE_SHA="$base" bash "${tmp:?}/quorum-store-gate.sh" 2>&1)" || rc=$?
-  rm -rf "${tmp:?}"
+    PR_NUMBER="$pr" PR_HEAD_SHA="$head" PR_BASE_SHA="$base" bash "${jdir:?}/quorum-store-gate.sh" 2>&1)" || rc=$?
   if [ "$rc" -ne 0 ]; then
     DOGFOOD_STORE_WHY="store gate refused PR #${pr}: ${out}"
     return 0
