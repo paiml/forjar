@@ -119,11 +119,13 @@ dogfood_prs_between() {
   local -A keep_set=()
   dogfood_pr_fetch "$lower" "$upper" number,mergedAt,mergeCommit,headRefName,headRefOid,title,body
   raw="$DOGFOOD_PR_RAW"
-  rows="$(printf '%s' "$raw" | jq -r '.[] | "\(.number // "-")\t\(.mergeCommit.oid // "-")"')"
+  # Unit separator, not tab: tab is IFS whitespace, so an empty field would
+  # collapse and shift the oid into the number.
+  rows="$(printf '%s' "$raw" | jq -r '.[] | "\(.number // "-")\u001f\(.mergeCommit.oid // "-")"')"
 
   DOGFOOD_PR_OUTSIDE=0
   DOGFOOD_PR_PREVIOUS=0
-  while IFS=$'\t' read -r num oid; do
+  while IFS=$'\x1f' read -r num oid; do
     [ -n "$num" ] || continue
     if [ "$oid" = "-" ] || [ -z "$oid" ]; then
       fail "GitHub reports PR #${num} merged since ${lower} with no merge commit, so whether it is inside this window cannot be decided — UNMEASURED"
@@ -213,7 +215,17 @@ _dogfood_pr_index() {
      && IFS= read -r -d '' _b && IFS= read -r -d '' _m && IFS= read -r -d '' _o; do
     _DF_NUM+=("$_n"); _DF_HREF+=("$_h"); _DF_TITLE+=("$_t")
     _DF_BODY+=("$_b"); _DF_MOID+=("$_m"); _DF_HOID+=("$_o")
-  done < <(printf '%s' "$DOGFOOD_PR_JSON" | jq -j '.[] | [(.number // "" | tostring), (.headRefName // ""), (.title // ""), (.body // ""), (.mergeCommit.oid // ""), (.headRefOid // "")] | join("\u0000") + "\u0000"')
+  # A field that carries a NUL byte would shift every later field of its row
+  # into the next slot (the framing is NUL). jq refuses it instead: the program
+  # stops, the unpacked count falls short of DOGFOOD_PR_COUNT, and the check
+  # below reports UNMEASURED. Nothing is read past the refusal.
+  done < <(printf '%s' "$DOGFOOD_PR_JSON" | jq -j '
+    def nonul: if type == "string" and contains("\u0000")
+      then error("a PR field carries a NUL byte") else . end;
+    .[] | [((.number // "") | tostring | nonul), ((.headRefName // "") | nonul),
+           ((.title // "") | nonul), ((.body // "") | nonul),
+           ((.mergeCommit.oid // "") | nonul), ((.headRefOid // "") | nonul)]
+        | join("\u0000") + "\u0000"')
   if [ "${#_DF_NUM[@]}" -ne "${DOGFOOD_PR_COUNT:-0}" ]; then
     fail "cannot unpack PR window fields (unpacked ${#_DF_NUM[@]} of ${DOGFOOD_PR_COUNT:-0}) — UNMEASURED"
   fi
@@ -305,6 +317,8 @@ dogfood_roadmap_rows() {
     case "$_rlbl" in
       alias:*)
         _al="${_rlbl#alias:}"
+        # A bare `alias:` names no alias; an empty subscript aborts bash.
+        [ -n "$_al" ] || continue
         if [ -n "${_DF_ALIAS[$_al]:-}" ]; then
           _DF_ALIAS["$_al"]="${_DF_ALIAS[$_al]} $_rid"
         else
@@ -334,7 +348,7 @@ dogfood_row_status() {
 # Is $1 a roadmap row? Exit 0 or 1 — usable in `if`, never under `$(...)`.
 dogfood_is_row() {
   dogfood_roadmap_rows
-  [ -n "${_DF_IS_ROW[$1]+x}" ]
+  [ -n "${1:-}" ] && [ -n "${_DF_IS_ROW[$1]+x}" ]
 }
 
 # The labels of row $1 -> DOGFOOD_LABELS (space-separated, possibly empty).
@@ -384,11 +398,12 @@ dogfood_ids_in() {
 dogfood_resolve_id() {
   DOGFOOD_ROW=""
   dogfood_roadmap_rows
-  if [ -n "${_DF_IS_ROW[$1]+x}" ]; then
+  if dogfood_is_row "$1"; then
     DOGFOOD_ROW="$1"
     return 0
   fi
-  local owners="${_DF_ALIAS[$1]:-}"
+  local owners=""
+  [ -n "${1:-}" ] && owners="${_DF_ALIAS[$1]:-}"
   case "$owners" in
     "") ;;
     *" "*) fail "more than one roadmap row declares alias:$1 (${owners}), so the id resolves to no single ticket — a declaration that names two owners names none" ;;

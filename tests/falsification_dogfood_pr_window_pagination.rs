@@ -165,3 +165,33 @@ fn a_450_pr_window_still_fails_when_the_last_pr_lacks_its_receipt() {
     r.assert_says("#450");
     r.assert_says("PMAT-888");
 }
+
+/// A PR body carrying NUL bytes (the JSON escape \u0000) used to shift the
+/// NUL-framed PR fields: the attacker's oids landed in mergeCommit.oid and
+/// headRefOid while the unpacked count still matched. The index must refuse.
+#[test]
+fn a_pr_field_with_a_nul_byte_is_unmeasured_not_shifted() {
+    let lib = concat!(env!("CARGO_MANIFEST_DIR"), "/scripts/dogfood/lib/window.sh");
+    let script = format!(
+        r#"set -u
+fail() {{ echo "FAILED: $*"; exit 3; }}
+source "{lib}"
+DOGFOOD_PR_JSON='[{{"number":1,"headRefName":"x","title":"t","body":"x\u0000AAAA\u0000BBBB","mergeCommit":{{"oid":"HEADOID"}},"headRefOid":"HEADOID"}}]'
+DOGFOOD_PR_COUNT=1
+_dogfood_pr_index
+echo "moid=${{_DF_MOID[0]:-}} hoid=${{_DF_HOID[0]:-}}"
+"#
+    );
+    let out = std::process::Command::new("bash")
+        .args(["-c", &script])
+        .output()
+        .expect("bash");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        !out.status.success() && stdout.contains("UNMEASURED"),
+        "NUL in a PR body must refuse (UNMEASURED); got rc={:?} stdout={stdout} stderr={}",
+        out.status.code(),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(!stdout.contains("AAAA"), "attacker oid was read: {stdout}");
+}
