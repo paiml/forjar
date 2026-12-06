@@ -103,6 +103,7 @@ classify_jobs() { # stdin: stripped workflow text
     BEGIN { actions_lc = tolower(ACTIONS); jobs_ind = -1; pind = -1; senv_ind = -1 }
     {
         line = $0
+        sub(/\r$/, "", line)   # CRLF workflows: a trailing CR must not hide a key
         if (line ~ /^[ \t]*$/) next
         i = ind(line); k = key(line)
         if (i == 0) {
@@ -110,11 +111,11 @@ classify_jobs() { # stdin: stripped workflow text
         }
         if (in_wfenv) { if (k ~ /^CARGO_HOME:/) { v = k; sub(/^CARGO_HOME:/, "", v); if (!shared(v)) wf_priv = 1 }; next }
         if (!in_jobs) next
-        if (jobs_ind < 0 && k ~ /^[A-Za-z0-9_-]+:[ \t]*$/) jobs_ind = i
-        if (i == jobs_ind && k ~ /^[A-Za-z0-9_-]+:[ \t]*$/) { end_job(); job = k; sub(/:.*/, "", job); jind = i; pind = -1; next }
+        if (jobs_ind < 0 && k ~ /^["\047]?[A-Za-z0-9_.-]+["\047]?:[ \t]*$/) jobs_ind = i
+        if (i == jobs_ind && k ~ /^["\047]?[A-Za-z0-9_.-]+["\047]?:[ \t]*$/) { end_job(); job = k; sub(/:.*/, "", job); gsub(/["\047]/, "", job); jind = i; pind = -1; next }
         if (job == "") next
         if (pind < 0 && i > jind) pind = i
-        if (i == pind) {
+        if (i == pind && !(in_steps && line ~ /^ *- /)) {   # an indentless steps: list has dash items at pind
             end_step(); in_jenv = 0; in_steps = 0; in_ro = 0
             if (k ~ /^env:/) { in_jenv = 1; next }
             if (k ~ /^steps:/) { in_steps = 1; next }
@@ -134,7 +135,11 @@ classify_jobs() { # stdin: stripped workflow text
                 gsub(/^[ \t"\047]+|[ \t"\047]+$/, "", uval)
                 if (tolower(uval) ~ ("^(" actions_lc ")")) s_uses = NR
             }
-            if (k ~ /^env:[ \t]*$/ && i >= sind) { in_senv = 1; senv_ind = i; next }
+            # A step own env: is either the dash line (dash env, whose keys sit
+            # two columns in) or a key at the step column (dash + 2). A deeper
+            # env: is another step input (under with) and exonerates nothing.
+            if (k ~ /^env:[ \t]*$/ && line ~ /^ *- /) { in_senv = 1; senv_ind = i + 2; next }
+            if (k ~ /^env:[ \t]*$/ && i == sind + 2) { in_senv = 1; senv_ind = i; next }
             if (in_senv && i > senv_ind && k ~ /^CARGO_HOME:/) { v = k; sub(/^CARGO_HOME:/, "", v); if (!shared(v)) s_priv = 1 }
         }
     }
@@ -428,6 +433,58 @@ jobs:
         with:
           CARGO_HOME: /srv/not-an-env
 YML
+    case_scan 'dash-env-does-not-leak-into-with' fail <<'YML'
+on: [push]
+jobs:
+  t:
+    runs-on: [self-hosted, clean-room]
+    steps:
+      - env:
+          RUST_LOG: info
+        uses: Swatinem/rust-cache@v2
+        with:
+          CARGO_HOME: /srv/not-an-env
+YML
+    case_scan 'nested-env-under-with-does-not-exonerate' fail <<'YML'
+on: [push]
+jobs:
+  t:
+    runs-on: [self-hosted, clean-room]
+    steps:
+      - uses: Swatinem/rust-cache@v2
+        with:
+          env:
+            CARGO_HOME: /srv/not-an-env
+YML
+    case_scan 'indentless-steps-list-is-scanned' fail <<'YML'
+on: [push]
+jobs:
+  t:
+    runs-on: [self-hosted, clean-room]
+    steps:
+    - uses: Swatinem/rust-cache@v2
+YML
+    case_scan 'quoted-job-id-is-scanned' fail <<'YML'
+on: [push]
+jobs:
+  "t":
+    runs-on: [self-hosted, clean-room]
+    steps:
+      - uses: Swatinem/rust-cache@v2
+  u:
+    runs-on: [self-hosted, clean-room]
+    steps:
+      - run: true
+YML
+    case_scan 'crlf-workflow-is-scanned' fail < <(sed 's/$/\r/' <<'YML'
+on: [push]
+jobs:
+  t:
+    runs-on: [self-hosted, clean-room]
+    steps:
+      - uses: Swatinem/rust-cache@v2
+YML
+)
     mkdir -p "$tmp/unreadable/.github/workflows"
     cp "$tmp/good/.github/workflows/ci.yml" "$tmp/unreadable/.github/workflows/good.yml"
     cp "$tmp/good/.github/workflows/ci.yml" "$tmp/unreadable/.github/workflows/locked.yml"
@@ -443,7 +500,7 @@ YML
         printf 'lint-rust-cache-guard --selftest: NO-GO — the instrument is broken\n' >&2
         return 1
     fi
-    printf 'lint-rust-cache-guard --selftest: OK (19 cases)\n'
+    printf 'lint-rust-cache-guard --selftest: OK (20 cases)\n'
     return 0
 }
 
