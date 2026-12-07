@@ -39,6 +39,11 @@ impl Graph {
         self.triples.push((s.to_string(), p.to_string(), o));
     }
 
+    /// Borrow all triples in insertion order.
+    pub fn triples(&self) -> &[(String, String, Term)] {
+        &self.triples
+    }
+
     /// Objects `o` with `(s, p, o)` in the graph.
     pub fn objects(&self, s: &str, p: &str) -> Vec<Term> {
         self.triples
