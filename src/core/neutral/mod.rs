@@ -3,10 +3,13 @@
 pub mod aws_iam_role;
 pub mod aws_log_queue;
 pub mod contract;
+pub mod local_queue;
 pub mod local_workflow;
+pub mod rollback;
 pub mod sdk_adapter;
 pub mod seam;
 pub mod trace_context;
+pub mod workflow_model;
 
 use crate::core::error::ForjarError;
 use crate::core::types::neutral_types::*;
