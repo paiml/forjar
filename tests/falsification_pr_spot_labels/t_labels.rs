@@ -212,3 +212,34 @@ fn r6_exclusive_labels_pass_on_every_trigger() {
         assert!(judge(&d, &expected_canary()).is_ok(), "{on} refused");
     }
 }
+
+#[test]
+fn r5_fromjson_branches_are_judged_one_by_one() {
+    let both_pooled = r#"${{ inputs.pool == 'fixed' && fromJSON('["self-hosted","Linux","X64","clean-room"]') || fromJSON('["self-hosted","Linux","X64","tier2"]') }}"#;
+    let d = with_x("fj-ok", &secret_job("workflow_dispatch", both_pooled));
+    assert!(
+        judge(&d, &expected_canary()).is_ok(),
+        "pooled fromJSON refused"
+    );
+
+    let one_unpooled = r#"${{ inputs.pool == 'fixed' && fromJSON('["self-hosted","Linux","X64","clean-room"]') || fromJSON('["self-hosted","Linux","X64","unpooled"]') }}"#;
+    r5_red(
+        "fj-unpooled",
+        &secret_job("workflow_dispatch", one_unpooled),
+        "can land on a spot seat",
+    );
+
+    let mixed_nonlit = r#"${{ inputs.pool == 'fixed' && fromJSON('["self-hosted","clean-room"]') || fromJSON(vars.R) }}"#;
+    r5_red(
+        "fj-nonlit",
+        &secret_job("workflow_dispatch", mixed_nonlit),
+        "non-literal fromJSON",
+    );
+
+    let non_array = r#"${{ fromJSON('{"a":1}') }}"#;
+    r5_red(
+        "fj-nonarray",
+        &secret_job("workflow_dispatch", non_array),
+        "not a list of strings",
+    );
+}

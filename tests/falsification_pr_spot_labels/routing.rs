@@ -101,6 +101,43 @@ pub(crate) fn matrix_options(j: &serde_yaml_ng::Mapping, k: &str) -> Result<Vec<
     Ok(out)
 }
 
+/// Every literal `fromJSON('[...]')` branch in a `runs-on` expression (e.g.
+/// `${{ cond && fromJSON('[...]') || fromJSON('[...]') }}`). Fails closed if
+/// any `fromJSON(` call is not a literal JSON string array or if zero literals
+/// are present.
+pub(crate) fn fromjson_branches(expr: &str) -> Result<Vec<Value>, String> {
+    let low = expr.to_ascii_lowercase();
+    let calls = low.matches("fromjson(").count();
+    if calls == 0 {
+        return Err(format!("runs-on expression cannot be resolved: {expr}"));
+    }
+    let mut branches = Vec::new();
+    let mut lits = 0usize;
+    let mut at = 0usize;
+    while let Some(i) = low[at..].find("fromjson('") {
+        let start = at + i + "fromjson('".len();
+        let Some(end) = low[start..].find("')") else {
+            return Err(format!(
+                "runs-on expression has an unterminated fromJSON literal: {expr}"
+            ));
+        };
+        let list: Vec<String> = serde_json::from_str(&expr[start..start + end]).map_err(|e| {
+            format!("runs-on fromJSON literal is not a list of strings ({e}): {expr}")
+        })?;
+        branches.push(Value::Sequence(
+            list.into_iter().map(Value::String).collect(),
+        ));
+        lits += 1;
+        at = start + end + 2;
+    }
+    if lits == 0 || lits != calls {
+        return Err(format!(
+            "runs-on expression has non-literal fromJSON call: {expr}"
+        ));
+    }
+    Ok(branches)
+}
+
 /// `runs-on` as a mapping: runner groups are refused outright (no workflow here uses one, and a
 /// group's membership cannot be read from this repository); `labels` alone is judged.
 pub(crate) fn reaches_spot(j: &serde_yaml_ng::Mapping, ro: &Value) -> Result<(), String> {
@@ -120,9 +157,10 @@ pub(crate) fn reaches_spot(j: &serde_yaml_ng::Mapping, ro: &Value) -> Result<(),
             }
         }
         Value::String(s) if s.contains("${{") => {
-            let k = ctx_ref(s, "matrix")
-                .ok_or_else(|| format!("runs-on expression cannot be resolved: {s}"))?;
-            matrix_options(j, k)?.iter().try_for_each(leaves_spot)
+            if let Some(k) = ctx_ref(s, "matrix") {
+                return matrix_options(j, k)?.iter().try_for_each(leaves_spot);
+            }
+            fromjson_branches(s)?.iter().try_for_each(leaves_spot)
         }
         other => leaves_spot(other),
     }

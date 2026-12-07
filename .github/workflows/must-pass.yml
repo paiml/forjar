@@ -42,7 +42,7 @@ jobs:
     name: build
     permissions:
       contents: read
-    runs-on: ${{ fromJSON(inputs.pool == 'fixed' && '["self-hosted","fixed","x64"]' || '["self-hosted","spot","x64"]') }}
+    runs-on: ${{ inputs.pool == 'fixed' && fromJSON('["self-hosted","Linux","X64","clean-room"]') || fromJSON('["self-hosted","Linux","X64","tier2"]') }}
     timeout-minutes: 7
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -71,7 +71,7 @@ jobs:
     name: test
     permissions:
       contents: read
-    runs-on: ${{ fromJSON(inputs.pool == 'fixed' && '["self-hosted","fixed","x64"]' || '["self-hosted","spot","x64"]') }}
+    runs-on: ${{ inputs.pool == 'fixed' && fromJSON('["self-hosted","Linux","X64","clean-room"]') || fromJSON('["self-hosted","Linux","X64","tier2"]') }}
     timeout-minutes: 9
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -100,7 +100,7 @@ jobs:
     name: lint
     permissions:
       contents: read
-    runs-on: ${{ fromJSON(inputs.pool == 'fixed' && '["self-hosted","fixed","x64"]' || '["self-hosted","spot","x64"]') }}
+    runs-on: ${{ inputs.pool == 'fixed' && fromJSON('["self-hosted","Linux","X64","clean-room"]') || fromJSON('["self-hosted","Linux","X64","tier2"]') }}
     timeout-minutes: 9
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -129,7 +129,7 @@ jobs:
     name: file-health
     permissions:
       contents: read
-    runs-on: ${{ fromJSON(inputs.pool == 'fixed' && '["self-hosted","fixed","x64"]' || '["self-hosted","spot","x64"]') }}
+    runs-on: ${{ inputs.pool == 'fixed' && fromJSON('["self-hosted","Linux","X64","clean-room"]') || fromJSON('["self-hosted","Linux","X64","tier2"]') }}
     timeout-minutes: 6
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -158,7 +158,7 @@ jobs:
     name: edit
     permissions:
       contents: read
-    runs-on: ${{ fromJSON(inputs.pool == 'fixed' && '["self-hosted","fixed","x64"]' || '["self-hosted","spot","x64"]') }}
+    runs-on: ${{ inputs.pool == 'fixed' && fromJSON('["self-hosted","Linux","X64","clean-room"]') || fromJSON('["self-hosted","Linux","X64","tier2"]') }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

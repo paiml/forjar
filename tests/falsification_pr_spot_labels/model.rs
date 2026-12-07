@@ -215,7 +215,11 @@ pub(crate) fn check_runs_on(
         Some(ls) if ls.iter().any(|l| names_pool(l)) => {
             why.push(format!("{ctx}: runs-on names burst or pool-canary: {ls:?}"));
         }
-        Some(ls) if ls.iter().any(|l| l.contains("${{")) => literal_matrix_ok(j, ctx, why),
+        Some(ls) if ls.iter().any(|l| l.contains("${{")) => {
+            if !(ls.len() == 1 && fromjson_branches(&ls[0]).is_ok()) {
+                literal_matrix_ok(j, ctx, why);
+            }
+        }
         Some(_) => {}
     }
 }
