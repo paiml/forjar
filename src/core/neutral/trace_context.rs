@@ -13,6 +13,7 @@ pub enum TraceError {
     ZeroSpanId,
     InvalidHex(String),
     InvalidRegion(String),
+    InvalidFilePath(String),
 }
 
 impl fmt::Display for TraceError {
@@ -24,6 +25,7 @@ impl fmt::Display for TraceError {
             Self::ZeroSpanId => write!(f, "parent-id (span-id) must not be all zeros"),
             Self::InvalidHex(s) => write!(f, "invalid lowercase hex in trace header: {s}"),
             Self::InvalidRegion(r) => write!(f, "invalid AWS region for X-Ray exporter: {r}"),
+            Self::InvalidFilePath(p) => write!(f, "invalid local trace file path: {p}"),
         }
     }
 }
@@ -185,7 +187,19 @@ pub fn otel_collector_config_yaml(
         return Err(TraceError::InvalidRegion(xray_region.into()));
     }
     let (file_exporter, exporters_list) = match local_file_path {
-        Some(path) => (format!("  file:\n    path: {path}\n"), "[awsxray, file]"),
+        Some(path) => {
+            if path.is_empty()
+                || !path.starts_with('/')
+                || path.bytes().any(|b| {
+                    b.is_ascii_control()
+                        || b.is_ascii_whitespace()
+                        || matches!(b, b'"' | b'\'' | b'\\' | b'#' | b':')
+                })
+            {
+                return Err(TraceError::InvalidFilePath(path.into()));
+            }
+            (format!("  file:\n    path: {path}\n"), "[awsxray, file]")
+        }
         None => (String::new(), "[awsxray]"),
     };
     Ok(format!(
@@ -318,6 +332,14 @@ mod tests {
         assert!(matches!(
             otel_collector_config_yaml("US_EAST_1", None),
             Err(TraceError::InvalidRegion(_))
+        ));
+        assert!(matches!(
+            otel_collector_config_yaml("us-east-1", Some("/tmp/x\n  endpoint: 0.0.0.0:4318")),
+            Err(TraceError::InvalidFilePath(_))
+        ));
+        assert!(matches!(
+            otel_collector_config_yaml("us-east-1", Some("relative/path.json")),
+            Err(TraceError::InvalidFilePath(_))
         ));
     }
 }
