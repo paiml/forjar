@@ -30,11 +30,14 @@ fn extract_neutral_keys(map: &serde_yaml_ng::Mapping) -> serde_yaml_ng::Mapping 
 }
 
 /// Validate one resource mapping's neutral keys against its declared `type`.
-fn validate_neutral_resource(id: &str, map: &serde_yaml_ng::Mapping) -> Option<ValidationError> {
+///
+/// Always deserializes neutral types (even with an empty key mapping) so bare
+/// neutral declarations pass through the spec struct's serde validation.
+pub(super) fn validate_neutral_resource(
+    id: &str,
+    map: &serde_yaml_ng::Mapping,
+) -> Option<ValidationError> {
     let keys = extract_neutral_keys(map);
-    if keys.is_empty() {
-        return None;
-    }
     let rt = map.get("type").and_then(|t| t.as_str()).unwrap_or("");
     let err = match rt {
         "function" => check_as::<FunctionSpec>(keys),
@@ -42,9 +45,10 @@ fn validate_neutral_resource(id: &str, map: &serde_yaml_ng::Mapping) -> Option<V
         "workflow" => check_as::<WorkflowSpec>(keys),
         "service_identity" => check_as::<ServiceIdentitySpec>(keys),
         "log_sink" => check_as::<LogSinkSpec>(keys),
-        other => Some(format!(
+        other if !keys.is_empty() => Some(format!(
             "neutral keys are only valid on neutral types, not '{other}'"
         )),
+        _ => None,
     };
     err.map(|e| ValidationError {
         message: format!("resource '{id}' ({rt}): {e}"),
