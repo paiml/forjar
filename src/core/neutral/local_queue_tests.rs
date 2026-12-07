@@ -359,34 +359,26 @@ fn assert_conservation(
     acked: &BTreeSet<String>,
     now_s: u64,
 ) {
-    let s_snap = broker.snapshot(src, now_s).expect("src snap");
-    let d_snap = broker.snapshot(dlq, now_s).expect("dlq snap");
-
+    let s = broker.snapshot(src, now_s).expect("src snap");
+    let d = broker.snapshot(dlq, now_s).expect("dlq snap");
     let mut seen = BTreeSet::new();
-    let buckets = [
-        &s_snap.ready_ids,
-        &s_snap.in_flight_ids,
-        &d_snap.ready_ids,
-        &d_snap.in_flight_ids,
-    ];
-    for bucket in buckets {
+    for bucket in [
+        &s.ready_ids,
+        &s.in_flight_ids,
+        &d.ready_ids,
+        &d.in_flight_ids,
+    ] {
         for id in bucket {
-            assert!(
-                seen.insert(id.clone()),
-                "message {id} duplicated across queue states at t={now_s}"
-            );
+            assert!(seen.insert(id.clone()), "dup {id} at t={now_s}");
         }
     }
     for id in acked {
         assert!(
             seen.insert(id.clone()),
-            "acked message {id} still present in queue/dlq at t={now_s}"
+            "acked {id} still live at t={now_s}"
         );
     }
-    assert_eq!(
-        &seen, sent,
-        "message conservation violated at t={now_s}: seen != sent"
-    );
+    assert_eq!(&seen, sent, "conservation violated at t={now_s}");
 }
 
 struct WorkloadState {
@@ -480,29 +472,22 @@ impl WorkloadState {
 }
 
 fn run_conservation_workload(fifo: bool) {
-    let mut state = WorkloadState::new(fifo);
+    let mut s = WorkloadState::new(fifo);
     let mut rng: u64 = if fifo { 0x5EED_F1F0 } else { 0x5EED_57D0 };
     for step in 0..240_u64 {
         rng = rng
             .wrapping_mul(6364136223846793005)
             .wrapping_add(1442695040888963407);
         match (rng >> 32) % 6 {
-            0 | 1 => state.do_send(step, rng),
-            2 => state.do_receive(),
-            3 => state.do_ack(),
-            4 => state.do_nack(),
-            _ => state.do_tick(step),
+            0 | 1 => s.do_send(step, rng),
+            2 => s.do_receive(),
+            3 => s.do_ack(),
+            4 => s.do_nack(),
+            _ => s.do_tick(step),
         }
-        assert_conservation(
-            &mut state.broker,
-            state.src,
-            state.dlq,
-            &state.sent,
-            &state.acked,
-            state.now_s,
-        );
+        assert_conservation(&mut s.broker, s.src, s.dlq, &s.sent, &s.acked, s.now_s);
     }
-    assert!(!state.sent.is_empty());
+    assert!(!s.sent.is_empty());
 }
 
 #[test]
