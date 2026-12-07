@@ -92,6 +92,13 @@ fn determinism_escaping_and_shacl_bridge() {
     }
     let err = emit_author("s", &[mk("bad id", "type: log_sink")]).expect_err("bad");
     assert_eq!(err.class(), ErrorClass::Validation);
+    let n05_bad = mk(
+        "q-bad",
+        "type: queue\nqueue_ack_timeout_s: 60\nqueue_consumer_timeout_s: 30",
+    );
+    let n05_err = emit_author("s", &[n05_bad]).expect_err("N05 ack < 6x consumer");
+    assert_eq!(n05_err.class(), ErrorClass::Validation);
+    assert!(n05_err.to_string().contains("N05"));
     let pr = |p: &str, c: C| C::Property(Path::Pred(fj(p)), vec![c]);
     let sh = |t: &str, cs| Shape {
         target_class: fj(t),

@@ -110,7 +110,16 @@ pub fn emit_author(cfg: &str, resources: &[NeutralResource]) -> Result<SealedRdf
         // FJ-SERVERLESS-001 §5 (shape N05): queue ack/visibility timeout must be >= 6 * consumer timeout.
         if let NeutralSpec::Queue(q) = &r.spec {
             if let Some(t) = q.queue_consumer_timeout_s {
-                g.add(&s, &fj("minAckSeconds"), lit(u64::from(t) * 6, XSD_INT));
+                let min_ack = u64::from(t).saturating_mul(6);
+                if let Some(ack) = q.queue_ack_timeout_s {
+                    if u64::from(ack) < min_ack {
+                        return Err(ForjarError::validation(format!(
+                            "N05: queue '{}' ack_timeout_s ({ack}) < 6 * consumer_timeout_s ({min_ack})",
+                            r.id
+                        )));
+                    }
+                }
+                g.add(&s, &fj("minAckSeconds"), lit(min_ack, XSD_INT));
             }
         }
     }
