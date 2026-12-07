@@ -5,6 +5,7 @@ pub mod aws_log_queue;
 pub mod contract;
 pub mod event_fixtures;
 pub mod local_queue;
+pub mod local_runtime;
 pub mod local_workflow;
 pub mod rollback;
 pub mod sdk_adapter;
