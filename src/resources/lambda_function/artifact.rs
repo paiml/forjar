@@ -100,38 +100,27 @@ pub(crate) fn build_and_package_snippet(s: &LambdaFunction) -> String {
         "{HEX_TO_B64_HELPER}\
          checkout=\"$(pwd -P)\" || die 'checkout-pwd-failed'\n\
          cdir=\"$(cd {crate_q} && pwd -P)\" || die 'lambda-crate-missing'\n\
-         remap=\"--remap-path-prefix=${{checkout}}=/forjar-src --remap-path-prefix=${{cdir}}=/forjar-src\"\n\
+         build_flags=\"-C relocation-model=static --remap-path-prefix=${{checkout}}=/forjar-src --remap-path-prefix=${{cdir}}=/forjar-src\"\n\
          if [ -n \"${{RUSTFLAGS:-}}\" ]; then\n  \
-         rflags=\"${{RUSTFLAGS}} ${{remap}}\"\n\
+         rflags=\"${{RUSTFLAGS}} ${{build_flags}}\"\n\
          else\n  \
-         rflags=\"${{remap}}\"\n\
+         rflags=\"${{build_flags}}\"\n\
          fi\n\
-         (cd {crate_q} && RUSTFLAGS=\"$rflags\" cargo build --release --locked --target {target_q} --bin {bin_q}) >/dev/null 2>\"$errf\" \
+         tdir=\"$work/target\"\n\
+         (cd {crate_q} && unset CARGO_ENCODED_RUSTFLAGS && RUSTFLAGS=\"$rflags\" cargo build --release --locked --target {target_q} --target-dir \"$tdir\" --bin {bin_q}) >/dev/null 2>\"$errf\" \
          || {{ show_err; die 'lambda-build-failed'; }}\n\
          rel_bin={rel_bin}\n\
-         if [ -n \"${{CARGO_TARGET_DIR:-}}\" ] && [ -f \"${{CARGO_TARGET_DIR}}/${{rel_bin}}\" ]; then\n  \
-         built=\"${{CARGO_TARGET_DIR}}/${{rel_bin}}\"\n\
-         elif [ -n \"${{CARGO_TARGET_DIR:-}}\" ] && [ -f \"${{cdir}}/${{CARGO_TARGET_DIR}}/${{rel_bin}}\" ]; then\n  \
-         built=\"${{cdir}}/${{CARGO_TARGET_DIR}}/${{rel_bin}}\"\n\
-         elif [ -f \"${{cdir}}/target/${{rel_bin}}\" ]; then\n  \
-         built=\"${{cdir}}/target/${{rel_bin}}\"\n\
-         elif [ -f \"${{checkout}}/target/${{rel_bin}}\" ]; then\n  \
-         built=\"${{checkout}}/target/${{rel_bin}}\"\n\
-         else\n  \
-         die 'lambda-binary-missing'\n\
-         fi\n\
+         built=\"$tdir/$rel_bin\"\n\
+         [ -f \"$built\" ] || die 'lambda-binary-missing'\n\
          elf_h=\"$(readelf -h \"$built\" 2>\"$errf\")\" || {{ show_err; die 'elf-readelf-failed'; }}\n\
          printf '%s\\n' \"$elf_h\" | grep -Eq {arch_re_q} || die 'elf-wrong-arch'\n\
          elf_l=\"$(readelf -l \"$built\" 2>\"$errf\")\" || {{ show_err; die 'elf-readelf-failed'; }}\n\
          if printf '%s\\n' \"$elf_l\" | grep -Eq '^[[:space:]]*(PT_)?INTERP([[:space:]]|$)'; then\n  \
          die 'elf-not-static-interp'\n\
          fi\n\
-         if printf '%s\\n' \"$elf_l\" | grep -Eq '^[[:space:]]*(PT_)?DYNAMIC([[:space:]]|$)'; then\n  \
-         die 'elf-not-static-dynamic'\n\
-         fi\n\
          elf_d=\"$(readelf -d \"$built\" 2>\"$errf\")\" || {{ show_err; die 'elf-readelf-failed'; }}\n\
-         if printf '%s\\n' \"$elf_d\" | grep -Eq '(Dynamic section at offset|DynamicSection|^[[:space:]]*0x[0-9a-fA-F]+[[:space:]]+\\(|\\(NEEDED\\)|\\(SONAME\\)|\\(RPATH\\)|\\(RUNPATH\\))'; then\n  \
-         die 'elf-has-dynamic-section'\n\
+         if printf '%s\\n' \"$elf_d\" | grep -Eq '\\(NEEDED\\)|^[[:space:]]*0x[0-9a-fA-F]+[[:space:]]+NEEDED([[:space:]]|$)'; then\n  \
+         die 'elf-not-static-needed'\n\
          fi\n\
          stage=\"$work/stage\"\n\
          zip_out=\"$work/bootstrap.zip\"\n\

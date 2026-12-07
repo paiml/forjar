@@ -50,17 +50,18 @@ impl FakeEnv {
         self.write_exe(
             "cargo",
             "#!/bin/sh\n\
-             printf 'cargo %s | RUSTFLAGS=%s\\n' \"$*\" \"${RUSTFLAGS:-}\" >> \"$FAKE_LOG\"\n\
+             printf 'cargo %s | RUSTFLAGS=%s | ENCODED=%s\\n' \"$*\" \"${RUSTFLAGS:-}\" \"${CARGO_ENCODED_RUSTFLAGS:-}\" >> \"$FAKE_LOG\"\n\
              if [ \"$FAKE_CARGO\" = fail ]; then echo 'error[E0425]: boom' >&2; exit 101; fi\n\
-             target=''\nbin=''\n\
+             target=''\nbin=''\ntdir='target'\n\
              while [ \"$#\" -gt 0 ]; do\n\
                case \"$1\" in\n\
                  --target) target=\"$2\"; shift 2;;\n\
+                 --target-dir) tdir=\"$2\"; shift 2;;\n\
                  --bin) bin=\"$2\"; shift 2;;\n\
                  *) shift;;\n\
                esac\n\
              done\n\
-             out=\"target/${target}/release/${bin}\"\n\
+             out=\"${tdir}/${target}/release/${bin}\"\n\
              mkdir -p \"$(dirname \"$out\")\"\n\
              cp src.bin \"$out\"\n\
              chmod 0644 \"$out\"\n",
@@ -75,8 +76,8 @@ impl FakeEnv {
                    -h)\n\
                      echo 'ELF Header:'\n\
                      case \"$mode\" in\n\
-                       arm64*|dyn_*_arm64) echo '  Machine:                           AArch64';;\n\
-                       x86_64*|dyn_*_x86_64) echo '  Machine:                           Advanced Micro Devices X86-64';;\n\
+                       *arm64*) echo '  Machine:                           AArch64';;\n\
+                       *x86_64*) echo '  Machine:                           Advanced Micro Devices X86-64';;\n\
                        arm32) echo '  Machine:                           ARM';;\n\
                        i386) echo '  Machine:                           Intel 80386';;\n\
                        bad_arch) echo '  Machine:                           RISC-V';;\n\
@@ -87,12 +88,12 @@ impl FakeEnv {
                      echo '  LOAD 0x000000 0x00400000 0x00400000 0x001000 0x001000 R E 0x1000'\n\
                      case \"$mode\" in\n\
                        *interp*) echo '  INTERP 0x000318 0x000318 0x000318 0x00001c 0x00001c R 0x1';;\n\
-                       *phdr_dyn*) echo '  DYNAMIC 0x001db00 0x001eb00 0x001eb00 0x0001f0 0x0001f0 RW 0x8';;\n\
+                       *static_pie*) echo '  DYNAMIC 0x001db00 0x001eb00 0x001eb00 0x0001f0 0x0001f0 RW 0x8';;\n\
                      esac;;\n\
                    -d)\n\
                      case \"$mode\" in\n\
-                       *dyn_sec*) echo 'Dynamic section at offset 0x1db00 contains 1 entries:'; echo ' 0x0000000000000001 (NEEDED) Shared library: [libc.so.6]';;\n\
-                       *dyn_pie*) echo ' 0x000000006ffffffb (FLAGS_1) Flags: PIE';;\n\
+                       *needed*) echo 'Dynamic section at offset 0x1db00 contains 1 entries:'; echo ' 0x0000000000000001 (NEEDED) Shared library: [libc.so.6]';;\n\
+                       *static_pie*) echo 'Dynamic section at offset 0x1db00 contains 1 entries:'; echo ' 0x000000006ffffffb (FLAGS_1) Flags: PIE';;\n\
                        *) echo 'There is no dynamic section in this file.';;\n\
                      esac;;\n\
                  esac\n",
@@ -190,18 +191,28 @@ fn aws_row_for(sha: &str, arch: &str) -> String {
 fn check_converges_for_both_arm64_and_x86_64_and_passes_remap_prefix() {
     let payload = b"initial-static-elf-payload-v1";
     let (_, want_sha) = reference_zip_sha(payload);
-    for arch in ["arm64", "x86_64"] {
-        let env = FakeEnv::new(arch);
-        env.install_fakes(arch, "ok", &aws_row_for(&want_sha, arch));
+    for (arch, mode) in [
+        ("arm64", "arm64"),
+        ("x86_64", "x86_64"),
+        ("x86_64", "static_pie_x86_64"),
+        ("arm64", "static_pie_arm64"),
+    ] {
+        let env = FakeEnv::new(mode);
+        env.install_fakes(mode, "ok", &aws_row_for(&want_sha, arch));
         let script = check_script(&sample_resource(arch));
         let (rc, stdout, stderr, calls) = env.run(&script, "ok", "America/Los_Angeles");
-        assert_eq!(rc, 0, "stdout={stdout}\nstderr={stderr}\ncalls={calls}");
+        assert_eq!(
+            rc, 0,
+            "{mode}: stdout={stdout}\nstderr={stderr}\ncalls={calls}"
+        );
         assert!(stdout.contains("lambda-code-match:gh-receiver"), "{stdout}");
         assert!(
             calls.contains(&format!("--target {}", musl_target(arch).unwrap())),
             "{calls}"
         );
         assert!(calls.contains("--release --locked"), "{calls}");
+        assert!(calls.contains("--target-dir "), "{calls}");
+        assert!(calls.contains("-C relocation-model=static"), "{calls}");
         assert!(calls.contains("--remap-path-prefix="), "{calls}");
         assert!(calls.contains("--qualifier live"), "{calls}");
     }
@@ -262,9 +273,9 @@ fn wrong_arch_or_dynamic_elf_refuses_before_zipping_or_calling_aws() {
         ("x86_64", "i386", "elf-wrong-arch"),
         ("arm64", "bad_arch", "elf-wrong-arch"),
         ("arm64", "dyn_interp_arm64", "elf-not-static-interp"),
-        ("arm64", "dyn_phdr_dyn_arm64", "elf-not-static-dynamic"),
-        ("arm64", "dyn_sec_arm64", "elf-has-dynamic-section"),
-        ("arm64", "dyn_pie_arm64", "elf-has-dynamic-section"),
+        ("x86_64", "dyn_interp_x86_64", "elf-not-static-interp"),
+        ("arm64", "dyn_needed_arm64", "elf-not-static-needed"),
+        ("x86_64", "dyn_needed_x86_64", "elf-not-static-needed"),
         ("arm64", "fail", "elf-readelf-failed"),
     ];
     for (decl_arch, readelf_mode, want_err) in cases {
@@ -380,6 +391,7 @@ fn preserves_existing_rustflags_and_handles_missing_crate_or_binary_cleanly() {
         .current_dir(&env.checkout)
         .env("PATH", path)
         .env("RUSTFLAGS", "-C target-feature=+crt-static")
+        .env("CARGO_ENCODED_RUSTFLAGS", "-C\x1fopt-level=0")
         .env("FAKE_LOG", &env.log)
         .env("FAKE_CARGO", "ok")
         .env_remove("CARGO_TARGET_DIR")
@@ -393,7 +405,12 @@ fn preserves_existing_rustflags_and_handles_missing_crate_or_binary_cleanly() {
     );
     let calls = std::fs::read_to_string(&env.log).unwrap_or_default();
     assert!(calls.contains("-C target-feature=+crt-static"), "{calls}");
+    assert!(calls.contains("-C relocation-model=static"), "{calls}");
     assert!(calls.contains("--remap-path-prefix="), "{calls}");
+    assert!(
+        calls.contains("ENCODED=\n"),
+        "must unset CARGO_ENCODED_RUSTFLAGS: {calls}"
+    );
 
     // Missing crate directory -> error (exit 3), never absent.
     let env = FakeEnv::new("no-crate");
@@ -410,4 +427,70 @@ fn preserves_existing_rustflags_and_handles_missing_crate_or_binary_cleanly() {
     let (rc, _, stderr, _) = env.run(&script, "ok", "UTC");
     assert_eq!(rc, 3, "{stderr}");
     assert!(stderr.contains("lambda-binary-missing"), "{stderr}");
+}
+
+#[test]
+fn ignores_stale_binaries_in_crate_target_checkout_target_and_cargo_target_dir() {
+    let (_, fresh_sha) = reference_zip_sha(b"initial-static-elf-payload-v1");
+    let row = aws_row_for(&fresh_sha, "x86_64");
+    let script = check_script(&sample_resource("x86_64"));
+    let env = FakeEnv::new("stale-bin");
+    env.install_fakes("static_pie_x86_64", "ok", &row);
+
+    let rel = "x86_64-unknown-linux-musl/release/receiver";
+    let env_tdir = env.root.join("env-target");
+    for stale in [
+        env.checkout.join("crates/receiver/target").join(rel),
+        env.checkout.join("target").join(rel),
+        env_tdir.join(rel),
+    ] {
+        std::fs::create_dir_all(stale.parent().expect("parent")).expect("mkdir stale");
+        std::fs::write(&stale, b"STALE-OLD-BINARY-MUST-NOT-BE-HASHED").expect("write stale");
+    }
+
+    let path = format!(
+        "{}:{}",
+        env.bin_dir.display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    let out = Command::new("sh")
+        .args(["-c", &script])
+        .current_dir(&env.checkout)
+        .env("PATH", &path)
+        .env("CARGO_TARGET_DIR", &env_tdir)
+        .env("FAKE_LOG", &env.log)
+        .env("FAKE_CARGO", "ok")
+        .output()
+        .expect("sh");
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stdout={}\nstderr={}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&out.stdout).contains("lambda-code-match:gh-receiver"),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+
+    // Even with stale binaries planted everywhere, a cargo that writes nothing into --target-dir
+    // must fail with lambda-binary-missing rather than falling back to any stale binary.
+    env.write_exe("cargo", "#!/bin/sh\nexit 0\n");
+    let out2 = Command::new("sh")
+        .args(["-c", &script])
+        .current_dir(&env.checkout)
+        .env("PATH", &path)
+        .env("CARGO_TARGET_DIR", &env_tdir)
+        .env("FAKE_LOG", &env.log)
+        .env("FAKE_CARGO", "ok")
+        .output()
+        .expect("sh");
+    assert_eq!(out2.status.code(), Some(3));
+    assert!(
+        String::from_utf8_lossy(&out2.stderr).contains("lambda-binary-missing"),
+        "{}",
+        String::from_utf8_lossy(&out2.stderr)
+    );
 }

@@ -80,10 +80,12 @@ fn check_script_embeds_build_remap_elf_zip_and_aws_commands() {
     let s = check_script(&sample_resource("x86_64"));
     assert!(
         s.contains(
-            "cargo build --release --locked --target 'x86_64-unknown-linux-musl' --bin 'receiver'"
+            "cargo build --release --locked --target 'x86_64-unknown-linux-musl' --target-dir \"$tdir\" --bin 'receiver'"
         ),
         "{s}"
     );
+    assert!(s.contains("-C relocation-model=static"), "{s}");
+    assert!(s.contains("unset CARGO_ENCODED_RUSTFLAGS"), "{s}");
     assert!(s.contains("--remap-path-prefix="), "{s}");
     assert!(s.contains("readelf -h"), "{s}");
     assert!(s.contains("readelf -l"), "{s}");
