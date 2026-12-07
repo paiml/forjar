@@ -90,6 +90,35 @@ fn aws_read_snippet(s: &LambdaUrl) -> String {
     )
 }
 
+/// Read-only AWS query for the public invoke permission statement (`NONE` auth only).
+/// Sets `have_perm=yes` when `PUBLIC_URL_STATEMENT_ID` is present in `get-policy`,
+/// `have_perm=no` when absent or `(ResourceNotFoundException)`, and exits 3 on any other error.
+fn aws_policy_check_snippet(s: &LambdaUrl) -> String {
+    if s.auth != UrlAuth::None {
+        return String::new();
+    }
+    format!(
+        "if pol_out=\"$(aws lambda get-policy --function-name {fn_q}{qual} --region {region_q} --output text 2>\"$errf\")\"; then\n  \
+         if printf '%s\\n' \"$pol_out\" | grep -Fq {sid_q}; then\n    \
+         have_perm=yes\n  \
+         else\n    \
+         have_perm=no\n  \
+         fi\n\
+         else\n  \
+         if grep -Fq '{NOT_FOUND}' \"$errf\"; then\n    \
+         have_perm=no\n  \
+         else\n    \
+         show_err\n    \
+         die 'get-policy-failed'\n  \
+         fi\n\
+         fi\n",
+        fn_q = sh_squote(&s.function),
+        qual = qualifier_flag(s),
+        region_q = sh_squote(&s.region),
+        sid_q = sh_squote(PUBLIC_URL_STATEMENT_ID),
+    )
+}
+
 /// Idempotent `add-permission` snippet for `NONE`-authenticated function URLs.
 /// Empty when `url_auth` is `AWS_IAM`.
 fn public_permission_snippet(s: &LambdaUrl) -> String {
@@ -133,19 +162,28 @@ pub fn check_script(resource: &Resource) -> String {
             present_q = sh_squote(&format!("lambda-url-present:{label}")),
         );
     }
-    let assertions = vec![verdict::assert_that(
+    let mut assertions = vec![verdict::assert_that(
         &format!("[ \"$live_auth\" = {} ]", sh_squote(s.auth.as_aws())),
         &format!("lambda-url-auth-match:{label}"),
         &format!("lambda-url-auth-drift:{label}"),
     )];
+    if s.auth == UrlAuth::None {
+        assertions.push(verdict::assert_that(
+            "[ \"$have_perm\" = yes ]",
+            &format!("lambda-url-public-perm-match:{label}"),
+            &format!("lambda-url-public-perm-missing:{label}"),
+        ));
+    }
     format!(
         "{PRELUDE_HELPERS}{}\
          if [ \"$have\" = no ]; then\n  \
          echo {absent_q}\n  \
          exit 1\n\
          fi\n\
+         {}\
          {}\n",
         aws_read_snippet(&s),
+        aws_policy_check_snippet(&s),
         verdict::check_script_from(&assertions),
         absent_q = sh_squote(&format!("lambda-url-absent:{label}")),
     )
@@ -189,6 +227,25 @@ pub fn apply_script(resource: &Resource) -> String {
     }
     let label = target_label(&s);
     let perm = public_permission_snippet(&s);
+    let unchanged_branch = if s.auth == UrlAuth::None {
+        format!(
+            "{}\
+             if [ \"$have_perm\" = no ]; then\n  \
+             {perm}\
+             echo {updated_q}\n\
+             else\n  \
+             echo {unchanged_q}\n\
+             fi\n",
+            aws_policy_check_snippet(&s),
+            updated_q = sh_squote(&format!("lambda-url-updated:{label}")),
+            unchanged_q = sh_squote(&format!("lambda-url-unchanged:{label}")),
+        )
+    } else {
+        format!(
+            "echo {}\n",
+            sh_squote(&format!("lambda-url-unchanged:{label}"))
+        )
+    };
     format!(
         "{PRELUDE_HELPERS}{}\
          if [ \"$have\" = no ]; then\n  \
@@ -201,8 +258,8 @@ pub fn apply_script(resource: &Resource) -> String {
          || {{ show_err; die 'update-function-url-config-failed'; }}\n  \
          {perm}\
          echo {updated_q}\n\
-         else\n  \
-         echo {unchanged_q}\n\
+         else\n\
+         {unchanged_branch}\
          fi\n",
         aws_read_snippet(&s),
         fn_q = sh_squote(&s.function),
@@ -211,7 +268,6 @@ pub fn apply_script(resource: &Resource) -> String {
         region_q = sh_squote(&s.region),
         created_q = sh_squote(&format!("lambda-url-created:{label}")),
         updated_q = sh_squote(&format!("lambda-url-updated:{label}")),
-        unchanged_q = sh_squote(&format!("lambda-url-unchanged:{label}")),
     )
 }
 

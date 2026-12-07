@@ -224,3 +224,53 @@ fn state_query_reports_present_absent_and_errors_with_exit_3() {
     assert_eq!(out3.status.code(), Some(3));
     assert!(out3.stdout.is_empty());
 }
+
+#[test]
+fn apply_converged_none_heals_missing_permission_and_noops_when_present() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let log = dir.path().join("aws.log");
+    let r = make_res("NONE", Some(VERIFY_GITHUB_HMAC_SHA256), Some("live"), None);
+
+    // Partial-failure recovery: URL exists with NONE, but permission missing -> re-adds permission.
+    write_fake_aws(
+        dir.path(),
+        &format!(
+            r#"printf '%s\n' "$*" >> '{}'
+case "$2" in
+  get-function-url-config) printf 'NONE\thttps://abc.lambda-url.us-east-1.on.aws/\n'; exit 0 ;;
+  get-policy) echo '(ResourceNotFoundException)' >&2; exit 254 ;;
+  add-permission) echo '{{}}'; exit 0 ;;
+  *) echo "unexpected $*" >&2; exit 9 ;;
+esac"#,
+            log.display()
+        ),
+    );
+    let out = run_with_fake_aws(&apply_script(&r), dir.path());
+    assert_eq!(out.status.code(), Some(0));
+    assert!(String::from_utf8_lossy(&out.stdout).contains("lambda-url-updated"));
+    let logged = std::fs::read_to_string(&log).expect("log");
+    assert!(logged.contains("get-policy"));
+    assert!(logged.contains("add-permission"));
+    assert!(!logged.contains("update-function-url-config"));
+
+    // Converged NONE with permission present -> zero writes!
+    std::fs::write(&log, "").expect("clear");
+    write_fake_aws(
+        dir.path(),
+        &format!(
+            r#"printf '%s\n' "$*" >> '{}'
+case "$2" in
+  get-function-url-config) printf 'NONE\thttps://abc.lambda-url.us-east-1.on.aws/\n'; exit 0 ;;
+  get-policy) printf '{{"Statement":[{{"Sid":"forjar-lambda-url-public"}}]}}\n'; exit 0 ;;
+  *) echo "unexpected $*" >&2; exit 9 ;;
+esac"#,
+            log.display()
+        ),
+    );
+    let out2 = run_with_fake_aws(&apply_script(&r), dir.path());
+    assert_eq!(out2.status.code(), Some(0));
+    assert!(String::from_utf8_lossy(&out2.stdout).contains("lambda-url-unchanged"));
+    let logged2 = std::fs::read_to_string(&log).expect("log2");
+    assert!(logged2.contains("get-policy"));
+    assert!(!logged2.contains("add-permission"));
+}
