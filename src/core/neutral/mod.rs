@@ -11,6 +11,7 @@ pub mod redelivery;
 pub mod rollback;
 pub mod sdk_adapter;
 pub mod seam;
+pub mod trace_context;
 pub mod workflow_model;
 
 use crate::core::error::ForjarError;
