@@ -7,6 +7,7 @@
 use regex::Regex;
 
 pub mod ntriples;
+pub mod shapes_n07_n12;
 
 pub const RDF_TYPE: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
 pub const XSD_STRING: &str = "http://www.w3.org/2001/XMLSchema#string";
@@ -115,6 +116,17 @@ pub enum Constraint {
     In(Vec<Term>),
     Pattern(String),
     Datatype(String),
+    MinInclusive(i64),
+    MaxInclusive(i64),
+    /// `sh:or`: at least one branch's constraint list must be satisfied.
+    Or(Vec<Vec<Constraint>>),
+    /// Additional `sh:targetClass` IRI for multi-class shapes.
+    AlsoTargetClass(String),
+    /// Shape IRI and human-readable message attached to violations.
+    ShapeMeta {
+        iri: String,
+        message: String,
+    },
 }
 
 /// A node shape: targets every instance of `target_class` (`sh:targetClass`).
@@ -137,22 +149,73 @@ pub struct Violation {
 pub fn validate(g: &Graph, shapes: &[Shape]) -> Vec<Violation> {
     let mut out = Vec::new();
     for s in shapes {
-        let class = Term::Iri(s.target_class.clone());
-        for focus in g.subjects(RDF_TYPE, &class) {
-            check_node(g, &focus, &s.constraints, &mut out);
+        let start = out.len();
+        let focuses = shape_focuses(g, s);
+        for focus in &focuses {
+            check_node(g, focus, &s.constraints, &mut out);
         }
+        annotate_violations(&s.constraints, &mut out[start..]);
     }
     out
 }
 
+fn shape_focuses(g: &Graph, s: &Shape) -> Vec<Term> {
+    let mut focuses = g.subjects(RDF_TYPE, &Term::Iri(s.target_class.clone()));
+    for c in &s.constraints {
+        if let Constraint::AlsoTargetClass(cls) = c {
+            focuses.extend(g.subjects(RDF_TYPE, &Term::Iri(cls.clone())));
+        }
+    }
+    dedup(focuses)
+}
+
+fn annotate_violations(cs: &[Constraint], vs: &mut [Violation]) {
+    let meta = cs.iter().find_map(|c| match c {
+        Constraint::ShapeMeta { iri, message } => Some((iri.as_str(), message.as_str())),
+        _ => None,
+    });
+    if let Some((iri, msg)) = meta {
+        for v in vs {
+            v.message = format!("[{iri}] {msg}: {}", v.message);
+        }
+    }
+}
+
 fn check_node(g: &Graph, focus: &Term, cs: &[Constraint], out: &mut Vec<Violation>) {
     for c in cs {
-        if let Constraint::Property(path, inner) = c {
-            let vals = path.eval(g, focus);
-            for i in inner {
-                check_set(focus, &path.label(), &vals, i, out);
+        match c {
+            Constraint::Property(path, inner) => {
+                let vals = path.eval(g, focus);
+                for i in inner {
+                    check_set(focus, &path.label(), &vals, i, out);
+                }
             }
+            Constraint::Or(branches) => check_or(g, focus, branches, out),
+            _ => {}
         }
+    }
+}
+
+fn check_or(g: &Graph, focus: &Term, branches: &[Vec<Constraint>], out: &mut Vec<Violation>) {
+    let satisfied = branches.iter().any(|branch| {
+        let mut tmp = Vec::new();
+        check_node(g, focus, branch, &mut tmp);
+        tmp.is_empty()
+    });
+    if !satisfied {
+        out.push(Violation {
+            focus: focus.text().to_string(),
+            path: String::new(),
+            component: "sh:or",
+            message: "none of the sh:or branches were satisfied".into(),
+        });
+    }
+}
+
+fn parse_int(t: &Term) -> Option<i64> {
+    match t {
+        Term::Lit { value, .. } => value.parse::<i64>().ok(),
+        Term::Iri(_) => None,
     }
 }
 
@@ -189,9 +252,27 @@ fn check_set(focus: &Term, path: &str, vals: &[Term], c: &Constraint, out: &mut 
             .iter()
             .filter(|v| !matches!(v, Term::Lit { datatype, .. } if datatype == dt))
             .for_each(|v| fail("sh:datatype", format!("{} is not {dt}", v.text()))),
+        _ => check_bounds(vals, c, &mut fail),
+    }
+}
+
+fn check_bounds(vals: &[Term], c: &Constraint, fail: &mut impl FnMut(&'static str, String)) {
+    match c {
+        Constraint::MinInclusive(min) => vals
+            .iter()
+            .filter(|v| !parse_int(v).is_some_and(|n| n >= *min))
+            .for_each(|v| fail("sh:minInclusive", format!("{} < {min}", v.text()))),
+        Constraint::MaxInclusive(max) => vals
+            .iter()
+            .filter(|v| !parse_int(v).is_some_and(|n| n <= *max))
+            .for_each(|v| fail("sh:maxInclusive", format!("{} > {max}", v.text()))),
         _ => {}
     }
 }
+
+#[cfg(test)]
+#[path = "tests_n07_n12.rs"]
+mod tests_n07_n12;
 
 #[cfg(test)]
 #[path = "tests_shacl.rs"]
