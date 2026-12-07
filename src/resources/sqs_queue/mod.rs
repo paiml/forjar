@@ -2,6 +2,8 @@
 //! (operator PULL, 3 Dec), not the SDK crate in the spec. `state: absent` deletes the
 //! queue and its messages.
 
+#[cfg(test)]
+mod gate_tests;
 mod script;
 #[cfg(test)]
 mod tests;
