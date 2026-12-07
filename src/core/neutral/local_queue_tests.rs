@@ -462,7 +462,7 @@ impl WorkloadState {
             .broker
             .sweep_expired(self.src, self.now_s)
             .expect("sweep");
-        if step % 18 == 0 {
+        if step.is_multiple_of(18) {
             let _ = self
                 .broker
                 .replay_dlq(self.dlq, self.src, 2, self.now_s)
