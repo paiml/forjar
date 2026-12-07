@@ -29,6 +29,9 @@ fn validate_step(name: &str, step: &ModelStep, model: &WorkflowModel) -> Result<
             model.wf_class.clone(),
         ));
     }
+    if matches!(kind, ModelStepKind::Parallel | ModelStepKind::Choice) && step.branches.is_empty() {
+        return Err(E::EmptyBranches(name.into(), step.kind.clone()));
+    }
     validate_bounds(name, step)?;
     validate_targets(name, step, &model.steps)
 }

@@ -108,6 +108,22 @@ fn rejects_bounds_and_non_durable_callback() {
     cb.steps.insert("done".into(), st("callback"));
     let want = E::CallbackRequiresDurable("done".into(), "short".into());
     check_err(&cb, want, "durable");
+
+    let mut ep = linear();
+    ep.steps.insert("done".into(), st("parallel"));
+    check_err(
+        &ep,
+        E::EmptyBranches("done".into(), "parallel".into()),
+        "branch",
+    );
+
+    let mut ec = linear();
+    ec.steps.insert("done".into(), st("choice"));
+    check_err(
+        &ec,
+        E::EmptyBranches("done".into(), "choice".into()),
+        "branch",
+    );
 }
 
 #[test]

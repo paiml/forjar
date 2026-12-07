@@ -111,6 +111,7 @@ pub enum WorkflowModelError {
     RetryBoundExceeded(String, u32),
     InvalidTimeout(String, u32),
     CallbackRequiresDurable(String, String),
+    EmptyBranches(String, String),
     InvalidStepSpec(String, String),
 }
 
@@ -130,6 +131,9 @@ impl fmt::Display for WorkflowModelError {
             Self::InvalidTimeout(s, t) => write!(f, "invalid timeout {t}s for '{s}'"),
             Self::CallbackRequiresDurable(s, c) => {
                 write!(f, "callback step '{s}' requires durable class (got '{c}')")
+            }
+            Self::EmptyBranches(s, k) => {
+                write!(f, "{k} step '{s}' requires at least one branch")
             }
             Self::InvalidStepSpec(s, d) => write!(f, "invalid spec for step '{s}': {d}"),
         }
