@@ -172,6 +172,19 @@ fn id_reuse_across_kinds_rejected_and_destroy_cleans_both() {
     assert!(p.sqs.describe_queue("err-dup").expect("c3").is_none());
     p.logs.fail_deletes.set(false);
     assert_eq!(p.destroy("err-dup").expect("c4"), DestroyOutcome(true));
+
+    // SQS-side delete error must also propagate after logs delete runs.
+    p.logs
+        .put_log_group("err-sqs", &AwsLogGroup::default())
+        .expect("put log err2");
+    p.sqs
+        .put_queue("err-sqs", &AwsSqsQueue::default())
+        .expect("put sqs err2");
+    p.sqs.fail_deletes.set(true);
+    assert!(matches!(p.destroy("err-sqs"), Err(E::Backend(_))));
+    assert!(p.logs.describe_log_group("err-sqs").expect("c5").is_none());
+    p.sqs.fail_deletes.set(false);
+    assert_eq!(p.destroy("err-sqs").expect("c6"), DestroyOutcome(true));
 }
 
 #[test]

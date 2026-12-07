@@ -136,11 +136,10 @@ impl AwsLogQueueProvider<FakeLogsClient, FakeSqsClient> {
 }
 
 fn req_name(raw: &str, f: &str) -> Result<String, E> {
-    let s = raw.trim();
-    if s.is_empty() || s.chars().any(char::is_whitespace) {
+    if raw.is_empty() || raw.chars().any(char::is_whitespace) {
         return Err(E::InvalidResource(format!("invalid {f}")));
     }
-    Ok(s.into())
+    Ok(raw.into())
 }
 
 fn range(v: u32, lo: u32, hi: u32, f: &str) -> Result<u32, E> {
