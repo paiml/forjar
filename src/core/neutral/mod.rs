@@ -7,6 +7,7 @@ pub mod event_fixtures;
 pub mod local_queue;
 pub mod local_runtime;
 pub mod local_workflow;
+pub mod redelivery;
 pub mod rollback;
 pub mod sdk_adapter;
 pub mod seam;
