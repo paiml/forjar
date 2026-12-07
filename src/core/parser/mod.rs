@@ -21,6 +21,7 @@ mod ec2_spot_seat_validate;
 mod includes;
 mod known_fields;
 mod lambda_function_validate;
+pub(crate) mod neutral_validate;
 mod policy;
 mod recipes;
 mod resource_types;
@@ -60,6 +61,10 @@ mod tests_misc_2b;
 mod tests_misc_3;
 #[cfg(test)]
 mod tests_misc_4;
+#[cfg(test)]
+mod tests_neutral;
+#[cfg(test)]
+mod tests_neutral_b;
 #[cfg(test)]
 mod tests_policy;
 #[cfg(test)]
@@ -172,7 +177,7 @@ pub fn parse_config_file(path: &Path) -> Result<ForjarConfig, String> {
 /// assert!(config.resources.contains_key("pkg-curl"));
 /// ```
 pub fn parse_config(yaml: &str) -> Result<ForjarConfig, String> {
-    serde_yaml_ng::from_str(yaml).map_err(|e| {
+    let config: ForjarConfig = serde_yaml_ng::from_str(yaml).map_err(|e| {
         // Malformed: report the schema-free parse's error. The typed parse can
         // fail first on a schema field (`missing field `version``) and would
         // hide the syntax fault (a duplicate key) that actually broke the file.
@@ -180,7 +185,15 @@ pub fn parse_config(yaml: &str) -> Result<ForjarConfig, String> {
             Ok(_) => format!("not a forjar config: {e}"),
             Err(syntax) => format!("YAML parse error: {syntax}"),
         }
-    })
+    })?;
+    let neutral_errors = neutral_validate::check_neutral_specs(yaml);
+    if !neutral_errors.is_empty() {
+        return Err(render_validation_errors(
+            &neutral_errors,
+            "neutral resource errors",
+        ));
+    }
+    Ok(config)
 }
 
 /// Validate a parsed config. Returns a list of errors (empty = valid).
@@ -335,7 +348,7 @@ fn check_sudo_inference(
 /// Validate YAML for unknown fields and return warnings.
 /// This performs the second pass of two-pass parsing (FJ-2500).
 pub fn check_unknown_fields(yaml: &str) -> Vec<ValidationError> {
-    match unknown_fields::detect_unknown_fields(yaml) {
+    let mut errors = match unknown_fields::detect_unknown_fields(yaml) {
         Ok(unknowns) => unknown_fields::unknown_fields_to_errors(&unknowns),
         // A check that could not RUN is not a clean result. This pass parses
         // into a raw `Value` while the first parses into `ForjarConfig`, so the
@@ -345,17 +358,22 @@ pub fn check_unknown_fields(yaml: &str) -> Vec<ValidationError> {
         Err(e) => vec![ValidationError {
             message: format!("could not check for unknown fields: {e}"),
         }],
-    }
+    };
+    // FJ-SERVERLESS-001 W01d: neutral spec structs (deny_unknown_fields).
+    errors.extend(neutral_validate::check_neutral_specs(yaml));
+    errors
 }
 
 /// Validate recipe YAML for unknown fields and return warnings (FJ-2500).
 pub fn check_unknown_recipe_fields(yaml: &str) -> Vec<ValidationError> {
-    match unknown_fields::detect_unknown_recipe_fields(yaml) {
+    let mut errors = match unknown_fields::detect_unknown_recipe_fields(yaml) {
         Ok(unknowns) => unknown_fields::unknown_fields_to_errors(&unknowns),
         Err(e) => vec![ValidationError {
             message: format!("could not check for unknown recipe fields: {e}"),
         }],
-    }
+    };
+    errors.extend(neutral_validate::check_neutral_specs(yaml));
+    errors
 }
 
 /// Parse, validate, and expand recipes in a config file.
