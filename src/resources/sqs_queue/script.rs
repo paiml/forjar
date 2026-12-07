@@ -107,10 +107,94 @@ fn delete_script(s: &super::SqsQueue) -> String {
     )
 }
 
+/// The declared tags as a JSON object, the form `--tags` takes. serde escapes quotes and
+/// backslashes, so a hostile value reaches the aws CLI as one literal argument.
+fn tags_json(s: &super::SqsQueue) -> String {
+    serde_json::to_string(&s.tags).unwrap_or_else(|_| "{}".into())
+}
+
+/// One read-back check per declared tag. A value that differs, or a tag that is missing
+/// (`text` prints `None`, which `spec_of` refuses as a declared value), sets `tags_drift`.
+/// A failed read exits 2 and never reaches a write.
+fn tag_checks(s: &super::SqsQueue) -> String {
+    s.tags
+        .iter()
+        .map(|(k, v)| {
+            format!(
+                "cur=\"$(aws sqs list-queue-tags --queue-url \"$url\" --region {r} --query {query} --output text 2>\"$errt\")\" \
+                 || {{ cat \"$errt\" >&2; rm -f \"$errf\" \"$errt\"; echo 'tags-read-failed' >&2; exit 2; }}\n         \
+                 [ \"$cur\" = {val} ] || tags_drift=1\n         ",
+                r = sh_squote(&s.region),
+                query = sh_squote(&format!("Tags.\"{k}\"")),
+                val = sh_squote(v),
+            )
+        })
+        .collect()
+}
+
+/// Resolve the dead-letter queue's ARN and the canonical redrive policy. A DLQ that does not
+/// exist exits 2: the policy cannot name it. Empty when the declaration has no DLQ.
+fn dlq_prelude(s: &super::SqsQueue) -> String {
+    let Some((dq, n)) = &s.dlq else {
+        return String::new();
+    };
+    format!(
+        r#"dlqurl="$(aws sqs get-queue-url --queue-name {dq} --region {r} --query QueueUrl --output text 2>"$errt")" || {{ cat "$errt" >&2; rm -f "$errf" "$errt"; echo 'dlq-lookup-failed' >&2; exit 2; }}
+dlqarn="$(aws sqs get-queue-attributes --queue-url "$dlqurl" --region {r} --attribute-names QueueArn --query Attributes.QueueArn --output text 2>"$errt")" || {{ cat "$errt" >&2; rm -f "$errf" "$errt"; echo 'dlq-lookup-failed' >&2; exit 2; }}
+rp_json='{{"deadLetterTargetArn":"'"$dlqarn"'","maxReceiveCount":{n}}}'
+rp_attr='{{"RedrivePolicy":"{{\"deadLetterTargetArn\":\"'"$dlqarn"'\",\"maxReceiveCount\":{n}}}"}}'
+"#,
+        dq = sh_squote(dq),
+        r = sh_squote(&s.region),
+        n = n,
+    )
+}
+
+/// Read back the redrive policy of a present queue and set `redrive_drift` when it differs.
+/// A failed read exits 2 and no write has run yet. Empty when the declaration has no DLQ.
+fn redrive_read(s: &super::SqsQueue) -> String {
+    if s.dlq.is_none() {
+        return String::new();
+    }
+    format!(
+        r#"redrive_drift=0
+    cur="$(aws sqs get-queue-attributes --queue-url "$url" --region {r} --attribute-names RedrivePolicy --query Attributes.RedrivePolicy --output text 2>"$errt")" || {{ cat "$errt" >&2; rm -f "$errt"; echo 'redrive-read-failed' >&2; exit 2; }}
+    [ "$cur" = "$rp_json" ] || redrive_drift=1
+    "#,
+        r = sh_squote(&s.region),
+    )
+}
+
+/// Write the redrive policy of a present queue when `redrive_read` found it differs. Runs
+/// after every read. Empty when the declaration has no DLQ.
+fn redrive_write(s: &super::SqsQueue) -> String {
+    if s.dlq.is_none() {
+        return String::new();
+    }
+    format!(
+        r#"if [ "$redrive_drift" = 1 ]; then aws sqs set-queue-attributes --queue-url "$url" --region {r} --attributes "$rp_attr" >/dev/null || {{ rm -f "$errt"; echo 'set-redrive-failed' >&2; exit 2; }}; if [ "$changed" = none ]; then changed=redrive; fi; fi
+    "#,
+        r = sh_squote(&s.region),
+    )
+}
+
+/// Attach the redrive policy to a queue just created. Empty when the declaration has no DLQ.
+fn redrive_create(s: &super::SqsQueue) -> String {
+    if s.dlq.is_none() {
+        return String::new();
+    }
+    format!(
+        r#"aws sqs set-queue-attributes --queue-url "$newurl" --region {r} --attributes "$rp_attr" >/dev/null || {{ echo 'set-redrive-failed' >&2; exit 2; }}
+    "#,
+        r = sh_squote(&s.region),
+    )
+}
+
 /// Converge one queue to its declaration. A queue that is absent is created with its
-/// attributes; a present queue is written only when one of the three attributes differs,
-/// so a second apply makes zero writes. A lookup or attribute read that fails for any
-/// other reason exits 2 and never creates a queue.
+/// attributes and tags; a present queue is written only when an attribute or a declared
+/// tag differs, so a second apply makes zero writes. A present queue reads every attribute,
+/// tag and redrive policy first and computes drift flags; all writes run after the last
+/// read. A lookup or read that fails for any other reason exits 2 and never creates or writes.
 pub fn apply_script(resource: &Resource) -> String {
     let s = match spec_of(resource) {
         Ok(s) => s,
@@ -120,9 +204,16 @@ pub fn apply_script(resource: &Resource) -> String {
         return delete_script(&s);
     }
     let fifo_attr = if s.fifo { ",FifoQueue=true" } else { "" };
+    let create_tags = if s.tags.is_empty() {
+        String::new()
+    } else {
+        format!(" --tags {}", sh_squote(&tags_json(&s)))
+    };
     format!(
         "LC_ALL=C; export LC_ALL\n\
          errf=\"$(mktemp)\"\n\
+         errt=\"$(mktemp)\"\n\
+         {dlq_prelude}\
          if url=\"$(aws sqs get-queue-url --queue-name {q} --region {r} --query QueueUrl --output text 2>\"$errf\")\"; then\n  \
          if attrs=\"$(aws sqs get-queue-attributes --queue-url \"$url\" --region {r} \
          --attribute-names VisibilityTimeout MessageRetentionPeriod ReceiveMessageWaitTimeSeconds \
@@ -130,27 +221,42 @@ pub fn apply_script(resource: &Resource) -> String {
          --output text 2>\"$errf\")\"; then\n    \
          set -- $attrs\n    \
          if [ \"$#\" -ne 3 ]; then\n      \
-         rm -f \"$errf\"; echo 'queue-attributes-malformed' >&2; exit 2\n    \
+         rm -f \"$errf\" \"$errt\"; echo 'queue-attributes-malformed' >&2; exit 2\n    \
          fi\n    \
          rm -f \"$errf\"\n    \
-         if [ \"$1\" = {vt} ] && [ \"$2\" = {ret} ] && [ \"$3\" = {rw} ]; then\n      \
+         changed=none\n    \
+         attr_drift=0\n    \
+         if [ \"$1\" != {vt} ] || [ \"$2\" != {ret} ] || [ \"$3\" != {rw} ]; then attr_drift=1; fi\n    \
+         tags_drift=0\n    \
+         {tag_checks}\
+         {redrive_read}\
+         if [ \"$attr_drift\" = 1 ]; then\n      \
+         aws sqs set-queue-attributes --queue-url \"$url\" --region {r} --attributes {attrs_decl} \
+         >/dev/null || {{ rm -f \"$errt\"; echo 'set-queue-attributes-failed' >&2; exit 2; }}\n      \
+         changed=attributes\n    \
+         fi\n    \
+         if [ \"$tags_drift\" = 1 ]; then\n      \
+         aws sqs tag-queue --queue-url \"$url\" --region {r} --tags {tags_decl} >/dev/null \
+         || {{ rm -f \"$errt\"; echo 'tag-queue-failed' >&2; exit 2; }}\n      \
+         if [ \"$changed\" = none ]; then changed=tags; fi\n    \
+         fi\n    \
+         {redrive_write}rm -f \"$errt\"\n    \
+         if [ \"$changed\" = none ]; then\n      \
          echo {unchanged}\n    \
          else\n      \
-         aws sqs set-queue-attributes --queue-url \"$url\" --region {r} --attributes {attrs_decl} \
-         >/dev/null || {{ echo 'set-queue-attributes-failed' >&2; exit 2; }}\n      \
-         echo {changed}\n    \
+         echo {queue_prefix}\" changed=$changed\"\n    \
          fi\n  \
          else\n    \
-         cat \"$errf\" >&2; rm -f \"$errf\"; echo 'queue-attributes-failed' >&2; exit 2\n  \
+         cat \"$errf\" >&2; rm -f \"$errf\" \"$errt\"; echo 'queue-attributes-failed' >&2; exit 2\n  \
          fi\n\
          else\n  \
          if grep -q 'AWS.SimpleQueueService.NonExistentQueue' \"$errf\"; then\n    \
-         rm -f \"$errf\"\n    \
-         aws sqs create-queue --queue-name {q} --region {r} --attributes {attrs_decl}{fifo} >/dev/null \
+         rm -f \"$errf\" \"$errt\"\n    \
+         newurl=\"$(aws sqs create-queue --queue-name {q} --region {r} --attributes {attrs_decl}{fifo}{create_tags} --query QueueUrl --output text)\" \
          || {{ echo 'create-queue-failed' >&2; exit 2; }}\n    \
-         echo {created}\n  \
+         {redrive_create}echo {created}\n  \
          else\n    \
-         cat \"$errf\" >&2; rm -f \"$errf\"; echo 'queue-lookup-failed' >&2; exit 2\n  \
+         cat \"$errf\" >&2; rm -f \"$errf\" \"$errt\"; echo 'queue-lookup-failed' >&2; exit 2\n  \
          fi\n\
          fi\n",
         q = sh_squote(&s.queue),
@@ -159,9 +265,16 @@ pub fn apply_script(resource: &Resource) -> String {
         ret = s.retention_s,
         rw = s.receive_wait_s,
         attrs_decl = sh_squote(&attr_pairs(&s)),
+        tags_decl = sh_squote(&tags_json(&s)),
+        tag_checks = tag_checks(&s),
+        dlq_prelude = dlq_prelude(&s),
+        redrive_read = redrive_read(&s),
+        redrive_write = redrive_write(&s),
+        redrive_create = redrive_create(&s),
         fifo = fifo_attr,
+        create_tags = create_tags,
         unchanged = sh_squote(&format!("queue={} unchanged", s.queue)),
-        changed = sh_squote(&format!("queue={} changed=attributes", s.queue)),
+        queue_prefix = sh_squote(&format!("queue={}", s.queue)),
         created = sh_squote(&format!("queue={} created", s.queue)),
     )
 }
