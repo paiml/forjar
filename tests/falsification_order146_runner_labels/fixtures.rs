@@ -15,7 +15,6 @@ pub(crate) fn workflow(trigger: &str, jobs: &[(&str, &str)]) -> String {
 pub(crate) const PR_TRIGGER: &str = "  push:\n    branches: [main]\n  pull_request:\n";
 pub(crate) const TAG_TRIGGER: &str = "  push:\n    tags: ['v*']\n";
 pub(crate) const DISPATCH: &str = "  workflow_dispatch:\n";
-pub(crate) const SCHEDULE: &str = "  schedule:\n    - cron: '0 1 * * *'\n";
 pub(crate) const CLEAN: &str = "[self-hosted, clean-room, X64]";
 pub(crate) const TIER2_EXPR: &str = r#"${{ (github.event_name == 'pull_request' && fromJSON('["self-hosted","tier2","X64"]')) || fromJSON('["self-hosted","clean-room","X64"]') }}"#;
 
@@ -76,7 +75,6 @@ pub(crate) fn good() -> Files {
             ),
         ),
         ("binary-release.yml", workflow(DISPATCH, &[("ensure-release", CLEAN), ("build", CLEAN), ("checksums", CLEAN), ("summary", CLEAN)])),
-        ("nightly.yml", workflow(SCHEDULE, &[("release", CLEAN)])),
     ]
 }
 

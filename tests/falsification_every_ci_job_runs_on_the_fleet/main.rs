@@ -413,10 +413,8 @@ fn the_platforms_the_fleet_cannot_serve_are_exactly_these() {
         *found.entry(format!("{file}:{label}")).or_default() += 1;
     }
 
-    let expected: BTreeMap<String, usize> = [("nightly.yml:windows-latest", 1)]
-        .into_iter()
-        .map(|(k, v)| (k.to_string(), v))
-        .collect();
+    // R297/R298a: nightly.yml (and its windows-latest leg) is retired; zero GitHub-hosted legs remain.
+    let expected: BTreeMap<String, usize> = BTreeMap::new();
 
     assert_eq!(
         found, expected,

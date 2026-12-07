@@ -148,3 +148,42 @@ pub(crate) fn guarded_clean_room_job(cond: &str) -> Files {
     );
     f
 }
+
+#[test]
+fn r326b_clean_room_arm64_job_fails() {
+    let mut f = good();
+    f.push((
+        "quorum.yml",
+        workflow(DISPATCH, &[("receipt", "[self-hosted, clean-room, ARM64]")]),
+    ));
+    assert_fail(&f, "combines clean-room with ARM64");
+}
+
+#[test]
+fn r326b_linux_arm64_without_gx10_fails() {
+    let mut f = good();
+    f.push((
+        "quorum.yml",
+        workflow(DISPATCH, &[("receipt", "[self-hosted, Linux, ARM64]")]),
+    ));
+    assert_fail(&f, "without gx10 opt-in");
+}
+
+#[test]
+fn r326b_gx10_opt_in_arm64_and_quorum_store_pass() {
+    let mut f = good();
+    f.push((
+        "quorum.yml",
+        workflow(
+            DISPATCH,
+            &[("receipt", "[self-hosted, Linux, ARM64, gx10, quorum-store]")],
+        ),
+    ));
+    edit(
+        &mut f,
+        "ci.yml",
+        "  lockfile:",
+        "  arm64-smoke:\n    if: github.event_name != 'pull_request'\n    runs-on: [self-hosted, Linux, ARM64, gx10]\n    steps:\n      - run: echo ok\n  lockfile:",
+    );
+    assert_pass(&f);
+}
