@@ -28,7 +28,7 @@ run_build() {
     return 2
   fi
 
-  if cargo check --locked --manifest-path "${mpath}"; then
+  if cargo check --workspace --locked --manifest-path "${mpath}"; then
     rc=0
   else
     rc=$?

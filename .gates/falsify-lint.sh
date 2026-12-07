@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # .gates/falsify-lint.sh - GATE-FLOW-001 A3 falsifier for the lint gate.
-# Plants a clippy-denied unused variable in a scratch copy of forjar src/lib.rs
-# and verifies .gates/run-lint.sh exits with exact rc == 1.
+# Copies full repo snapshot (excluding .git and target) into a scratch dir,
+# verifies unmutated control exits 0, then plants a clippy-denied unused
+# variable in src/lib.rs and verifies .gates/run-lint.sh exits with exact rc == 1.
 
 set -euo pipefail
 export LC_ALL=C
@@ -53,16 +54,21 @@ main() {
   fi
 
   WORK_DIR="$(mktemp -d)"
-  cp Cargo.toml Cargo.lock rust-toolchain.toml "${WORK_DIR}/"
-  cp -R src crates "${WORK_DIR}/"
-  if [[ -e .cargo ]]; then cp -R .cargo "${WORK_DIR}/"; fi
-  if [[ -e build.rs ]]; then cp build.rs "${WORK_DIR}/"; fi
-  if [[ -e build_binding.rs ]]; then cp build_binding.rs "${WORK_DIR}/"; fi
-  if [[ -e build_git.rs ]]; then cp build_git.rs "${WORK_DIR}/"; fi
-  if [[ -e contracts ]]; then cp -R contracts "${WORK_DIR}/"; fi
-  if [[ -e benches ]]; then cp -R benches "${WORK_DIR}/"; fi
-  if [[ -e tests ]]; then cp -R tests "${WORK_DIR}/"; fi
-  if [[ -e examples ]]; then cp -R examples "${WORK_DIR}/"; fi
+  tar --exclude='.git' --exclude='./.git' --exclude='target' --exclude='./target' -cf - . | tar -xf - -C "${WORK_DIR}"
+
+  # Unmutated control must pass (rc == 0)
+  rc=0
+  if bash "${runner}" --manifest-path "${WORK_DIR}/Cargo.toml" >/dev/null 2>&1; then
+    rc=0
+  else
+    rc=$?
+  fi
+  if [[ "${rc}" -ne 0 ]]; then
+    printf 'falsify-lint: FAIL unmutated control returned rc=%s (expected 0)\n' "${rc}" >&2
+    exit 1
+  fi
+
+  # Plant clippy-denied unused variable mutant
   cat >>"${WORK_DIR}/${TARGET_FILE}" <<'EOF'
 
 pub fn __gate_flow_falsifier_clippy_warning() {
@@ -81,7 +87,7 @@ EOF
     exit 1
   fi
 
-  printf 'falsify-lint: PASS mutant killed by lint gate\n'
+  printf 'falsify-lint: PASS control green and mutant killed by lint gate\n'
   exit 0
 }
 

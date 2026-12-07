@@ -32,7 +32,7 @@ run_test() {
     return 2
   fi
 
-  if cargo nextest run --locked --manifest-path "${mpath}"; then
+  if cargo nextest run --workspace --locked --manifest-path "${mpath}"; then
     rc=0
   else
     rc=$?

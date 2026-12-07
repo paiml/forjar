@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # .gates/falsify-file-health.sh - GATE-FLOW-001 A3 falsifier for the file-health gate.
-# Plants an oversized Rust source file (> 800 lines) in a scratch directory and
-# verifies .gates/run-file-health.sh exits with exact rc == 1.
+# Verifies unmutated control passes (rc == 0), then plants an oversized Rust
+# source file (> 800 lines) in a scratch directory and verifies
+# .gates/run-file-health.sh exits with exact rc == 1.
 
 set -euo pipefail
 export LC_ALL=C
@@ -53,6 +54,20 @@ main() {
   fi
 
   WORK_DIR="$(mktemp -d)"
+  printf 'const CONTROL_LINE: u32 = 1;\n' >"${WORK_DIR}/healthy.rs"
+
+  # Unmutated control must pass (rc == 0)
+  rc=0
+  if bash "${RUNNER_SCRIPT}" --dir "${WORK_DIR}" >/dev/null 2>&1; then
+    rc=0
+  else
+    rc=$?
+  fi
+  if [[ "${rc}" -ne 0 ]]; then
+    printf 'falsify-file-health: FAIL unmutated control returned rc=%s (expected 0)\n' "${rc}" >&2
+    exit 1
+  fi
+
   while [[ "${i}" -lt 805 ]]; do
     printf 'const MUTANT_LINE_%s: u32 = %s;\n' "${i}" "${i}" >>"${WORK_DIR}/oversized.rs"
     i=$((i + 1))
@@ -69,7 +84,7 @@ main() {
     exit 1
   fi
 
-  printf 'falsify-file-health: PASS mutant killed by file-health gate\n'
+  printf 'falsify-file-health: PASS control green and mutant killed by file-health gate\n'
   exit 0
 }
 

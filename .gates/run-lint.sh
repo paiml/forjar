@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # .gates/run-lint.sh - GATE-FLOW-001 M4 lint gate wrapper for paiml/forjar (section 4.2).
 # Runs:
-#   1) cargo clippy --locked --manifest-path <path> -- -D warnings
-#   2) cargo fmt --manifest-path <path> --check
+#   1) cargo clippy --workspace --all-targets --locked --manifest-path <path> -- -D warnings
+#   2) cargo fmt --all --manifest-path <path> -- --check
 #   3) bashrs lint on .gates/*.sh
 #   4) admit-static.sh (fail-closed exit 2 if missing/unreadable)
 #   5) gate-render.sh --check (fail-closed exit 2 if missing/unreadable)
@@ -54,9 +54,9 @@ run_lint() {
     return 2
   fi
 
-  # 1) clippy -D warnings
+  # 1) clippy -D warnings (workspace + all targets)
   rc=0
-  if cargo clippy --locked --manifest-path "${mpath}" -- -D warnings; then
+  if cargo clippy --workspace --all-targets --locked --manifest-path "${mpath}" -- -D warnings; then
     rc=0
   else
     rc=$?
@@ -69,9 +69,9 @@ run_lint() {
     return 2
   fi
 
-  # 2) rustfmt --check
+  # 2) rustfmt --all -- --check
   rc=0
-  if cargo fmt --manifest-path "${mpath}" --check; then
+  if cargo fmt --all --manifest-path "${mpath}" -- --check; then
     rc=0
   else
     rc=$?

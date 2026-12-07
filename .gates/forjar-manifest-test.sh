@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # .gates/forjar-manifest-test.sh - GATE-FLOW-001 M4 verification suite for paiml/forjar.
-# Validates .gates/gates.yaml, falsifiers, runner scripts, rendered must-pass.yml,
-# live file-health check, hermetic stub-cargo exit-code mappings, and cross-tool
-# admission/render checks (--admit / --render / --owners).
+# Validates .gates/gates.yaml, exact per-gate budgets, falsifiers (live and
+# hermetic stub-cargo end-to-end), runner scripts, rendered must-pass.yml,
+# live file-health check, and fail-closed cross-tool admission/render checks.
 
 set -euo pipefail
 export LC_ALL=C
@@ -12,6 +12,7 @@ WORKFLOW='.github/workflows/must-pass.yml'
 OWNERS='.gates/owners.txt'
 ADMIT_BIN=''
 RENDER_BIN=''
+SKIP_EXTERNAL_TOOLS=0
 DO_SELF_TEST=0
 
 PASS_COUNT=0
@@ -26,7 +27,7 @@ cleanup_tmp() {
 trap cleanup_tmp EXIT
 
 usage() {
-  printf 'usage: %s [--admit <path>] [--render <path>] [--owners <path>] [--self-test]\n' "$0" >&2
+  printf 'usage: %s [--admit <path>] [--render <path>] [--owners <path>] [--skip-external-tools] [--self-test]\n' "$0" >&2
 }
 
 ok() {
@@ -77,6 +78,10 @@ check_manifest() {
   local cur_owner=''
   local cur_andon=''
   local cur_falsifier=''
+  local budget_build=''
+  local budget_test=''
+  local budget_lint=''
+  local budget_fh=''
   local seen_ids=' '
   local line=''
   local key=''
@@ -131,6 +136,13 @@ check_manifest() {
           must_count=$((must_count + 1))
           must_sum=$((must_sum + cur_budget))
         fi
+        case "${cur_id}" in
+          build) budget_build="${cur_budget}" ;;
+          test) budget_test="${cur_budget}" ;;
+          lint) budget_lint="${cur_budget}" ;;
+          file-health) budget_fh="${cur_budget}" ;;
+          *) ;;
+        esac
         if [[ "${cur_budget}" -lt 1 || "${cur_budget}" -gt 300 ]]; then
           bad_gate=1
         fi
@@ -168,6 +180,13 @@ check_manifest() {
       must_count=$((must_count + 1))
       must_sum=$((must_sum + cur_budget))
     fi
+    case "${cur_id}" in
+      build) budget_build="${cur_budget}" ;;
+      test) budget_test="${cur_budget}" ;;
+      lint) budget_lint="${cur_budget}" ;;
+      file-health) budget_fh="${cur_budget}" ;;
+      *) ;;
+    esac
     if [[ "${cur_budget}" -lt 1 || "${cur_budget}" -gt 300 ]]; then
       bad_gate=1
     fi
@@ -198,6 +217,12 @@ check_manifest() {
     ok 'manifest has exactly 4 must gates'
   else
     fail "expected 4 must gates, got ${must_count}"
+  fi
+
+  if [[ "${budget_build}" == '120' && "${budget_test}" == '210' && "${budget_lint}" == '240' && "${budget_fh}" == '30' ]]; then
+    ok 'manifest per-gate budgets match spec (build=120 test=210 lint=240 file-health=30)'
+  else
+    fail "per-gate budget mismatch: build=${budget_build} test=${budget_test} lint=${budget_lint} file-health=${budget_fh}"
   fi
 
   if [[ "${must_sum}" -eq 600 ]]; then
@@ -429,6 +454,109 @@ check_stub_cargo_runners() {
   fi
 }
 
+check_stub_falsifiers() {
+  local admit_p="$1"
+  local render_p="$2"
+  local owners_p="$3"
+  local fstub_bin=''
+  local fstub_cargo=''
+  local rc=0
+
+  TMP_DIR="${TMP_DIR:-$(mktemp -d)}"
+  fstub_bin="${TMP_DIR}/stub-falsifier-bin"
+  fstub_cargo="${fstub_bin}/cargo"
+  mkdir -p "${fstub_bin}"
+
+  cat >"${fstub_cargo}" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+sub="${1:-}"
+arg2="${2:-}"
+if [[ "${arg2}" == '--version' ]]; then
+  exit 0
+fi
+if [[ "${STUB_ALWAYS_PASS:-0}" -eq 1 ]]; then
+  exit 0
+fi
+if [[ "${STUB_CONTROL_FAIL:-0}" -eq 1 ]]; then
+  exit 101
+fi
+mpath=''
+prev=''
+for a in "$@"; do
+  if [[ "${prev}" == '--manifest-path' ]]; then
+    mpath="${a}"
+    break
+  fi
+  prev="${a}"
+done
+root="${mpath%/Cargo.toml}"
+lib_rs="${root}/src/lib.rs"
+case "${sub}" in
+  check)
+    if grep -Fq '__gate_flow_falsifier_syntax_error' "${lib_rs}"; then exit 101; fi
+    exit 0
+    ;;
+  nextest)
+    if grep -Fq '__gate_flow_falsifier_must_fail' "${lib_rs}"; then exit 100; fi
+    exit 0
+    ;;
+  clippy)
+    if grep -Fq '__gate_flow_falsifier_clippy_warning' "${lib_rs}"; then exit 101; fi
+    exit 0
+    ;;
+  fmt)
+    exit 0
+    ;;
+  *)
+    exit 99
+    ;;
+esac
+EOF
+  chmod +x "${fstub_cargo}"
+
+  # falsify-build.sh end-to-end: positive + vacuous-gate negative + broken-control negative
+  rc=0
+  if PATH="${fstub_bin}:${PATH}" bash .gates/falsify-build.sh >/dev/null 2>&1; then rc=0; else rc=$?; fi
+  assert_rc 0 "${rc}" 'stub falsify-build.sh end-to-end (control=0, mutant=1 -> 0)'
+
+  rc=0
+  if PATH="${fstub_bin}:${PATH}" STUB_ALWAYS_PASS=1 bash .gates/falsify-build.sh >/dev/null 2>&1; then rc=0; else rc=$?; fi
+  assert_rc 1 "${rc}" 'stub falsify-build.sh rejects vacuous always-pass gate -> 1'
+
+  rc=0
+  if PATH="${fstub_bin}:${PATH}" STUB_CONTROL_FAIL=1 bash .gates/falsify-build.sh >/dev/null 2>&1; then rc=0; else rc=$?; fi
+  assert_rc 1 "${rc}" 'stub falsify-build.sh rejects failing unmutated control -> 1'
+
+  # falsify-test.sh end-to-end: positive + vacuous-gate negative + broken-control negative
+  rc=0
+  if PATH="${fstub_bin}:${PATH}" bash .gates/falsify-test.sh >/dev/null 2>&1; then rc=0; else rc=$?; fi
+  assert_rc 0 "${rc}" 'stub falsify-test.sh end-to-end (control=0, mutant=1 -> 0)'
+
+  rc=0
+  if PATH="${fstub_bin}:${PATH}" STUB_ALWAYS_PASS=1 bash .gates/falsify-test.sh >/dev/null 2>&1; then rc=0; else rc=$?; fi
+  assert_rc 1 "${rc}" 'stub falsify-test.sh rejects vacuous always-pass gate -> 1'
+
+  rc=0
+  if PATH="${fstub_bin}:${PATH}" STUB_CONTROL_FAIL=1 bash .gates/falsify-test.sh >/dev/null 2>&1; then rc=0; else rc=$?; fi
+  assert_rc 1 "${rc}" 'stub falsify-test.sh rejects failing unmutated control -> 1'
+
+  # falsify-lint.sh end-to-end (when external admit+render tools are available)
+  if [[ -n "${admit_p}" && -n "${render_p}" ]]; then
+    rc=0
+    if PATH="${fstub_bin}:${PATH}" ADMIT_BIN="${admit_p}" RENDER_BIN="${render_p}" OWNERS_FILE="${owners_p}" bash .gates/falsify-lint.sh >/dev/null 2>&1; then rc=0; else rc=$?; fi
+    assert_rc 0 "${rc}" 'stub falsify-lint.sh end-to-end (control=0, mutant=1 -> 0)'
+
+    rc=0
+    if PATH="${fstub_bin}:${PATH}" ADMIT_BIN="${admit_p}" RENDER_BIN="${render_p}" OWNERS_FILE="${owners_p}" STUB_ALWAYS_PASS=1 bash .gates/falsify-lint.sh >/dev/null 2>&1; then rc=0; else rc=$?; fi
+    assert_rc 1 "${rc}" 'stub falsify-lint.sh rejects vacuous always-pass gate -> 1'
+
+    rc=0
+    if PATH="${fstub_bin}:${PATH}" ADMIT_BIN="${admit_p}" RENDER_BIN="${render_p}" OWNERS_FILE="${owners_p}" STUB_CONTROL_FAIL=1 bash .gates/falsify-lint.sh >/dev/null 2>&1; then rc=0; else rc=$?; fi
+    assert_rc 1 "${rc}" 'stub falsify-lint.sh rejects failing unmutated control -> 1'
+  fi
+}
+
 check_admit_tool() {
   local admit="$1"
   local out_file=''
@@ -487,6 +615,7 @@ check_render_tool() {
 run_self_test() {
   local st_dir=''
   local st_fail=0
+  local st_rc=0
   local saved_pass="${PASS_COUNT}"
   local saved_fail="${FAIL_COUNT}"
 
@@ -508,6 +637,18 @@ run_self_test() {
   FAIL_COUNT=0
   if check_falsifier_file "${st_dir}/bad-falsifier.sh" >/dev/null 2>&1; then
     printf 'forjar-manifest-test.sh self-test FAIL: falsifier without # mutation: passed\n' >&2
+    st_fail=1
+  fi
+
+  # Verify fail-closed behavior when external tools are missing without --skip-external-tools
+  st_rc=0
+  if bash "$0" --admit "${st_dir}/no-admit.sh" --render "${st_dir}/no-render.sh" >/dev/null 2>&1; then
+    st_rc=0
+  else
+    st_rc=$?
+  fi
+  if [[ "${st_rc}" -ne 2 ]]; then
+    printf 'forjar-manifest-test.sh self-test FAIL: missing external tools returned %s (expected 2)\n' "${st_rc}" >&2
     st_fail=1
   fi
 
@@ -550,6 +691,10 @@ main() {
         OWNERS="$2"
         shift 2
         ;;
+      --skip-external-tools)
+        SKIP_EXTERNAL_TOOLS=1
+        shift
+        ;;
       --self-test)
         DO_SELF_TEST=1
         shift
@@ -571,6 +716,17 @@ main() {
   fi
   if [[ -z "${RENDER_BIN}" && -r '.gates/gate-render.sh' ]]; then
     RENDER_BIN='.gates/gate-render.sh'
+  fi
+
+  if [[ "${SKIP_EXTERNAL_TOOLS}" -eq 0 ]]; then
+    if [[ -z "${ADMIT_BIN}" || ! -r "${ADMIT_BIN}" ]]; then
+      printf 'forjar-manifest-test.sh: setup error: admit-static.sh missing or unreadable (pass --admit <path> or --skip-external-tools)\n' >&2
+      exit 2
+    fi
+    if [[ -z "${RENDER_BIN}" || ! -r "${RENDER_BIN}" ]]; then
+      printf 'forjar-manifest-test.sh: setup error: gate-render.sh missing or unreadable (pass --render <path> or --skip-external-tools)\n' >&2
+      exit 2
+    fi
   fi
 
   check_manifest "${MANIFEST}" "${OWNERS}"
@@ -619,11 +775,10 @@ main() {
   check_workflow "${WORKFLOW}"
 
   check_stub_cargo_runners "${ADMIT_BIN}" "${RENDER_BIN}" "${OWNERS}"
+  check_stub_falsifiers "${ADMIT_BIN}" "${RENDER_BIN}" "${OWNERS}"
 
-  if [[ -n "${ADMIT_BIN}" ]]; then
+  if [[ "${SKIP_EXTERNAL_TOOLS}" -eq 0 ]]; then
     check_admit_tool "${ADMIT_BIN}"
-  fi
-  if [[ -n "${RENDER_BIN}" ]]; then
     check_render_tool "${RENDER_BIN}"
   fi
 

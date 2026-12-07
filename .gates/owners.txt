@@ -1,0 +1,4 @@
+# .gates/owners.txt - GATE-FLOW-001 repo-local cop roster for paiml/forjar.
+# Synced from paiml/infra fleet/cops/roster.txt (GATE-FLOW-001 section 4).
+infra-cop
+forjar-cop
