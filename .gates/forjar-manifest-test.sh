@@ -1,0 +1,637 @@
+#!/usr/bin/env bash
+# .gates/forjar-manifest-test.sh - GATE-FLOW-001 M4 verification suite for paiml/forjar.
+# Validates .gates/gates.yaml, falsifiers, runner scripts, rendered must-pass.yml,
+# live file-health check, hermetic stub-cargo exit-code mappings, and cross-tool
+# admission/render checks (--admit / --render / --owners).
+
+set -euo pipefail
+export LC_ALL=C
+
+MANIFEST='.gates/gates.yaml'
+WORKFLOW='.github/workflows/must-pass.yml'
+OWNERS='.gates/owners.txt'
+ADMIT_BIN=''
+RENDER_BIN=''
+DO_SELF_TEST=0
+
+PASS_COUNT=0
+FAIL_COUNT=0
+TMP_DIR=''
+
+cleanup_tmp() {
+  if [[ -n "${TMP_DIR}" ]]; then
+    rm -rf "${TMP_DIR:?}"
+  fi
+}
+trap cleanup_tmp EXIT
+
+usage() {
+  printf 'usage: %s [--admit <path>] [--render <path>] [--owners <path>] [--self-test]\n' "$0" >&2
+}
+
+ok() {
+  PASS_COUNT=$((PASS_COUNT + 1))
+  printf 'PASS: %s\n' "$1"
+}
+
+fail() {
+  FAIL_COUNT=$((FAIL_COUNT + 1))
+  printf 'FAIL: %s\n' "$1" >&2
+}
+
+owner_exists() {
+  local want="$1"
+  local roster="$2"
+  local line=''
+  while IFS= read -r line || [[ -n "${line}" ]]; do
+    line="${line%%#*}"
+    while [[ "${line}" == ' '* ]]; do
+      line="${line# }"
+    done
+    while [[ "${line}" == *' ' ]]; do
+      line="${line% }"
+    done
+    if [[ -n "${line}" && "${line}" == "${want}" ]]; then
+      return 0
+    fi
+  done <"${roster}"
+  return 1
+}
+
+check_manifest() {
+  local man="$1"
+  local roster="$2"
+  local raw_len=0
+  local nonul_len=0
+  local bad_ctrl=''
+  local hdr_repo=''
+  local hdr_runner=''
+  local hdr_tool=''
+  local hdr_inert=''
+  local in_gate_sec=0
+  local must_count=0
+  local must_sum=0
+  local cur_id=''
+  local cur_kind=''
+  local cur_budget=''
+  local cur_owner=''
+  local cur_andon=''
+  local cur_falsifier=''
+  local seen_ids=' '
+  local line=''
+  local key=''
+  local val=''
+  local bad_gate=0
+
+  if [[ ! -r "${man}" ]]; then
+    fail "manifest unreadable: ${man}"
+    return 1
+  fi
+  if [[ ! -r "${roster}" ]]; then
+    fail "owners roster unreadable: ${roster}"
+    return 1
+  fi
+
+  raw_len="$(wc -c <"${man}")"
+  nonul_len="$(LC_ALL=C tr -d '\000' <"${man}" | wc -c)"
+  bad_ctrl="$(LC_ALL=C tr -d '\012\040-\176' <"${man}")"
+  if [[ "${raw_len}" -ne "${nonul_len}" || -n "${bad_ctrl}" ]]; then
+    fail 'manifest must be strict printable ASCII (no NUL/CR/tab/non-ASCII)'
+  else
+    ok 'manifest is strict printable ASCII'
+  fi
+
+  while IFS= read -r line || [[ -n "${line}" ]]; do
+    case "${line}" in
+      '' | '#'*) continue ;;
+      *) ;;
+    esac
+
+    if [[ "${in_gate_sec}" -eq 0 ]]; then
+      if [[ "${line}" == 'gates:' ]]; then
+        in_gate_sec=1
+        continue
+      fi
+      key="${line%%: *}"
+      val="${line#*: }"
+      case "${key}" in
+        repo) hdr_repo="${val}" ;;
+        runner_owner) hdr_runner="${val}" ;;
+        tool_owner) hdr_tool="${val}" ;;
+        inert) hdr_inert="${val}" ;;
+        *) ;;
+      esac
+      continue
+    fi
+
+    if [[ "${line}" == '- id: '* ]]; then
+      if [[ -n "${cur_id}" ]]; then
+        seen_ids="${seen_ids}${cur_id} "
+        if [[ "${cur_kind}" == 'must' ]]; then
+          must_count=$((must_count + 1))
+          must_sum=$((must_sum + cur_budget))
+        fi
+        if [[ "${cur_budget}" -lt 1 || "${cur_budget}" -gt 300 ]]; then
+          bad_gate=1
+        fi
+        if ! owner_exists "${cur_owner}" "${roster}" || ! owner_exists "${cur_andon}" "${roster}"; then
+          bad_gate=1
+        fi
+      fi
+      cur_id="${line#- id: }"
+      cur_kind=''
+      cur_budget=''
+      cur_owner=''
+      cur_andon=''
+      cur_falsifier=''
+      continue
+    fi
+
+    if [[ "${line}" == '  '* ]]; then
+      line="${line#  }"
+      key="${line%%: *}"
+      val="${line#*: }"
+      case "${key}" in
+        kind) cur_kind="${val}" ;;
+        budget_s) cur_budget="${val}" ;;
+        owner) cur_owner="${val}" ;;
+        andon) cur_andon="${val}" ;;
+        falsifier) cur_falsifier="${val}" ;;
+        *) ;;
+      esac
+    fi
+  done <"${man}"
+
+  if [[ -n "${cur_id}" ]]; then
+    seen_ids="${seen_ids}${cur_id} "
+    if [[ "${cur_kind}" == 'must' ]]; then
+      must_count=$((must_count + 1))
+      must_sum=$((must_sum + cur_budget))
+    fi
+    if [[ "${cur_budget}" -lt 1 || "${cur_budget}" -gt 300 ]]; then
+      bad_gate=1
+    fi
+    if ! owner_exists "${cur_owner}" "${roster}" || ! owner_exists "${cur_andon}" "${roster}"; then
+      bad_gate=1
+    fi
+  fi
+
+  if [[ "${hdr_repo}" == 'paiml/forjar' && "${hdr_runner}" == 'infra-cop' && "${hdr_tool}" == 'forjar-cop' ]]; then
+    ok 'manifest header repo/runner_owner/tool_owner match spec'
+  else
+    fail "manifest header mismatch: repo=${hdr_repo} runner=${hdr_runner} tool=${hdr_tool}"
+  fi
+
+  if owner_exists "${hdr_runner}" "${roster}" && owner_exists "${hdr_tool}" "${roster}"; then
+    ok 'manifest runner_owner and tool_owner exist in roster'
+  else
+    fail "manifest header owner not in roster: runner=${hdr_runner} tool=${hdr_tool}"
+  fi
+
+  if [[ "${hdr_inert}" == 'docs/**/*.png docs/**/*.svg LICENSE* .gitignore' ]]; then
+    ok 'manifest inert matches PC5 allowlist'
+  else
+    fail "manifest inert mismatch: ${hdr_inert}"
+  fi
+
+  if [[ "${must_count}" -eq 4 ]]; then
+    ok 'manifest has exactly 4 must gates'
+  else
+    fail "expected 4 must gates, got ${must_count}"
+  fi
+
+  if [[ "${must_sum}" -eq 600 ]]; then
+    ok 'manifest must budget sum == 600s'
+  else
+    fail "expected must budget sum 600, got ${must_sum}"
+  fi
+
+  if [[ "${bad_gate}" -eq 0 ]]; then
+    ok 'all gates within 1..300s budget and valid roster owners/andons'
+  else
+    fail 'one or more gates failed budget or roster owner/andon check'
+  fi
+
+  local req_id=''
+  local missing_id_str=''
+  for req_id in build test lint file-health; do
+    case "${seen_ids}" in
+      *" ${req_id} "*) ;;
+      *) missing_id_str="${missing_id_str}${req_id} " ;;
+    esac
+  done
+  if [[ -z "${missing_id_str}" ]]; then
+    ok 'manifest contains build, test, lint, file-health'
+  else
+    fail "manifest missing gates: ${missing_id_str}"
+  fi
+}
+
+check_falsifier_file() {
+  local fpath="$1"
+  local last_line=''
+  local mut_body=''
+
+  if [[ ! -x "${fpath}" ]]; then
+    fail "falsifier not executable: ${fpath}"
+    return 1
+  fi
+  if ! bash -n "${fpath}" >/dev/null 2>&1; then
+    fail "falsifier syntax error: ${fpath}"
+    return 1
+  fi
+
+  last_line="$(tail -n 1 "${fpath}")"
+  if [[ "${last_line}" != '# mutation: '* ]]; then
+    fail "falsifier does not end in '# mutation: ': ${fpath}"
+    return 1
+  fi
+  mut_body="${last_line#\# mutation: }"
+  if [[ "${#mut_body}" -lt 8 ]]; then
+    fail "falsifier mutation comment < 8 chars: ${fpath}"
+    return 1
+  fi
+
+  if ! bash "${fpath}" --dry-run >/dev/null 2>&1; then
+    fail "falsifier --dry-run failed: ${fpath}"
+    return 1
+  fi
+  ok "falsifier valid and --dry-run passes: ${fpath}"
+}
+
+check_workflow() {
+  local wf="$1"
+
+  if [[ ! -r "${wf}" ]]; then
+    fail "workflow unreadable: ${wf}"
+    return 1
+  fi
+
+  if grep -Eq '^  workflow_dispatch:' "${wf}" && grep -Eq '^  push:' "${wf}" && grep -Eq '^    branches:' "${wf}" && grep -Eq '^      - main$' "${wf}"; then
+    ok 'must-pass.yml has workflow_dispatch and push on main triggers'
+  else
+    fail 'must-pass.yml missing workflow_dispatch or push-on-main trigger'
+  fi
+
+  if grep -Fq 'persist-credentials: false' "${wf}"; then
+    ok 'must-pass.yml sets persist-credentials: false'
+  else
+    fail 'must-pass.yml missing persist-credentials: false'
+  fi
+
+  local pat_contents='contents:[[:space:]]+read'
+  if grep -Eq "${pat_contents}" "${wf}"; then
+    ok 'must-pass.yml declares permissions contents read-only'
+  else
+    fail 'must-pass.yml missing contents read-only permission'
+  fi
+
+  if grep -Eq '(pull_request|pull_request_target)' "${wf}"; then
+    fail 'must-pass.yml contains forbidden pull_request trigger'
+  else
+    ok 'must-pass.yml has zero pull_request triggers'
+  fi
+
+  local pat_needs='(^|[[:space:]])needs:'
+  if grep -Eq "${pat_needs}" "${wf}"; then
+    fail 'must-pass.yml contains forbidden needs:'
+  else
+    ok 'must-pass.yml has zero needs:'
+  fi
+
+  if grep -Fq 'secrets.' "${wf}"; then
+    fail 'must-pass.yml contains forbidden secrets reference'
+  else
+    ok 'must-pass.yml has zero secrets references'
+  fi
+
+  if grep -Eq 'continue-on-error' "${wf}"; then
+    fail 'must-pass.yml contains forbidden continue-on-error'
+  else
+    ok 'must-pass.yml has zero continue-on-error'
+  fi
+}
+
+assert_rc() {
+  local want="$1"
+  local got="$2"
+  local label="$3"
+  if [[ "${got}" -eq "${want}" ]]; then
+    ok "${label} (rc=${got})"
+  else
+    fail "${label}: expected rc=${want}, got rc=${got}"
+  fi
+}
+
+check_stub_cargo_runners() {
+  local admit_p="$1"
+  local render_p="$2"
+  local owners_p="$3"
+  local stub_dir=''
+  local stub_bin=''
+  local nocargo_dir=''
+  local stub_cargo=''
+  local bash_path=''
+  local rc=0
+
+  TMP_DIR="${TMP_DIR:-$(mktemp -d)}"
+  stub_dir="${TMP_DIR}/stub-cargo"
+  stub_bin="${stub_dir}/bin"
+  nocargo_dir="${stub_dir}/nocargo"
+  stub_cargo="${stub_bin}/cargo"
+  mkdir -p "${stub_bin}" "${nocargo_dir}"
+
+  bash_path="$(command -v bash)"
+  ln -sfn "${bash_path}" "${nocargo_dir}/bash"
+
+  printf '%s\n' \
+    '#!/usr/bin/env bash' \
+    'sub="${1:-}"' \
+    'arg2="${2:-}"' \
+    'case "${sub}" in' \
+    '  check) return_code="${STUB_CHECK_RC:-0}" ;;' \
+    '  nextest)' \
+    '    if [[ "${arg2}" == "--version" ]]; then return_code="${STUB_NEXTEST_VER_RC:-0}"; else return_code="${STUB_NEXTEST_RC:-0}"; fi ;;' \
+    '  clippy)' \
+    '    if [[ "${arg2}" == "--version" ]]; then return_code="${STUB_CLIPPY_VER_RC:-0}"; else return_code="${STUB_CLIPPY_RC:-0}"; fi ;;' \
+    '  fmt)' \
+    '    if [[ "${arg2}" == "--version" ]]; then return_code="${STUB_FMT_VER_RC:-0}"; else return_code="${STUB_FMT_RC:-0}"; fi ;;' \
+    '  *) return_code=99 ;;' \
+    'esac' \
+    'exit "${return_code}"' >"${stub_cargo}"
+  chmod +x "${stub_cargo}"
+
+  # run-build.sh exit mappings
+  rc=0
+  if PATH="${stub_bin}:${PATH}" STUB_CHECK_RC=0 bash .gates/run-build.sh >/dev/null 2>&1; then rc=0; else rc=$?; fi
+  assert_rc 0 "${rc}" 'stub run-build.sh check=0 -> 0'
+
+  rc=0
+  if PATH="${stub_bin}:${PATH}" STUB_CHECK_RC=101 bash .gates/run-build.sh >/dev/null 2>&1; then rc=0; else rc=$?; fi
+  assert_rc 1 "${rc}" 'stub run-build.sh check=101 -> 1'
+
+  rc=0
+  if PATH="${stub_bin}:${PATH}" STUB_CHECK_RC=3 bash .gates/run-build.sh >/dev/null 2>&1; then rc=0; else rc=$?; fi
+  assert_rc 2 "${rc}" 'stub run-build.sh check=3 -> 2'
+
+  rc=0
+  if PATH="${nocargo_dir}" "${bash_path}" .gates/run-build.sh >/dev/null 2>&1; then rc=0; else rc=$?; fi
+  assert_rc 2 "${rc}" 'stub run-build.sh missing cargo -> 2'
+
+  # run-test.sh exit mappings
+  rc=0
+  if PATH="${stub_bin}:${PATH}" STUB_NEXTEST_RC=0 bash .gates/run-test.sh >/dev/null 2>&1; then rc=0; else rc=$?; fi
+  assert_rc 0 "${rc}" 'stub run-test.sh nextest=0 -> 0'
+
+  rc=0
+  if PATH="${stub_bin}:${PATH}" STUB_NEXTEST_RC=100 bash .gates/run-test.sh >/dev/null 2>&1; then rc=0; else rc=$?; fi
+  assert_rc 1 "${rc}" 'stub run-test.sh nextest=100 -> 1'
+
+  rc=0
+  if PATH="${stub_bin}:${PATH}" STUB_NEXTEST_RC=101 bash .gates/run-test.sh >/dev/null 2>&1; then rc=0; else rc=$?; fi
+  assert_rc 1 "${rc}" 'stub run-test.sh nextest=101 -> 1'
+
+  rc=0
+  if PATH="${stub_bin}:${PATH}" STUB_NEXTEST_RC=3 bash .gates/run-test.sh >/dev/null 2>&1; then rc=0; else rc=$?; fi
+  assert_rc 2 "${rc}" 'stub run-test.sh nextest=3 -> 2'
+
+  rc=0
+  if PATH="${stub_bin}:${PATH}" STUB_NEXTEST_VER_RC=1 bash .gates/run-test.sh >/dev/null 2>&1; then rc=0; else rc=$?; fi
+  assert_rc 2 "${rc}" 'stub run-test.sh missing nextest -> 2'
+
+  # run-lint.sh exit mappings
+  rc=0
+  if PATH="${stub_bin}:${PATH}" STUB_CLIPPY_RC=101 bash .gates/run-lint.sh --admit "${stub_dir}/missing-admit.sh" --render "${stub_dir}/missing-render.sh" --owners "${owners_p}" >/dev/null 2>&1; then rc=0; else rc=$?; fi
+  assert_rc 1 "${rc}" 'stub run-lint.sh clippy=101 -> 1'
+
+  rc=0
+  if PATH="${stub_bin}:${PATH}" STUB_CLIPPY_RC=0 STUB_FMT_RC=1 bash .gates/run-lint.sh --admit "${stub_dir}/missing-admit.sh" --render "${stub_dir}/missing-render.sh" --owners "${owners_p}" >/dev/null 2>&1; then rc=0; else rc=$?; fi
+  assert_rc 1 "${rc}" 'stub run-lint.sh fmt=1 -> 1'
+
+  rc=0
+  if PATH="${stub_bin}:${PATH}" STUB_CLIPPY_RC=0 STUB_FMT_RC=0 bash .gates/run-lint.sh --admit "${stub_dir}/missing-admit.sh" --render "${stub_dir}/missing-render.sh" --owners "${owners_p}" >/dev/null 2>&1; then rc=0; else rc=$?; fi
+  assert_rc 2 "${rc}" 'stub run-lint.sh missing admit-static.sh -> 2'
+
+  if [[ -n "${admit_p}" ]]; then
+    rc=0
+    if PATH="${stub_bin}:${PATH}" STUB_CLIPPY_RC=0 STUB_FMT_RC=0 bash .gates/run-lint.sh --admit "${admit_p}" --render "${stub_dir}/missing-render.sh" --owners "${stub_dir}/missing-owners.txt" >/dev/null 2>&1; then rc=0; else rc=$?; fi
+    assert_rc 2 "${rc}" 'stub run-lint.sh missing owners roster -> 2'
+
+    rc=0
+    if PATH="${stub_bin}:${PATH}" STUB_CLIPPY_RC=0 STUB_FMT_RC=0 bash .gates/run-lint.sh --admit "${admit_p}" --render "${stub_dir}/missing-render.sh" --owners "${owners_p}" >/dev/null 2>&1; then rc=0; else rc=$?; fi
+    assert_rc 2 "${rc}" 'stub run-lint.sh missing gate-render.sh -> 2'
+  fi
+
+  if [[ -n "${admit_p}" && -n "${render_p}" ]]; then
+    rc=0
+    if PATH="${stub_bin}:${PATH}" STUB_CLIPPY_RC=0 STUB_FMT_RC=0 bash .gates/run-lint.sh --admit "${admit_p}" --render "${render_p}" --owners "${owners_p}" >/dev/null 2>&1; then rc=0; else rc=$?; fi
+    assert_rc 0 "${rc}" 'stub run-lint.sh all-clean with real admit+render+owners -> 0'
+  fi
+}
+
+check_admit_tool() {
+  local admit="$1"
+  local out_file=''
+  local gid=''
+
+  TMP_DIR="${TMP_DIR:-$(mktemp -d)}"
+  out_file="${TMP_DIR}/admit.out"
+
+  if bash "${admit}" --manifest "${MANIFEST}" --owners "${OWNERS}" --scripts-dir '.' >"${out_file}" 2>&1; then
+    ok "admit-static.sh exited 0 on ${MANIFEST}"
+  else
+    fail "admit-static.sh failed on ${MANIFEST}"
+    cat "${out_file}" >&2
+    return 1
+  fi
+
+  for gid in build test lint file-health; do
+    if grep -Eq "^ADMIT ${gid} PASS stage=1 " "${out_file}"; then
+      ok "admit-static.sh admitted gate ${gid}"
+    else
+      fail "admit-static.sh missing PASS line for gate ${gid}"
+    fi
+  done
+}
+
+check_render_tool() {
+  local render="$1"
+  local drifted=''
+  local rc=0
+
+  if bash "${render}" --manifest "${MANIFEST}" --out-must "${WORKFLOW}" --check >/dev/null 2>&1; then
+    ok 'gate-render.sh --check exited 0 (byte-identical)'
+  else
+    fail 'gate-render.sh --check failed on must-pass.yml'
+    return 1
+  fi
+
+  TMP_DIR="${TMP_DIR:-$(mktemp -d)}"
+  drifted="${TMP_DIR}/must-pass-drifted.yml"
+  cp "${WORKFLOW}" "${drifted}"
+  printf ' ' >>"${drifted}"
+
+  rc=0
+  if bash "${render}" --manifest "${MANIFEST}" --out-must "${drifted}" --check >/dev/null 2>&1; then
+    rc=0
+  else
+    rc=$?
+  fi
+  if [[ "${rc}" -ne 0 ]]; then
+    ok 'gate-render.sh --check rejected 1-byte drift in must-pass.yml'
+  else
+    fail 'gate-render.sh --check accepted 1-byte drift in must-pass.yml'
+  fi
+}
+
+run_self_test() {
+  local st_dir=''
+  local st_fail=0
+  local saved_pass="${PASS_COUNT}"
+  local saved_fail="${FAIL_COUNT}"
+
+  st_dir="$(mktemp -d)"
+  TMP_DIR="${st_dir}"
+
+  printf 'name: bad\non:\n  pull_request:\njobs:\n  a:\n    needs: b\n' >"${st_dir}/bad.yml"
+  PASS_COUNT=0
+  FAIL_COUNT=0
+  check_workflow "${st_dir}/bad.yml" >/dev/null 2>&1
+  if [[ "${FAIL_COUNT}" -lt 2 ]]; then
+    printf 'forjar-manifest-test.sh self-test FAIL: bad workflow did not trigger failures\n' >&2
+    st_fail=1
+  fi
+
+  printf '#!/usr/bin/env bash\necho ok\n' >"${st_dir}/bad-falsifier.sh"
+  chmod +x "${st_dir}/bad-falsifier.sh"
+  PASS_COUNT=0
+  FAIL_COUNT=0
+  if check_falsifier_file "${st_dir}/bad-falsifier.sh" >/dev/null 2>&1; then
+    printf 'forjar-manifest-test.sh self-test FAIL: falsifier without # mutation: passed\n' >&2
+    st_fail=1
+  fi
+
+  PASS_COUNT="${saved_pass}"
+  FAIL_COUNT="${saved_fail}"
+  rm -rf "${st_dir:?}"
+  TMP_DIR=''
+
+  if [[ "${st_fail}" -ne 0 ]]; then
+    return 1
+  fi
+  printf 'forjar-manifest-test.sh self-test PASS\n'
+  return 0
+}
+
+main() {
+  while [[ "$#" -gt 0 ]]; do
+    case "$1" in
+      --admit)
+        if [[ "$#" -lt 2 ]]; then
+          usage
+          exit 2
+        fi
+        ADMIT_BIN="$2"
+        shift 2
+        ;;
+      --render)
+        if [[ "$#" -lt 2 ]]; then
+          usage
+          exit 2
+        fi
+        RENDER_BIN="$2"
+        shift 2
+        ;;
+      --owners)
+        if [[ "$#" -lt 2 ]]; then
+          usage
+          exit 2
+        fi
+        OWNERS="$2"
+        shift 2
+        ;;
+      --self-test)
+        DO_SELF_TEST=1
+        shift
+        ;;
+      *)
+        usage
+        exit 2
+        ;;
+    esac
+  done
+
+  if [[ "${DO_SELF_TEST}" -eq 1 ]]; then
+    run_self_test
+    exit $?
+  fi
+
+  if [[ -z "${ADMIT_BIN}" && -r '.gates/admit-static.sh' ]]; then
+    ADMIT_BIN='.gates/admit-static.sh'
+  fi
+  if [[ -z "${RENDER_BIN}" && -r '.gates/gate-render.sh' ]]; then
+    RENDER_BIN='.gates/gate-render.sh'
+  fi
+
+  check_manifest "${MANIFEST}" "${OWNERS}"
+
+  check_falsifier_file '.gates/falsify-build.sh'
+  check_falsifier_file '.gates/falsify-test.sh'
+  check_falsifier_file '.gates/falsify-lint.sh'
+  check_falsifier_file '.gates/falsify-file-health.sh'
+
+  if bash .gates/run-build.sh --self-test >/dev/null 2>&1; then
+    ok 'run-build.sh --self-test passed'
+  else
+    fail 'run-build.sh --self-test failed'
+  fi
+
+  if bash .gates/run-test.sh --self-test >/dev/null 2>&1; then
+    ok 'run-test.sh --self-test passed'
+  else
+    fail 'run-test.sh --self-test failed'
+  fi
+
+  if bash .gates/run-lint.sh --self-test >/dev/null 2>&1; then
+    ok 'run-lint.sh --self-test passed'
+  else
+    fail 'run-lint.sh --self-test failed'
+  fi
+
+  if bash .gates/run-file-health.sh --self-test >/dev/null 2>&1; then
+    ok 'run-file-health.sh --self-test passed'
+  else
+    fail 'run-file-health.sh --self-test failed'
+  fi
+
+  if bash .gates/falsify-file-health.sh --self-test >/dev/null 2>&1; then
+    ok 'falsify-file-health.sh --self-test killed mutant'
+  else
+    fail 'falsify-file-health.sh --self-test failed'
+  fi
+
+  if bash .gates/run-file-health.sh >/dev/null 2>&1; then
+    ok 'run-file-health.sh passed on real src/ tree'
+  else
+    fail 'run-file-health.sh failed on real src/ tree'
+  fi
+
+  check_workflow "${WORKFLOW}"
+
+  check_stub_cargo_runners "${ADMIT_BIN}" "${RENDER_BIN}" "${OWNERS}"
+
+  if [[ -n "${ADMIT_BIN}" ]]; then
+    check_admit_tool "${ADMIT_BIN}"
+  fi
+  if [[ -n "${RENDER_BIN}" ]]; then
+    check_render_tool "${RENDER_BIN}"
+  fi
+
+  printf 'SUMMARY: %s passed, %s failed\n' "${PASS_COUNT}" "${FAIL_COUNT}"
+  if [[ "${FAIL_COUNT}" -ne 0 ]]; then
+    exit 1
+  fi
+  exit 0
+}
+
+main "$@"

@@ -1,0 +1,42 @@
+# .gates/gates.yaml - GATE-FLOW-001 M4 manifest for paiml/forjar (section 4.2).
+# Stacks on P3b (admit-static.sh), P3c (gate-render.sh), and P3f (gate-wrapper.sh/gate-edit.sh) before merge.
+repo: paiml/forjar
+runner_owner: infra-cop
+tool_owner: forjar-cop
+inert: docs/**/*.png docs/**/*.svg LICENSE* .gitignore
+gates:
+- id: build
+  kind: must
+  budget_s: 120
+  owner: forjar-cop
+  andon: forjar-cop
+  command: bash .gates/run-build.sh
+  falsifier: .gates/falsify-build.sh
+  full_on: Cargo.lock rust-toolchain.toml .cargo/** Makefile
+  paths: src/** crates/** build.rs build_binding.rs build_git.rs Cargo.toml
+- id: test
+  kind: must
+  budget_s: 210
+  owner: forjar-cop
+  andon: forjar-cop
+  command: bash .gates/run-test.sh
+  falsifier: .gates/falsify-test.sh
+  full_on: Cargo.lock rust-toolchain.toml .cargo/** Makefile
+  paths: src/** crates/** tests/** build.rs build_binding.rs build_git.rs Cargo.toml
+- id: lint
+  kind: must
+  budget_s: 240
+  owner: forjar-cop
+  andon: forjar-cop
+  command: bash .gates/run-lint.sh
+  falsifier: .gates/falsify-lint.sh
+  full_on: Cargo.lock rust-toolchain.toml .cargo/** Makefile
+  paths: src/** crates/** tests/** benches/** examples/** .gates/** .github/** Cargo.toml
+- id: file-health
+  kind: must
+  budget_s: 30
+  owner: forjar-cop
+  andon: forjar-cop
+  command: bash .gates/run-file-health.sh
+  falsifier: .gates/falsify-file-health.sh
+  paths: src/**
