@@ -119,9 +119,18 @@ fn check_region(region: &str) -> Result<(), ForjarError> {
     })
 }
 
+fn is_crate_segment(seg: &str) -> bool {
+    !seg.is_empty()
+        && seg != ".."
+        && seg
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+}
+
 fn check_crate(path: &str) -> Result<(), ForjarError> {
-    ensure(!path.is_empty() && !path.starts_with('/'), || {
-        format!("lambda_crate '{path}' must be a relative path")
+    let ok = !path.is_empty() && !path.starts_with('-') && path.split('/').all(is_crate_segment);
+    ensure(ok, || {
+        format!("lambda_crate '{path}' must be a safe relative path")
     })
 }
 
@@ -163,10 +172,12 @@ fn check_role(role: &str) -> Result<(), ForjarError> {
     }
 }
 
-/// IAM path and role name: no empty name, only IAM's own characters.
+/// IAM path and role name: no empty segments, leading/trailing `/` or `//`, only IAM characters.
 fn is_role_path(path: &str) -> bool {
     !path.is_empty()
+        && !path.starts_with('/')
         && !path.ends_with('/')
+        && !path.contains("//")
         && path
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b"+=,.@_/-".contains(&b))
@@ -239,13 +250,61 @@ mod tests {
     #[test]
     fn role_must_be_an_iam_role_arn() {
         let mut s = ok_spec();
-        s.lambda_role = Some("arn:aws:iam::12345:role/x".into());
-        assert!(validate_lambda_spec(&s)
-            .unwrap_err()
-            .to_string()
-            .contains("lambda_role"));
-        s.lambda_role = Some("arn:aws:iam::123456789012:user/x".into());
-        assert!(validate_lambda_spec(&s).is_err());
+        for bad in [
+            "arn:aws:iam::12345:role/x",
+            "arn:aws:iam::123456789012:user/x",
+            "arn:aws:iam::123456789012:role/",
+            "arn:aws:iam::123456789012:role/foo/",
+            "arn:aws:iam::123456789012:role//foo",
+            "arn:aws:iam::123456789012:role/a//b",
+        ] {
+            s.lambda_role = Some(bad.into());
+            let err = validate_lambda_spec(&s).unwrap_err().to_string();
+            assert!(err.contains("lambda_role"), "{bad}: {err}");
+        }
+    }
+
+    #[test]
+    fn crate_path_rejects_traversal_flags_and_shell_metacharacters() {
+        for good in [".", "./crates/receiver", "crates/my-crate_1.0", "receiver"] {
+            let mut s = ok_spec();
+            s.lambda_crate = Some(good.into());
+            assert_eq!(validate_lambda_spec(&s), Ok(()), "{good}");
+        }
+        for bad in [
+            "",
+            "/abs",
+            "/abs/path",
+            "crates/",
+            "crates//receiver",
+            "..",
+            "../outside",
+            "crates/../../etc",
+            "crates/..",
+            "-p",
+            "--manifest-path",
+            "crates/foo bar",
+            "crates/foo\tbar",
+            "crates/foo\nbar",
+            "crates/foo\rbar",
+            "crates/foo\0bar",
+            "crates/foo;id",
+            "crates/$(id)",
+            "crates/`id`",
+            "crates/foo|bar",
+            "crates/foo&bar",
+            "crates/foo>bar",
+            "crates/foo<bar",
+            "crates/foo'bar",
+            "crates/foo\"bar",
+            "crates/foo(bar)",
+            "C:\\crates\\foo",
+        ] {
+            let mut s = ok_spec();
+            s.lambda_crate = Some(bad.into());
+            let err = validate_lambda_spec(&s).unwrap_err().to_string();
+            assert!(err.contains("lambda_crate"), "{bad:?}: {err}");
+        }
     }
 
     #[test]

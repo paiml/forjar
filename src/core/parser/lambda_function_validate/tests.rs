@@ -75,6 +75,8 @@ fn templated_values_get_valid_stand_ins() {
     for (key, value) in [
         ("lambda_function", "'gh-{{params.env}}'"),
         ("lambda_region", "'{{params.env}}'"),
+        ("lambda_region", "'us-{{params.env}}-1'"),
+        ("lambda_region", "'us-{{params.env}}'"),
         ("lambda_arch", "'{{params.env}}'"),
         ("lambda_crate", "'{{params.env}}/receiver'"),
         ("lambda_bin", "'{{params.env}}'"),
@@ -95,10 +97,24 @@ fn templated_values_get_valid_stand_ins() {
 fn literal_text_around_a_template_is_still_checked() {
     for (key, value) in [
         ("lambda_function", "'bad name {{params.env}}'"),
+        ("lambda_region", "'bad region; rm -rf / {{params.env}}'"),
+        ("lambda_region", "'US-{{params.env}}-1'"),
+        ("lambda_region", "'us--{{params.env}}'"),
+        ("lambda_region", "'us-{{params.env}}-'"),
+        ("lambda_arch", "'riscv64-{{params.env}}'"),
+        ("lambda_arch", "'arm64; rm -rf / {{params.env}}'"),
+        ("lambda_crate", "'../{{params.env}}'"),
+        ("lambda_crate", "'--{{params.env}}'"),
+        ("lambda_crate", "'crates/{{params.env}}; rm -rf /'"),
         ("lambda_role", "'arn:aws:iam::{{params.account}}:user/x'"),
+        ("lambda_role", "'arn:aws:iam::{{params.account}}:role//x'"),
         ("lambda_env", "{'AWS_{{params.env}}': x}"),
     ] {
-        assert!(!errors(key, value).is_empty(), "{key} {value}");
+        let got = errors(key, value);
+        assert!(
+            got.iter().any(|e| e.contains(key)),
+            "{key} {value}: {got:?}"
+        );
     }
 }
 
