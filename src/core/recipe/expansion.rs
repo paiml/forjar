@@ -17,7 +17,14 @@ pub fn load_recipe(path: &Path) -> Result<RecipeFile, String> {
 
 /// Parse a recipe from a YAML string.
 pub fn parse_recipe(yaml: &str) -> Result<RecipeFile, String> {
-    serde_yaml_ng::from_str(yaml).map_err(|e| format!("recipe parse error: {e}"))
+    let recipe: RecipeFile =
+        serde_yaml_ng::from_str(yaml).map_err(|e| format!("recipe parse error: {e}"))?;
+    let neutral_errors = crate::core::parser::neutral_validate::check_neutral_specs(yaml);
+    if !neutral_errors.is_empty() {
+        let msgs: Vec<String> = neutral_errors.iter().map(|e| format!("  - {e}")).collect();
+        return Err(format!("neutral resource errors:\n{}", msgs.join("\n")));
+    }
+    Ok(recipe)
 }
 
 /// Resolve `{{inputs.X}}` templates in a string.

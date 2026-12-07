@@ -10,9 +10,83 @@ use crate::core::types::neutral_types::{
     is_neutral_key, FunctionSpec, LogSinkSpec, QueueSpec, ServiceIdentitySpec, WorkflowSpec,
 };
 
+/// Neutral top-level keys whose typed field is `u32`.
+const NEUTRAL_U32_KEYS: &[&str] = &[
+    "fn_memory_mb",
+    "fn_timeout_s",
+    "fn_keep_revisions",
+    "fn_max_concurrency",
+    "queue_ack_timeout_s",
+    "queue_consumer_timeout_s",
+    "queue_long_poll_s",
+    "queue_retention_s",
+    "queue_max_deliveries",
+    "log_retention_days",
+];
+
+/// Neutral top-level keys whose typed field is `bool`.
+const NEUTRAL_BOOL_KEYS: &[&str] = &[
+    "fn_tracing",
+    "queue_ordered",
+    "queue_encrypted",
+    "queue_is_dead_letter",
+    "wf_tracing",
+];
+
+/// True when a YAML value is a template placeholder string (`{{...}}`).
+fn is_template_str(value: &serde_yaml_ng::Value) -> bool {
+    value
+        .as_str()
+        .is_some_and(|s| s.contains("{{") && s.contains("}}"))
+}
+
+/// Replace a `{{...}}` string on a known typed (`u32`/`bool`) key with a valid
+/// stand-in so serde still rejects unknown keys and non-templated type errors.
+fn substitute_template_standin(
+    key: &str,
+    value: &mut serde_yaml_ng::Value,
+    u32_keys: &[&str],
+    bool_keys: &[&str],
+) {
+    if !is_template_str(value) {
+        return;
+    }
+    if u32_keys.contains(&key) {
+        *value = serde_yaml_ng::Value::Number(1u32.into());
+    } else if bool_keys.contains(&key) {
+        *value = serde_yaml_ng::Value::Bool(true);
+    }
+}
+
+/// Substitute templated values inside a nested `fn_endpoint:` mapping.
+fn normalize_endpoint_templates(ep: &mut serde_yaml_ng::Mapping) {
+    for (ek, ev) in ep.iter_mut() {
+        if let Some(en) = ek.as_str() {
+            substitute_template_standin(en, ev, &["max_body_kb"], &["public"]);
+        }
+    }
+}
+
+/// Substitute templated values on known typed neutral keys before serde check.
+fn normalize_templated_values(keys: &mut serde_yaml_ng::Mapping) {
+    for (k, v) in keys.iter_mut() {
+        let Some(name) = k.as_str() else {
+            continue;
+        };
+        if name == "fn_endpoint" {
+            if let Some(ep) = v.as_mapping_mut() {
+                normalize_endpoint_templates(ep);
+            }
+        } else {
+            substitute_template_standin(name, v, NEUTRAL_U32_KEYS, NEUTRAL_BOOL_KEYS);
+        }
+    }
+}
+
 /// Deserialize a resource's neutral keys into the spec struct for its type.
 /// Returns `Some(message)` on refusal, `None` when valid.
-fn check_as<T: serde::de::DeserializeOwned>(keys: serde_yaml_ng::Mapping) -> Option<String> {
+fn check_as<T: serde::de::DeserializeOwned>(mut keys: serde_yaml_ng::Mapping) -> Option<String> {
+    normalize_templated_values(&mut keys);
     serde_yaml_ng::from_value::<T>(serde_yaml_ng::Value::Mapping(keys))
         .err()
         .map(|e| e.to_string())
@@ -56,7 +130,7 @@ pub(super) fn validate_neutral_resource(
 }
 
 /// Check every neutral resource in a raw config. Returns one error per bad resource.
-pub(super) fn check_neutral_specs(yaml: &str) -> Vec<ValidationError> {
+pub(crate) fn check_neutral_specs(yaml: &str) -> Vec<ValidationError> {
     let Ok(value) = serde_yaml_ng::from_str::<serde_yaml_ng::Value>(yaml) else {
         return Vec::new();
     };

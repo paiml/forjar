@@ -268,6 +268,11 @@ pub fn check_script(resource: &Resource) -> Result<String, String> {
 pub fn apply_script(resource: &Resource) -> Result<String, String> {
     // Contract: codegen-dispatch-v1.yaml precondition (pv codegen)
     contract_pre_apply_script!(resource);
+    if let Some(msg) =
+        crate::core::types::neutral_types::not_implemented_until(&resource.resource_type)
+    {
+        return Err(msg);
+    }
 
     // A `{{secrets.*}}` that survives template resolution is a
     // credential-shaped PLACEHOLDER, not a credential. `resolve_or_fallback`
@@ -310,11 +315,6 @@ pub fn apply_script(resource: &Resource) -> Result<String, String> {
         ));
     }
 
-    if let Some(msg) =
-        crate::core::types::neutral_types::not_implemented_until(&resource.resource_type)
-    {
-        return Err(msg);
-    }
     let row = handlers(&resource.resource_type).ok_or_else(|| NOT_DISPATCHABLE.to_string())?;
     let script = (row.apply)(resource);
     Ok(in_declared_privilege_context(resource, script))
