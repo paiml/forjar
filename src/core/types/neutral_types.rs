@@ -6,9 +6,11 @@
 //! `deny_unknown_fields`, so a misspelt or misplaced key is refused by name.
 //!
 //! The keys are not flattened into `Resource` (serde cannot combine `flatten`
-//! with `deny_unknown_fields`). Parser wiring for these structs lands in a later
-//! row (W01b). No apply or script behaviour lives here.
+//! with `deny_unknown_fields`). Parser wiring validates these structs in
+//! `core::parser::neutral_validate` (W01d). No apply or script behaviour lives
+//! here.
 
+use super::resource_enums::ResourceType;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -221,4 +223,28 @@ pub struct LogSinkSpec {
     /// Retention in days.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub log_retention_days: Option<u32>,
+}
+
+/// Refusal for a neutral type that has no executor yet, naming the row that
+/// adds it. `None` for every other type.
+pub fn not_implemented_until(rt: &ResourceType) -> Option<String> {
+    let row = match rt {
+        ResourceType::Function => "W08",
+        ResourceType::Queue | ResourceType::LogSink => "W04",
+        ResourceType::Workflow => "W14",
+        ResourceType::ServiceIdentity => "W05",
+        _ => return None,
+    };
+    Some(format!(
+        "resource type '{rt}' is neutral: its apply is not implemented until {row} \
+         (FJ-SERVERLESS-001); the declaration parses and validates"
+    ))
+}
+
+/// The YAML key prefixes owned by the five neutral types.
+pub const NEUTRAL_KEY_PREFIXES: &[&str] = &["fn_", "queue_", "wf_", "identity_", "log_"];
+
+/// Whether a key belongs to one of the neutral spec structs.
+pub fn is_neutral_key(key: &str) -> bool {
+    NEUTRAL_KEY_PREFIXES.iter().any(|p| key.starts_with(p))
 }
