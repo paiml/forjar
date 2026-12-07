@@ -103,7 +103,7 @@ fn add_secret(
     out: &mut GrantsMap,
 ) -> Result<(), E> {
     let p = sec.trim_start_matches('/');
-    if p.is_empty() || p.contains('*') || verbs.iter().any(|v| v != "read") {
+    if p.is_empty() || p.contains(['*', '?']) || verbs.iter().any(|v| v != "read") {
         return Err(bad(format!("invalid secret grant '{sec}'")));
     }
     let arn = format!("arn:aws:ssm:{}:{}:parameter/{p}", ctx.0, ctx.1);
@@ -114,7 +114,7 @@ fn add_secret(
 }
 
 fn add_resource(g: &IdentityGrant, ctx: (&str, &str), out: &mut GrantsMap) -> Result<(), E> {
-    if g.to.trim().is_empty() || g.to.contains('*') {
+    if g.to.trim().is_empty() || g.to.contains(['*', '?']) {
         return Err(bad(format!("invalid grant target '{}'", g.to)));
     }
     for v in &g.verbs {
@@ -373,6 +373,35 @@ mod tests {
     }
 
     #[test]
+    fn inline_policy_exact_json_grant_lowering() {
+        let p = AwsIamRoleProvider::fake();
+        let res = mk(
+            "mix",
+            "type: service_identity\nidentity_name: mix-role\nidentity_for: function\nidentity_grants:\n\
+             - {to: router, verbs: [start]}\n\
+             - {to: imgs, verbs: [pull]}\n\
+             - {to: q, verbs: [send, receive]}\n\
+             - {to: q, verbs: [receive, delete]}\n\
+             - {to: 'secret:/fleet/k', verbs: [read]}\n\
+             - {to: tracing, verbs: [write]}",
+        );
+        let st = dec(&p.render(&res).expect("render"));
+        assert_eq!(
+            st.inline_policy,
+            serde_json::json!({
+                "Version": "2012-10-17",
+                "Statement": [
+                    {"Effect": "Allow", "Action": ["xray:PutTelemetryRecords", "xray:PutTraceSegments"], "Resource": "*"},
+                    {"Effect": "Allow", "Action": ["ecr:BatchCheckLayerAvailability", "ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer"], "Resource": "arn:aws:ecr:us-east-1:000000000000:repository/imgs"},
+                    {"Effect": "Allow", "Action": ["sqs:DeleteMessage", "sqs:ReceiveMessage", "sqs:SendMessage"], "Resource": "arn:aws:sqs:us-east-1:000000000000:q"},
+                    {"Effect": "Allow", "Action": ["ssm:GetParameter"], "Resource": "arn:aws:ssm:us-east-1:000000000000:parameter/fleet/k"},
+                    {"Effect": "Allow", "Action": ["states:StartExecution"], "Resource": "arn:aws:states:us-east-1:000000000000:stateMachine:router"}
+                ]
+            })
+        );
+    }
+
+    #[test]
     fn validation_refusals_capability_and_read_errors() {
         let p = AwsIamRoleProvider::fake();
         for y in [
@@ -381,10 +410,12 @@ mod tests {
             "type: service_identity\nidentity_name: ''\nidentity_for: function",
             "type: service_identity\nidentity_name: 'bad role*'\nidentity_for: function",
             "type: service_identity\nidentity_for: function\nidentity_grants: [{to: '*', verbs: [send]}]",
+            "type: service_identity\nidentity_for: function\nidentity_grants: [{to: 'q?', verbs: [send]}]",
             "type: service_identity\nidentity_for: function\nidentity_grants: [{to: q, verbs: [admin]}]",
             "type: service_identity\nidentity_for: function\nidentity_grants: [{to: q, verbs: []}]",
             "type: service_identity\nidentity_for: function\nidentity_grants: [{to: tracing, verbs: [read]}]",
             "type: service_identity\nidentity_for: function\nidentity_grants: [{to: 'secret:a/*', verbs: [read]}]",
+            "type: service_identity\nidentity_for: function\nidentity_grants: [{to: 'secret:a/?', verbs: [read]}]",
         ] {
             assert!(matches!(p.render(&mk("r", y)), Err(E::InvalidResource(_))), "{y}");
         }
