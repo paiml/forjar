@@ -160,7 +160,12 @@ fn req_u32(v: Option<u32>, lo: u32, hi: u32, f: &str) -> Result<u32, E> {
 }
 
 fn unsup(s: &Spec) -> E {
-    E::UnsupportedCapability("aws".into(), s.required_capabilities()[0])
+    let cap = s
+        .required_capabilities()
+        .first()
+        .copied()
+        .unwrap_or(C::Queue);
+    E::UnsupportedCapability("aws".into(), cap)
 }
 
 /// Lower a neutral [`LogSinkSpec`] to an AWS CloudWatch [`AwsLogGroup`].
@@ -194,6 +199,11 @@ fn lower_redrive(q: &QueueSpec, fifo: bool) -> Result<Option<SqsRedrivePolicy>, 
 /// Lower a neutral [`QueueSpec`] to an AWS SQS [`AwsSqsQueue`].
 pub fn lower_sqs_queue(q: &QueueSpec) -> Result<AwsSqsQueue, E> {
     let fifo = q.queue_ordered.unwrap_or(false);
+    if !fifo && q.queue_dedup.is_some() {
+        return Err(E::InvalidResource(
+            "queue_dedup requires queue_ordered: true".into(),
+        ));
+    }
     let raw = req_name(q.queue_name.as_deref().unwrap_or(""), "queue_name")?;
     Ok(AwsSqsQueue {
         queue_name: norm_qname(&raw, fifo)?,
@@ -226,6 +236,34 @@ fn mk_obs<T: Serialize>(kind: &str, id: &str, b: &T) -> Result<ObservedState, E>
     })
 }
 
+impl<L: LogsApi, S: SqsApi> AwsLogQueueProvider<L, S> {
+    fn put_log_checked(&self, id: &str, s: &LogSinkSpec) -> Result<(), E> {
+        if self.sqs.describe_queue(id)?.is_some() {
+            return Err(E::InvalidResource(format!(
+                "id '{id}' kind conflict: exists as sqs_queue, cannot apply log_sink"
+            )));
+        }
+        self.logs.put_log_group(id, &lower_log_group(s)?)
+    }
+
+    fn put_queue_checked(&self, id: &str, q: &QueueSpec) -> Result<(), E> {
+        if self.logs.describe_log_group(id)?.is_some() {
+            return Err(E::InvalidResource(format!(
+                "id '{id}' kind conflict: exists as log_group, cannot apply queue"
+            )));
+        }
+        self.sqs.put_queue(id, &lower_sqs_queue(q)?)
+    }
+
+    fn put_resource(&self, r: &Res) -> Result<(), E> {
+        match &r.spec {
+            Spec::LogSink(s) => self.put_log_checked(&r.id, s),
+            Spec::Queue(q) => self.put_queue_checked(&r.id, q),
+            o => Err(unsup(o)),
+        }
+    }
+}
+
 impl<L: LogsApi, S: SqsApi> Provider for AwsLogQueueProvider<L, S> {
     fn name(&self) -> &str {
         "aws"
@@ -255,11 +293,7 @@ impl<L: LogsApi, S: SqsApi> Provider for AwsLogQueueProvider<L, S> {
         let p = self.plan(r)?;
         let mut writes = 0;
         if p.action != A::NoOp {
-            match &r.spec {
-                Spec::LogSink(s) => self.logs.put_log_group(&r.id, &lower_log_group(s)?)?,
-                Spec::Queue(q) => self.sqs.put_queue(&r.id, &lower_sqs_queue(q)?)?,
-                o => return Err(unsup(o)),
-            }
+            self.put_resource(r)?;
             writes = p.rendered.len();
         }
         Ok(ApplyOutcome {
@@ -270,7 +304,9 @@ impl<L: LogsApi, S: SqsApi> Provider for AwsLogQueueProvider<L, S> {
     }
     fn destroy(&self, id: &str) -> Result<DestroyOutcome, E> {
         req_name(id, "id")?;
-        if self.logs.delete_log_group(id)? || self.sqs.delete_queue(id)? {
+        let d_log = self.logs.delete_log_group(id)?;
+        let d_q = self.sqs.delete_queue(id)?;
+        if d_log || d_q {
             return Ok(DestroyOutcome(true));
         }
         Err(E::NotFound(id.into()))
@@ -278,118 +314,5 @@ impl<L: LogsApi, S: SqsApi> Provider for AwsLogQueueProvider<L, S> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::core::neutral::contract::assert_rejects_unsupported_capability;
-
-    fn mk(id: &str, y: &str) -> Res {
-        Res {
-            id: id.into(),
-            spec: serde_yaml_ng::from_str(y).expect(id),
-        }
-    }
-
-    fn verify_lifecycle(p: &AwsLogQueueProvider, v1: &Res, v2: &Res, drift: impl FnOnce()) {
-        assert_eq!(p.plan(v1).expect("p1").action, A::Create);
-        let a1 = p.apply(v1).expect("a1");
-        assert_eq!((a1.action, a1.writes), (A::Create, 1));
-        assert_eq!(
-            p.observe(&v1.id).expect("o1").expect("s1").state_hash,
-            a1.state_hash
-        );
-        assert_eq!(p.plan(v1).expect("np").action, A::NoOp);
-        assert_eq!(p.apply(v1).expect("na").writes, 0);
-        let a2 = p.apply(v2).expect("a2");
-        assert_eq!((a2.action, a2.writes), (A::Update, 1));
-        assert_ne!(a2.state_hash, a1.state_hash);
-        assert_eq!(p.plan(v2).expect("cn").action, A::NoOp);
-        drift();
-        assert_eq!(p.plan(v2).expect("dp").action, A::Update);
-        assert_eq!(p.apply(v2).expect("fx").state_hash, a2.state_hash);
-        assert_eq!(
-            p.observe(&v2.id).expect("o2").expect("s2").state_hash,
-            a2.state_hash
-        );
-        assert_eq!(p.plan(v2).expect("pn").action, A::NoOp);
-        assert_eq!(p.destroy(&v2.id).expect("rm"), DestroyOutcome(true));
-        assert!(p.observe(&v2.id).expect("ab").is_none());
-        assert!(matches!(p.destroy(&v2.id), Err(E::NotFound(_))));
-    }
-
-    #[test]
-    fn log_group_full_lifecycle() {
-        let p = AwsLogQueueProvider::fake();
-        assert_eq!(p.name(), "aws");
-        let v1 = mk("lg", "type: log_sink\nlog_name: a\nlog_retention_days: 30");
-        let v2 = mk("lg", "type: log_sink\nlog_name: a\nlog_retention_days: 90");
-        let r1 = p.render(&v1).expect("r1");
-        assert_eq!(r1[0].kind, "log_group");
-        assert_eq!(r1[0].body["retention_in_days"], 30);
-        verify_lifecycle(&p, &v1, &v2, || {
-            assert_eq!(p.logs.writes.get(), 2);
-            p.logs.inject_drift("lg", Default::default()).expect("dr");
-        });
-    }
-
-    #[test]
-    fn sqs_standard_and_fifo_dlq_lifecycle() {
-        let p = AwsLogQueueProvider::fake();
-        let s1 = mk("s", "type: queue\nqueue_name: j\nqueue_ack_timeout_s: 60");
-        let s2 = mk("s", "type: queue\nqueue_name: j\nqueue_ack_timeout_s: 120");
-        verify_lifecycle(&p, &s1, &s2, || {
-            p.sqs.inject_drift("s", Default::default()).expect("sd");
-        });
-        let f1 = mk("ag", "type: queue\nqueue_name: ag\nqueue_ordered: true\nqueue_dedup: message_id\nqueue_ack_timeout_s: 180\nqueue_dead_letter: ag-dlq\nqueue_max_deliveries: 5");
-        let f2 = mk("ag", "type: queue\nqueue_name: ag.fifo\nqueue_ordered: true\nqueue_ack_timeout_s: 240\nqueue_dead_letter: ag-dlq.fifo\nqueue_max_deliveries: 8");
-        let r1 = p.render(&f1).expect("rf");
-        assert_eq!(r1[0].body["queue_name"], "ag.fifo");
-        let rp = &r1[0].body["redrive_policy"];
-        assert_eq!(rp["dead_letter_target"], "ag-dlq.fifo");
-        assert_eq!(rp["max_receive_count"], 5);
-        let h1 = canonical_hash(&r1).expect("h1");
-        assert_eq!(h1, canonical_hash(&p.render(&f1).expect("r2")).expect("h2"));
-        verify_lifecycle(&p, &f1, &f2, || {
-            p.sqs.inject_drift("ag", Default::default()).expect("fd");
-        });
-    }
-
-    #[test]
-    fn refusals_and_read_errors() {
-        let p = AwsLogQueueProvider::fake();
-        let fn_r = mk("rx", "type: function");
-        assert_rejects_unsupported_capability(&p, &fn_r, C::Function).expect("fn");
-        let log_bad = [
-            ("", "type: log_sink\nlog_name: a\nlog_retention_days: 30"),
-            ("l1", "type: log_sink\nlog_name: ''\nlog_retention_days: 30"),
-            ("l2", "type: log_sink\nlog_name: a"),
-            ("l3", "type: log_sink\nlog_name: a\nlog_retention_days: 0"),
-            ("l4", "type: log_sink\nlog_name: a\nlog_retention_days: 366"),
-            ("q1", "type: queue\nqueue_name: 'a b'"),
-            ("q2", "type: queue\nqueue_name: s.fifo"),
-        ];
-        for (id, y) in log_bad {
-            assert!(matches!(p.plan(&mk(id, y)), Err(E::InvalidResource(_))));
-        }
-        let q_bad = [
-            "queue_ack_timeout_s: 0",
-            "queue_ack_timeout_s: 43201",
-            "queue_retention_s: 59",
-            "queue_long_poll_s: 21",
-            "queue_dead_letter: d",
-            "queue_max_deliveries: 3",
-            "queue_is_dead_letter: true\nqueue_dead_letter: d",
-        ];
-        for extra in q_bad {
-            let r = mk("q", &format!("type: queue\nqueue_name: q\n{extra}"));
-            assert!(matches!(p.plan(&r), Err(E::InvalidResource(_))));
-        }
-        p.logs.fail_reads.set(true);
-        assert!(matches!(p.observe("lg"), Err(E::Backend(_))));
-        p.logs.fail_reads.set(false);
-        p.sqs.fail_reads.set(true);
-        assert!(matches!(p.observe("ag"), Err(E::Backend(_))));
-        let (g, q) = (AwsLogGroup::default(), AwsSqsQueue::default());
-        assert!(matches!(p.logs.inject_drift("x", g), Err(E::NotFound(_))));
-        assert!(matches!(p.sqs.inject_drift("x", q), Err(E::NotFound(_))));
-    }
-}
+#[path = "aws_log_queue_tests.rs"]
+mod tests;
