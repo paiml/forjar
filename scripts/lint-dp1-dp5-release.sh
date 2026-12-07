@@ -342,6 +342,24 @@ check_repo() {
     fail_msg "R283: release.yml verify job must resolve TAG_SHA from refs/tags/\${RELEASE_TAG}, not from HEAD"
   fi
 
+  # 7b. forjar#1757: the verify job must run this guard from a checkout of github.sha (the
+  #     commit that supplies the running workflow), never from the tag's tree.
+  if ! awk '
+    /^[^[:space:]]/ { in_jobs = ($0 ~ /^jobs:[[:space:]]*$/); job = ""; next }
+    in_jobs && /^  [^[:space:]]/ { job = $1; sub(/:.*/, "", job); at_sha = 0; next }
+    job != "verify" { next }
+    /^      - / { in_checkout = 0 }
+    /uses:[[:space:]]*actions\/checkout@/ { in_checkout = 1; at_sha = 0; next }
+    in_checkout && /^[[:space:]]+ref:[[:space:]]*\$\{\{[[:space:]]*github\.sha[[:space:]]*\}\}[[:space:]]*$/ { at_sha = 1; next }
+    /^[[:space:]]*(run:[[:space:]]*)?bash scripts\/lint-dp1-dp5-release\.sh[[:space:]]*$/ {
+      if (at_sha) ok = 1
+      else bad = 1
+    }
+    END { exit((ok && !bad) ? 0 : 1) }
+  ' <<< "${stripped}"; then
+    fail_msg "forjar#1757: release.yml verify job must run the DP-1/DP-5 guard from a checkout of \${{ github.sha }}"
+  fi
+
   # 8. DP-1 / R311a: ZERO tag-time test/clippy/fmt/coverage/audit ceremony in release.yml.
   if awk -F '\t' "${AWK_PURE_PRINT}"'
     {
@@ -490,6 +508,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ github.sha }}
+      - name: DP-1/DP-5 release guard
+        run: |
+          bash scripts/lint-dp1-dp5-release.sh
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ env.RELEASE_TAG }}
           fetch-depth: 0
       - name: Parse tag and verify version
         run: |
@@ -815,6 +840,16 @@ run_self_test() {
   write_good_fixture "${d}"
   sed -i '/--latest=false \\$/d' "${d}/${rel}"
   st_expect_rc "dp5b_publish_latest_is_unconditional" 1 "${d}"
+
+  d="${base}/guard_from_tag"
+  write_good_fixture "${d}"
+  sed -i 's/ref: \${{ github\.sha }}/ref: refs\/tags\/${{ env.RELEASE_TAG }}/' "${d}/${rel}"
+  st_expect_rc "gh1757_guard_runs_from_the_tag_tree" 1 "${d}"
+
+  d="${base}/guard_removed"
+  write_good_fixture "${d}"
+  sed -i '/^          bash scripts\/lint-dp1-dp5-release\.sh$/d' "${d}/${rel}"
+  st_expect_rc "gh1757_guard_step_removed" 1 "${d}"
 
   printf 'lint-dp1-dp5-release --self-test: %s case(s), %s failure(s)\n' "${_ST_CASES}" "${_ST_FAILS}"
   [ "${_ST_FAILS}" -eq 0 ]

@@ -114,24 +114,37 @@ fn newest_tag_already_full_repairs_a_stale_latest_pointer() {
 }
 
 /// A `workflow_dispatch` run starts from a branch: without `ref:` every job would
-/// build that branch and upload it to the tag's release.
+/// build that branch and upload it to the tag's release. The one exception is the
+/// guard-only checkout of the running workflow's commit (forjar#1757), which must
+/// be followed by the guard and then replaced by the tag.
 #[test]
 fn every_checkout_in_release_yml_checks_out_the_tag() {
+    const TAG_REF: &str = "refs/tags/${{ env.RELEASE_TAG }}";
     let doc = release_yml();
-    let mut seen = 0;
+    let (mut seen, mut guards) = (0, 0);
     for (name, job) in doc["jobs"].as_mapping().expect("jobs") {
-        for step in job["steps"].as_sequence().into_iter().flatten() {
+        let steps = job["steps"].as_sequence().cloned().unwrap_or_default();
+        for (i, step) in steps.iter().enumerate() {
             let uses = step["uses"].as_str().unwrap_or_default();
             if !uses.starts_with("actions/checkout@") {
                 continue;
             }
+            let git_ref = step["with"]["ref"].as_str();
+            if git_ref == Some("${{ github.sha }}") && name.as_str() == Some("verify") {
+                guards += 1;
+                let guard = steps[i + 1]["run"].as_str().unwrap_or_default();
+                assert!(guard.contains("bash scripts/lint-dp1-dp5-release.sh"));
+                assert_eq!(steps[i + 2]["with"]["ref"].as_str(), Some(TAG_REF));
+                continue;
+            }
             seen += 1;
             assert_eq!(
-                step["with"]["ref"].as_str(),
-                Some("refs/tags/${{ env.RELEASE_TAG }}"),
+                git_ref,
+                Some(TAG_REF),
                 "checkout in job {name:?} does not check out the release tag"
             );
         }
     }
+    assert_eq!(guards, 1, "expected one guard-only checkout");
     assert!(seen >= 3, "expected the three checkouts, found {seen}");
 }

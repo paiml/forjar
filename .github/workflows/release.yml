@@ -64,17 +64,25 @@ jobs:
       version: ${{ steps.parse.outputs.version }}
       has_binaries: ${{ steps.bincheck.outputs.has_binaries }}
     steps:
+      # forjar#1757: the guard judges the workflow that is RUNNING, which GitHub
+      # takes from github.sha. On workflow_dispatch the tag's tree is a different
+      # (possibly older) one, so guard first and check out the tag afterwards.
+      - name: Checkout the executing workflow commit (guard only)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+
+      - name: DP-1/DP-5 release guard
+        run: |
+          bash scripts/lint-dp1-dp5-release.sh --self-test
+          bash scripts/lint-dp1-dp5-release.sh
+
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           # A workflow_dispatch run starts from a branch: build the TAG, never HEAD.
           ref: refs/tags/${{ env.RELEASE_TAG }}
           fetch-depth: 0
-
-      - name: DP-1/DP-5 release guard
-        run: |
-          bash scripts/lint-dp1-dp5-release.sh --self-test
-          bash scripts/lint-dp1-dp5-release.sh
 
       - name: Parse tag and verify version
         id: parse
