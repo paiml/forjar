@@ -6,6 +6,7 @@ pub mod contract;
 pub mod local_workflow;
 pub mod sdk_adapter;
 pub mod seam;
+pub mod trace_context;
 
 use crate::core::error::ForjarError;
 use crate::core::types::neutral_types::*;
