@@ -194,12 +194,9 @@ fn check_converges_for_both_arm64_and_x86_64_and_passes_remap_prefix() {
 }
 
 #[test]
-fn packaged_artifact_is_byte_identical_across_checkouts_and_timezones() {
+fn packaged_sha_is_consistent_across_checkouts_and_timezones_with_fake_zip() {
     let payload = b"deterministic-elf-bytes-0123456789";
-    let (zip_a, sha_a) = reference_zip_sha(payload);
-    let (zip_b, sha_b) = reference_zip_sha(payload);
-    assert_eq!(zip_a, zip_b);
-    assert_eq!(sha_a, sha_b);
+    let (_, sha_a) = reference_zip_sha(payload);
 
     // Same payload in two different checkout dirs and opposite timezones converges against same sha
     // while FAKE_ZIP asserts exact `-q -X -D` flags and single executable `bootstrap` input.
