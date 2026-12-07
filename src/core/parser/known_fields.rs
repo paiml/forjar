@@ -211,6 +211,17 @@ pub(crate) const RESOURCE_FIELDS: &[&str] = &[
     // PMAT-1242 s3_bucket
     "s3_bucket",
     "s3_region",
+    // W08a lambda_function
+    "lambda_function",
+    "lambda_region",
+    "lambda_arch",
+    "lambda_crate",
+    "lambda_bin",
+    "lambda_role",
+    "lambda_memory",
+    "lambda_timeout",
+    "lambda_alias",
+    "lambda_env",
     // W04 sqs_queue
     "sqs_queue",
     "sqs_region",

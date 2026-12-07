@@ -62,6 +62,7 @@ fn classify_create(rtype: &ResourceType) -> ProofObligation {
         ResourceType::S3Bucket => ProofObligation::Idempotent,
         // Create-or-converge on the queue; `state: absent` is the only delete path.
         ResourceType::SqsQueue => ProofObligation::Idempotent,
+        ResourceType::LambdaFunction => ProofObligation::Idempotent,
         ResourceType::AmiBake => ProofObligation::Idempotent,
         ResourceType::IamRole => ProofObligation::Idempotent,
         ResourceType::Function => ProofObligation::Idempotent,
@@ -110,6 +111,7 @@ fn classify_destroy(rtype: &ResourceType) -> ProofObligation {
         ResourceType::S3Bucket => ProofObligation::Destructive,
         // Destroy deletes the queue and every message in it.
         ResourceType::SqsQueue => ProofObligation::Destructive,
+        ResourceType::LambdaFunction => ProofObligation::Destructive,
         ResourceType::AmiBake => ProofObligation::Destructive,
         // Removing a role breaks whatever assumes it: destroy is destructive.
         ResourceType::IamRole => ProofObligation::Destructive,

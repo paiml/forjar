@@ -1,13 +1,12 @@
 //! Resource type definitions: Resource, ResourceType, MachineTarget.
 
 use super::resource_enums::{MachineTarget, ResourceType};
-use super::s3_bucket_types::S3Spec;
-use super::service_exec_types::ExecParity;
 use super::service_mode_types::RestartPolicy;
 use super::task_types::{HealthCheck, PipelineStage, QualityGate, TaskMode};
 use super::{backup_sync_types::BackupSpec, cloud_instance_types::CloudSpec};
 use super::{disk_budget_types::DiskBudgetSpec, lifecycle_rules::LifecycleRules};
 use super::{nas_archive_types::ArchiveSpec, output_equivalence::OutputEquivalence};
+use super::{s3_bucket_types::S3Spec, service_exec_types::ExecParity};
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -489,7 +488,6 @@ pub struct Resource {
     /// PMAT-1242: `s3_bucket` declaration fields.
     #[serde(flatten)]
     pub s3: S3Spec,
-
     /// W04: `sqs_queue` declaration fields.
     #[serde(flatten)]
     pub sqs: crate::core::types::sqs_queue_types::SqsSpec,
@@ -497,4 +495,6 @@ pub struct Resource {
     pub ami: super::ami_bake_types::AmiBakeSpec,
     #[serde(flatten)]
     pub spot: super::ec2_spot_seat_types::SpotSeatSpec,
+    #[serde(flatten)]
+    pub lambda: super::lambda_function_spec::LambdaSpec,
 }

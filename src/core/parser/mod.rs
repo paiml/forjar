@@ -20,6 +20,7 @@ mod cron_network_validate;
 mod ec2_spot_seat_validate;
 mod includes;
 mod known_fields;
+mod lambda_function_validate;
 mod policy;
 mod recipes;
 mod resource_types;

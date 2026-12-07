@@ -52,6 +52,7 @@ pub(super) fn describe_action(
             | ResourceType::CloudInstance
             | ResourceType::S3Bucket
             | ResourceType::SqsQueue
+            | ResourceType::LambdaFunction
             | ResourceType::AmiBake
             | ResourceType::IamRole
             | ResourceType::Function

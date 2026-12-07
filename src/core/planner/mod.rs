@@ -188,6 +188,7 @@ fn default_state(resource_type: &ResourceType) -> &'static str {
         | ResourceType::CloudInstance
         | ResourceType::S3Bucket
         | ResourceType::SqsQueue
+        | ResourceType::LambdaFunction
         | ResourceType::AmiBake
         | ResourceType::IamRole
         | ResourceType::Function
