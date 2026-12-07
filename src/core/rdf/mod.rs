@@ -107,6 +107,7 @@ pub fn emit_author(cfg: &str, resources: &[NeutralResource]) -> Result<SealedRdf
         for (k, v) in val.as_object().into_iter().flatten() {
             emit_field(&mut g, (cfg, &s, pfx), (k, v));
         }
+        // FJ-SERVERLESS-001 §5 (shape N05): queue ack/visibility timeout must be >= 6 * consumer timeout.
         if let NeutralSpec::Queue(q) = &r.spec {
             if let Some(t) = q.queue_consumer_timeout_s {
                 g.add(&s, &fj("minAckSeconds"), lit(u64::from(t) * 6, XSD_INT));
