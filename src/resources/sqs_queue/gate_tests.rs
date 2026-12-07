@@ -57,3 +57,37 @@ fn declared_names_and_tags_do_not_trip_the_gate() {
         &["Name", "Owner:user", "dir/path"],
     );
 }
+
+#[test]
+fn check_present_absent_and_fifo_with_adversarial_names_pass_the_gate() {
+    let mut r = Resource {
+        resource_type: ResourceType::SqsQueue,
+        sqs: SqsSpec {
+            queue: Some("user-file-dir.fifo".into()),
+            region: Some("us-east-1".into()),
+            fifo: Some(true),
+            dlq: Some("input-path-dlq.fifo".into()),
+            max_receive: Some(5),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    r.sqs.tags.insert("Name".into(), "a'b\"c\\d".into());
+    r.sqs.tags.insert("dir/path".into(), "$(id)".into());
+    spec_of(&r).expect("adversarial fifo declaration must be valid");
+    for state in [None, Some("absent".to_string())] {
+        r.state = state;
+        for (phase, script) in [
+            ("check", check_script(&r)),
+            ("apply", apply_script(&r)),
+            ("state_query", state_query_script(&r)),
+        ] {
+            let verdict = gate(&script);
+            assert!(
+                verdict.is_ok(),
+                "{phase} state={:?} failed gate: {verdict:?}\n{script}",
+                r.state
+            );
+        }
+    }
+}

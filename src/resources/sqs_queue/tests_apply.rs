@@ -246,3 +246,76 @@ fn a_failed_dlq_arn_read_exits_two_before_any_write() {
     assert!(!log.contains("set-queue-attributes"), "{log}");
     assert!(!log.contains("create-queue"), "{log}");
 }
+
+fn assert_zero_writes(log: &str) {
+    for write_op in [
+        "create-queue",
+        "delete-queue",
+        "set-queue-attributes",
+        "tag-queue",
+    ] {
+        assert!(!log.contains(write_op), "unexpected {write_op} in:\n{log}");
+    }
+}
+
+#[test]
+fn apply_present_denied_lookup_exits_two_with_zero_writes() {
+    let mut r = res();
+    r.sqs.tags.insert("Owner".into(), "team a".into());
+    let (rc, log) = run_logged_aws(apply_script(&r), "denied");
+    assert_eq!(rc, 2, "{log}");
+    assert!(log.contains("queue-lookup-failed"), "{log}");
+    assert_zero_writes(&log);
+}
+
+#[test]
+fn apply_absent_denied_lookup_exits_two_with_zero_writes() {
+    let mut r = res();
+    r.state = Some("absent".into());
+    let (rc, log) = run_logged_aws(apply_script(&r), "denied");
+    assert_eq!(rc, 2, "{log}");
+    assert!(log.contains("queue-lookup-failed"), "{log}");
+    assert!(!log.contains("absent"), "{log}");
+    assert_zero_writes(&log);
+}
+
+#[test]
+fn apply_dot_spoof_exits_two_with_zero_writes() {
+    let (rc_p, log_p) = run_logged_aws(apply_script(&res()), "dot_spoof");
+    assert_eq!(rc_p, 2, "{log_p}");
+    assert!(log_p.contains("queue-lookup-failed"), "{log_p}");
+    assert_zero_writes(&log_p);
+
+    let mut abs = res();
+    abs.state = Some("absent".into());
+    let (rc_a, log_a) = run_logged_aws(apply_script(&abs), "dot_spoof");
+    assert_eq!(rc_a, 2, "{log_a}");
+    assert!(log_a.contains("queue-lookup-failed"), "{log_a}");
+    assert_zero_writes(&log_a);
+}
+
+#[test]
+fn apply_fifo_creates_with_fifo_attribute_and_converges_without_writes() {
+    let mut r = res();
+    r.sqs.fifo = Some(true);
+    r.sqs.queue = Some("gh-agents.fifo".into());
+    let (rc_create, log_create) = run_logged_aws(apply_script(&r), "missing");
+    assert_eq!(rc_create, 0, "{log_create}");
+    assert!(
+        log_create.contains("sqs create-queue --queue-name gh-agents.fifo"),
+        "{log_create}"
+    );
+    assert!(log_create.contains("FifoQueue=true"), "{log_create}");
+    assert!(
+        log_create.contains("queue=gh-agents.fifo created"),
+        "{log_create}"
+    );
+
+    let (rc_idem, log_idem) = run_logged_aws(apply_script(&r), "present");
+    assert_eq!(rc_idem, 0, "{log_idem}");
+    assert!(
+        log_idem.contains("queue=gh-agents.fifo unchanged"),
+        "{log_idem}"
+    );
+    assert_zero_writes(&log_idem);
+}

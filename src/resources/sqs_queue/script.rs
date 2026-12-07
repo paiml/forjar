@@ -1,38 +1,16 @@
-//! Script generators for `sqs_queue`. Check, state query, and apply (create, or write
-//! changed attributes) are wired; delete is the next slice of #1639.
+//! Script generators for `sqs_queue`: state query and apply (create, converge, delete).
+//! Read-only check scripts live in `check.rs`.
 
 use super::spec_of;
 use crate::core::shell_escape::sh_squote;
 use crate::core::types::Resource;
 
-/// A refused declaration is a failure, not drift: exit 2, never 1 (which means absent).
-fn reject(msg: &str) -> String {
-    format!("echo {} >&2; exit 2", sh_squote(&format!("REFUSED: {msg}")))
-}
+/// Exact AWS SQS error code for a missing queue; matched literally with `grep -Fq`.
+pub(super) const NON_EXISTENT: &str = "AWS.SimpleQueueService.NonExistentQueue";
 
-/// Read-only probe of one queue. Found: exit 0. `NonExistentQueue`: drift, exit 1.
-/// Any other failure (expired credentials, throttling, a missing `aws`) is exit 2 and
-/// is never read as "absent", or apply would try to create a queue it cannot own.
-pub fn check_script(resource: &Resource) -> String {
-    let s = match spec_of(resource) {
-        Ok(s) => s,
-        Err(e) => return reject(&e),
-    };
-    format!(
-        "LC_ALL=C; export LC_ALL\n\
-         if err=\"$(aws sqs get-queue-url --queue-name {q} --region {r} 2>&1)\"; then\n  \
-         echo {found}\n\
-         else\n  \
-         case \"$err\" in\n    \
-         *'(AWS.SimpleQueueService.NonExistentQueue)'*) echo {missing}; exit 1;;\n    \
-         *) echo 'queue-lookup-failed' >&2; echo \"$err\" >&2; exit 2;;\n  \
-         esac\n\
-         fi\n",
-        q = sh_squote(&s.queue),
-        r = sh_squote(&s.region),
-        found = sh_squote(&format!("queue={} present=yes", s.queue)),
-        missing = sh_squote(&format!("queue={} present=no", s.queue)),
-    )
+/// A refused declaration is a failure, not drift: exit 2, never 1 (which means absent).
+pub(super) fn reject(msg: &str) -> String {
+    format!("echo {} >&2; exit 2", sh_squote(&format!("REFUSED: {msg}")))
 }
 
 /// The state-query reads for what apply converges beyond the three numeric attributes: one
@@ -105,7 +83,7 @@ pub fn state_query_script(resource: &Resource) -> String {
          cat \"$errf\" >&2; rm -f \"$errf\"; echo 'queue-attributes-failed' >&2; exit 2\n  \
          fi\n\
          else\n  \
-         if grep -q 'AWS.SimpleQueueService.NonExistentQueue' \"$errf\"; then\n    \
+         if grep -Fq '{NON_EXISTENT}' \"$errf\"; then\n    \
          rm -f \"$errf\"; echo {prefix}' present=no'\n  \
          else\n    \
          cat \"$errf\" >&2; rm -f \"$errf\"; echo 'queue-lookup-failed' >&2; exit 2\n  \
@@ -137,7 +115,7 @@ fn delete_script(s: &super::SqsQueue) -> String {
          || {{ echo 'delete-queue-failed' >&2; exit 2; }}\n  \
          echo {deleted}\n\
          else\n  \
-         if grep -q 'AWS.SimpleQueueService.NonExistentQueue' \"$errf\"; then\n    \
+         if grep -Fq '{NON_EXISTENT}' \"$errf\"; then\n    \
          rm -f \"$errf\"\n    \
          echo {absent}\n  \
          else\n    \
@@ -160,7 +138,7 @@ fn tags_json(s: &super::SqsQueue) -> String {
 /// One read-back check per declared tag. A value that differs, or a tag that is missing
 /// (`text` prints `None`, which `spec_of` refuses as a declared value), sets `tags_drift`.
 /// A failed read exits 2 and never reaches a write.
-fn tag_checks(s: &super::SqsQueue) -> String {
+pub(super) fn tag_checks(s: &super::SqsQueue) -> String {
     s.tags
         .iter()
         .map(|(k, v)| {
@@ -180,7 +158,7 @@ fn tag_checks(s: &super::SqsQueue) -> String {
 /// words such as `name` or `dir` in the AWS arguments or a declared tag as a sign that a
 /// file command on the same line takes outside input. So no `cat` or `rm` is written on
 /// a command's line: these functions run them on the script's own `mktemp` files.
-const FAILURE_HELPERS: &str = r#"show_err() {
+pub(super) const FAILURE_HELPERS: &str = r#"show_err() {
   cat "$errt" >&2
 }
 die() {
@@ -192,7 +170,7 @@ die() {
 
 /// Resolve the dead-letter queue's ARN and the canonical redrive policy. A DLQ that does not
 /// exist exits 2: the policy cannot name it. Empty when the declaration has no DLQ.
-fn dlq_prelude(s: &super::SqsQueue) -> String {
+pub(super) fn dlq_prelude(s: &super::SqsQueue) -> String {
     let Some((dq, n)) = &s.dlq else {
         return String::new();
     };
@@ -210,7 +188,7 @@ rp_attr='{{"RedrivePolicy":"{{\"deadLetterTargetArn\":\"'"$dlqarn"'\",\"maxRecei
 
 /// Read back the redrive policy of a present queue and set `redrive_drift` when it differs.
 /// A failed read exits 2 and no write has run yet. Empty when the declaration has no DLQ.
-fn redrive_read(s: &super::SqsQueue) -> String {
+pub(super) fn redrive_read(s: &super::SqsQueue) -> String {
     if s.dlq.is_none() {
         return String::new();
     }
@@ -309,7 +287,7 @@ pub fn apply_script(resource: &Resource) -> String {
          cat \"$errf\" >&2; rm -f \"$errf\" \"$errt\"; echo 'queue-attributes-failed' >&2; exit 2\n  \
          fi\n\
          else\n  \
-         if grep -q 'AWS.SimpleQueueService.NonExistentQueue' \"$errf\"; then\n    \
+         if grep -Fq '{NON_EXISTENT}' \"$errf\"; then\n    \
          rm -f \"$errf\" \"$errt\"\n    \
          newurl=\"$(aws sqs create-queue --queue-name {q} --region {r} --attributes {attrs_decl}{fifo}{create_tags} --query QueueUrl --output text)\" \
          || {{ echo 'create-queue-failed' >&2; exit 2; }}\n    \
