@@ -287,7 +287,13 @@ fn state_query_empty_attributes_is_an_error_never_present() {
 #[cfg(unix)]
 fn run_logged_aws(script: String, mode: &str) -> (i32, String) {
     use std::os::unix::fs::PermissionsExt;
-    let dir = std::env::temp_dir().join(format!("forjar-sqs-apply-{}-{mode}", std::process::id()));
+    // One dir per call: parallel tests with the same mode must not share a script or log.
+    static SEQ: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!(
+        "forjar-sqs-apply-{}-{seq}-{mode}",
+        std::process::id()
+    ));
     std::fs::create_dir_all(&dir).unwrap();
     let aws = dir.join("aws");
     std::fs::write(
@@ -302,7 +308,7 @@ fn run_logged_aws(script: String, mode: &str) -> (i32, String) {
          echo https://sqs.us-east-1.amazonaws.com/1/gh-agents; exit 0;;\n  \
          get-queue-attributes) printf '30\\t345600\\t0\\n'; exit 0;;\n  \
          create-queue) echo https://sqs.us-east-1.amazonaws.com/1/gh-agents; exit 0;;\n  \
-         set-queue-attributes) exit 0;;\n  \
+         set-queue-attributes|delete-queue) exit 0;;\n  \
          *) exit 255;;\n\
          esac\n",
     )
@@ -353,4 +359,25 @@ fn apply_on_a_converged_queue_makes_no_writes() {
     assert_eq!(rc, 0, "{log}");
     assert!(!log.contains("create-queue"), "{log}");
     assert!(!log.contains("set-queue-attributes"), "{log}");
+}
+
+#[cfg(unix)]
+#[test]
+fn apply_absent_deletes_a_present_queue() {
+    let mut r = res();
+    r.state = Some("absent".into());
+    let (rc, log) = run_logged_aws(apply_script(&r), "present");
+    assert_eq!(rc, 0, "{log}");
+    assert!(log.contains("sqs delete-queue --queue-url"), "{log}");
+}
+
+#[cfg(unix)]
+#[test]
+fn apply_absent_on_a_missing_queue_makes_no_writes() {
+    let mut r = res();
+    r.state = Some("absent".into());
+    let (rc, log) = run_logged_aws(apply_script(&r), "missing");
+    assert_eq!(rc, 0, "{log}");
+    assert!(!log.contains("delete-queue"), "{log}");
+    assert!(log.contains("queue=gh-agents absent"), "{log}");
 }
