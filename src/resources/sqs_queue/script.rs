@@ -35,13 +35,55 @@ pub fn check_script(resource: &Resource) -> String {
     )
 }
 
+/// The state-query reads for what apply converges beyond the three numeric attributes: one
+/// line per declared tag, and the redrive policy when a DLQ is declared. Each is appended to
+/// `$extra`; a failed read exits 2. Empty when the declaration has neither, so that queue's
+/// output (and its state hash) stays as it was. Undeclared tags and policies are not read:
+/// apply never removes them.
+fn state_extras(s: &super::SqsQueue) -> String {
+    let r = sh_squote(&s.region);
+    let read = |call: &str, query: &str, label: &str, failed: &str| {
+        format!(
+            r#"cur="$(aws sqs {call} --queue-url "$url" --region {r} {query} --output text)" || {{ echo '{failed}' >&2; exit 2; }}
+extra="$extra"{label}"$cur"'
+'
+"#,
+            label = sh_squote(label),
+        )
+    };
+    let mut out: String = s
+        .tags
+        .keys()
+        .map(|k| {
+            let query = format!("--query {}", sh_squote(&format!("Tags.\"{k}\"")));
+            let label = format!("tag:{k}=");
+            read("list-queue-tags", &query, &label, "tags-read-failed")
+        })
+        .collect();
+    if s.dlq.is_some() {
+        out.push_str(&read(
+            "get-queue-attributes",
+            "--attribute-names RedrivePolicy --query Attributes.RedrivePolicy",
+            "redrive=",
+            "redrive-read-failed",
+        ));
+    }
+    out
+}
+
 /// Read-only state of one queue: `present=no` when it is absent (state, not an error),
-/// else the three attributes the declaration sets. A lookup or attribute read that is
-/// refused exits 2 and never reports `present=no`.
+/// else the three numeric attributes, then the declared tags and redrive policy as they
+/// are live. A lookup or read that is refused exits 2 and never reports `present=no`.
 pub fn state_query_script(resource: &Resource) -> String {
     let s = match spec_of(resource) {
         Ok(s) => s,
         Err(e) => return reject(&e),
+    };
+    let extras = state_extras(&s);
+    let (reads, report) = if extras.is_empty() {
+        (String::new(), "")
+    } else {
+        (format!("extra=''\n{extras}"), "printf '%s' \"$extra\"\n")
     };
     format!(
         "LC_ALL=C; export LC_ALL\n\
@@ -56,7 +98,9 @@ pub fn state_query_script(resource: &Resource) -> String {
          rm -f \"$errf\"; echo 'queue-attributes-malformed' >&2; exit 2\n    \
          fi\n    \
          rm -f \"$errf\"\n    \
+         {reads}\
          echo {prefix}\" present=yes visibility_timeout_s=$1 retention_s=$2 receive_wait_s=$3\"\n  \
+         {report}\
          else\n    \
          cat \"$errf\" >&2; rm -f \"$errf\"; echo 'queue-attributes-failed' >&2; exit 2\n  \
          fi\n\

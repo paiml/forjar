@@ -3,7 +3,7 @@
 use super::*;
 use crate::core::types::{ResourceType, SqsSpec};
 
-fn res() -> Resource {
+pub(super) fn res() -> Resource {
     let sqs = SqsSpec {
         queue: Some("gh-agents".into()),
         region: Some("us-east-1".into()),
@@ -285,7 +285,7 @@ fn state_query_empty_attributes_is_an_error_never_present() {
 /// NonExistentQueue; `present` answers it with the queue URL and attributes that match
 /// the declaration (30, 345600, 0).
 #[cfg(unix)]
-fn run_logged_aws(script: String, mode: &str) -> (i32, String) {
+pub(super) fn run_logged_aws(script: String, mode: &str) -> (i32, String) {
     use std::os::unix::fs::PermissionsExt;
     // One dir per call: parallel tests with the same mode must not share a script or log.
     static SEQ: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
