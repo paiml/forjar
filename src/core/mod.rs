@@ -47,6 +47,7 @@ pub mod purifier;
 mod purifier_sec005_tests;
 mod purifier_sec017;
 pub mod quality_gate;
+pub mod rdf;
 pub mod recipe;
 pub mod remediate;
 pub mod resolver;
