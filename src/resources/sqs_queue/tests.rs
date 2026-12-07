@@ -305,15 +305,14 @@ fn run_logged_aws(script: String, mode: &str) -> (i32, String) {
          printf '%s\\n' \"$*\" >> \"$FAKE_LOG\"\n\
          case \"$2\" in\n  \
          get-queue-url)\n    \
-         case \"$*\" in *gh-dlq*) echo https://sqs.us-east-1.amazonaws.com/1/gh-dlq; exit 0;; esac\n    \
-         if [ \"$FAKE_AWS\" = missing ]; then\n      \
-         echo 'An error occurred (AWS.SimpleQueueService.NonExistentQueue) when calling the GetQueueUrl operation' >&2; exit 254\n    \
-         fi\n    \
+         case \"$*\" in *gh-dlq*) case \"$FAKE_AWS\" in *dlq_missing*) echo 'An error occurred (AWS.SimpleQueueService.NonExistentQueue) when calling the GetQueueUrl operation' >&2; exit 254;; esac; echo https://sqs.us-east-1.amazonaws.com/1/gh-dlq; exit 0;; esac\n    \
+         case \"$FAKE_AWS\" in missing*) echo 'An error occurred (AWS.SimpleQueueService.NonExistentQueue) when calling the GetQueueUrl operation' >&2; exit 254;; esac\n    \
          echo https://sqs.us-east-1.amazonaws.com/1/gh-agents; exit 0;;\n  \
-         get-queue-attributes) case \"$*\" in *QueueArn*) echo arn:aws:sqs:us-east-1:1:gh-dlq; exit 0;; esac; printf '30\\t345600\\t0\\n'; exit 0;;\n  \
+         get-queue-attributes) case \"$*\" in *QueueArn*) [ \"$FAKE_AWS\" = dlq_arn_fail ] && { echo boom >&2; exit 255; }; echo arn:aws:sqs:us-east-1:1:gh-dlq; exit 0;; *RedrivePolicy*) case \"$FAKE_AWS\" in redrive_match) echo '{\"deadLetterTargetArn\":\"arn:aws:sqs:us-east-1:1:gh-dlq\",\"maxReceiveCount\":5}'; exit 0;; redrive_read_fail) echo boom >&2; exit 255;; *) echo None; exit 0;; esac;; esac; printf '30\\t345600\\t0\\n'; exit 0;;\n  \
          create-queue) echo https://sqs.us-east-1.amazonaws.com/1/gh-agents; exit 0;;\n  \
          list-queue-tags) if [ \"$FAKE_TAG\" = FAIL ]; then echo boom >&2; exit 1; fi; printf '%s\\n' \"$FAKE_TAG\"; exit 0;;\n  \
-         set-queue-attributes|delete-queue|tag-queue) exit 0;;\n  \
+         set-queue-attributes) case \"$FAKE_AWS\" in *set_fail*) echo boom >&2; exit 255;; esac; exit 0;;\n  \
+         delete-queue|tag-queue) exit 0;;\n  \
          *) exit 255;;\n\
          esac\n",
     )
@@ -477,4 +476,89 @@ fn present_queue_without_the_redrive_policy_gets_it_written() {
     assert!(log.contains("set-queue-attributes"), "{log}");
     assert!(log.contains("maxReceiveCount"), "{log}");
     assert!(log.contains("queue=gh-agents changed=redrive"), "{log}");
+}
+
+#[cfg(unix)]
+#[test]
+fn present_queue_with_a_matching_redrive_policy_makes_no_writes() {
+    let mut r = res();
+    r.sqs.dlq = Some("gh-dlq".into());
+    r.sqs.max_receive = Some(5);
+    let (rc, log) = run_logged_aws(apply_script(&r), "redrive_match");
+    assert_eq!(rc, 0, "{log}");
+    assert!(!log.contains("set-queue-attributes"), "{log}");
+    assert!(log.contains("queue=gh-agents unchanged"), "{log}");
+}
+
+#[cfg(unix)]
+#[test]
+fn present_queue_redrive_read_failure_exits_two_and_writes_nothing() {
+    let mut r = res();
+    r.sqs.dlq = Some("gh-dlq".into());
+    r.sqs.max_receive = Some(5);
+    let (rc, log) = run_logged_aws(apply_script(&r), "redrive_read_fail");
+    assert_eq!(rc, 2, "{log}");
+    assert!(!log.contains("set-queue-attributes"), "{log}");
+    assert!(log.contains("redrive-read-failed"), "{log}");
+}
+
+#[cfg(unix)]
+#[test]
+fn present_queue_redrive_write_failure_exits_two() {
+    let mut r = res();
+    r.sqs.dlq = Some("gh-dlq".into());
+    r.sqs.max_receive = Some(5);
+    let (rc, log) = run_logged_aws(apply_script(&r), "set_fail");
+    assert_eq!(rc, 2, "{log}");
+    assert!(log.contains("set-redrive-failed"), "{log}");
+}
+
+#[cfg(unix)]
+#[test]
+fn create_with_a_redrive_write_failure_exits_two() {
+    let mut r = res();
+    r.sqs.dlq = Some("gh-dlq".into());
+    r.sqs.max_receive = Some(5);
+    let (rc, log) = run_logged_aws(apply_script(&r), "missing_set_fail");
+    assert_eq!(rc, 2, "{log}");
+    assert!(log.contains("create-queue"), "{log}");
+    assert!(log.contains("set-redrive-failed"), "{log}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_missing_dlq_exits_two_before_any_create_or_write() {
+    let mut r = res();
+    r.sqs.dlq = Some("gh-dlq".into());
+    r.sqs.max_receive = Some(5);
+    let (rc, log) = run_logged_aws(apply_script(&r), "missing_dlq_missing");
+    assert_eq!(rc, 2, "{log}");
+    assert!(log.contains("dlq-lookup-failed"), "{log}");
+    assert!(!log.contains("create-queue"), "{log}");
+    assert!(!log.contains("set-queue-attributes"), "{log}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_missing_dlq_on_a_present_queue_exits_two_before_any_write() {
+    let mut r = res();
+    r.sqs.dlq = Some("gh-dlq".into());
+    r.sqs.max_receive = Some(5);
+    let (rc, log) = run_logged_aws(apply_script(&r), "present_dlq_missing");
+    assert_eq!(rc, 2, "{log}");
+    assert!(log.contains("dlq-lookup-failed"), "{log}");
+    assert!(!log.contains("set-queue-attributes"), "{log}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_failed_dlq_arn_read_exits_two_before_any_write() {
+    let mut r = res();
+    r.sqs.dlq = Some("gh-dlq".into());
+    r.sqs.max_receive = Some(5);
+    let (rc, log) = run_logged_aws(apply_script(&r), "dlq_arn_fail");
+    assert_eq!(rc, 2, "{log}");
+    assert!(log.contains("dlq-lookup-failed"), "{log}");
+    assert!(!log.contains("set-queue-attributes"), "{log}");
+    assert!(!log.contains("create-queue"), "{log}");
 }
