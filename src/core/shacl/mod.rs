@@ -260,11 +260,11 @@ fn check_bounds(vals: &[Term], c: &Constraint, fail: &mut impl FnMut(&'static st
     match c {
         Constraint::MinInclusive(min) => vals
             .iter()
-            .filter(|v| !parse_int(v).is_some_and(|n| n >= *min))
+            .filter(|v| parse_int(v).is_none_or(|n| n < *min))
             .for_each(|v| fail("sh:minInclusive", format!("{} < {min}", v.text()))),
         Constraint::MaxInclusive(max) => vals
             .iter()
-            .filter(|v| !parse_int(v).is_some_and(|n| n <= *max))
+            .filter(|v| parse_int(v).is_none_or(|n| n > *max))
             .for_each(|v| fail("sh:maxInclusive", format!("{} > {max}", v.text()))),
         _ => {}
     }
