@@ -86,6 +86,10 @@ const HEX_TO_B64_HELPER: &str = r#"hex_to_b64() {
 /// zipping, create the deterministic `bootstrap` zip (mode 0755, mtime 1980-01-01,
 /// `zip -X -D`), and bind `zip_out` and `local_sha` (base64 SHA-256).
 ///
+/// Remaps checkout, crate, and `$work` (`--target-dir`) paths via `--remap-path-prefix`
+/// so debug/panic paths stay reproducible across `mktemp -d` workspaces (note: `env!("OUT_DIR")`
+/// string literals are not remapped by rustc).
+///
 /// Requires `PRELUDE_HELPERS` to have been emitted earlier in the script.
 pub(crate) fn build_and_package_snippet(s: &LambdaFunction) -> String {
     let target = musl_target(&s.arch).unwrap_or("x86_64-unknown-linux-musl");
@@ -100,7 +104,7 @@ pub(crate) fn build_and_package_snippet(s: &LambdaFunction) -> String {
         "{HEX_TO_B64_HELPER}\
          checkout=\"$(pwd -P)\" || die 'checkout-pwd-failed'\n\
          cdir=\"$(cd {crate_q} && pwd -P)\" || die 'lambda-crate-missing'\n\
-         build_flags=\"-C relocation-model=static --remap-path-prefix=${{checkout}}=/forjar-src --remap-path-prefix=${{cdir}}=/forjar-src\"\n\
+         build_flags=\"-C relocation-model=static --remap-path-prefix=${{checkout}}=/forjar-src --remap-path-prefix=${{cdir}}=/forjar-src --remap-path-prefix=${{work}}=/forjar-build\"\n\
          if [ -n \"${{RUSTFLAGS:-}}\" ]; then\n  \
          rflags=\"${{RUSTFLAGS}} ${{build_flags}}\"\n\
          else\n  \

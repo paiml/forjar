@@ -1,6 +1,9 @@
 //! Unit and post-resolution validation tests for `lambda_function` (W08b #1659).
 
-use super::artifact::{code_sha256_b64, elf_machine_regex, musl_target, FIXED_MTIME_TOUCH};
+use super::artifact::{
+    build_and_package_snippet, code_sha256_b64, elf_machine_regex, musl_target, FIXED_MTIME_TOUCH,
+    PRELUDE_HELPERS,
+};
 use super::*;
 use crate::core::codegen;
 use crate::core::parser::{parse_config, validate_config};
@@ -87,6 +90,15 @@ fn check_script_embeds_build_remap_elf_zip_and_aws_commands() {
     assert!(s.contains("-C relocation-model=static"), "{s}");
     assert!(s.contains("unset CARGO_ENCODED_RUSTFLAGS"), "{s}");
     assert!(s.contains("--remap-path-prefix="), "{s}");
+    assert!(
+        s.contains("--remap-path-prefix=${work}=/forjar-build"),
+        "{s}"
+    );
+    let snippet = build_and_package_snippet(&spec_of(&sample_resource("x86_64")).expect("valid"));
+    assert!(
+        snippet.contains("--remap-path-prefix=${work}=/forjar-build"),
+        "{snippet}"
+    );
     assert!(s.contains("readelf -h"), "{s}");
     assert!(s.contains("readelf -l"), "{s}");
     assert!(s.contains("readelf -d"), "{s}");
@@ -207,4 +219,99 @@ fn apply_script_refuses_cleanly_for_valid_and_invalid_specs() {
     assert!(out.stdout.is_empty(), "{script}");
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(err.contains("REFUSED:"), "{err}");
+}
+
+#[cfg(unix)]
+#[test]
+fn build_remaps_work_target_dir_for_deterministic_code_sha256() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let root = std::env::temp_dir().join(format!("forjar-lambda-remap-{}", std::process::id()));
+    let bin_dir = root.join("bin");
+    let checkout = root.join("repo");
+    let tdirs_log = root.join("tdirs.log");
+    std::fs::create_dir_all(&bin_dir).expect("mkdir bin");
+    std::fs::create_dir_all(checkout.join("crates/receiver")).expect("mkdir crate");
+
+    let write_exe = |name: &str, body: &str| {
+        let p = bin_dir.join(name);
+        std::fs::write(&p, body).expect("write exe");
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    };
+
+    // Fake cargo embeds `--target-dir` into the built binary UNLESS
+    // `--remap-path-prefix=<work>=/forjar-build` is present in RUSTFLAGS.
+    write_exe(
+        "cargo",
+        "#!/bin/sh\n\
+         target=''\nbin=''\ntdir='target'\n\
+         while [ \"$#\" -gt 0 ]; do\n\
+           case \"$1\" in\n\
+             --target) target=\"$2\"; shift 2;;\n\
+             --target-dir) tdir=\"$2\"; shift 2;;\n\
+             --bin) bin=\"$2\"; shift 2;;\n\
+             *) shift;;\n\
+           esac\n\
+         done\n\
+         printf '%s\\n' \"$tdir\" >> \"$FAKE_TDIRS\"\n\
+         work_dir=\"${tdir%/target}\"\n\
+         out=\"${tdir}/${target}/release/${bin}\"\n\
+         mkdir -p \"$(dirname \"$out\")\"\n\
+         case \" ${RUSTFLAGS:-} \" in\n\
+           *\" --remap-path-prefix=${work_dir}=/forjar-build \"*)\n\
+             printf 'elf:/forjar-build/target\\n' > \"$out\";;\n\
+           *)\n\
+             printf 'elf:%s\\n' \"$tdir\" > \"$out\";;\n\
+         esac\n\
+         chmod 0644 \"$out\"\n",
+    );
+    write_exe(
+        "readelf",
+        "#!/bin/sh\n\
+         case \"$1\" in\n\
+           -h) echo '  Machine:                           AArch64';;\n\
+           -l) echo '  LOAD 0x0 0x0 0x0 0x1 0x1 R E 0x1000';;\n\
+           -d) echo 'There is no dynamic section in this file.';;\n\
+         esac\n",
+    );
+
+    let spec = spec_of(&sample_resource("arm64")).expect("valid");
+    let script = format!(
+        "{PRELUDE_HELPERS}{}printf '%s\\n' \"$local_sha\"\n",
+        build_and_package_snippet(&spec),
+    );
+    let path_env = format!(
+        "{}:{}",
+        bin_dir.display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    let run_once = || {
+        let out = std::process::Command::new("sh")
+            .args(["-c", &script])
+            .current_dir(&checkout)
+            .env("PATH", &path_env)
+            .env("FAKE_TDIRS", &tdirs_log)
+            .output()
+            .expect("sh runs");
+        assert!(
+            out.status.success(),
+            "build failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    };
+
+    let sha1 = run_once();
+    let sha2 = run_once();
+    let tdirs = std::fs::read_to_string(&tdirs_log).expect("read tdirs");
+    let lines: Vec<&str> = tdirs.lines().collect();
+    let _ = std::fs::remove_dir_all(&root);
+
+    assert_eq!(lines.len(), 2, "expected two runs: {tdirs}");
+    assert_ne!(lines[0], lines[1], "each run must use a distinct mktemp -d");
+    assert_eq!(sha1.len(), 44, "base64 SHA-256 must be 44 chars: {sha1}");
+    assert_eq!(
+        sha1, sha2,
+        "CodeSha256 must match across distinct $work dirs"
+    );
 }
