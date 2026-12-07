@@ -57,7 +57,7 @@ fn env_drift_snippet(s: &LambdaFunction, qualifier: Option<&str>, flag: &str) ->
     };
     let mut out = format!(
         "env_count=\"$(aws lambda get-function-configuration --function-name {fn_q}{qual_arg} \
-         --region {region_q} --query 'length(Environment.Variables)' --output text 2>\"$errf\")\" \
+         --region {region_q} --query 'length(Environment.Variables || `{{}}`)' --output text 2>\"$errf\")\" \
          || {{ show_err; die 'lambda-env-read-failed'; }}\n\
          if [ \"$env_count\" = None ] || [ -z \"$env_count\" ]; then\n  \
          env_count=0\n\

@@ -260,3 +260,40 @@ fn apply_env_value_none_detects_missing_key_with_same_count_then_converges() {
     );
     assert!(!has_aws_write(&calls2), "expected 0 writes:\n{calls2}");
 }
+
+#[test]
+fn apply_no_env_function_converges_and_adds_first_env_var() {
+    let h = StatefulHarness::new("no-env");
+    let mut r = sample_resource("arm64");
+    assert!(r.lambda.lambda_env.is_empty());
+
+    // Initial create of a function with no env vars.
+    let (rc, out, err, _) = h.run_with(&apply_script(&r), &[]);
+    assert_eq!(rc, 0, "stdout={out}\nstderr={err}");
+    assert_eq!(h.alias_ver("live").as_deref(), Some("1"));
+
+    // Second apply of no-env function prints lambda-unchanged with 0 AWS writes.
+    let (rc2, out2, err2, calls2) = h.run_with(&apply_script(&r), &[]);
+    assert_eq!(rc2, 0, "stdout={out2}\nstderr={err2}\ncalls={calls2}");
+    assert!(
+        out2.contains("lambda-unchanged:gh-receiver:live:1"),
+        "{out2}"
+    );
+    assert!(!has_aws_write(&calls2), "expected 0 writes:\n{calls2}");
+
+    // Adding the first env var updates config, advances alias, and converges on repeat apply.
+    r.lambda.lambda_env.insert("FIRST_KEY".into(), "v1".into());
+    let (rc3, out3, err3, calls3) = h.run_with(&apply_script(&r), &[]);
+    assert_eq!(rc3, 0, "stdout={out3}\nstderr={err3}\ncalls={calls3}");
+    assert!(calls3.contains("update-function-configuration"), "{calls3}");
+    assert!(calls3.contains(r#""FIRST_KEY":"v1""#), "{calls3}");
+    assert_eq!(h.alias_ver("live").as_deref(), Some("2"));
+
+    let (rc4, out4, err4, calls4) = h.run_with(&apply_script(&r), &[]);
+    assert_eq!(rc4, 0, "stdout={out4}\nstderr={err4}");
+    assert!(
+        out4.contains("lambda-unchanged:gh-receiver:live:2"),
+        "{out4}"
+    );
+    assert!(!has_aws_write(&calls4), "expected 0 writes:\n{calls4}");
+}

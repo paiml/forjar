@@ -161,7 +161,14 @@ case "$op" in
     fi
     case "$query" in
       FunctionName) printf '%s\n' "$fn";;
-      'length(Environment.Variables)') json_env_query '__LEN__' "$st/${slot}.env";;
+      'length(Environment.Variables)')
+        if [ "$(json_env_query '__LEN__' "$st/${slot}.env")" = 0 ]; then
+          echo 'In function length(), invalid type for value: None, expected one of: ['"'"'string'"'"', '"'"'array'"'"', '"'"'object'"'"']' >&2
+          exit 255
+        fi
+        json_env_query '__LEN__' "$st/${slot}.env";;
+      'length(Environment.Variables || `{}`)')
+        json_env_query '__LEN__' "$st/${slot}.env";;
       'contains(keys(Environment.Variables || `{}`), '"'"*"'"')')
         k="${query#*, }"; k="${k%)}"; k="${k#?}"; k="${k%?}"
         json_env_query "__HAS__:${k}" "$st/${slot}.env";;
