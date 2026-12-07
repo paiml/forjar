@@ -20,8 +20,10 @@ cp src.bin "$out"
 chmod 0644 "$out"
 "#;
 
-const FAKE_ZIP: &str = r#"#!/bin/sh
-while [ $# -gt 0 ] && [ "$1" != "${1#-}" ]; do shift; done
+/// Hermetic fake `zip` shim validating the exact deterministic `-q -X -D` flags.
+pub(super) const FAKE_ZIP: &str = r#"#!/bin/sh
+[ "$1" = "-q" ] && [ "$2" = "-X" ] && [ "$3" = "-D" ] || { echo "unexpected zip flags: $*" >&2; exit 2; }
+shift 3
 out="$1"; shift
 cat "$@" > "$out"
 "#;

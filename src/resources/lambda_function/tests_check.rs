@@ -100,13 +100,7 @@ impl FakeEnv {
                 mode = crate::core::shell_escape::sh_squote(readelf_mode),
             ),
         );
-        self.write_exe(
-            "zip",
-            "#!/bin/sh\n\
-             while [ $# -gt 0 ] && [ \"$1\" != \"${1#-}\" ]; do shift; done\n\
-             out=\"$1\"; shift\n\
-             cat \"$@\" > \"$out\"\n",
-        );
+        self.write_exe("zip", super::tests_apply_harness::FAKE_ZIP);
         self.write_exe(
             "aws",
             &format!(
