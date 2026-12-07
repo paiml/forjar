@@ -44,7 +44,7 @@ fn spec_of_applies_defaults_and_preserves_fields() {
 
 #[test]
 fn spec_of_refuses_unsupported_state() {
-    for bad_state in ["absent", "stopped"] {
+    for bad_state in ["stopped", "disabled"] {
         let mut r = sample_resource("arm64");
         r.state = Some(bad_state.into());
         let err = spec_of(&r).unwrap_err().to_string();
@@ -52,7 +52,10 @@ fn spec_of_refuses_unsupported_state() {
     }
     let mut r = sample_resource("arm64");
     r.state = Some("present".into());
-    assert!(spec_of(&r).is_ok());
+    assert!(!spec_of(&r).expect("present").absent);
+
+    r.state = Some("absent".into());
+    assert!(spec_of(&r).expect("absent").absent);
 }
 
 #[test]
@@ -194,17 +197,12 @@ fn resolved_template_bypass_is_blocked_at_resolution_and_codegen() {
 
 #[cfg(unix)]
 #[test]
-fn apply_script_refuses_cleanly_for_valid_and_invalid_specs() {
+fn apply_script_routes_valid_specs_and_refuses_invalid_specs() {
     let valid = sample_resource("arm64");
     let script = codegen::apply_script(&valid).expect("routed");
-    let out = std::process::Command::new("sh")
-        .args(["-c", &script])
-        .output()
-        .expect("sh runs");
-    assert_eq!(out.status.code(), Some(1), "{script}");
-    assert!(out.stdout.is_empty(), "{script}");
-    let err = String::from_utf8_lossy(&out.stderr);
-    assert!(err.contains("W08c"), "{err}");
+    assert!(script.contains("aws lambda create-function"), "{script}");
+    assert!(script.contains("aws lambda update-alias"), "{script}");
+    assert!(script.contains("lambda-published-sha-mismatch"), "{script}");
 
     let invalid = Resource {
         resource_type: ResourceType::LambdaFunction,

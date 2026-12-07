@@ -1,10 +1,10 @@
-//! Script generators for `lambda_function` (W08b #1659).
+//! Script generators for `lambda_function` check and state query (W08b #1659).
 //!
 //! `check_script` builds the static musl binary, checks its ELF header/program headers/dynamic
 //! section before zipping, packages a deterministic `bootstrap` zip, computes its base64
 //! SHA-256 (`CodeSha256`), and compares it plus runtime/handler/arch/role/memory/timeout/tracing
 //! against the live function at `lambda_alias`. `state_query_script` performs the same AWS reads
-//! and prints them in canonical form. `apply_script` remains refused until W08c (#1660).
+//! and prints them in canonical form. `apply_script` lives in `apply.rs` (W08c #1660).
 
 use super::artifact::{build_and_package_snippet, PRELUDE_HELPERS};
 use super::{spec_of, LambdaFunction, HANDLER, RUNTIME, TRACING};
@@ -13,12 +13,12 @@ use crate::core::types::Resource;
 use crate::resources::verdict;
 
 /// JMESPath query returning the 8 observed configuration fields as one tab-separated row.
-const CONFIG_QUERY: &str =
+pub(super) const CONFIG_QUERY: &str =
     "[CodeSha256,Runtime,Handler,Architectures[0],Role,MemorySize,Timeout,TracingConfig.Mode]";
 
 /// Refused declaration: exit 3 (never 0, never 2 which `forjar check` counts as a passing skip,
 /// and distinct from 1 which means drift).
-fn reject(msg: &str) -> String {
+pub(super) fn reject(msg: &str) -> String {
     format!("echo {} >&2; exit 3", sh_squote(&format!("REFUSED: {msg}")))
 }
 
@@ -105,6 +105,31 @@ fn config_assertions(s: &LambdaFunction) -> Vec<String> {
     ]
 }
 
+/// Check `state: absent`: exit 0 when function is absent (`ResourceNotFoundException`),
+/// exit 1 when still present, exit 3 on any other AWS error.
+fn check_absent_script(s: &LambdaFunction) -> String {
+    format!(
+        "{PRELUDE_HELPERS}\
+         if aws lambda get-function-configuration --function-name {fn_q} --region {region_q} \
+         --query FunctionName --output text >/dev/null 2>\"$errf\"; then\n  \
+         echo {drift}\n  \
+         exit 1\n\
+         else\n  \
+         if grep -q '(ResourceNotFoundException)' \"$errf\"; then\n    \
+         echo {ok}\n    \
+         exit 0\n  \
+         else\n    \
+         show_err\n    \
+         die 'lambda-lookup-failed'\n  \
+         fi\n\
+         fi\n",
+        fn_q = sh_squote(&s.function),
+        region_q = sh_squote(&s.region),
+        drift = sh_squote(&format!("lambda-present-drift:{}", s.function)),
+        ok = sh_squote(&format!("lambda-absent:{}", s.function)),
+    )
+}
+
 /// Build the static artifact, verify ELF + deterministic zip + base64 SHA-256, and compare
 /// against AWS Lambda at `lambda_alias`. Exit 0 on full match, 1 on absent/drift, 3 on any
 /// refusal, build/ELF/zip failure, or AWS lookup error (never exit 2).
@@ -113,6 +138,9 @@ pub fn check_script(resource: &Resource) -> String {
         Ok(s) => s,
         Err(e) => return reject(&e.to_string()),
     };
+    if s.absent {
+        return check_absent_script(&s);
+    }
     let absent_marker = sh_squote(&format!("lambda-absent:{}:{}", s.function, s.alias));
     format!(
         "{PRELUDE_HELPERS}{}{}\
@@ -147,14 +175,4 @@ pub fn state_query_script(resource: &Resource) -> String {
         fn_q = sh_squote(&s.function),
         alias_q = sh_squote(&s.alias),
     )
-}
-
-/// Not yet implemented: W08c (#1660) owns publish + alias pointer-last apply.
-/// Still re-validates the resolved spec first so invalid declarations fail with REFUSED (exit 3),
-/// while valid declarations refuse with exit 1 (never 2).
-pub fn apply_script(resource: &Resource) -> String {
-    if let Err(e) = spec_of(resource) {
-        return reject(&e.to_string());
-    }
-    "echo 'REFUSED: lambda_function apply is not implemented yet (W08c #1660)' >&2; exit 1".into()
 }
