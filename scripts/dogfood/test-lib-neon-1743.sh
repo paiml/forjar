@@ -15,6 +15,7 @@
 #   E. lib/window.sh must accept a legitimate empty release window (raw='[]'
 #      with 0 commits since lower) with rc=0 and DOGFOOD_PR_COUNT=0.
 # Run: bash scripts/dogfood/test-lib-neon-1743.sh
+# mutation: in lib/store.sh _dogfood_store_cleanup, replace the `rm -rf -- "${_DF_STORE_JUDGE_ROOT:?}"` line with `:`; A1 then finds the judge root still present and this falsifier exits 1.
 set -u
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 lib="$here/lib"
