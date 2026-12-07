@@ -29,7 +29,10 @@ fn lit(v: &str, dt: &str) -> Term {
 }
 
 fn is_true(local: &str) -> C {
-    prop(local, vec![C::HasValue(lit("true", XSD_BOOL))])
+    prop(
+        local,
+        vec![C::MinCount(1), C::HasValue(lit("true", XSD_BOOL))],
+    )
 }
 
 fn shape(cls: &str, iri: &str, msg: &str, mut cs: Vec<C>) -> Shape {
@@ -73,7 +76,7 @@ pub fn shape_n08() -> Shape {
 pub fn shape_n09() -> Shape {
     let cs = vec![
         is_true("encrypted"),
-        prop("longPollSeconds", vec![C::MinInclusive(1)]),
+        prop("longPollSeconds", vec![C::MinCount(1), C::MinInclusive(1)]),
     ];
     shape("Queue", N09_IRI, "N09: requires encrypted+longPoll>=1", cs)
 }
@@ -88,8 +91,11 @@ pub fn shape_n10() -> Shape {
 pub fn shape_n11() -> Shape {
     let b1 = vec![prop("endpoint", vec![C::MaxCount(0)])];
     let b2 = vec![
-        prop("timeoutSeconds", vec![C::MaxInclusive(10)]),
-        prop("envelope", vec![C::HasValue(lit("trimmed", XSD_STRING))]),
+        prop("timeoutSeconds", vec![C::MinCount(1), C::MaxInclusive(10)]),
+        prop(
+            "envelope",
+            vec![C::MinCount(1), C::HasValue(lit("trimmed", XSD_STRING))],
+        ),
     ];
     let cs = vec![C::Or(vec![b1, b2])];
     shape("Function", N11_IRI, "N11: endpoint timeout<=10+trimmed", cs)
@@ -99,7 +105,7 @@ pub fn shape_n11() -> Shape {
 pub fn shape_n12() -> Shape {
     let cs = vec![prop(
         "ref",
-        vec![C::Pattern("@sha256:[0-9a-f]{64}$".into())],
+        vec![C::MinCount(1), C::Pattern("@sha256:[0-9a-f]{64}$".into())],
     )];
     shape("ImageRef", N12_IRI, "N12: requires @sha256 digest pin", cs)
 }
