@@ -18,10 +18,10 @@ SELF_PATH=$(readlink -f -- "${BASH_SOURCE[0]}") || exit 2
 SCRIPT_DIR=${SELF_PATH%/*}
 DEFAULT_ROOT=${SCRIPT_DIR%/scripts}
 
-_LINT_TMPDIRS=""
+_LINT_TMPDIRS=()
 cleanup_tmpdirs() {
   local d
-  for d in ${_LINT_TMPDIRS}; do
+  for d in ${_LINT_TMPDIRS[@]+"${_LINT_TMPDIRS[@]}"}; do
     if [ -n "${d}" ] && [ -d "${d}" ]; then
       rm -rf -- "${d}"
     fi
@@ -29,6 +29,7 @@ cleanup_tmpdirs() {
 }
 trap cleanup_tmpdirs EXIT
 
+# Sets NEW_TMPDIR. Not echoed: a $(...) caller would lose the cleanup registration.
 mk_tmpdir() {
   local d
   d=$(mktemp -d) || return 2
@@ -39,8 +40,8 @@ mk_tmpdir() {
   case "${d}" in
     *..*) printf 'lint-dp1-dp5-release: refused tmpdir with ..: %s\n' "${d}" >&2; return 2 ;;
   esac
-  _LINT_TMPDIRS="${_LINT_TMPDIRS} ${d}"
-  printf '%s\n' "${d}"
+  _LINT_TMPDIRS+=("${d}")
+  NEW_TMPDIR="${d}"
 }
 
 usage() {
@@ -132,9 +133,12 @@ extract_run_lines() {
         next
       }
       if (job == "") next
-      if (line ~ /^[[:space:]]*(-[[:space:]]+)?run:[[:space:]]*[|>][-+]?[[:space:]]*$/) {
+      if (line ~ /^[[:space:]]*(-[[:space:]]+)?run:[[:space:]]*[|>][-+0-9]*[[:space:]]*$/) {
         in_block = 1
-        block_min_ind = ci + 1
+        # The body is indented past the `run` KEY, not past a leading `- `: sibling
+        # keys of a `- run:` step are not commands.
+        match(line, /run:/)
+        block_min_ind = RSTART
         buf = ""
         next
       }
@@ -150,6 +154,28 @@ extract_run_lines() {
     }
   '
 }
+
+# awk: pure_print(line) is true only for an echo/printf that runs nothing else. A negative
+# check may skip such a line (it is a message); a chained command or a substitution is not
+# one. Positive checks still skip every echo/printf-led line, which fails closed.
+AWK_PURE_PRINT='
+function pure_print(s,   i, n, c, sq, dq) {
+  if (s !~ /^[[:space:]]*(echo|printf)[[:space:]]/) return 0
+  n = length(s)
+  for (i = 1; i <= n; i++) {
+    c = substr(s, i, 1)
+    if (sq) { if (c == "\047") sq = 0; continue }
+    if (c == "\\") { i++; continue }
+    if (c == "\047" && !dq) { sq = 1; continue }
+    if (c == "\"") { dq = !dq; continue }
+    if (c == "`" || (c == "$" && substr(s, i + 1, 1) == "(")) return 0
+    if (dq) continue
+    if (c == "&" && substr(s, i - 1, 1) == ">") continue
+    if (index(";&|()", c)) return 0
+  }
+  return 1
+}
+'
 
 _CHECK_FAILS=0
 fail_msg() {
@@ -225,6 +251,32 @@ check_repo() {
     fail_msg "R283: release.yml permissions must include both contents: write and actions: read (or write)"
   fi
 
+  # 4b. A job-level permissions: block REPLACES the top-level one, so it must grant the
+  #     same. Anything unreadable here (e.g. a flow mapping) grants nothing: fail closed.
+  if ! awk '
+    /^[^[:space:]]/ { in_jobs = ($0 ~ /^jobs:[[:space:]]*$/); job = ""; in_p = 0; next }
+    !in_jobs || /^[[:space:]]*$/ { next }
+    /^  [^[:space:]]/ { job = $1; sub(/:.*/, "", job); in_p = 0; next }
+    /^    [^[:space:]]/ {
+      in_p = 0
+      if ($1 != "permissions:") next
+      declared[job] = 1
+      if (NF == 1) in_p = 1
+      else if ($2 == "write-all") { a[job] = 1; r[job] = 1; w[job] = 1 }
+      else if ($2 == "read-all") { a[job] = 1; r[job] = 1 }
+      next
+    }
+    in_p && $1 == "actions:" && $2 ~ /^(read|write)$/ { a[job] = 1 }
+    in_p && $1 == "contents:" && $2 ~ /^(read|write)$/ { r[job] = 1 }
+    in_p && $1 == "contents:" && $2 == "write" { w[job] = 1 }
+    END {
+      if (declared["verify"] && !(a["verify"] && r["verify"])) exit 1
+      if (declared["publish-release"] && !w["publish-release"]) exit 1
+    }
+  ' <<< "${stripped}"; then
+    fail_msg "R283/DP-5b: a job-level permissions: block drops actions: read (verify) or contents: write (publish-release)"
+  fi
+
   # 5. DP-5a: release.yml must explicitly reject nightly* and build-* tags before release steps.
   if ! awk -F '\t' '
     $1 == "verify" {
@@ -268,7 +320,7 @@ check_repo() {
     $1 == "verify" {
       line = $2
       if (line ~ /^[[:space:]]*(echo|printf)[[:space:]]/) next
-      if (line ~ /actions\/workflows\/ci\.yml\/runs/ && line ~ /branch=main/ && line ~ /head_sha=/) {
+      if (line ~ /actions\/workflows\/ci\.yml\/runs/ && line ~ /branch=main/ && line ~ /[?&]event=push&/ && line ~ /head_sha=/) {
         if (line ~ /\|\|[[:space:]]*(true|:)([[:space:];]|$)/) masked = 1
         else hit_api = 1
       }
@@ -276,14 +328,25 @@ check_repo() {
     }
     END { exit((hit_api && hit_ok && !masked) ? 0 : 1) }
   ' <<< "${run_lines}"; then
-    fail_msg "R283: release.yml verify job must verify a completed green ci.yml run on branch=main for head_sha"
+    fail_msg "R283: release.yml verify job must verify a completed green ci.yml PUSH run on branch=main for head_sha"
+  fi
+
+  # A workflow_dispatch run starts from a branch, so HEAD is not the tag's commit.
+  if ! awk -F '\t' '
+    $1 == "verify" && $2 ~ /^[[:space:]]*TAG_SHA=/ {
+      if ($2 ~ /rev-parse[[:space:]]+--verify[[:space:]]+"refs\/tags\/\$\{RELEASE_TAG\}\^\{commit\}"\)[[:space:]]*$/) hit = 1
+      else other = 1
+    }
+    END { exit((hit && !other) ? 0 : 1) }
+  ' <<< "${run_lines}"; then
+    fail_msg "R283: release.yml verify job must resolve TAG_SHA from refs/tags/\${RELEASE_TAG}, not from HEAD"
   fi
 
   # 8. DP-1 / R311a: ZERO tag-time test/clippy/fmt/coverage/audit ceremony in release.yml.
-  if awk -F '\t' '
+  if awk -F '\t' "${AWK_PURE_PRINT}"'
     {
       line = $2
-      if (line ~ /^[[:space:]]*(echo|printf)[[:space:]]/) next
+      if (pure_print(line)) next
       if (line ~ /(^|[[:space:];&|(])cargo([[:space:]]+\+[^[:space:]]+)?[[:space:]]+(test|nextest|clippy|fmt|llvm-cov|tarpaulin|audit)([[:space:];&|)]|$)/) {
         printf "CEREMONY %s: %s\n", $1, line > "/dev/stderr"
         hit = 1
@@ -299,10 +362,10 @@ check_repo() {
   fi
 
   # 9. DP-5b: release.yml must NEVER set --prerelease (bare or =true) or prerelease: true.
-  if awk -F '\t' '
+  if awk -F '\t' "${AWK_PURE_PRINT}"'
     {
       line = $2
-      if (line ~ /^[[:space:]]*(echo|printf)[[:space:]]/) next
+      if (pure_print(line)) next
       if (line ~ /--prerelease([^=]|=true|$)/) hit = 1
     }
     END { exit(hit ? 0 : 1) }
@@ -319,12 +382,14 @@ check_repo() {
         if (line ~ /\|\|[[:space:]]*(true|:)([[:space:];]|$)/) masked = 1
         else hit_edit = 1
       }
+      if (line ~ /gh[[:space:]]+release[[:space:]]+edit/ && line ~ /--latest=false([[:space:]]|$)/) hit_keep = 1
+      if (line ~ /sort[[:space:]]+-V/) hit_order = 1
       if (line ~ /prerelease=false draft=false/) hit_state = 1
       if (line ~ /releases\/latest/) hit_latest = 1
     }
-    END { exit((hit_edit && hit_state && hit_latest && !masked) ? 0 : 1) }
+    END { exit((hit_edit && hit_keep && hit_order && hit_state && hit_latest && !masked) ? 0 : 1) }
   ' <<< "${run_lines}"; then
-    fail_msg "DP-5b: release.yml publish-release must run gh release edit --draft=false --prerelease=false --latest and verify prerelease=false draft=false + releases/latest"
+    fail_msg "DP-5b: release.yml publish-release must give --latest only to the highest stable vX.Y.Z (sort -V; --latest=false otherwise) and verify prerelease=false draft=false + releases/latest"
   fi
 
   # 11. binary-release.yml (if present): must reject nightly*/build-*, never pass --prerelease
@@ -341,20 +406,20 @@ check_repo() {
     ' <<< "${bin_runs}"; then
       fail_msg "DP-5a: binary-release.yml must reject nightly* and build-* tags"
     fi
-    if awk -F '\t' '
+    if awk -F '\t' "${AWK_PURE_PRINT}"'
       {
         line = $2
-        if (line ~ /^[[:space:]]*(echo|printf)[[:space:]]/) next
+        if (pure_print(line)) next
         if (line ~ /--prerelease([^=]|=true|$)/) hit = 1
       }
       END { exit(hit ? 0 : 1) }
     ' <<< "${bin_runs}"; then
       fail_msg "DP-5b: binary-release.yml must not pass --prerelease on stable backfill releases"
     fi
-    if awk -F '\t' '
+    if awk -F '\t' "${AWK_PURE_PRINT}"'
       {
         line = $2
-        if (line ~ /^[[:space:]]*(echo|printf)[[:space:]]/) next
+        if (pure_print(line)) next
         if (line ~ /--latest([^=]|=true|$)/) hit = 1
       }
       END { exit(hit ? 0 : 1) }
@@ -439,10 +504,10 @@ jobs:
           fi
       - name: Verify main ancestry and clean-room CI provenance
         run: |
-          TAG_SHA=$(git rev-parse HEAD)
+          TAG_SHA=$(git rev-parse --verify "refs/tags/${RELEASE_TAG}^{commit}")
           git fetch --no-tags origin main
           git merge-base --is-ancestor "$TAG_SHA" origin/main
-          gh api "repos/${{ github.repository }}/actions/workflows/ci.yml/runs?branch=main&head_sha=${TAG_SHA}&status=completed&per_page=20" \
+          gh api "repos/${{ github.repository }}/actions/workflows/ci.yml/runs?branch=main&event=push&head_sha=${TAG_SHA}&status=completed&per_page=20" \
             --jq '[.workflow_runs[] | select(.conclusion == "success")] | length'
       - name: Verify package tarball
         run: cargo package --locked --no-verify --workspace
@@ -464,11 +529,21 @@ jobs:
     steps:
       - name: Publish full latest release
         run: |
-          gh release edit "$RELEASE_TAG" \
-            --draft=false \
-            --prerelease=false \
-            --latest \
-            --repo "${{ github.repository }}"
+          published="$(gh api --paginate "repos/${{ github.repository }}/releases?per_page=100" --jq '.[].tag_name')"
+          highest="$(printf '%s\n' "$RELEASE_TAG" "$published" | sort -V | tail -n 1)"
+          if [ "$highest" != "$RELEASE_TAG" ]; then
+            gh release edit "$RELEASE_TAG" \
+              --draft=false \
+              --prerelease=false \
+              --latest=false \
+              --repo "${{ github.repository }}"
+          else
+            gh release edit "$RELEASE_TAG" \
+              --draft=false \
+              --prerelease=false \
+              --latest \
+              --repo "${{ github.repository }}"
+          fi
           state="$(gh release view "$RELEASE_TAG" --repo "${{ github.repository }}" --json isPrerelease,isDraft --jq '"prerelease=\(.isPrerelease) draft=\(.isDraft)"')"
           [ "$state" = "prerelease=false draft=false" ] || exit 1
           latest="$(gh api "repos/${{ github.repository }}/releases/latest" --jq '.tag_name')"
@@ -534,7 +609,8 @@ run_self_test() {
   local base d
   _ST_CASES=0
   _ST_FAILS=0
-  base=$(mk_tmpdir) || exit 2
+  mk_tmpdir || exit 2
+  base="${NEW_TMPDIR}"
 
   # 1. Baseline good fixture must PASS.
   d="${base}/good"
@@ -666,6 +742,80 @@ run_self_test() {
   sed -i '/gh release edit/d' "${d}/.github/workflows/binary-release.yml"
   st_expect_rc "pmat232_binary_release_missing_undraft" 1 "${d}"
 
+  # 23+. Bypasses the guard accepted (review of forjar#1753 at 81ca0217).
+  local rel=".github/workflows/release.yml" bin=".github/workflows/binary-release.yml"
+  local pkg='cargo package --locked --no-verify --workspace'
+
+  d="${base}/echo_chain_ceremony"
+  write_good_fixture "${d}"
+  sed -i "s/run: ${pkg}/run: echo testing \&\& cargo test --locked/" "${d}/${rel}"
+  st_expect_rc "dp1_ceremony_chained_after_echo" 1 "${d}"
+
+  d="${base}/echo_subst_ceremony"
+  write_good_fixture "${d}"
+  sed -i "s/run: ${pkg}/run: echo \"\$(cargo test --locked)\"/" "${d}/${rel}"
+  st_expect_rc "dp1_ceremony_substituted_into_echo" 1 "${d}"
+
+  d="${base}/printf_chain_prerelease"
+  write_good_fixture "${d}"
+  sed -i "s/run: ${pkg}/run: printf pub; gh release create \"\$TAG\" --prerelease/" "${d}/${rel}"
+  st_expect_rc "dp5b_prerelease_chained_after_printf" 1 "${d}"
+
+  d="${base}/echo_chain_bin_latest"
+  write_good_fixture "${d}"
+  sed -i 's/^          esac$/&\n          echo bf \&\& gh release create "$TAG" --latest/' "${d}/${bin}"
+  st_expect_rc "pmat534_latest_chained_after_echo" 1 "${d}"
+
+  d="${base}/echo_message_only"
+  write_good_fixture "${d}"
+  sed -i "s/run: ${pkg}/run: echo \"::error::never pass --prerelease; no cargo test here\" >\&2/" "${d}/${rel}"
+  st_expect_rc "pure_echo_message_is_not_a_command" 0 "${d}"
+
+  local hdr n=0
+  for hdr in '|2' '|-2' '>2' '|2-'; do
+    n=$((n + 1))
+    d="${base}/indent_indicator_${n}"
+    write_good_fixture "${d}"
+    sed -i "s/run: ${pkg}/run: ${hdr}\n          cargo test --locked/" "${d}/${rel}"
+    st_expect_rc "dp1_ceremony_in_block_header_${hdr}" 1 "${d}"
+  done
+
+  d="${base}/sibling_key"
+  write_good_fixture "${d}"
+  sed -i '/merge-base --is-ancestor/d' "${d}/${rel}"
+  sed -i "s/^      - name: Verify package tarball\$/      - run: |\n          true\n        env:\n          NOTE: git merge-base --is-ancestor x origin\/main\n&/" "${d}/${rel}"
+  st_expect_rc "sibling_key_of_dash_run_is_not_a_command" 1 "${d}"
+
+  d="${base}/job_perm_verify"
+  write_good_fixture "${d}"
+  sed -i 's/^  verify:$/  verify:\n    permissions:\n      contents: read/' "${d}/${rel}"
+  st_expect_rc "r283_job_permissions_drop_actions_read" 1 "${d}"
+
+  d="${base}/job_perm_publish"
+  write_good_fixture "${d}"
+  sed -i 's/^  publish-release:$/  publish-release:\n    permissions: read-all/' "${d}/${rel}"
+  st_expect_rc "dp5b_job_permissions_drop_contents_write" 1 "${d}"
+
+  d="${base}/job_perm_ok"
+  write_good_fixture "${d}"
+  sed -i 's/^  verify:$/  verify:\n    permissions:\n      contents: read\n      actions: read/' "${d}/${rel}"
+  st_expect_rc "job_permissions_that_still_grant_both" 0 "${d}"
+
+  d="${base}/no_event_filter"
+  write_good_fixture "${d}"
+  sed -i 's/&event=push//' "${d}/${rel}"
+  st_expect_rc "r283_provenance_accepts_pull_request_runs" 1 "${d}"
+
+  d="${base}/head_not_tag"
+  write_good_fixture "${d}"
+  sed -i 's/TAG_SHA=.*/TAG_SHA=$(git rev-parse HEAD)/' "${d}/${rel}"
+  st_expect_rc "r283_sha_from_head_not_tag" 1 "${d}"
+
+  d="${base}/uncond_latest"
+  write_good_fixture "${d}"
+  sed -i '/--latest=false \\$/d' "${d}/${rel}"
+  st_expect_rc "dp5b_publish_latest_is_unconditional" 1 "${d}"
+
   printf 'lint-dp1-dp5-release --self-test: %s case(s), %s failure(s)\n' "${_ST_CASES}" "${_ST_FAILS}"
   [ "${_ST_FAILS}" -eq 0 ]
 }
@@ -693,7 +843,8 @@ run_falsify_revert() {
   local base snap m_n rc_n=0
   _MUT_CASES=0
   _MUT_FAILS=0
-  base=$(mk_tmpdir) || exit 2
+  mk_tmpdir || exit 2
+  base="${NEW_TMPDIR}"
   snap="${base}/repo"
   mkdir -p "${snap}/.github/workflows" "${snap}/deploy/forjar"
   cp -a "${root}/.github/workflows/." "${snap}/.github/workflows/"

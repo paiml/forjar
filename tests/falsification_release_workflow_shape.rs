@@ -32,6 +32,8 @@ use std::path::{Path, PathBuf};
 #[path = "common/release_write_scan.rs"]
 mod release_write_scan;
 use release_write_scan::{has_v_star_tag_trigger, release_write_findings};
+#[path = "common/release_latest_pointer.rs"]
+mod release_latest_pointer;
 
 fn manifest_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).to_path_buf()

@@ -67,6 +67,8 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
+          # A workflow_dispatch run starts from a branch: build the TAG, never HEAD.
+          ref: refs/tags/${{ env.RELEASE_TAG }}
           fetch-depth: 0
 
       - name: DP-1/DP-5 release guard
@@ -139,13 +141,15 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          TAG_SHA=$(git rev-parse HEAD)
+          TAG_SHA=$(git rev-parse --verify "refs/tags/${RELEASE_TAG}^{commit}")
           git fetch --no-tags origin main
           if ! git merge-base --is-ancestor "$TAG_SHA" origin/main; then
             echo "::error::Tag $RELEASE_TAG ($TAG_SHA) is not an ancestor of origin/main (R283)"
             exit 1
           fi
-          GREEN_RUNS=$(gh api "repos/${{ github.repository }}/actions/workflows/ci.yml/runs?branch=main&head_sha=${TAG_SHA}&status=completed&per_page=20" \
+          # event=push: `branch=` filters head_branch, which a fork's pull_request
+          # from its own `main` also carries.
+          GREEN_RUNS=$(gh api "repos/${{ github.repository }}/actions/workflows/ci.yml/runs?branch=main&event=push&head_sha=${TAG_SHA}&status=completed&per_page=20" \
             --jq '[.workflow_runs[] | select(.conclusion == "success")] | length')
           if [ -z "$GREEN_RUNS" ] || [ "$GREEN_RUNS" -lt 1 ]; then
             echo "::error::No completed green clean-room CI run (ci.yml) on branch=main for $TAG_SHA (R283)"
@@ -269,6 +273,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          ref: refs/tags/${{ env.RELEASE_TAG }}
 
       # The mac's runner environment may point CARGO_TARGET_DIR at a shared
       # directory; put the build back in ./target (RUSTUP_HOME is already private).
@@ -478,6 +484,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          ref: refs/tags/${{ env.RELEASE_TAG }}
 
       - name: Fetch the release checksums (the release is still a DRAFT here)
         env:
@@ -560,20 +568,39 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          # DP-5: a stable vX.Y.Z release must finish as a FULL non-draft,
-          # non-prerelease GitHub Release marked --latest. Any staging draft or
-          # stuck prerelease (e.g. from a retried run) is promoted here.
+          # DP-5: a stable release must finish as a FULL non-draft, non-prerelease
+          # GitHub Release. Any staging draft or stuck prerelease (e.g. from a
+          # retried run) is promoted here. Only the highest published vX.Y.Z takes
+          # --latest: a sub-crate tag or a re-dispatched older tag never moves it
+          # (PMAT-534).
           state="$(gh release view "$RELEASE_TAG" --repo "${{ github.repository }}" --json isPrerelease,isDraft --jq '"prerelease=\(.isPrerelease) draft=\(.isDraft)"')"
           echo "release $RELEASE_TAG before: $state"
-          case "$state" in
-            *"draft=true"*|*"prerelease=true"*)
-              gh release edit "$RELEASE_TAG" \
-                --draft=false \
-                --prerelease=false \
-                --latest \
-                --repo "${{ github.repository }}"
-              ;;
-          esac
+          make_latest=false
+          if [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            published="$(gh api --paginate "repos/${{ github.repository }}/releases?per_page=100" --jq '.[] | select((.draft or .prerelease) | not) | .tag_name')"
+            highest="$(printf '%s\n' "$RELEASE_TAG" "$published" | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1)"
+            if [ "$highest" = "$RELEASE_TAG" ]; then
+              make_latest=true
+            fi
+          fi
+          if [ "$make_latest" = "false" ]; then
+            case "$state" in
+              *"draft=true"*|*"prerelease=true"*)
+                gh release edit "$RELEASE_TAG" \
+                  --draft=false \
+                  --prerelease=false \
+                  --latest=false \
+                  --repo "${{ github.repository }}"
+                ;;
+            esac
+          else
+            # Unconditional for the highest tag, so a stale pointer is repaired.
+            gh release edit "$RELEASE_TAG" \
+              --draft=false \
+              --prerelease=false \
+              --latest \
+              --repo "${{ github.repository }}"
+          fi
           state="$(gh release view "$RELEASE_TAG" --repo "${{ github.repository }}" --json isPrerelease,isDraft --jq '"prerelease=\(.isPrerelease) draft=\(.isDraft)"')"
           echo "release $RELEASE_TAG after: $state"
           if [ "$state" != "prerelease=false draft=false" ]; then
@@ -582,8 +609,12 @@ jobs:
           fi
           latest="$(gh api "repos/${{ github.repository }}/releases/latest" --jq '.tag_name')"
           echo "repos/${{ github.repository }}/releases/latest -> $latest"
-          if [ "$latest" != "$RELEASE_TAG" ]; then
+          if [ "$make_latest" = "true" ] && [ "$latest" != "$RELEASE_TAG" ]; then
             echo "::error::repos/${{ github.repository }}/releases/latest resolves to '$latest', expected '$RELEASE_TAG' (DP-5)"
+            exit 1
+          fi
+          if [ "$make_latest" = "false" ] && [ "$latest" = "$RELEASE_TAG" ]; then
+            echo "::error::repos/${{ github.repository }}/releases/latest resolves to '$RELEASE_TAG', which must not hold it (PMAT-534)"
             exit 1
           fi
 
