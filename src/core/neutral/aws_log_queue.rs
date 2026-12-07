@@ -149,12 +149,33 @@ fn range(v: u32, lo: u32, hi: u32, f: &str) -> Result<u32, E> {
     Err(E::InvalidResource(format!("{f} out of range")))
 }
 
-fn norm_qname(name: &str, fifo: bool) -> Result<String, E> {
-    match (fifo, name.ends_with(".fifo")) {
-        (true, true) | (false, false) => Ok(name.into()),
-        (true, false) => Ok(format!("{name}.fifo")),
-        (false, true) => Err(E::InvalidResource("standard .fifo name".into())),
+fn validate_log_name(raw: &str) -> Result<String, E> {
+    let s = req_name(raw, "log_name")?;
+    let ok = s.len() <= 512
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_' | b'/' | b'#'));
+    if !ok {
+        return Err(E::InvalidResource("invalid log_name".into()));
     }
+    Ok(s)
+}
+
+fn norm_qname(name: &str, fifo: bool) -> Result<String, E> {
+    let full = match (fifo, name.ends_with(".fifo")) {
+        (true, true) | (false, false) => name.to_string(),
+        (true, false) => format!("{name}.fifo"),
+        (false, true) => return Err(E::InvalidResource("standard .fifo name".into())),
+    };
+    let base = full.strip_suffix(".fifo").unwrap_or(&full);
+    let ok = !base.is_empty()
+        && full.len() <= 80
+        && base
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'));
+    if !ok {
+        return Err(E::InvalidResource("invalid queue_name".into()));
+    }
+    Ok(full)
 }
 
 fn req_u32(v: Option<u32>, lo: u32, hi: u32, f: &str) -> Result<u32, E> {
@@ -190,7 +211,7 @@ fn validate_retention(v: Option<u32>) -> Result<u32, E> {
 /// Lower a neutral [`LogSinkSpec`] to an AWS CloudWatch [`AwsLogGroup`].
 pub fn lower_log_group(spec: &LogSinkSpec) -> Result<AwsLogGroup, E> {
     Ok(AwsLogGroup {
-        log_group_name: req_name(spec.log_name.as_deref().unwrap_or(""), "log_name")?,
+        log_group_name: validate_log_name(spec.log_name.as_deref().unwrap_or(""))?,
         retention_in_days: validate_retention(spec.log_retention_days)?,
         encryption: "aws:kms".into(),
         tags: BTreeMap::from([("managed_by".into(), "forjar".into())]),
@@ -227,8 +248,10 @@ pub fn lower_sqs_queue(q: &QueueSpec) -> Result<AwsSqsQueue, E> {
     Ok(AwsSqsQueue {
         queue_name: norm_qname(&raw, fifo)?,
         fifo_queue: fifo,
-        visibility_timeout_s: range(q.queue_ack_timeout_s.unwrap_or(30), 1, 43_200, "ack")?,
+        // AWS SQS VisibilityTimeout allows 0..=43_200 seconds; default 30s.
+        visibility_timeout_s: range(q.queue_ack_timeout_s.unwrap_or(30), 0, 43_200, "ack")?,
         retention_s: range(q.queue_retention_s.unwrap_or(345_600), 60, 1_209_600, "ret")?,
+        // FJ-SERVERLESS-001 defaults long polling to 20s (max SQS ReceiveMessageWaitTimeSeconds).
         receive_wait_time_s: range(q.queue_long_poll_s.unwrap_or(20), 0, 20, "long_poll")?,
         sse_enabled: q.queue_encrypted.unwrap_or(true),
         deduplication: q.queue_dedup.clone(),

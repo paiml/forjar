@@ -199,14 +199,28 @@ fn refusals_and_read_errors() {
         ("l3", "type: log_sink\nlog_name: a\nlog_retention_days: 0"),
         ("l4", "type: log_sink\nlog_name: a\nlog_retention_days: 2"),
         ("l5", "type: log_sink\nlog_name: a\nlog_retention_days: 366"),
+        (
+            "l6",
+            "type: log_sink\nlog_name: 'bad!log'\nlog_retention_days: 30",
+        ),
         ("q1", "type: queue\nqueue_name: 'a b'"),
         ("q2", "type: queue\nqueue_name: s.fifo"),
+        ("q3", "type: queue\nqueue_name: 'my!queue'"),
+        (
+            "q4",
+            "type: queue\nqueue_name: '.fifo'\nqueue_ordered: true",
+        ),
     ];
     for (id, y) in log_bad {
         assert!(matches!(p.plan(&mk(id, y)), Err(E::InvalidResource(_))));
     }
+    assert!(p
+        .render(&mk(
+            "v0",
+            "type: queue\nqueue_name: q0\nqueue_ack_timeout_s: 0"
+        ))
+        .is_ok());
     let q_bad = [
-        "queue_ack_timeout_s: 0",
         "queue_ack_timeout_s: 43201",
         "queue_retention_s: 59",
         "queue_long_poll_s: 21",
