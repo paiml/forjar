@@ -115,6 +115,32 @@ fn resolve_extended_fields(
     Ok(())
 }
 
+/// W08a: `lambda_function` fields, env keys and values included.
+fn resolve_lambda_fields(
+    l: &mut crate::core::types::LambdaSpec,
+    params: &HashMap<String, serde_yaml_ng::Value>,
+    machines: &indexmap::IndexMap<String, Machine>,
+    secrets: &SecretsConfig,
+) -> Result<(), String> {
+    for field in [
+        &mut l.lambda_function,
+        &mut l.lambda_region,
+        &mut l.lambda_arch,
+        &mut l.lambda_crate,
+        &mut l.lambda_bin,
+        &mut l.lambda_role,
+        &mut l.lambda_alias,
+    ] {
+        *field = resolve_opt(field, params, machines, secrets)?;
+    }
+    let resolve = |v: &str| resolve_template_with_secrets(v, params, machines, secrets);
+    l.lambda_env = std::mem::take(&mut l.lambda_env)
+        .iter()
+        .map(|(k, v)| Ok((resolve(k)?, resolve(v)?)))
+        .collect::<Result<_, String>>()?;
+    Ok(())
+}
+
 /// Resolve the build, isolation and overlay fields.
 ///
 /// FJ-2721 (PMAT-199): these were all silently unresolved — a hand-maintained
@@ -194,6 +220,8 @@ fn resolve_build_and_overlay_fields(
     // PMAT-1242: s3_bucket names reach the aws command line.
     r.s3.bucket = resolve_opt(&r.s3.bucket, params, machines, secrets)?;
     r.s3.region = resolve_opt(&r.s3.region, params, machines, secrets)?;
+    // W08a: every lambda_function string reaches the aws or cargo command line.
+    resolve_lambda_fields(&mut r.lambda, params, machines, secrets)?;
     // W04: sqs_queue names and region reach the aws command line.
     r.sqs.queue = resolve_opt(&r.sqs.queue, params, machines, secrets)?;
     r.sqs.region = resolve_opt(&r.sqs.region, params, machines, secrets)?;

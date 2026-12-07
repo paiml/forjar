@@ -229,6 +229,7 @@ fn every_dispatchable_type_elevates_all_three_or_none() {
         ResourceType::CloudInstance,
         ResourceType::S3Bucket,
         ResourceType::SqsQueue,
+        ResourceType::LambdaFunction,
         ResourceType::AmiBake,
         ResourceType::IamRole,
         ResourceType::Ec2SpotSeat,

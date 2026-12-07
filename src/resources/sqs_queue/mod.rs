@@ -8,6 +8,8 @@ mod script;
 #[cfg(test)]
 mod tests;
 #[cfg(all(test, unix))]
+mod tests_apply;
+#[cfg(all(test, unix))]
 mod tests_state;
 pub use script::{apply_script, check_script, state_query_script};
 
