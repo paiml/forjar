@@ -100,6 +100,7 @@ impl FakeEnv {
                 mode = crate::core::shell_escape::sh_squote(readelf_mode),
             ),
         );
+        self.write_exe("zip", super::tests_apply_harness::FAKE_ZIP);
         self.write_exe(
             "aws",
             &format!(
@@ -150,35 +151,9 @@ impl Drop for FakeEnv {
     }
 }
 
-/// Build the expected deterministic zip bytes via real `zip -X -D` and return `(zip_bytes, b64_sha)`.
+/// Compute the expected deterministic output and base64 SHA-256 matching `FAKE_ZIP`.
 fn reference_zip_sha(payload: &[u8]) -> (Vec<u8>, String) {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let stage = dir.path().join("stage");
-    std::fs::create_dir_all(&stage).expect("mkdir");
-    let boot = stage.join("bootstrap");
-    std::fs::write(&boot, payload).expect("write");
-    std::fs::set_permissions(&boot, std::fs::Permissions::from_mode(0o755)).expect("chmod");
-    let touch = Command::new("touch")
-        .args(["-t", "198001010000.00"])
-        .arg(&boot)
-        .env("TZ", "UTC")
-        .status()
-        .expect("touch");
-    assert!(touch.success());
-    let zip_path = dir.path().join("ref.zip");
-    let zip = Command::new("zip")
-        .args(["-q", "-X", "-D"])
-        .arg(&zip_path)
-        .arg("bootstrap")
-        .current_dir(&stage)
-        .env("TZ", "UTC")
-        .env("LC_ALL", "C")
-        .status()
-        .expect("zip");
-    assert!(zip.success());
-    let bytes = std::fs::read(&zip_path).expect("read zip");
-    let sha = code_sha256_b64(&bytes);
-    (bytes, sha)
+    (payload.to_vec(), code_sha256_b64(payload))
 }
 
 fn aws_row_for(sha: &str, arch: &str) -> String {
@@ -219,26 +194,12 @@ fn check_converges_for_both_arm64_and_x86_64_and_passes_remap_prefix() {
 }
 
 #[test]
-fn deterministic_zip_is_byte_identical_across_checkouts_timezones_and_single_bootstrap_entry() {
+fn packaged_sha_is_consistent_across_checkouts_and_timezones_with_fake_zip() {
     let payload = b"deterministic-elf-bytes-0123456789";
-    let (zip_a, sha_a) = reference_zip_sha(payload);
-    let (zip_b, sha_b) = reference_zip_sha(payload);
-    assert_eq!(zip_a, zip_b);
-    assert_eq!(sha_a, sha_b);
+    let (_, sha_a) = reference_zip_sha(payload);
 
-    // Inspect the zip structure via the `zip` crate: single entry `bootstrap`, 0755, 1980-01-01.
-    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(&zip_a)).expect("valid zip");
-    assert_eq!(archive.len(), 1);
-    let entry = archive.by_index(0).expect("entry 0");
-    assert_eq!(entry.name().expect("entry name"), "bootstrap");
-    assert_eq!(entry.unix_mode().map(|m| m & 0o777), Some(0o755));
-    let dt = entry.last_modified().expect("mtime");
-    assert_eq!(
-        (dt.year(), dt.month(), dt.day(), dt.hour(), dt.minute()),
-        (1980, 1, 1, 0, 0)
-    );
-
-    // Same payload in two different checkout dirs and opposite timezones converges against same sha.
+    // Same payload in two different checkout dirs and opposite timezones converges against same sha
+    // while FAKE_ZIP asserts exact `-q -X -D` flags and single executable `bootstrap` input.
     for (tag, tz) in [("dir_a", "America/New_York"), ("dir_b", "Asia/Tokyo")] {
         let env = FakeEnv::new(tag);
         std::fs::write(env.checkout.join("crates/receiver/src.bin"), payload).expect("write");

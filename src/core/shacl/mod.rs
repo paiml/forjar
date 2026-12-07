@@ -1,6 +1,6 @@
 //! In-house SHACL-core subset over an in-memory triple set (FJ-SERVERLESS-001 3.2).
 //!
-//! W11/W12a scope: `targetClass`, property paths (predicate, sequence, inverse),
+//! W11/W12a/W12b scope: `targetClass`, property paths (predicate, sequence, inverse),
 //! `minCount`, `maxCount`, `hasValue`, `in`, `pattern`, `datatype`, `class`,
 //! `minInclusive`, `maxInclusive`, `lessThanOrEquals`, `or`. No SHACL-SPARQL.
 
@@ -8,6 +8,7 @@ use regex::Regex;
 
 pub mod ntriples;
 pub mod shapes_n01_n06;
+pub mod shapes_n07_n12;
 
 pub const RDF_TYPE: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
 pub const XSD_STRING: &str = "http://www.w3.org/2001/XMLSchema#string";
@@ -133,6 +134,13 @@ pub enum Constraint {
     MinInclusive(i64),
     MaxInclusive(i64),
     LessThanOrEquals(String),
+    /// Additional `sh:targetClass` IRI for multi-class shapes.
+    AlsoTargetClass(String),
+    /// Shape IRI and human-readable message attached to violations.
+    ShapeMeta {
+        iri: String,
+        message: String,
+    },
 }
 
 /// A node shape: targets every instance of `target_class` (`sh:targetClass`).
@@ -158,12 +166,35 @@ pub struct Violation {
 pub fn validate(g: &Graph, shapes: &[Shape]) -> Vec<Violation> {
     let mut out = Vec::new();
     for s in shapes {
-        let class = Term::Iri(s.target_class.clone());
-        for focus in g.subjects(RDF_TYPE, &class) {
-            check_node(g, s, &focus, &s.constraints, &mut out);
+        let start = out.len();
+        for focus in &shape_focuses(g, s) {
+            check_node(g, s, focus, &s.constraints, &mut out);
         }
+        annotate_violations(&s.constraints, &mut out[start..]);
     }
     out
+}
+
+fn shape_focuses(g: &Graph, s: &Shape) -> Vec<Term> {
+    let mut focuses = g.subjects(RDF_TYPE, &Term::Iri(s.target_class.clone()));
+    for c in &s.constraints {
+        if let Constraint::AlsoTargetClass(cls) = c {
+            focuses.extend(g.subjects(RDF_TYPE, &Term::Iri(cls.clone())));
+        }
+    }
+    dedup(focuses)
+}
+
+fn annotate_violations(cs: &[Constraint], vs: &mut [Violation]) {
+    let meta = cs.iter().find_map(|c| match c {
+        Constraint::ShapeMeta { iri, message } => Some((iri.as_str(), message.as_str())),
+        _ => None,
+    });
+    if let Some((iri, msg)) = meta {
+        for v in vs {
+            v.message = format!("[{iri}] {msg}: {}", v.message);
+        }
+    }
 }
 
 struct CheckCtx<'a> {
@@ -303,6 +334,9 @@ fn check_numeric_constraints(ctx: &mut CheckCtx<'_>, vals: &[Term], c: &Constrai
 #[cfg(test)]
 #[path = "tests_n01_n06.rs"]
 mod tests_n01_n06;
+#[cfg(test)]
+#[path = "tests_n07_n12.rs"]
+mod tests_n07_n12;
 #[cfg(test)]
 #[path = "tests_shacl.rs"]
 mod tests_shacl;

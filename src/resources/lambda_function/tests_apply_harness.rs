@@ -20,6 +20,15 @@ cp src.bin "$out"
 chmod 0644 "$out"
 "#;
 
+/// Hermetic fake `zip` shim validating exact `-q -X -D` flags and single executable `bootstrap` input.
+pub(super) const FAKE_ZIP: &str = r#"#!/bin/sh
+[ "$1" = "-q" ] && [ "$2" = "-X" ] && [ "$3" = "-D" ] || { echo "unexpected zip flags: $*" >&2; exit 2; }
+shift 3
+out="$1"; shift
+[ "$#" -eq 1 ] && [ "$1" = "bootstrap" ] && [ -x "$1" ] || { echo "unexpected zip input: $*" >&2; exit 2; }
+cat "$1" > "$out"
+"#;
+
 const FAKE_READELF: &str = r#"#!/bin/sh
 mode="${FAKE_READELF:-arm64}"
 case "$1" in
@@ -274,6 +283,7 @@ impl StatefulHarness {
         };
         h.write_exe("cargo", FAKE_CARGO);
         h.write_exe("readelf", FAKE_READELF);
+        h.write_exe("zip", FAKE_ZIP);
         h.write_exe("aws", FAKE_AWS);
         h
     }
