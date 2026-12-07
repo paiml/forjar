@@ -142,22 +142,55 @@ impl From<AwsAdapterError> for ProviderError {
     }
 }
 
+/// Extract the AWS error code from standard AWS CLI stderr (`An error occurred (Code)` or `Code:`).
+fn extract_aws_error_code(stderr: &str) -> Option<&str> {
+    if let Some((_, rest)) = stderr.split_once("An error occurred (") {
+        if let Some((code, _)) = rest.split_once(')') {
+            let code = code.trim();
+            if !code.is_empty() {
+                return Some(code);
+            }
+        }
+    }
+    let first = stderr.trim().lines().next()?;
+    let (head, _) = first.split_once(':')?;
+    let tok = head.trim();
+    if !tok.is_empty() && tok.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+        return Some(tok);
+    }
+    None
+}
+
 /// Classify an AWS CLI/SDK stderr payload into a typed [`AwsErrorKind`].
 pub fn classify_stderr(stderr: &str) -> AwsErrorKind {
     use AwsErrorKind as K;
-    let nf = "ResourceNotFoundException|NonExistentQueue|QueueDoesNotExist|NoSuchEntity";
-    let deny = "AccessDenied|UnauthorizedOperation|ExpiredToken|InvalidClientTokenId";
-    let throt = "Throttling|TooManyRequestsException|RequestLimitExceeded|SlowDown";
-    let net = "Could not connect|Connection reset|timed out|ServiceUnavailable|InternalFailure";
-    [
-        (nf, K::NotFound),
-        (deny, K::AccessDenied),
-        (throt, K::Throttled),
-        (net, K::Transport),
-    ]
-    .into_iter()
-    .find(|(p, _)| p.split('|').any(|t| stderr.contains(t)))
-    .map_or(K::Backend, |(_, k)| k)
+    if let Some(code) = extract_aws_error_code(stderr) {
+        return match code {
+            "ResourceNotFoundException"
+            | "NonExistentQueue"
+            | "QueueDoesNotExist"
+            | "NoSuchEntity" => K::NotFound,
+            "AccessDenied"
+            | "AccessDeniedException"
+            | "UnauthorizedOperation"
+            | "ExpiredToken"
+            | "ExpiredTokenException"
+            | "InvalidClientTokenId" => K::AccessDenied,
+            "Throttling"
+            | "ThrottlingException"
+            | "TooManyRequestsException"
+            | "RequestLimitExceeded"
+            | "RequestThrottled"
+            | "SlowDown" => K::Throttled,
+            "ServiceUnavailable" | "InternalFailure" => K::Transport,
+            _ => K::Backend,
+        };
+    }
+    let net = ["Could not connect", "Connection reset", "timed out"];
+    if net.iter().any(|t| stderr.contains(t)) {
+        return K::Transport;
+    }
+    K::Backend
 }
 
 /// Hermetic command execution seam for AWS CLI/SDK adapters.
@@ -213,7 +246,10 @@ pub struct AwsCliAdapter<R: AwsCommandRunner> {
 }
 
 fn require_arg(svc: AwsService, op: &str, val: &str) -> Result<(), AwsAdapterError> {
-    if val.trim().is_empty() || val.chars().any(char::is_control) {
+    if val.is_empty()
+        || val.starts_with('-')
+        || val.chars().any(|c| c.is_control() || c.is_whitespace())
+    {
         let (k, m) = (AwsErrorKind::InvalidInput, "invalid resource identifier");
         return Err(AwsAdapterError::new(k, svc, op, m));
     }
@@ -240,13 +276,13 @@ impl<R: AwsCommandRunner> AwsCliAdapter<R> {
         &self.runner
     }
 
-    /// Execute an AWS command and decode its JSON stdout, classifying stderr on non-zero exit.
-    pub fn execute_json(
+    fn execute_json(
         &self,
         svc: AwsService,
         op: &str,
         args: &[&str],
         res: Option<&str>,
+        allow_empty: bool,
     ) -> Result<Value, AwsAdapterError> {
         let (r, e) = (self.region.clone(), self.endpoint_url.clone());
         let args = args.iter().map(|s| (*s).to_owned()).collect();
@@ -263,7 +299,11 @@ impl<R: AwsCommandRunner> AwsCliAdapter<R> {
             return Err(AwsAdapterError::new(k, svc, op, out.stderr.trim()).with_resource(res));
         }
         if out.stdout.trim().is_empty() {
-            return Ok(Value::Null);
+            if allow_empty {
+                return Ok(Value::Null);
+            }
+            let m = "empty json stdout";
+            return Err(AwsAdapterError::new(AwsErrorKind::Decode, svc, op, m).with_resource(res));
         }
         serde_json::from_str(&out.stdout).map_err(|e| {
             let m = format!("invalid json: {e}");
@@ -271,26 +311,53 @@ impl<R: AwsCommandRunner> AwsCliAdapter<R> {
         })
     }
 
-    pub fn sqs_get_queue_attributes(&self, url: &str) -> Result<Value, ProviderError> {
+    pub fn sqs_get_queue_attributes(&self, url: &str) -> Result<Value, AwsAdapterError> {
         require_arg(AwsService::Sqs, "get-queue-attributes", url)?;
         let a = ["--queue-url", url, "--attribute-names", "All"];
-        Ok(self.execute_json(AwsService::Sqs, "get-queue-attributes", &a, Some(url))?)
+        self.execute_json(
+            AwsService::Sqs,
+            "get-queue-attributes",
+            &a,
+            Some(url),
+            false,
+        )
     }
 
-    pub fn iam_get_role(&self, role: &str) -> Result<Value, ProviderError> {
+    pub fn iam_get_role(&self, role: &str) -> Result<Value, AwsAdapterError> {
         require_arg(AwsService::Iam, "get-role", role)?;
         let a = ["--role-name", role];
-        Ok(self.execute_json(AwsService::Iam, "get-role", &a, Some(role))?)
+        self.execute_json(AwsService::Iam, "get-role", &a, Some(role), false)
     }
 
-    pub fn logs_describe_log_group(&self, name: &str) -> Result<Value, ProviderError> {
+    pub fn logs_describe_log_group(&self, name: &str) -> Result<Value, AwsAdapterError> {
         require_arg(AwsService::Logs, "describe-log-groups", name)?;
         let a = ["--log-group-name-prefix", name];
-        let body = self.execute_json(AwsService::Logs, "describe-log-groups", &a, Some(name))?;
+        let body = self.execute_json(
+            AwsService::Logs,
+            "describe-log-groups",
+            &a,
+            Some(name),
+            false,
+        )?;
         body.get("logGroups")
             .and_then(Value::as_array)
             .and_then(|gs| gs.iter().find(|g| g["logGroupName"] == name).cloned())
-            .ok_or_else(|| ProviderError::NotFound(name.into()))
+            .ok_or_else(|| {
+                AwsAdapterError::new(
+                    AwsErrorKind::NotFound,
+                    AwsService::Logs,
+                    "describe-log-groups",
+                    name,
+                )
+                .with_resource(Some(name))
+            })
+    }
+
+    pub fn logs_delete_log_group(&self, name: &str) -> Result<(), AwsAdapterError> {
+        require_arg(AwsService::Logs, "delete-log-group", name)?;
+        let a = ["--log-group-name", name];
+        self.execute_json(AwsService::Logs, "delete-log-group", &a, Some(name), true)?;
+        Ok(())
     }
 }
 
@@ -317,12 +384,10 @@ mod tests {
         let q = a.sqs_get_queue_attributes(url).expect("sqs");
         let role = a.iam_get_role("gh-rx").expect("iam");
         let lg = a.logs_describe_log_group("/aws/rx").expect("logs");
-        let args = ["--log-group-name", "/aws/rx"];
-        let empty = a.execute_json(S::Logs, "delete-log-group", &args, None);
+        a.logs_delete_log_group("/aws/rx").expect("delete");
         assert_eq!(q["Attributes"]["FifoQueue"], "true");
         assert_eq!(role["Role"]["RoleName"], "gh-rx");
         assert_eq!(lg["retentionInDays"], 30);
-        assert_eq!(empty.expect("empty"), Value::Null);
         let av = a.runner().recorded_argvs();
         let p = "--output json --region us-east-1 --endpoint-url http://127.0.0.1:4566";
         let want = [
@@ -331,6 +396,7 @@ mod tests {
             format!("aws logs describe-log-groups {p} --log-group-name-prefix /aws/rx"),
             format!("aws logs delete-log-group {p} --log-group-name /aws/rx"),
         ];
+        assert_eq!(av.len(), want.len());
         for (got, exp) in av.iter().zip(want.iter()) {
             assert_eq!(*got, words(exp));
         }
@@ -342,8 +408,15 @@ mod tests {
             ("ResourceNotFoundException: x", K::NotFound, false),
             ("NonExistentQueue: gone", K::NotFound, false),
             ("NoSuchEntity: missing", K::NotFound, false),
+            (
+                "An error occurred (AccessDenied) when calling GetRole on NoSuchEntity-role",
+                K::AccessDenied,
+                false,
+            ),
             ("AccessDeniedException: denied", K::AccessDenied, false),
             ("ThrottlingException: slow", K::Throttled, true),
+            ("RequestThrottled: slow", K::Throttled, true),
+            ("InternalFailure: transient", K::Transport, true),
             ("Could not connect to endpoint", K::Transport, true),
             ("InternalError: fault", K::Backend, false),
         ] {
@@ -355,17 +428,20 @@ mod tests {
         r.push_output(CommandOutput::err(254, "AccessDeniedException: x"));
         r.push_output(CommandOutput::err(255, "ThrottlingException: x"));
         r.push_output(CommandOutput::ok("not-json"));
+        r.push_output(CommandOutput::ok(""));
         let a = AwsCliAdapter::new(r);
-        assert_eq!(
-            a.iam_get_role("m").expect_err("nf"),
-            E::NotFound("m".into())
-        );
+        let nf = a.iam_get_role("m").expect_err("nf");
+        assert_eq!(nf.kind, K::NotFound);
+        assert_eq!(E::from(nf), E::NotFound("m".into()));
         let denied = a.iam_get_role("s").expect_err("d");
-        assert!(matches!(denied, E::Backend(ref m) if m.contains("AccessDenied")));
-        let th = a.execute_json(S::Sqs, "q", &[], Some("q")).expect_err("th");
+        assert_eq!(denied.kind, K::AccessDenied);
+        assert!(matches!(E::from(denied), E::Backend(ref m) if m.contains("AccessDenied")));
+        let th = a.sqs_get_queue_attributes("https://q").expect_err("th");
         assert!(th.is_retryable() && matches!(E::from(th), E::Backend(_)));
-        let dec = a.execute_json(S::Logs, "d", &[], None).expect_err("dec");
+        let dec = a.iam_get_role("bad-json").expect_err("dec");
         assert_eq!((dec.kind, dec.is_retryable()), (K::Decode, false));
+        let empty = a.iam_get_role("empty-read").expect_err("empty-read");
+        assert_eq!((empty.kind, empty.is_retryable()), (K::Decode, false));
     }
 
     #[test]
@@ -374,19 +450,23 @@ mod tests {
         for bad in [
             a.sqs_get_queue_attributes("  "),
             a.iam_get_role("bad\nname"),
+            a.iam_get_role("--endpoint-url"),
             a.logs_describe_log_group(""),
         ] {
-            assert!(matches!(bad, Err(E::InvalidResource(_))));
+            let err = bad.expect_err("invalid");
+            assert_eq!(err.kind, K::InvalidInput);
+            assert!(matches!(E::from(err), E::InvalidResource(_)));
         }
         assert!(a.runner().recorded().is_empty());
         a.runner().push_ok_json(&json!({"logGroups": []}));
         let nf = a.logs_describe_log_group("/aws/x").expect_err("nf");
-        assert_eq!(nf, E::NotFound("/aws/x".into()));
+        assert_eq!(E::from(nf), E::NotFound("/aws/x".into()));
         let empty = a.iam_get_role("any").expect_err("empty");
-        assert!(matches!(empty, E::Backend(ref m) if m.contains("Transport")));
+        assert_eq!(empty.kind, K::Transport);
+        assert!(matches!(E::from(empty), E::Backend(ref m) if m.contains("Transport")));
         let err = AwsAdapterError::new(K::Transport, S::Sqs, "op", "reset");
         a.runner().push_error(err);
         let inj = a.sqs_get_queue_attributes("https://q").expect_err("inj");
-        assert!(matches!(inj, E::Backend(ref m) if m.contains("reset")));
+        assert!(matches!(E::from(inj), E::Backend(ref m) if m.contains("reset")));
     }
 }
