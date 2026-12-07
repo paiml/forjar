@@ -115,52 +115,96 @@ dogfood_prs_between() {
   # a release gate softened from outside is exactly the hole this must not
   # open. An argument cannot be inherited.
   local lower="$1" upper="$2" soft="${3:-}"
-  local raw rows num oid keep_lines="" keep='[]'
+  local raw num oid keep_lines="" keep='[]'
+  local raw_rc=0 raw_len=0 parsed_rows=0 member_rows=0 keep_rc=0 keep_len=0 json_rc=0 cnt_rc=0
   local -A keep_set=()
   dogfood_pr_fetch "$lower" "$upper" number,mergedAt,mergeCommit,headRefName,headRefOid,title,body
   raw="$DOGFOOD_PR_RAW"
-  # Unit separator, not tab: tab is IFS whitespace, so an empty field would
-  # collapse and shift the oid into the number. Keep null/absent number empty
-  # (never "-") so the `[ -n "$num" ]` guard below refuses it as UNMEASURED.
-  rows="$(printf '%s' "$raw" | jq -r '.[] | "\(.number // "")\u001f\(.mergeCommit.oid // "-")"')"
+  raw_len="$(printf '%s' "$raw" | jq -r 'if type == "array" then length else error("not an array") end')" || raw_rc=$?
+  if [ "$raw_rc" -ne 0 ] || ! [[ "$raw_len" =~ ^[0-9]+$ ]]; then
+    fail "cannot read PR window array length for ${lower}..${upper} (jq exit ${raw_rc}) — UNMEASURED"
+  fi
 
   DOGFOOD_PR_OUTSIDE=0
   DOGFOOD_PR_PREVIOUS=0
-  if [ -n "$rows" ]; then
-    while IFS=$'\x1f' read -r num oid; do
-      # An empty number is a PR the window cannot place. Skipping it would
-      # drop the PR from the count silently, so it is refused UNMEASURED.
-      [ -n "$num" ] || fail "GitHub returned a PR with no number inside the window ${lower}..${upper} — UNMEASURED"
-      if [ "$oid" = "-" ] || [ -z "$oid" ]; then
-        fail "GitHub reports PR #${num} merged since ${lower} with no merge commit, so whether it is inside this window cannot be decided — UNMEASURED"
-      fi
-      dogfood_pr_member_of "$num" "$oid" "$lower" "$upper"
-      if [ "$DOGFOOD_PR_MEMBER" = previous ]; then
-        echo "  #${num} ${oid} is inside ${lower} (the previous release) — not counted" >&2
-        DOGFOOD_PR_PREVIOUS=$((DOGFOOD_PR_PREVIOUS + 1))
-        continue
-      fi
-      case "$DOGFOOD_PR_MEMBER" in
-        member)
-          if [ -z "${keep_set[$oid]+x}" ]; then
-            keep_set["$oid"]=1
-            keep_lines="${keep_lines}${oid}"$'\n'
-          fi
-          ;;
-        after)
-          echo "  #${num} ${oid} is outside ${upper} (merged after it) — not counted" >&2
-          DOGFOOD_PR_OUTSIDE=$((DOGFOOD_PR_OUTSIDE + 1))
-          ;;
-        *) fail "dogfood_pr_member_of left DOGFOOD_PR_MEMBER='${DOGFOOD_PR_MEMBER:-}' for PR #${num}: its place in this window is UNMEASURED" ;;
-      esac
-    done <<<"$rows"
+  # NUL-delimited framing matching _dogfood_pr_index, rejecting control and
+  # framing characters (\0, \n, \r, \x1f) in number and mergeCommit.oid so no
+  # row can split lines or lose a trailing delimiter and get silently dropped.
+  while IFS= read -r -d '' num && IFS= read -r -d '' oid; do
+    parsed_rows=$((parsed_rows + 1))
+    # An empty number is a PR the window cannot place. Skipping it would
+    # drop the PR from the count silently, so it is refused UNMEASURED.
+    [ -n "$num" ] || fail "GitHub returned a PR with no number inside the window ${lower}..${upper} — UNMEASURED"
+    if [ "$oid" = "-" ] || [ -z "$oid" ]; then
+      fail "GitHub reports PR #${num} merged since ${lower} with no merge commit, so whether it is inside this window cannot be decided — UNMEASURED"
+    fi
+    dogfood_pr_member_of "$num" "$oid" "$lower" "$upper"
+    if [ "$DOGFOOD_PR_MEMBER" = previous ]; then
+      echo "  #${num} ${oid} is inside ${lower} (the previous release) — not counted" >&2
+      DOGFOOD_PR_PREVIOUS=$((DOGFOOD_PR_PREVIOUS + 1))
+      continue
+    fi
+    case "$DOGFOOD_PR_MEMBER" in
+      member)
+        member_rows=$((member_rows + 1))
+        if [ -z "${keep_set[$oid]+x}" ]; then
+          keep_set["$oid"]=1
+          keep_lines="${keep_lines}${oid}"$'\n'
+        fi
+        ;;
+      after)
+        echo "  #${num} ${oid} is outside ${upper} (merged after it) — not counted" >&2
+        DOGFOOD_PR_OUTSIDE=$((DOGFOOD_PR_OUTSIDE + 1))
+        ;;
+      *) fail "dogfood_pr_member_of left DOGFOOD_PR_MEMBER='${DOGFOOD_PR_MEMBER:-}' for PR #${num}: its place in this window is UNMEASURED" ;;
+    esac
+  done < <(printf '%s' "$raw" | jq -j '
+    def clean_num:
+      if . == null then ""
+      elif (type == "number" or type == "string") then tostring
+      else error("PR number has unexpected type")
+      end |
+      if contains("\u0000") or contains("\n") or contains("\r") or contains("\u001f")
+      then error("PR number carries control or framing character")
+      else . end;
+    def clean_oid:
+      if . == null then ""
+      elif type == "string" then .
+      else error("PR mergeCommit.oid has unexpected type")
+      end |
+      if contains("\u0000") or contains("\n") or contains("\r") or contains("\u001f")
+      then error("PR mergeCommit.oid carries control or framing character")
+      else . end;
+    .[] | if type != "object" then error("PR row is not an object") else . end
+        | [(.number | clean_num),
+           ((.mergeCommit | if . == null then null elif type == "object" then .oid else error("mergeCommit is not an object") end) | clean_oid)]
+        | join("\u0000") + "\u0000"')
+
+  if [ "$parsed_rows" -ne "$raw_len" ]; then
+    fail "cannot unpack PR window rows for ${lower}..${upper} (parsed ${parsed_rows} of ${raw_len}) — UNMEASURED"
   fi
 
   if [ -n "$keep_lines" ]; then
-    keep="$(printf '%s' "$keep_lines" | jq -Rsc 'split("\n") | map(select(length > 0))')"
+    keep="$(printf '%s' "$keep_lines" | jq -Rsc 'split("\n") | map(select(length > 0))')" || keep_rc=$?
+    if [ "$keep_rc" -ne 0 ]; then
+      fail "cannot encode kept PR commits for ${lower}..${upper} (jq exit ${keep_rc}) — UNMEASURED"
+    fi
+    keep_len="$(printf '%s' "$keep" | jq -r 'length')" || keep_rc=$?
+    if [ "$keep_rc" -ne 0 ] || ! [[ "$keep_len" =~ ^[0-9]+$ ]] || [ "$keep_len" -ne "${#keep_set[@]}" ]; then
+      fail "kept PR commit set length mismatch (${keep_len} of ${#keep_set[@]}) for ${lower}..${upper} — UNMEASURED"
+    fi
   fi
-  DOGFOOD_PR_JSON="$(printf '%s' "$raw" | jq -c --argjson keep "$keep" '[ .[] | select((.mergeCommit.oid // "-") as $o | $keep | index($o) != null) ]')"
-  DOGFOOD_PR_COUNT="$(printf '%s' "$DOGFOOD_PR_JSON" | jq -r 'length')"
+  DOGFOOD_PR_JSON="$(printf '%s' "$raw" | jq -c --argjson keep "$keep" '[ .[] | select((.mergeCommit.oid // "-") as $o | $keep | index($o) != null) ]')" || json_rc=$?
+  if [ "$json_rc" -ne 0 ]; then
+    fail "cannot filter PR window JSON for ${lower}..${upper} (jq exit ${json_rc}) — UNMEASURED"
+  fi
+  DOGFOOD_PR_COUNT="$(printf '%s' "$DOGFOOD_PR_JSON" | jq -r 'length')" || cnt_rc=$?
+  if [ "$cnt_rc" -ne 0 ] || ! [[ "$DOGFOOD_PR_COUNT" =~ ^[0-9]+$ ]]; then
+    fail "cannot count PR window entries for ${lower}..${upper} (jq exit ${cnt_rc}) — UNMEASURED"
+  fi
+  if [ "$DOGFOOD_PR_COUNT" -ne "$member_rows" ]; then
+    fail "PR window filter matched ${DOGFOOD_PR_COUNT} of ${member_rows} member row(s) for ${lower}..${upper} — UNMEASURED"
+  fi
   _DOGFOOD_PR_IDX_SRC=""
   # An empty window is a fact only when nothing reached UPPER since LOWER.
   # Commits with no merged PR containing them are work that bypassed review

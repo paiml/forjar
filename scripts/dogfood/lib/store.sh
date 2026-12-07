@@ -39,10 +39,16 @@ _dogfood_store_cleanup() {
   return 0
 }
 
+_dogfood_store_ret() {
+  return "$1"
+}
+
 # Chains onto a caller's EXIT trap instead of replacing it: a library that
 # clobbers EXIT breaks whoever sourced it. Unescapes bash's single-quoted
 # `trap -p EXIT` output in pure bash so embedded single quotes and multiline
-# handlers survive intact.
+# handlers survive intact, and restores the original `$?` before running the
+# caller's handler (using `||` on non-zero so `set -e` does not abort the trap
+# before the caller's handler executes).
 _dogfood_store_arm_cleanup() {
   local raw prior="" sq="'" esc="'\\''" nl=$'\n'
   raw="$(trap -p EXIT)"
@@ -51,8 +57,12 @@ _dogfood_store_arm_cleanup() {
     prior="${prior%"' EXIT"}"
     prior="${prior//"$esc"/$sq}"
   fi
-  # shellcheck disable=SC2064
-  trap "_dogfood_store_cleanup${prior:+$nl$prior}" EXIT
+  if [ -n "$prior" ]; then
+    # shellcheck disable=SC2064,SC2154
+    trap "_df_store_rc=\$?; _dogfood_store_cleanup; if [ \"\$_df_store_rc\" -eq 0 ]; then${nl}${prior}${nl}else${nl}_dogfood_store_ret \"\$_df_store_rc\" || {${nl}${prior}${nl}}${nl}fi" EXIT
+  else
+    trap "_dogfood_store_cleanup" EXIT
+  fi
 }
 
 dogfood_store_check() {
@@ -106,7 +116,7 @@ dogfood_store_check() {
       _DF_STORE_JUDGE_ROOT="$(mktemp -d)"
       _dogfood_store_arm_cleanup
     fi
-    jdir="$(mktemp -d -p "$_DF_STORE_JUDGE_ROOT")"
+    jdir="$(mktemp -d "${_DF_STORE_JUDGE_ROOT%/}/XXXXXX")"
     if ! { git show "${parent}:scripts/quorum-store-gate.sh" >"${jdir:?}/quorum-store-gate.sh" 2>/dev/null \
       && git show "${parent}:scripts/quorum-models.json" >"${jdir:?}/quorum-models.json" 2>/dev/null; }; then
       DOGFOOD_STORE_WHY="scripts/quorum-store-gate.sh or quorum-models.json is not committed at ${merge}^1"
