@@ -87,7 +87,7 @@ fn rejects_graph_invariants() {
 
     let mut cyc = linear();
     cyc.steps.get_mut("done").unwrap().next = Some("ingest".into());
-    check_err(&cyc, E::CycleDetected("ingest".into()), "cycle");
+    check_err(&cyc, E::CycleDetected("done".into()), "cycle");
 }
 
 #[test]

@@ -128,6 +128,7 @@ impl RuntimeApiServer {
         }
         let h = format!("Lambda-Runtime-Aws-Request-Id: {id}\r\nLambda-Runtime-Deadline-Ms: {dl_ms}\r\nContent-Type: application/json\r\n");
         write_resp(&mut s, "200 OK", &h, payload)?;
+        drop(s);
         self.handle_outcome(id, dl, ms)
     }
     fn handle_outcome(&self, id: &str, dl: Instant, ms: u64) -> Result<InvocationResult> {
@@ -276,6 +277,7 @@ fn write_resp(s: &mut TcpStream, status: &str, hdrs: &str, body: &str) -> Result
         s,
         "HTTP/1.1 {status}\r\nContent-Length: {n}\r\nConnection: close\r\n{hdrs}\r\n{body}"
     )?;
+    s.flush()?;
     Ok(())
 }
 fn map_io(e: io::Error, ms: u64) -> RuntimeError {
