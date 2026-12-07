@@ -1,15 +1,19 @@
 //! In-house SHACL-core subset over an in-memory triple set (FJ-SERVERLESS-001 3.2).
 //!
-//! W11 scope: `targetClass`, property paths (predicate, sequence, inverse),
-//! `minCount`, `maxCount`, `hasValue`, `in`, `pattern`, `datatype`.
-//! Remaining 3.2 components are W11b. No SHACL-SPARQL. Shapes are Rust values.
+//! W11/W12a scope: `targetClass`, property paths (predicate, sequence, inverse),
+//! `minCount`, `maxCount`, `hasValue`, `in`, `pattern`, `datatype`, `class`,
+//! `minInclusive`, `maxInclusive`, `lessThanOrEquals`, `or`. No SHACL-SPARQL.
 
 use regex::Regex;
 
 pub mod ntriples;
+pub mod shapes_n01_n06;
 
 pub const RDF_TYPE: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
 pub const XSD_STRING: &str = "http://www.w3.org/2001/XMLSchema#string";
+pub const XSD_BOOLEAN: &str = "http://www.w3.org/2001/XMLSchema#boolean";
+pub const XSD_INTEGER: &str = "http://www.w3.org/2001/XMLSchema#integer";
+pub const FJ_NS: &str = "https://paiml.com/ns/forjar#";
 
 /// An RDF node. Subjects are always IRIs; literals carry a datatype IRI.
 #[derive(Debug, Clone, PartialEq)]
@@ -19,6 +23,14 @@ pub enum Term {
 }
 
 impl Term {
+    /// Construct a typed literal.
+    pub fn lit(value: impl Into<String>, datatype: &str) -> Self {
+        Self::Lit {
+            value: value.into(),
+            datatype: datatype.into(),
+        }
+    }
+
     /// Lexical form (IRI text or literal value).
     pub fn text(&self) -> &str {
         match self {
@@ -109,24 +121,33 @@ impl Path {
 pub enum Constraint {
     /// `sh:property`: constraints over the value set of a path.
     Property(Path, Vec<Constraint>),
+    /// `sh:or`: disjunction of node-level constraint branches.
+    Or(Vec<Vec<Constraint>>),
     MinCount(usize),
     MaxCount(usize),
     HasValue(Term),
     In(Vec<Term>),
     Pattern(String),
     Datatype(String),
+    Class(String),
+    MinInclusive(i64),
+    MaxInclusive(i64),
+    LessThanOrEquals(String),
 }
 
 /// A node shape: targets every instance of `target_class` (`sh:targetClass`).
 #[derive(Debug, Clone)]
 pub struct Shape {
+    pub iri: String,
     pub target_class: String,
+    pub message: String,
     pub constraints: Vec<Constraint>,
 }
 
 /// One failed constraint.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Violation {
+    pub shape: String,
     pub focus: String,
     pub path: String,
     pub component: &'static str,
@@ -139,60 +160,149 @@ pub fn validate(g: &Graph, shapes: &[Shape]) -> Vec<Violation> {
     for s in shapes {
         let class = Term::Iri(s.target_class.clone());
         for focus in g.subjects(RDF_TYPE, &class) {
-            check_node(g, &focus, &s.constraints, &mut out);
+            check_node(g, s, &focus, &s.constraints, &mut out);
         }
     }
     out
 }
 
-fn check_node(g: &Graph, focus: &Term, cs: &[Constraint], out: &mut Vec<Violation>) {
+struct CheckCtx<'a> {
+    g: &'a Graph,
+    shape: &'a Shape,
+    focus: &'a Term,
+    path: &'a str,
+    out: &'a mut Vec<Violation>,
+}
+
+impl CheckCtx<'_> {
+    fn fail(&mut self, component: &'static str, detail: String) {
+        let message = if self.shape.message.is_empty() {
+            detail
+        } else {
+            format!("{}: {detail}", self.shape.message)
+        };
+        self.out.push(Violation {
+            shape: self.shape.iri.clone(),
+            focus: self.focus.text().to_string(),
+            path: self.path.to_string(),
+            component,
+            message,
+        });
+    }
+}
+
+fn check_node(g: &Graph, s: &Shape, focus: &Term, cs: &[Constraint], out: &mut Vec<Violation>) {
     for c in cs {
-        if let Constraint::Property(path, inner) = c {
-            let vals = path.eval(g, focus);
-            for i in inner {
-                check_set(focus, &path.label(), &vals, i, out);
+        match c {
+            Constraint::Property(path, inner) => {
+                let (vals, label) = (path.eval(g, focus), path.label());
+                let mut ctx = CheckCtx {
+                    g,
+                    shape: s,
+                    focus,
+                    path: &label,
+                    out,
+                };
+                inner.iter().for_each(|i| check_set(&mut ctx, &vals, i));
             }
+            Constraint::Or(branches) => {
+                let ok = branches.iter().any(|b| {
+                    let mut tmp = Vec::new();
+                    check_node(g, s, focus, b, &mut tmp);
+                    tmp.is_empty()
+                });
+                if !ok {
+                    let mut ctx = CheckCtx {
+                        g,
+                        shape: s,
+                        focus,
+                        path: "",
+                        out,
+                    };
+                    ctx.fail("sh:or", "no branch satisfied".into());
+                }
+            }
+            _ => {}
         }
     }
 }
 
-fn check_set(focus: &Term, path: &str, vals: &[Term], c: &Constraint, out: &mut Vec<Violation>) {
-    let mut fail = |component: &'static str, message: String| {
-        out.push(Violation {
-            focus: focus.text().to_string(),
-            path: path.to_string(),
-            component,
-            message,
-        })
-    };
+fn check_set(ctx: &mut CheckCtx<'_>, vals: &[Term], c: &Constraint) {
     match c {
         Constraint::MinCount(n) if vals.len() < *n => {
-            fail("sh:minCount", format!("{} values, need {n}", vals.len()))
+            ctx.fail("sh:minCount", format!("{} values, need {n}", vals.len()));
         }
         Constraint::MaxCount(n) if vals.len() > *n => {
-            fail("sh:maxCount", format!("{} values, max {n}", vals.len()))
+            ctx.fail("sh:maxCount", format!("{} values, max {n}", vals.len()));
         }
         Constraint::HasValue(t) if !vals.contains(t) => {
-            fail("sh:hasValue", format!("missing {}", t.text()))
+            ctx.fail("sh:hasValue", format!("missing {}", t.text()));
         }
         Constraint::In(list) => vals
             .iter()
             .filter(|v| !list.contains(v))
-            .for_each(|v| fail("sh:in", format!("{} not allowed", v.text()))),
+            .for_each(|v| ctx.fail("sh:in", format!("{} not allowed", v.text()))),
+        _ => check_value_constraints(ctx, vals, c),
+    }
+}
+
+fn check_value_constraints(ctx: &mut CheckCtx<'_>, vals: &[Term], c: &Constraint) {
+    match c {
         Constraint::Pattern(re) => {
             let re = Regex::new(re).ok();
             vals.iter()
                 .filter(|v| !re.as_ref().is_some_and(|r| r.is_match(v.text())))
-                .for_each(|v| fail("sh:pattern", format!("{} does not match", v.text())))
+                .for_each(|v| ctx.fail("sh:pattern", format!("{} does not match", v.text())));
         }
         Constraint::Datatype(dt) => vals
             .iter()
             .filter(|v| !matches!(v, Term::Lit { datatype, .. } if datatype == dt))
-            .for_each(|v| fail("sh:datatype", format!("{} is not {dt}", v.text()))),
+            .for_each(|v| ctx.fail("sh:datatype", format!("{} is not {dt}", v.text()))),
+        Constraint::Class(cls) => {
+            let expected = Term::Iri(cls.clone());
+            vals.iter()
+                .filter(|v| !matches!(v, Term::Iri(iri) if ctx.g.objects(iri, RDF_TYPE).contains(&expected)))
+                .for_each(|v| ctx.fail("sh:class", format!("{} is not {cls}", v.text())));
+        }
+        _ => check_numeric_constraints(ctx, vals, c),
+    }
+}
+
+fn parse_int(t: &Term) -> Option<i64> {
+    match t {
+        Term::Lit { value, .. } => value.parse().ok(),
+        Term::Iri(_) => None,
+    }
+}
+
+fn check_numeric_constraints(ctx: &mut CheckCtx<'_>, vals: &[Term], c: &Constraint) {
+    match c {
+        Constraint::MinInclusive(min) => vals
+            .iter()
+            .filter(|v| !parse_int(v).is_some_and(|n| n >= *min))
+            .for_each(|v| ctx.fail("sh:minInclusive", format!("{} < {min}", v.text()))),
+        Constraint::MaxInclusive(max) => vals
+            .iter()
+            .filter(|v| !parse_int(v).is_some_and(|n| n <= *max))
+            .for_each(|v| ctx.fail("sh:maxInclusive", format!("{} > {max}", v.text()))),
+        Constraint::LessThanOrEquals(other) => {
+            let others = ctx.g.objects(ctx.focus.text(), other);
+            for (v, o) in vals.iter().flat_map(|v| others.iter().map(move |o| (v, o))) {
+                if !parse_int(v).zip(parse_int(o)).is_some_and(|(a, b)| a <= b) {
+                    ctx.fail(
+                        "sh:lessThanOrEquals",
+                        format!("{} > {} ({other})", v.text(), o.text()),
+                    );
+                }
+            }
+        }
         _ => {}
     }
 }
 
+#[cfg(test)]
+#[path = "tests_n01_n06.rs"]
+mod tests_n01_n06;
 #[cfg(test)]
 #[path = "tests_shacl.rs"]
 mod tests_shacl;
