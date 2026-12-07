@@ -424,12 +424,32 @@ mod tests {
         let missing = dir.path().join("absent.iso");
         let err = extract_iso(&missing, dir.path()).unwrap_err();
         assert_eq!(err.class(), crate::core::error::ErrorClass::Other);
-        assert!(
-            err.message().starts_with("run xorriso extract:")
-                || err.message() == "xorriso extraction failed",
-            "unexpected message: {}",
-            err.message()
+        // Decided before xorriso runs, so the same on every host (forjar#1758).
+        assert_eq!(
+            err.message(),
+            format!("base ISO not found: {}", missing.display())
         );
+    }
+
+    #[test]
+    fn test_extract_iso_non_iso_input_is_typed_error() {
+        // Holds with xorriso absent (spawn error), failing, or exiting 0.
+        let dir = tempfile::tempdir().unwrap();
+        let junk = dir.path().join("junk.iso");
+        std::fs::write(&junk, "not an iso").unwrap();
+        let err = extract_iso(&junk, dir.path()).unwrap_err();
+        assert_eq!(err.class(), crate::core::error::ErrorClass::Other);
+        assert!(err.message().contains("xorriso"), "{}", err.message());
+    }
+
+    #[test]
+    fn test_ensure_extracted_rejects_an_empty_tree() {
+        let dir = tempfile::tempdir().unwrap();
+        let err = ensure_extracted(dir.path()).unwrap_err();
+        assert!(err.message().contains("no files extracted"));
+        std::fs::write(dir.path().join("f"), "x").unwrap();
+        assert!(ensure_extracted(dir.path()).is_ok());
+        assert!(ensure_extracted(&dir.path().join("gone")).is_err());
     }
 
     #[test]
