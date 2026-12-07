@@ -7,6 +7,7 @@
 use regex::Regex;
 
 pub mod ntriples;
+pub mod shapes_aws;
 pub mod shapes_n01_n06;
 pub mod shapes_n07_n12;
 
