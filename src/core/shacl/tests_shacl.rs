@@ -10,7 +10,9 @@ fn graph(extra: &str) -> Graph {
 
 fn shape(cs: Vec<Constraint>) -> Shape {
     Shape {
+        iri: String::new(),
         target_class: "e:Queue".into(),
+        message: String::new(),
         constraints: cs,
     }
 }

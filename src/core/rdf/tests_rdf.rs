@@ -101,7 +101,9 @@ fn determinism_escaping_and_shacl_bridge() {
     assert!(n05_err.to_string().contains("N05"));
     let pr = |p: &str, c: C| C::Property(Path::Pred(fj(p)), vec![c]);
     let sh = |t: &str, cs| Shape {
+        iri: String::new(),
         target_class: fj(t),
+        message: String::new(),
         constraints: cs,
     };
     let (v_in, pat) = (

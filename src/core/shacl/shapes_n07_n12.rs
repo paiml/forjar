@@ -2,7 +2,7 @@
 
 use super::{Constraint as C, Path, Shape, Term, XSD_STRING};
 
-pub const FJ_NS: &str = "https://paiml.com/ns/forjar#";
+pub use super::FJ_NS;
 pub const XSD_BOOL: &str = "http://www.w3.org/2001/XMLSchema#boolean";
 pub const XSD_INT: &str = "http://www.w3.org/2001/XMLSchema#integer";
 
@@ -42,7 +42,9 @@ fn shape(cls: &str, iri: &str, msg: &str, mut cs: Vec<C>) -> Shape {
     }];
     constraints.append(&mut cs);
     Shape {
+        iri: iri.into(),
         target_class: fj(cls),
+        message: String::new(),
         constraints,
     }
 }
