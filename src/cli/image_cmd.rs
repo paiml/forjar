@@ -376,6 +376,14 @@ WantedBy=multi-user.target"#;
 
 /// Extract a base ISO using xorriso.
 pub(crate) fn extract_iso(base_iso: &Path, work_dir: &Path) -> Result<(), ForjarError> {
+    // forjar#1758: xorriso 1.5.6 treats a missing or non-ISO -indev as blank
+    // media and exits 0, so its exit status alone proves nothing.
+    if !base_iso.exists() {
+        return Err(ForjarError::from_untyped(format!(
+            "base ISO not found: {}",
+            base_iso.display()
+        )));
+    }
     let extract_dir = packed_iso_dir(work_dir);
     std::fs::create_dir_all(&extract_dir)
         .map_err(|e| ForjarError::from_untyped(format!("create iso dir: {e}")))?;
@@ -393,6 +401,18 @@ pub(crate) fn extract_iso(base_iso: &Path, work_dir: &Path) -> Result<(), Forjar
 
     if !status.success() {
         return Err(ForjarError::from_untyped("xorriso extraction failed"));
+    }
+    ensure_extracted(&extract_dir)
+}
+
+/// Fail when an extraction left nothing behind (forjar#1758).
+pub(crate) fn ensure_extracted(extract_dir: &Path) -> Result<(), ForjarError> {
+    let mut entries = std::fs::read_dir(extract_dir)
+        .map_err(|e| ForjarError::from_untyped(format!("read iso dir: {e}")))?;
+    if entries.next().is_none() {
+        return Err(ForjarError::from_untyped(
+            "xorriso extraction failed: no files extracted (is the base image an ISO?)",
+        ));
     }
     Ok(())
 }
