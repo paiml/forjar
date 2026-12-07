@@ -1,6 +1,7 @@
 //! FJ-SERVERLESS-001 W02: neutral `Provider` trait, capabilities, expansion, and `FakeProvider`.
 
 pub mod contract;
+pub mod local_queue;
 pub mod seam;
 
 use crate::core::error::ForjarError;
