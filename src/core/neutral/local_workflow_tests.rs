@@ -436,4 +436,46 @@ fn replay_detects_state_branch_and_output_divergence() {
         err_len,
         WorkflowError::Divergence { step_index: 2, .. }
     ));
+
+    // 5. Workflow name, input hash, kind, attempts, logical_time_s, early termination & task failure
+    let mut bad_name = outcome.history.clone();
+    bad_name.workflow_name = "other".into();
+    assert!(matches!(
+        replay(&wf, json!({ "seed": 7 }), &bad_name, &exec_orig),
+        Err(WorkflowError::Divergence { step_index: 0, .. })
+    ));
+    assert!(matches!(
+        replay(&wf, json!({ "seed": 99 }), &outcome.history, &exec_orig),
+        Err(WorkflowError::Divergence { step_index: 0, .. })
+    ));
+    let mut bad_kind = outcome.history.clone();
+    bad_kind.events[1].kind = StepKind::Pass;
+    assert!(matches!(
+        replay(&wf, json!({ "seed": 7 }), &bad_kind, &exec_orig),
+        Err(WorkflowError::Divergence { step_index: 1, .. })
+    ));
+    let mut bad_att = outcome.history.clone();
+    bad_att.events[3].attempts = 9;
+    assert!(matches!(
+        replay(&wf, json!({ "seed": 7 }), &bad_att, &exec_orig),
+        Err(WorkflowError::Divergence { step_index: 3, .. })
+    ));
+    let mut bad_clock = outcome.history.clone();
+    bad_clock.logical_time_s = 999;
+    assert!(matches!(
+        replay(&wf, json!({ "seed": 7 }), &bad_clock, &exec_orig),
+        Err(WorkflowError::Divergence { step_index: 5, .. })
+    ));
+    let mut long_hist = outcome.history.clone();
+    long_hist.events.push(outcome.history.events[0].clone());
+    assert!(matches!(
+        replay(&wf, json!({ "seed": 7 }), &long_hist, &exec_orig),
+        Err(WorkflowError::Divergence { step_index: 5, .. })
+    ));
+    let exec_fail = FakeTaskExecutor::default()
+        .on_task("dispatch_ci", vec![Err(TaskError::new("boom", "fail"))]);
+    assert!(matches!(
+        replay(&wf, json!({ "seed": 7 }), &outcome.history, &exec_fail),
+        Err(WorkflowError::Divergence { step_index: 3, .. })
+    ));
 }

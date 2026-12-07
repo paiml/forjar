@@ -95,6 +95,13 @@ pub fn replay(
     executor: &dyn TaskExecutor,
 ) -> Result<ReplayReport, WorkflowError> {
     workflow.validate()?;
+    if history.workflow_name != workflow.name {
+        return Err(WorkflowError::Divergence {
+            step_index: 0,
+            expected: format!("workflow '{}'", history.workflow_name),
+            actual: format!("workflow '{}'", workflow.name),
+        });
+    }
     let mut state_name = workflow.start_at.clone();
     let mut current = input;
     let mut clock_s: u64 = 0;
@@ -109,14 +116,26 @@ pub fn replay(
                 expected: "end of history".into(),
                 actual: format!("state '{state_name}' ({})", step.kind()),
             })?;
-        let (actual, next_val, next_state) = exec_step(
+        let (actual, next_val, next_state) = match exec_step(
             step_index,
             &state_name,
             step,
             current,
             &mut clock_s,
             executor,
-        )?;
+        ) {
+            Ok(v) => v,
+            Err(
+                err @ (WorkflowError::TaskFailed { .. } | WorkflowError::WorkflowFailed { .. }),
+            ) => {
+                return Err(WorkflowError::Divergence {
+                    step_index,
+                    expected: format!("state '{}' ({:?})", expected.state, expected.status),
+                    actual: err.to_string(),
+                });
+            }
+            Err(err) => return Err(err),
+        };
         compare_event(step_index, expected, &actual)?;
         current = next_val;
         let Some(target) = next_state else {
@@ -142,6 +161,13 @@ fn finish_replay(
             step_index: verified,
             expected: format!("state '{}' ({})", extra.state, extra.kind),
             actual: "workflow terminated early".into(),
+        });
+    }
+    if history.logical_time_s != logical_time_s {
+        return Err(WorkflowError::Divergence {
+            step_index: verified,
+            expected: format!("logical_time_s {}", history.logical_time_s),
+            actual: format!("logical_time_s {logical_time_s}"),
         });
     }
     Ok(ReplayReport {
@@ -383,6 +409,11 @@ fn compare_event(
 ) -> Result<(), WorkflowError> {
     let checks = [
         (
+            expected.step_index == actual.step_index,
+            format!("step_index {}", expected.step_index),
+            format!("step_index {}", actual.step_index),
+        ),
+        (
             expected.state == actual.state,
             format!("state '{}'", expected.state),
             format!("state '{}'", actual.state),
@@ -401,6 +432,11 @@ fn compare_event(
             expected.output_hash == actual.output_hash,
             format!("output_hash {}", expected.output_hash),
             format!("output_hash {}", actual.output_hash),
+        ),
+        (
+            expected.attempts == actual.attempts,
+            format!("attempts {}", expected.attempts),
+            format!("attempts {}", actual.attempts),
         ),
         (
             expected.status == actual.status,
