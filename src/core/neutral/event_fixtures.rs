@@ -163,7 +163,7 @@ pub fn build_fixture(kind: FixtureKind, secret: &str) -> Result<EventFixture, Fi
         headers.insert("x-github-event".into(), ev.into());
         headers.insert(
             "x-github-delivery".into(),
-            format!("00000000-0000-4000-8000-{:012}", kind as usize + 1),
+            format!("00000000-0000-4000-8000-{:012x}", kind as usize + 1),
         );
         headers.insert(
             "x-hub-signature-256".into(),
@@ -300,6 +300,16 @@ mod tests {
         ));
         assert!(matches!(
             verify_github_signature("sec", b"{}", "sha256=not-64-hex"),
+            Err(FixtureError::InvalidHex(_))
+        ));
+        let bad_hi = format!("sha256=Z{}", "0".repeat(63));
+        assert!(matches!(
+            verify_github_signature("sec", b"{}", &bad_hi),
+            Err(FixtureError::InvalidHex(_))
+        ));
+        let bad_lo = format!("sha256=0Z{}", "0".repeat(62));
+        assert!(matches!(
+            verify_github_signature("sec", b"{}", &bad_lo),
             Err(FixtureError::InvalidHex(_))
         ));
         let err: ForjarError = FixtureError::SignatureMismatch.into();
