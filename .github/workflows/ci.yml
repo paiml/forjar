@@ -70,7 +70,7 @@ jobs:
       repo: ${{ github.event.repository.name }}
       # Routing: the reusable workflow's jobs run on the `runs_on` input below, the X64
       # clean-room pool (the gate roll-up job runs on the light gate seat, see the pin above).
-      # The aarch64 smoke is nightly.yml `arm64-smoke` (forjar#1090).
+      # The aarch64 smoke is ci.yml `arm64-smoke` (main push / workflow_dispatch only; forjar#1090).
       # The reusable workflow signs provenance (id-token: write) on this runs_on, so it always stays on clean-room; only the plain PR jobs defined in this file take the PR-only spot labels when PR_SPOT_OPTIN=1. Guard: tests/falsification_pr_spot_labels/ (judges the parsed YAML).
       runs_on: '["self-hosted","clean-room","X64"]'
       # PMAT-155 Phase 2 nextest pilot (build-performance.md §4.3 + §7 Phase 2).
@@ -120,6 +120,14 @@ jobs:
         # against that overlay (cargo >= 1.90), which is exactly what
         # `cargo publish --workspace` does at release time.
         run: cargo package --locked --no-verify --workspace
+      - name: DP-1/DP-5 release guard
+        run: |
+          bash scripts/lint-dp1-dp5-release.sh --self-test
+          bash scripts/lint-dp1-dp5-release.sh
+      # Preserved from retired nightly.yml (R297/R298a; paiml/infra#5264 Phase C).
+      # Throwaway mktemp fixtures only; never touches /mnt/nvme-raid0.
+      - name: Reaper fixture suite (red on every bad fixture, red on mutants)
+        run: bash scripts/raid-reap/test-reap.sh
 
   # Regression guard (#179): every shipped standalone example config must pass
   # `forjar validate`. The sovereign-ci `test` job only runs `cargo test --lib`,
@@ -137,7 +145,7 @@ jobs:
     if: github.event_name != 'pull_request' && (needs.classify.outputs.code == 'true')
     needs: classify
     name: examples-validate
-    # forjar#1090: X64, as every PR job. The aarch64 smoke is nightly.yml `arm64-smoke`.
+    # forjar#1090: X64, as every PR job. The aarch64 smoke is ci.yml `arm64-smoke` (main push / workflow_dispatch only).
     runs-on: ${{ (github.event_name == 'pull_request' && vars.PR_SPOT_OPTIN == '1') && fromJSON('["self-hosted","burst-x64","burst-public"]') || (github.event_name == 'pull_request') && fromJSON('["self-hosted","tier2","X64"]') || fromJSON('["self-hosted","clean-room","X64"]') }}
     permissions:
       contents: read
@@ -204,7 +212,7 @@ jobs:
           --test falsification_nightly_linux_legs_need_docker_and_sudo \
           --test falsification_ci_light_jobs_are_hardened
       # The LIVE half of that falsifier (real sudo, required, not skippable) runs
-      # nightly in nightly.yml `arm64-smoke`: the X64 spot seats this job runs on
+      # on main push / workflow_dispatch in ci.yml `arm64-smoke`: the X64 spot seats this job runs on
       # have no passwordless sudo (measured 2026-11-15, run 43718157756). It
       # returns to pull requests when the spot image has passwordless sudo
       # (forjar#881); the emulated falsifier above stays on every pull request.
@@ -419,6 +427,42 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - name: Parsed guard (judges the parsed workflows; exit code unmasked)
         run: cargo test --locked --test falsification_pr_spot_labels --test falsification_ci_reusable_jobs_route_to_x64
+
+  # aarch64 smoke (forjar#1090; preserved here when nightly.yml retired per R297/R298a).
+  # Builds forjar on aarch64 and runs the arch-sensitive integration targets plus the
+  # live sudo closefrom falsifier. Guarded to main push / workflow_dispatch only — never
+  # runs on pull_request or v* tags, and `gate` does not wait on it.
+  # R326b (paiml/infra#6542): gx10 is strictly opt-in and drops clean-room.
+  arm64-smoke:
+    name: arm64-smoke
+    timeout-minutes: 60
+    if: github.event_name != 'pull_request' && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch')
+    runs-on: [self-hosted, Linux, ARM64, gx10]
+    permissions:
+      contents: read
+    env:
+      CARGO_HOME: ${{ github.workspace }}/../cargo-home-${{ github.job }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Assert aarch64 host
+        run: test "$(uname -m)" = aarch64
+      - name: Build and run the integration smoke on aarch64
+        run: |
+          cargo test --locked --test examples_validate \
+            --test falsification_722_cache_key_arch \
+            --test falsification_undo_actually_undoes \
+            --test falsification_sudo_transport_closefrom_emulated \
+            --test falsification_version_matches_manifest
+      # The live half of the sudo falsifier (forjar#1090).
+      # FORJAR_REQUIRE_SUDO_TESTS=1 turns a skip into a failure naming the
+      # missing capability, so green means the tests ran under real sudo.
+      - name: The sudo transport survives closefrom under real sudo (required, not skippable)
+        env:
+          FORJAR_REQUIRE_SUDO_TESTS: "1"
+        run: cargo test --locked --test falsification_sudo_transport_survives_closefrom
 
   gate:
     timeout-minutes: 15

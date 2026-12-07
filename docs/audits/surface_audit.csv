@@ -97,6 +97,7 @@ cli,command,logs,yes,yes
 cli,command,lsp,yes,yes
 cli,command,make,yes,yes
 cli,command,mcp,yes,yes
+cli,command,merge-queue,yes,yes
 cli,command,migrate,yes,yes
 cli,command,model-card,yes,yes
 cli,command,model-eval,yes,yes
@@ -176,6 +177,8 @@ cli,subcommand,environments rollback,yes,yes
 cli,subcommand,generation diff,yes,yes
 cli,subcommand,generation gc,yes,yes
 cli,subcommand,generation list,yes,yes
+cli,subcommand,merge-queue reconcile,yes,yes
+cli,subcommand,merge-queue shadow-check,yes,yes
 cli,subcommand,plugin build,yes,yes
 cli,subcommand,plugin init,yes,yes
 cli,subcommand,plugin install,yes,yes

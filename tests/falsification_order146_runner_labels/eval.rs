@@ -369,3 +369,20 @@ fn runs_on_outcomes(ctx: &str, job: &Node, event: &str, d: &mut Vec<String>) -> 
         }
     }
 }
+
+/// R326b (paiml/infra#6542): gx10 dropped `clean-room` and is strictly opt-in.
+/// Refuses any label set combining `clean-room` + `arm64`, or Linux self-hosted `arm64` without `gx10`.
+pub(crate) fn check_r326b_outcomes(ctx: &str, sets: &[Vec<String>], d: &mut Vec<String>) {
+    for labels in sets {
+        let has = |k: &str| labels.iter().any(|l| l == k);
+        if has("arm64") && has(CLEAN_ROOM) {
+            d.push(format!(
+                "{ctx} combines clean-room with ARM64 (stranded under R326b; use opt-in gx10)"
+            ));
+        } else if has("self-hosted") && has("arm64") && !has(MACOS_LABEL) && !has("gx10") {
+            d.push(format!(
+                "{ctx} targets Linux ARM64 without gx10 opt-in (R326b)"
+            ));
+        }
+    }
+}

@@ -117,7 +117,7 @@ fn r5_matrix_options_are_judged_one_by_one() {
     );
     r5_red("m-none", &m("        other: [a]"), "no literal options");
     assert!(judge(
-        &with_x("m-ok", &m("        include:\n          - os: [self-hosted, clean-room]\n          - os: [self-hosted, clean-room, ARM64]")),
+        &with_x("m-ok", &m("        include:\n          - os: [self-hosted, clean-room]\n          - os: [self-hosted, Linux, ARM64, gx10]")),
         &expected_canary()
     )
     .is_ok());

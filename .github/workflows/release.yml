@@ -28,6 +28,7 @@ env:
 
 permissions:
   contents: write    # create GitHub Release + upload assets
+  actions: read      # R283: verify green clean-room CI run on main for tagged SHA
   # id-token: write — removed; crates.io publish handled out-of-band (not via OIDC)
 
 # One release at a time per repo
@@ -65,26 +66,43 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          # A workflow_dispatch run starts from a branch: build the TAG, never HEAD.
+          ref: refs/tags/${{ env.RELEASE_TAG }}
+          fetch-depth: 0
+
+      - name: DP-1/DP-5 release guard
+        run: |
+          bash scripts/lint-dp1-dp5-release.sh --self-test
+          bash scripts/lint-dp1-dp5-release.sh
 
       - name: Parse tag and verify version
         id: parse
         run: |
           TAG="${RELEASE_TAG}"
 
-          # Parse tag format: v1.0.0 or v-cratename-1.0.0
-          if [[ "$TAG" =~ ^v-([a-z][a-z0-9_-]*)-([0-9]+\..+)$ ]]; then
+          # DP-5: reject nightly* and build-* tags unconditionally.
+          case "$TAG" in
+            nightly*|build-*)
+              echo "::error::Tag '$TAG' is forbidden (DP-5: no nightly* or build-* release tags)"
+              exit 1
+              ;;
+          esac
+
+          # Parse strict stable tag format: v1.0.0 or v-cratename-1.0.0 (no prerelease suffix).
+          if [[ "$TAG" =~ ^v-([a-z][a-z0-9_-]*)-([0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
             CRATE_NAME="${BASH_REMATCH[1]}"
             TAG_VER="${BASH_REMATCH[2]}"
             echo "Workspace release: crate=$CRATE_NAME version=$TAG_VER"
           # Since #436 the repo is a workspace: .packages[0] is forjar-contracts
           # (0.31.2), which failed the v1.25.0/v1.25.1 tags as "Tag version !=
           # Cargo.toml version 0.31.2". A single-crate tag names the ROOT crate.
-          elif [[ "$TAG" =~ ^v([0-9]+\..+)$ ]]; then
+          elif [[ "$TAG" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
             CRATE_NAME=""
             TAG_VER="${BASH_REMATCH[1]}"
             echo "Single-crate release: version=$TAG_VER"
           else
-            echo "::error::Tag '$TAG' does not match expected format (v1.0.0 or v-crate-1.0.0)"
+            echo "::error::Tag '$TAG' does not match expected strict stable format (v1.0.0 or v-crate-1.0.0)"
             exit 1
           fi
 
@@ -118,13 +136,32 @@ jobs:
           echo "has_binaries=$( [ "$HAS_BINS" -gt 0 ] && echo true || echo false )" >> "$GITHUB_OUTPUT"
           echo "Binary targets found: $HAS_BINS"
 
+      - name: Verify origin/main ancestry and green clean-room CI provenance (R283)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          TAG_SHA=$(git rev-parse --verify "refs/tags/${RELEASE_TAG}^{commit}")
+          git fetch --no-tags origin main
+          if ! git merge-base --is-ancestor "$TAG_SHA" origin/main; then
+            echo "::error::Tag $RELEASE_TAG ($TAG_SHA) is not an ancestor of origin/main (R283)"
+            exit 1
+          fi
+          # event=push: `branch=` filters head_branch, which a fork's pull_request
+          # from its own `main` also carries.
+          GREEN_RUNS=$(gh api "repos/${{ github.repository }}/actions/workflows/ci.yml/runs?branch=main&event=push&head_sha=${TAG_SHA}&status=completed&per_page=20" \
+            --jq '[.workflow_runs[] | select(.conclusion == "success")] | length')
+          if [ -z "$GREEN_RUNS" ] || [ "$GREEN_RUNS" -lt 1 ]; then
+            echo "::error::No completed green clean-room CI run (ci.yml) on branch=main for $TAG_SHA (R283)"
+            exit 1
+          fi
+          echo "R283 provenance verified: $TAG_SHA is on origin/main with $GREEN_RUNS green ci.yml run(s)"
+
       - name: Verify package tarball
         run: |
-          # #423: the contract crates are workspace members and the root's path
-          # dependencies until the release publishes them, so the tarball is
-          # verified for the whole workspace (cargo >= 1.90 resolves the root
-          # against the members it just packaged).
-          cargo package --workspace
+          # DP-1 / R311a: zero tag-time compile/test ceremony. Clean-room CI on main
+          # already ran tests, lint, and lockfile verification for this exact SHA.
+          cargo package --locked --no-verify --workspace
 
   # ── crates.io publish: handled out-of-band ─────────────
   # The OIDC trusted-publishing job was removed. Trusted Publishing is not
@@ -174,36 +211,29 @@ jobs:
             echo "Release $RELEASE_TAG already exists — leaving notes intact, downstream jobs will upload assets."
             echo "created=false" >> "$GITHUB_OUTPUT"
           else
-            # PMAT-166: born a PRERELEASE. The clean-room verify above is the
-            # hard gate for the artifact; promotion to a full release is the
-            # operator's step after the published crate passes the dogfood
-            # arm (`make dogfood-published VERSION=`), never this workflow's.
-            # Born a DRAFT so no consumer sees a half-uploaded asset set
-            # (the field's pattern: cargo-dist and GoReleaser build into a
-            # draft); the publish-release job un-drafts once every asset job
-            # has finished. It stays a PRERELEASE after that.
+            # DP-5: stage as a non-prerelease DRAFT while binary and dist assets
+            # upload so no consumer sees a half-uploaded release; publish-release
+            # atomically un-drafts and marks --prerelease=false --latest once all
+            # asset jobs succeed.
             gh release create "$RELEASE_TAG" \
               --title "$RELEASE_TAG" \
               --generate-notes \
               --verify-tag \
               --draft \
-              --prerelease \
               --repo "${{ github.repository }}"
             echo "created=true" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Assert the release this run created is a draft prerelease
+      - name: Assert the release this run created is a non-prerelease staging draft
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          # release-check (PMAT-166): what this run created must be exactly a
-          # draft prerelease at this point — anything else means the create
-          # step was bypassed or a producer raced it. A release that existed
-          # before this run (re-run of an old tag) is reported, never touched.
+          # DP-5: what this run created must be a non-prerelease staging draft
+          # until publish-release un-drafts it with --latest after all assets upload.
           state="$(gh release view "$RELEASE_TAG" --repo "${{ github.repository }}" --json isPrerelease,isDraft --jq '"prerelease=\(.isPrerelease) draft=\(.isDraft)"')"
           echo "release $RELEASE_TAG: $state (created by this run: ${{ steps.create.outputs.created }})"
-          if [ "${{ steps.create.outputs.created }}" = "true" ] && [ "$state" != "prerelease=true draft=true" ]; then
-            echo "::error::release $RELEASE_TAG was created by this run but is not a draft prerelease: $state"
+          if [ "${{ steps.create.outputs.created }}" = "true" ] && [ "$state" != "prerelease=false draft=true" ]; then
+            echo "::error::release $RELEASE_TAG was created by this run but is not a non-prerelease staging draft: $state"
             exit 1
           fi
 
@@ -243,6 +273,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          ref: refs/tags/${{ env.RELEASE_TAG }}
 
       # The mac's runner environment may point CARGO_TARGET_DIR at a shared
       # directory; put the build back in ./target (RUSTUP_HOME is already private).
@@ -452,6 +484,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          ref: refs/tags/${{ env.RELEASE_TAG }}
 
       - name: Fetch the release checksums (the release is still a DRAFT here)
         env:
@@ -529,61 +563,58 @@ jobs:
       !contains(needs.*.result, 'cancelled')
     runs-on: [self-hosted, clean-room, X64, release]
     steps:
-      - name: Publish the prerelease
+      - name: Publish full latest GitHub Release (DP-5)
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          # A DRAFT IS UN-DRAFTED HERE WHOEVER CREATED IT (PMAT-232).
-          #
-          # This used to run only when THIS run created the release, and the
-          # assertion below sat behind the same guard. The v1.28.0 release is
-          # what that cost: its first tag-triggered run created the release and
-          # then died in dist-artifacts, and the re-dispatch that carried the
-          # fix reported `publish-release: success` while doing nothing at all.
-          # By then the release was complete — fourteen assets, installer
-          # included, dist-artifacts green six minutes earlier — and still
-          # invisible to everyone but its author, because a draft is. A release
-          # whose creating run fails after `create-release` could never be
-          # published by this workflow.
-          #
-          # What the old guard was protecting is real and is kept: an EXISTING
-          # release keeps the state the operator gave it. That is now decided by
-          # reading the release rather than by asking who created it — a draft
-          # is published, a published release is left exactly as it is, so a
-          # re-dispatch over a release an operator has already promoted to a
-          # full release cannot demote it back to a prerelease.
+          set -euo pipefail
+          # DP-5: a stable release must finish as a FULL non-draft, non-prerelease
+          # GitHub Release. Any staging draft or stuck prerelease (e.g. from a
+          # retried run) is promoted here. Only the highest published vX.Y.Z takes
+          # --latest: a sub-crate tag or a re-dispatched older tag never moves it
+          # (PMAT-534).
           state="$(gh release view "$RELEASE_TAG" --repo "${{ github.repository }}" --json isPrerelease,isDraft --jq '"prerelease=\(.isPrerelease) draft=\(.isDraft)"')"
           echo "release $RELEASE_TAG before: $state"
-          case "$state" in
-            *"draft=true")
-              gh release edit "$RELEASE_TAG" --draft=false --prerelease --repo "${{ github.repository }}"
-              ;;
-          esac
+          make_latest=false
+          if [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            published="$(gh api --paginate "repos/${{ github.repository }}/releases?per_page=100" --jq '.[] | select((.draft or .prerelease) | not) | .tag_name')"
+            highest="$(printf '%s\n' "$RELEASE_TAG" "$published" | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1)"
+            if [ "$highest" = "$RELEASE_TAG" ]; then
+              make_latest=true
+            fi
+          fi
+          if [ "$make_latest" = "false" ]; then
+            case "$state" in
+              *"draft=true"*|*"prerelease=true"*)
+                gh release edit "$RELEASE_TAG" \
+                  --draft=false \
+                  --prerelease=false \
+                  --latest=false \
+                  --repo "${{ github.repository }}"
+                ;;
+            esac
+          else
+            # Unconditional for the highest tag, so a stale pointer is repaired.
+            gh release edit "$RELEASE_TAG" \
+              --draft=false \
+              --prerelease=false \
+              --latest \
+              --repo "${{ github.repository }}"
+          fi
           state="$(gh release view "$RELEASE_TAG" --repo "${{ github.repository }}" --json isPrerelease,isDraft --jq '"prerelease=\(.isPrerelease) draft=\(.isDraft)"')"
-          echo "release $RELEASE_TAG: $state"
-          # UNCONDITIONAL. The assertion is the whole point of the job, and a
-          # job that passes while doing nothing is what PMAT-232 was.
-          case "$state" in
-            *"draft=false") ;;
-            *)
-              echo "::error::release $RELEASE_TAG is still a draft after the asset jobs: $state"
-              exit 1
-              ;;
-          esac
-          # NAME THE COMMAND, AND SAY WHY IT NEEDS --latest (PMAT-534).
-          #
-          # "Promotion is the operator's step" was the whole of the instruction
-          # for four releases, and for four releases nobody took it:
-          # repos/<r>/releases/latest resolved to v1.25.2 while v1.26.0, v1.27.0
-          # and v1.28.0 were all full releases days newer. Every
-          # `curl -L .../releases/latest/download/...` got the old binary.
-          #
-          # `--latest` is not decoration. GitHub fixes "latest" when the
-          # prerelease flag is WRITTEN and never recomputes it, so
-          # `gh release edit <tag> --prerelease=false` alone clears the flag and
-          # leaves the pointer exactly where it was. Gate R now refuses a full
-          # release that /releases/latest does not point at.
-          echo "Promotion to a full release is the operator's step after 'make dogfood-published VERSION=' passes:"
-          echo "  gh release edit $RELEASE_TAG --repo ${{ github.repository }} --prerelease=false --latest"
-          echo "and 'make release-check' refuses a full release that repos/${{ github.repository }}/releases/latest does not resolve to."
+          echo "release $RELEASE_TAG after: $state"
+          if [ "$state" != "prerelease=false draft=false" ]; then
+            echo "::error::release $RELEASE_TAG is not a full non-draft non-prerelease after publish: $state"
+            exit 1
+          fi
+          latest="$(gh api "repos/${{ github.repository }}/releases/latest" --jq '.tag_name')"
+          echo "repos/${{ github.repository }}/releases/latest -> $latest"
+          if [ "$make_latest" = "true" ] && [ "$latest" != "$RELEASE_TAG" ]; then
+            echo "::error::repos/${{ github.repository }}/releases/latest resolves to '$latest', expected '$RELEASE_TAG' (DP-5)"
+            exit 1
+          fi
+          if [ "$make_latest" = "false" ] && [ "$latest" = "$RELEASE_TAG" ]; then
+            echo "::error::repos/${{ github.repository }}/releases/latest resolves to '$RELEASE_TAG', which must not hold it (PMAT-534)"
+            exit 1
+          fi
 

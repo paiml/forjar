@@ -89,45 +89,240 @@ usage() { printf 'usage: lint-rust-cache-guard.sh [--selftest]\n'; }
 # `env:`, or in the cache step's own `env:` — the three places the value can
 # actually reach the action. A CARGO_HOME on a DIFFERENT step does not reach it
 # and does not count.
-classify_jobs() { # stdin: stripped workflow text
+classify_jobs() { # stdin: workflow text (comments stripped quote-aware inside awk)
     awk -v ACTIONS="$CACHE_ACTIONS" '
     function ind(s) { match(s, /^ */); return RLENGTH }
-    function key(s) { t = s; sub(/^ *(- )?/, "", t); return t }
-    function shared(v) {
-        gsub(/^[ \t"\047]+|[ \t"\047]+$/, "", v)
-        return (v == "" || v ~ /^(~|\$\{?HOME\}?|\/home\/[^\/]+|\/Users\/[^\/]+)\/\.cargo/)
+    function isdash(s) { return (s ~ /^ *-([ \t]|$)/) }
+    function unanchor(v) { while (v ~ /^(&[^ \t]+|![^ \t]*)([ \t]+|$)/) sub(/^(&[^ \t]+|![^ \t]*)([ \t]+|$)/, "", v); return v }
+    function key(s,   t) {
+        t = s
+        sub(/^ *(-([ \t]+|$))?/, "", t)
+        t = unanchor(t)
+        if (t ~ /^"[^"]+"[ \t]*:/) { sub(/^"/, "", t); sub(/"[ \t]*:/, ":", t) }
+        else if (t ~ /^\047[^\047]+\047[ \t]*:/) { sub(/^\047/, "", t); sub(/\047[ \t]*:/, ":", t) }
+        else if (t ~ /^[A-Za-z0-9_.-]+[ \t]+:([ \t]|$)/) { sub(/[ \t]+:/, ":", t) }
+        return t
     }
-    function hosted(v) { return (v ~ /(ubuntu|macos|windows)-/ && v !~ /self-hosted|clean-room/) }
-    function end_step() { if (s_uses) printf "USE %d %d\n", s_uses, (wf_priv || j_priv || s_priv); s_uses = 0; s_priv = 0; in_senv = 0 }
-    function end_job() { end_step(); if (job != "") printf "JOB %s %d\n", job, (ro_seen ? !ro_hosted : 1); job = ""; j_priv = 0; ro_seen = 0; ro_hosted = 1; in_jenv = 0; in_steps = 0; in_ro = 0 }
+    # strip_comment(s): strip YAML `# ...` comments outside single- and
+    # double-quoted scalars, handling \" / \\ and '' escapes.
+    function strip_comment(s,   n, idx, c, prev, q, res) {
+        n = length(s); q = ""; prev = ""
+        for (idx = 1; idx <= n; idx++) {
+            c = substr(s, idx, 1)
+            if (q == "\"") {
+                if (c == "\\") { idx++; prev = ""; continue }
+                if (c == "\"") q = ""
+            } else if (q == "\047") {
+                if (c == "\047") {
+                    if (substr(s, idx + 1, 1) == "\047") { idx++; prev = ""; continue }
+                    q = ""
+                }
+            } else {
+                if (c == "#" && (idx == 1 || prev == " " || prev == "\t")) {
+                    if (idx == 1) return ""
+                    res = substr(s, 1, idx - 1)
+                    sub(/[ \t]+$/, "", res)
+                    return res
+                }
+                if ((c == "\"" || c == "\047") && (idx == 1 || prev ~ /[ \t,:{[-]/)) q = c
+            }
+            prev = c
+        }
+        return s
+    }
+    # flow_delta(s): net change in unquoted flow collection brackets ({,[ vs },]).
+    function flow_delta(s,   n, idx, c, prev, q, d) {
+        n = length(s); q = ""; prev = ""; d = 0
+        for (idx = 1; idx <= n; idx++) {
+            c = substr(s, idx, 1)
+            if (q == "\"") {
+                if (c == "\\") { idx++; prev = ""; continue }
+                if (c == "\"") q = ""
+            } else if (q == "\047") {
+                if (c == "\047") {
+                    if (substr(s, idx + 1, 1) == "\047") { idx++; prev = ""; continue }
+                    q = ""
+                }
+            } else {
+                if ((c == "\"" || c == "\047") && (idx == 1 || prev ~ /[ \t,:{[-]/)) q = c
+                else if (c == "{" || c == "[") d++
+                else if (c == "}" || c == "]") d--
+            }
+            prev = c
+        }
+        return d
+    }
+    function shared(v) {
+        gsub(/^[ \t]+/, "", v)
+        v = unanchor(v)
+        gsub(/^[ \t"\047]+|[ \t"\047]+$/, "", v)
+        gsub(/\/+/, "/", v)
+        while (v ~ /\/\.\//) gsub(/\/\.\//, "/", v)
+        while (v ~ /\/[^\/]+\/\.\.(\/|$)/ || v ~ /^\/\.\.(\/|$)/) { if (v ~ /\/[^\/]+\/\.\.(\/|$)/) sub(/\/[^\/]+\/\.\.(\/|$)/, "/", v); else sub(/^\/\.\.(\/|$)/, "/", v) }
+        if (v ~ /^(null|Null|NULL|~|[|>].*|\*.*)$/) return 1
+        return (v == "" || v ~ /^(~|\$\{?HOME\}?|\$\{\{[ \t]*[Ee][Nn][Vv][ \t]*\.[ \t]*[Hh][Oo][Mm][Ee][ \t]*\}\}|\$\{\{[ \t]*[Ee][Nn][Vv][ \t]*\[[ \t]*["\047][Hh][Oo][Mm][Ee]["\047][ \t]*\][ \t]*\}\}|\/root|\/home\/[^\/]+|\/Users\/[^\/]+)\/\.cargo/)
+    }
+    # hosted(v): a runs-on value (scalar, flow list, or several items) is hosted
+    # only if EVERY item is a hosted image. One custom label makes the job
+    # self-hosted. An empty value has no items and is not hosted here.
+    function hosted(v,   n, a, i, ok) {
+        gsub(/[][,]/, " ", v); gsub(/&[^ \t]*/, "", v); gsub(/(^|[ \t])![^ \t]*/, " ", v); gsub(/["\047]/, "", v)
+        n = split(tolower(v), a, /[ \t]+/); ok = 0
+        for (i = 1; i <= n; i++) {
+            if (a[i] == "") continue
+            ok = 1
+            if (a[i] !~ /^(ubuntu|macos|windows)-/ || a[i] ~ /self-hosted|clean-room/) return 0
+        }
+        return ok
+    }
+    # qdone(s, q): does s (the text after an opening quote) close the scalar? A
+    # backslash escapes the next character in a double-quoted scalar; '' escapes
+    # a single quote in a single-quoted one.
+    function qdone(s, q) { if (q == "\"") { while (s ~ /\\./) sub(/\\./, "", s); return (s ~ /"/) }; gsub(/\047\047/, "", s); return (s ~ /\047/) }
+    # flow_use(s): 1 if an inline {uses: X} or [uses: X] item (outside quoted
+    # string values) is a cache action or cannot be resolved.
+    function flow_use(s,   n, idx, c, prev, q, rest, val) {
+        n = length(s); q = ""; prev = ""
+        for (idx = 1; idx <= n; idx++) {
+            c = substr(s, idx, 1)
+            if (q == "\"") {
+                if (c == "\\") { idx++; prev = ""; continue }
+                if (c == "\"") q = ""
+            } else if (q == "\047") {
+                if (c == "\047") {
+                    if (substr(s, idx + 1, 1) == "\047") { idx++; prev = ""; continue }
+                    q = ""
+                }
+            } else {
+                if ((c == "\"" || c == "\047") && (idx == 1 || prev ~ /[ \t,:{[-]/)) {
+                    q = c
+                } else if (c == "{" || c == "," || c == "[") {
+                    rest = substr(s, idx + 1)
+                    if (match(rest, /^[ \t]*((&[^] \t,:}]+|![^] \t,:}]*)[ \t]+)*["\047]?uses["\047]?[ \t]*:/)) {
+                        val = substr(rest, RLENGTH + 1)
+                        sub(/[]},].*$/, "", val)
+                        gsub(/^[ \t]+/, "", val)
+                        val = unanchor(val)
+                        gsub(/^[ \t"\047]+|[ \t"\047]+$/, "", val)
+                        if (val == "" || val ~ /^[|>*]/ || tolower(val) ~ ("^(" actions_lc ")")) return 1
+                    }
+                }
+            }
+            prev = c
+        }
+        return 0
+    }
+    function end_step() { if (s_uses) printf "USE %d %d\n", s_uses, (wf_priv || j_priv || s_priv); s_uses = 0; s_priv = 0; in_senv = 0; senv_ind = -1; skcol = -1 }
+    function end_job() { end_step(); if (job != "") printf "JOB %s %d\n", job, (ro_seen ? !ro_hosted : 1); job = ""; j_priv = 0; pind = -1; ro_seen = 0; ro_hosted = 1; ro_items = ""; in_jenv = 0; in_steps = 0; in_ro = 0; stepdash = -1; flow_depth = 0; steps_flow = 0 }
+    BEGIN { actions_lc = tolower(ACTIONS); jobs_ind = -1; pind = -1; senv_ind = -1; skcol = -1; bs_ind = -1; qopen = 0; flow_depth = 0; steps_flow = 0 }
     {
         line = $0
+        sub(/\r$/, "", line)   # CRLF workflows: a trailing CR must not hide a key
+        # A quoted scalar left open across lines owns every line until it closes,
+        # whatever their indent (and `#` inside it is content, not a comment).
+        if (qopen) { if (qdone(line, qch)) qopen = 0; next }
+        line = strip_comment(line)
         if (line ~ /^[ \t]*$/) next
         i = ind(line); k = key(line)
+        # A block scalar (key: |  or  key: >) owns every deeper line: its text is
+        # content, never keys, so a CARGO_HOME: inside NOTE: | exonerates nothing.
+        if (bs_ind >= 0) { if (i > bs_ind) next; bs_ind = -1 }
+        # Any non-empty scalar value owns its deeper lines: YAML forbids a child
+        # under `key: value`, so those lines are continuation text, never keys.
+        # A flow collection ([ or {, including `- { ...`) is parsed by its own
+        # branches and never sets bs_ind.
+        v = k; sub(/^[^:]*:[ \t]*/, "", v); v = unanchor(v)
+        was_flow = (flow_depth > 0)
+        if (was_flow || k ~ /^[{[]/ || (k ~ /:/ && v ~ /^[{[]/)) {
+            flow_depth += flow_delta(k)
+            if (flow_depth < 0) flow_depth = 0
+        }
+        if (!was_flow && k !~ /^[{[]/ && k ~ /:/ && v != "" && v !~ /^[{[]/) {
+            kc = i; if (match(line, /^ *-[ \t]+/)) kc = RLENGTH; bs_ind = kc
+            if (v ~ /^"/ && !qdone(substr(v, 2), "\"")) { qopen = 1; qch = "\"" }
+            else if (v ~ /^\047/ && !qdone(substr(v, 2), "\047")) { qopen = 1; qch = "\047" }
+        }
         if (i == 0) {
-            end_job(); in_jobs = (k ~ /^jobs:/); in_wfenv = (k ~ /^env:/); next
+            end_job(); in_jobs = (k ~ /^jobs:/); in_wfenv = (k ~ /^env:/); jobs_ind = -1; flow_depth = 0; steps_flow = 0; next
         }
         if (in_wfenv) { if (k ~ /^CARGO_HOME:/) { v = k; sub(/^CARGO_HOME:/, "", v); if (!shared(v)) wf_priv = 1 }; next }
         if (!in_jobs) next
-        if (i == 2 && k ~ /^[A-Za-z0-9_-]+:[ \t]*$/) { end_job(); job = k; sub(/:.*/, "", job); jind = i; next }
+        if (jobs_ind < 0) jobs_ind = i   # first child line of jobs: fixes the job indent
+        if (!was_flow && i == jobs_ind && k ~ /^["\047]?[A-Za-z0-9_.-]+["\047]?:[ \t]*([&!][^ \t]*[ \t]*)*$/) { end_job(); job = k; sub(/:.*/, "", job); gsub(/["\047]/, "", job); jind = i; pind = -1; next }
         if (job == "") next
-        if (i == jind + 2) {
-            end_step(); in_jenv = 0; in_steps = 0; in_ro = 0
+        if (pind < 0 && i > jind) pind = i
+        # An open flow runs-on list ([ubuntu-latest,) or open flow steps list
+        # continues even at the job-key column: those lines are items, not keys.
+        ro_t = ro_items; sub(/^[ \t]+/, "", ro_t)
+        ro_open = (in_ro && ((ro_t ~ /^\[/ && (ro_t !~ /\]/ || was_flow)) || (ro_t == "" && k ~ /^\[/)))
+        was_sflow = (steps_flow > 0)
+        steps_open = (in_steps && (was_sflow || (stepdash < 0 && k ~ /^\[/)))
+        if (i == pind && !((in_steps || in_ro) && isdash(line)) && !ro_open && !steps_open) {   # an indentless steps: list has dash items at pind
+            end_step(); in_jenv = 0; in_steps = 0; in_ro = 0; stepdash = -1; steps_flow = 0
             if (k ~ /^env:/) { in_jenv = 1; next }
-            if (k ~ /^steps:/) { in_steps = 1; next }
+            if (k ~ /^steps:/) {
+                in_steps = 1; stepdash = -1; steps_flow = 0
+                if (v ~ /^[{[]/) {
+                    if (flow_use(v)) printf "USE %d %d\n", NR, (wf_priv || j_priv)
+                    steps_flow = flow_delta(v); if (steps_flow < 0) steps_flow = 0
+                }
+                next
+            }
             if (k ~ /^runs-on:/) {
-                v = k; sub(/^runs-on:[ \t]*/, "", v); ro_seen = 1
-                if (v == "") { in_ro = 1; ro_hosted = 1; ro_items = "" } else ro_hosted = hosted(v)
+                ro_seen = 1
+                # An empty value or an open flow list ([ubuntu-latest,) continues on
+                # deeper lines: accumulate all items before deciding hosted().
+                if (v == "" || (v ~ /^\[/ && (v !~ /\]/ || flow_depth > 0))) {
+                    in_ro = 1; ro_items = v; ro_hosted = hosted(v)
+                } else {
+                    ro_hosted = hosted(v)
+                }
             }
             next
         }
-        if (in_ro) { ro_items = ro_items " " k; ro_hosted = hosted(ro_items); next }
+        if (in_ro) {
+            ro_items = (ro_items == "" ? k : ro_items " " k)
+            ro_hosted = hosted(ro_items)
+            next
+        }
         if (in_jenv) { if (k ~ /^CARGO_HOME:/) { v = k; sub(/^CARGO_HOME:/, "", v); if (!shared(v)) j_priv = 1 }; next }
         if (in_steps) {
-            if (line ~ /^ *- /) { end_step(); sind = i }
-            if (k ~ ("^uses:[ \t]*(" ACTIONS ")")) s_uses = NR
-            if (k ~ /^env:/ && i > sind) { in_senv = 1; next }
-            if (in_senv && k ~ /^CARGO_HOME:/) { v = k; sub(/^CARGO_HOME:/, "", v); if (!shared(v)) s_priv = 1 }
+            if (isdash(line) && stepdash < 0) stepdash = i
+            if (isdash(line) && i == stepdash) {
+                end_step()
+                steps_flow = 0
+                if (k != "" && k !~ /^[{[]/ && match(line, /^ *-[ \t]+[^ \t]/)) skcol = RLENGTH - 1
+            }
+            # A bare dash (no key on its line, or only anchor/tag properties) takes
+            # its key column from the first child line, not from a fixed offset.
+            if (skcol < 0 && stepdash >= 0 && i > stepdash && !isdash(line) && k != "" && k !~ /^[{[]/) skcol = i
+            if (in_senv && i <= senv_ind) in_senv = 0
+            in_flow_step = (was_sflow || (isdash(line) && i == stepdash && k ~ /^[{[]/) || (skcol < 0 && !isdash(line) && k ~ /^[{[]/))
+            flow_emitted = 0
+            if (in_flow_step) {
+                if (flow_use(k)) { printf "USE %d %d\n", NR, (wf_priv || j_priv); flow_emitted = 1 }
+                steps_flow += flow_delta(k)
+                if (steps_flow < 0) steps_flow = 0
+            }
+            if (!flow_emitted && k ~ /^uses:[ \t]*/) {
+                uval = k; sub(/^uses:[ \t]*/, "", uval)
+                if (in_flow_step) sub(/[]},].*$/, "", uval)
+                gsub(/^[ \t]+/, "", uval)
+                uval = unanchor(uval)
+                gsub(/^[ \t"\047]+|[ \t"\047]+$/, "", uval)
+                # An unresolvable value (empty = multiline plain, a block scalar
+                # indicator, or an alias) cannot be proven hosted: it is a use.
+                if (uval == "" || uval ~ /^[|>*]/ || tolower(uval) ~ ("^(" actions_lc ")")) {
+                    if (in_flow_step && s_uses) end_step()
+                    s_uses = NR
+                }
+            }
+            # A step own env: is either the dash line (dash env, whose keys sit
+            # at skcol) or a non-dash key at the step column (skcol). A deeper
+            # env: or a nested dash item under with: exonerates nothing.
+            if (k ~ /^env:[ \t]*$/ && isdash(line) && i == stepdash) { in_senv = 1; senv_ind = skcol; next }
+            if (k ~ /^env:[ \t]*$/ && !isdash(line) && i == skcol) { in_senv = 1; senv_ind = i; next }
+            if (in_senv && i > senv_ind && k ~ /^CARGO_HOME:/) { v = k; sub(/^CARGO_HOME:/, "", v); if (!shared(v)) s_priv = 1 }
         }
     }
     END { end_job() }'
@@ -137,9 +332,17 @@ scan() { # $1 = directory holding .github/workflows
     local root="$1" wf out kind a b
     local scanned=0 selfhosted=0 uses=0 failed=0
     for wf in "$root"/.github/workflows/*.yml "$root"/.github/workflows/*.yaml; do
-        [ -f "$wf" ] || continue
+        [ -e "$wf" ] || [ -L "$wf" ] || continue
+        [ -d "$wf" ] && continue
+        if [ ! -f "$wf" ] || [ ! -r "$wf" ]; then
+            printf 'ERROR: %s is unreadable — refusing to skip an unmeasured workflow\n' "$wf" >&2
+            return 1
+        fi
         scanned=$((scanned + 1))
-        out=$(sed -e 's/[[:space:]]#.*$//' -e 's/^#.*$//' "$wf" | classify_jobs)
+        if ! out=$(classify_jobs < "$wf"); then
+            printf 'ERROR: failed to scan %s — unmeasured is not clean\n' "$wf" >&2
+            return 1
+        fi
         # USE lines precede their job's JOB line; hold them until the verdict on the job.
         local pending=""
         while read -r kind a b; do
@@ -191,7 +394,7 @@ scan() { # $1 = directory holding .github/workflows
 # works. A lint whose corpus is a repo that has already been fixed is a lint
 # nobody has seen fail — which is indistinguishable from one that cannot.
 selftest() {
-    local tmp rc=0
+    local tmp rc=0 ncase=0
     tmp="$(mktemp -d)" || { printf 'selftest: no temp dir\n' >&2; return 2; }
     trap 'if [ -n "${tmp:-}" ] && [ -d "${tmp:-}" ]; then rm -rf "${tmp:?}"; fi' RETURN
     mkdir -p "$tmp/bad/.github/workflows" "$tmp/good/.github/workflows" \
@@ -266,8 +469,12 @@ YML
     # 5-12: one fixture per SHAPE, after review round 1 found the file-level
     # version wrong in three of them (5, 6, 7). Each is a whole workflow.
     case_scan() { # $1 name, $2 want pass|fail, stdin = workflow
+        ncase=$((ncase + 1))
         mkdir -p "$tmp/c/$1/.github/workflows"; cat > "$tmp/c/$1/.github/workflows/ci.yml"
-        local got=fail; scan "$tmp/c/$1" >/dev/null 2>&1 && got=pass
+        # A fail case must be a real per-job ERROR, not a NO-GO (a classifier that
+        # finds no self-hosted job also exits non-zero, which masked broken cases).
+        local got=fail out; out=$(scan "$tmp/c/$1" 2>&1) && got=pass
+        if [ "$got" = fail ]; then case "$out" in *'cache action on a self-hosted job'*) ;; *) got=no-error ;; esac; fi
         if [ "$got" = "$2" ]; then printf '  ok   %s -> %s\n' "$1" "$2"; else printf '  FAIL %s -> %s, wanted %s\n' "$1" "$got" "$2"; rc=1; fi
     }
     case_scan 'two-self-hosted-jobs-only-one-private' fail <<'YML'
@@ -281,6 +488,445 @@ jobs:
       - uses: Swatinem/rust-cache@v2
   b:
     runs-on: [self-hosted, clean-room]
+    steps:
+      - uses: Swatinem/rust-cache@v2
+YML
+    case_scan 'indentless-runs-on-list-with-self-hosted-is-scanned' fail <<'YML'
+on: [push]
+jobs:
+  t:
+    runs-on:
+    - self-hosted
+    - clean-room
+    steps:
+      - uses: Swatinem/rust-cache@v2
+YML
+    case_scan 'anchored-shared-cargo-home-is-not-private' fail <<'YML'
+on: [push]
+jobs:
+  t:
+    runs-on: [self-hosted, clean-room]
+    env:
+      CARGO_HOME: &ch /root/.cargo
+    steps:
+      - uses: Swatinem/rust-cache@v2
+YML
+    case_scan 'github-expr-env-home-upper-case-is-shared' fail <<'YML'
+on: [push]
+jobs:
+  t:
+    runs-on: [self-hosted, clean-room]
+    env:
+      CARGO_HOME: ${{ ENV.HOME }}/.cargo
+    steps:
+      - uses: Swatinem/rust-cache@v2
+YML
+    case_scan 'nested-dash-env-under-with-is-not-a-step-env' fail <<'YML'
+on: [push]
+jobs:
+  t:
+    runs-on: [self-hosted, clean-room]
+    steps:
+      - with:
+          list:
+            - env:
+                CARGO_HOME: /srv/cargo
+        uses: Swatinem/rust-cache@v2
+YML
+    case_scan 'four-space-dash-uses-is-scanned' fail <<'YML'
+on: [push]
+jobs:
+  t:
+    runs-on: [self-hosted, clean-room]
+    steps:
+    -   uses: Swatinem/rust-cache@v2
+YML
+    case_scan 'double-slash-shared-cargo-home-is-shared' fail <<'YML'
+on: [push]
+jobs:
+  t:
+    runs-on: [self-hosted, clean-room]
+    env:
+      CARGO_HOME: /root//.cargo
+    steps:
+      - uses: Swatinem/rust-cache@v2
+YML
+    case_scan 'hosted-first-then-self-hosted-runs-on-list-is-self-hosted' fail <<'YML'
+on: [push]
+jobs:
+  t:
+    runs-on:
+    - ubuntu-latest
+    - self-hosted
+    steps:
+      - uses: Swatinem/rust-cache@v2
+YML
+    case_scan 'bare-dash-step-does-not-inherit-a-private-home' fail <<'YML'
+on: [push]
+jobs:
+  t:
+    runs-on: [self-hosted, clean-room]
+    steps:
+      - env:
+          CARGO_HOME: /srv/cargo
+        run: true
+      -
+        uses: Swatinem/rust-cache@v2
+YML
+    case_scan 'null-cargo-home-is-shared' fail <<'YML'
+on: [push]
+jobs:
+  t:
+    runs-on: [self-hosted, clean-room]
+    env:
+      CARGO_HOME: null
+    steps:
+      - uses: Swatinem/rust-cache@v2
+YML
+    case_scan 'block-scalar-cargo-home-is-shared' fail <<'YML'
+on: [push]
+jobs:
+  t:
+    runs-on: [self-hosted, clean-room]
+    env:
+      CARGO_HOME: |
+        /srv/cargo
+    steps:
+      - uses: Swatinem/rust-cache@v2
+YML
+    case_scan 'dot-segment-cargo-home-is-shared' fail <<'YML'
+on: [push]
+jobs:
+  t:
+    runs-on: [self-hosted, clean-room]
+    env:
+      CARGO_HOME: /root/./.cargo
+    steps:
+      - uses: Swatinem/rust-cache@v2
+YML
+    case_scan 'tagged-job-mapping-is-scanned' fail <<'YML'
+on: [push]
+jobs:
+  a:
+    runs-on: ubuntu-latest
+    steps:
+      - run: true
+  t: !!map
+    runs-on: [self-hosted, clean-room]
+    steps:
+      - uses: Swatinem/rust-cache@v2
+YML
+    case_scan 'repeated-dot-segments-cargo-home-is-shared' fail <<'YML'
+on: [push]
+jobs:
+  t:
+    runs-on: [self-hosted, clean-room]
+    env:
+      CARGO_HOME: /root/././.cargo
+    steps:
+      - uses: Swatinem/rust-cache@v2
+YML
+    case_scan 'anchored-and-tagged-job-after-a-private-job-is-scanned' fail <<'YML'
+on: [push]
+jobs:
+  a:
+    runs-on: [self-hosted, clean-room]
+    env:
+      CARGO_HOME: /srv/cargo
+    steps:
+      - uses: Swatinem/rust-cache@v2
+  t: &t !!map
+    runs-on: [self-hosted, clean-room]
+    steps:
+      - uses: Swatinem/rust-cache@v2
+YML
+    case_scan 'anchored-runs-on-over-a-self-hosted-list-is-self-hosted' fail <<'YML'
+on: [push]
+jobs:
+  t:
+    runs-on: &ubuntu-runner
+    - self-hosted
+    steps:
+      - uses: Swatinem/rust-cache@v2
+YML
+    case_scan 'tab-dash-step-env-does-not-leak-into-later-keys' fail <<'YML'
+on: [push]
+jobs:
+  t:
+    runs-on: [self-hosted, clean-room]
+    steps:
+      -	env:
+          FOO: bar
+        with:
+          CARGO_HOME: /srv/cargo
+        uses: Swatinem/rust-cache@v2
+YML
+    case_scan 'anchored-runs-on-list-names-the-self-hosted-job' fail <<'YML'
+on: [push]
+jobs:
+  ok:
+    runs-on: [self-hosted, clean-room]
+    env:
+      CARGO_HOME: /srv/cargo
+    steps:
+      - uses: Swatinem/rust-cache@v2
+  t:
+    runs-on: &ubuntu-runner
+    - self-hosted
+    steps:
+      - uses: Swatinem/rust-cache@v2
+YML
+    case_scan 'dotdot-segment-cargo-home-is-shared' fail <<'YML'
+on: [push]
+jobs:
+  t:
+    runs-on: [self-hosted, clean-room]
+    env:
+      CARGO_HOME: /root/a/../.cargo
+    steps:
+      - uses: Swatinem/rust-cache@v2
+YML
+    case_scan 'alias-cargo-home-is-unverified-so-not-private' fail <<'YML'
+on: [push]
+x: &shared /srv/cargo
+jobs:
+  t:
+    runs-on: [self-hosted, clean-room]
+    env:
+      CARGO_HOME: *shared
+    steps:
+      - uses: Swatinem/rust-cache@v2
+YML
+    case_scan 'block-scalar-env-content-is-not-env-keys' fail <<'YML'
+on: [push]
+jobs:
+  t:
+    runs-on: [self-hosted, clean-room]
+    env:
+      NOTE: |
+        CARGO_HOME: /srv/cargo
+    steps:
+      - uses: Swatinem/rust-cache@v2
+YML
+    case_scan 'tagged-block-scalar-body-is-not-env-keys' fail <<'YML'
+on: [push]
+jobs:
+  t:
+    runs-on: [self-hosted, clean-room]
+    env:
+      NOTE: !!str |
+        CARGO_HOME: /srv/cargo
+    steps:
+      - uses: Swatinem/rust-cache@v2
+YML
+    case_scan 'run-block-body-with-indent-is-not-a-key' pass <<'YML'
+on: [push]
+jobs:
+  t:
+    runs-on: [self-hosted, clean-room]
+    steps:
+      - run: |
+          uses: Swatinem/rust-cache@v2
+YML
+    case_scan 'one-space-bare-dash-does-not-use-a-fixed-env-column' fail <<'YML'
+on: [push]
+jobs:
+  t:
+    runs-on: [self-hosted, clean-room]
+    steps:
+     -
+      uses: Swatinem/rust-cache@v2
+      with:
+       env:
+         CARGO_HOME: /srv/cargo
+YML
+    case_scan 'leading-dotdot-cargo-home-is-shared' fail <<'YML'
+on: [push]
+jobs:
+  t:
+    runs-on: [self-hosted, clean-room]
+    env:
+      CARGO_HOME: /../root/.cargo
+    steps:
+      - uses: Swatinem/rust-cache@v2
+YML
+    case_scan 'nested-leading-dotdot-cargo-home-is-shared' fail <<'YML'
+on: [push]
+jobs:
+  t:
+    runs-on: [self-hosted, clean-room]
+    env:
+      CARGO_HOME: /a/../../root/.cargo
+    steps:
+      - uses: Swatinem/rust-cache@v2
+YML
+    case_scan 'folded-block-scalar-uses-on-self-hosted-is-refused' fail <<'YML'
+on: [push]
+jobs:
+  t:
+    runs-on: [self-hosted, clean-room]
+    steps:
+      - uses: >-
+          Swatinem/rust-cache@v2
+YML
+    case_scan 'multiline-plain-uses-on-self-hosted-is-refused' fail <<'YML'
+on: [push]
+jobs:
+  t:
+    runs-on: [self-hosted, clean-room]
+    steps:
+      - uses:
+          Swatinem/rust-cache@v2
+YML
+    case_scan 'alias-uses-on-self-hosted-is-refused' fail <<'YML'
+on: [push]
+x: &a Swatinem/rust-cache@v2
+jobs:
+  t:
+    runs-on: [self-hosted, clean-room]
+    steps:
+      - uses: *a
+YML
+    case_scan 'bare-bang-tag-block-scalar-body-is-not-env-keys' fail <<'YML'
+on: [push]
+jobs:
+  t:
+    runs-on: [self-hosted, clean-room]
+    env:
+      NOTE: ! |
+        CARGO_HOME: /srv/cargo
+    steps:
+      - uses: Swatinem/rust-cache@v2
+YML
+    case_scan 'bare-bang-tagged-job-is-scanned' fail <<'YML'
+on: [push]
+jobs:
+  clean:
+    runs-on: [self-hosted, clean-room]
+    steps:
+      - run: cargo test
+  t: !
+    runs-on: [self-hosted, clean-room]
+    steps:
+      - uses: Swatinem/rust-cache@v2
+YML
+    case_scan 'multiline-quoted-env-body-is-not-env-keys' fail <<'YML'
+on: [push]
+jobs:
+  t:
+    runs-on: [self-hosted, clean-room]
+    env:
+      NOTE: "x
+        CARGO_HOME: /srv/cargo"
+    steps:
+      - uses: Swatinem/rust-cache@v2
+YML
+    case_scan 'mixed-case-self-hosted-label-is-self-hosted' fail <<'YML'
+on: [push]
+jobs:
+  t:
+    runs-on: [Self-Hosted, ubuntu-24.04]
+    steps:
+      - uses: Swatinem/rust-cache@v2
+YML
+    case_scan 'multiline-flow-runs-on-is-self-hosted' fail <<'YML'
+on: [push]
+jobs:
+  t:
+    runs-on: [ubuntu-latest,
+      self-hosted]
+    steps:
+      - uses: Swatinem/rust-cache@v2
+YML
+    case_scan 'anchored-key-before-uses-is-scanned' fail <<'YML'
+on: [push]
+jobs:
+  clean:
+    runs-on: [self-hosted, clean-room]
+    steps:
+      - run: cargo test
+  t:
+    runs-on: [self-hosted, clean-room]
+    steps:
+      - &x uses: Swatinem/rust-cache@v2
+YML
+    case_scan 'escaped-quote-multiline-scalar-body-is-not-env-keys' fail <<'YML'
+on: [push]
+jobs:
+  clean:
+    runs-on: [self-hosted, clean-room]
+    steps:
+      - run: cargo test
+  t:
+    runs-on: [self-hosted, clean-room]
+    env:
+      NOTE: "a \" b
+        CARGO_HOME: /srv/cargo"
+    steps:
+      - uses: Swatinem/rust-cache@v2
+YML
+    case_scan 'flow-step-uses-is-scanned' fail <<'YML'
+on: [push]
+jobs:
+  clean:
+    runs-on: [self-hosted, clean-room]
+    steps:
+      - run: cargo test
+  t:
+    runs-on: [self-hosted, clean-room]
+    steps:
+      - { uses: Swatinem/rust-cache@v2 }
+YML
+    case_scan 'flow-steps-list-uses-is-scanned' fail <<'YML'
+on: [push]
+jobs:
+  clean:
+    runs-on: [self-hosted, clean-room]
+    steps:
+      - run: cargo test
+  t:
+    runs-on: [self-hosted, clean-room]
+    steps: [{ uses: Swatinem/rust-cache@v2 }]
+YML
+    case_scan 'flow-runs-on-continuation-at-key-column-is-self-hosted' fail <<'YML'
+on: [push]
+jobs:
+  clean:
+    runs-on: [self-hosted, clean-room]
+    steps:
+      - run: cargo test
+  t:
+    runs-on: [ubuntu-latest,
+    self-hosted]
+    steps:
+      - uses: Swatinem/rust-cache@v2
+YML
+    case_scan 'mixed-hosted-and-custom-label-list-is-self-hosted' fail <<'YML'
+on: [push]
+jobs:
+  clean:
+    runs-on: [self-hosted, clean-room]
+    steps:
+      - run: cargo test
+  t:
+    runs-on:
+      - &u ubuntu-24.04
+      - &s custom-runner
+    steps:
+      - uses: Swatinem/rust-cache@v2
+YML
+    case_scan 'plain-scalar-cargo-home-without-space-is-not-a-key' fail <<'YML'
+on: [push]
+jobs:
+  clean:
+    runs-on: [self-hosted, clean-room]
+    steps:
+      - run: cargo test
+  t:
+    runs-on: [self-hosted, clean-room]
+    env:
+      NOTE: plain
+        CARGO_HOME:/srv/cargo
     steps:
       - uses: Swatinem/rust-cache@v2
 YML
@@ -356,12 +1002,378 @@ jobs:
     steps:
       - uses: Swatinem/rust-cache@v2
 YML
+    case_scan 'quoted-cache-action' fail <<'YML'
+on: [push]
+jobs:
+  t:
+    runs-on: [self-hosted, clean-room]
+    steps:
+      - uses: "Swatinem/rust-cache@v2"
+YML
+    case_scan 'lowercase-cache-action' fail <<'YML'
+on: [push]
+jobs:
+  t:
+    runs-on: [self-hosted, clean-room]
+    steps:
+      - uses: swatinem/rust-cache@v2
+YML
+    case_scan 'four-space-indented-job' fail <<'YML'
+on: [push]
+jobs:
+    t:
+        runs-on: [self-hosted, clean-room]
+        steps:
+            - uses: Swatinem/rust-cache@v2
+YML
+    case_scan 'root-cargo-home-is-shared' fail <<'YML'
+on: [push]
+jobs:
+  t:
+    runs-on: [self-hosted, clean-room]
+    env:
+      CARGO_HOME: /root/.cargo
+    steps:
+      - uses: Swatinem/rust-cache@v2
+YML
+    case_scan 'expr-env-home-is-shared' fail <<'YML'
+on: [push]
+jobs:
+  t:
+    runs-on: [self-hosted, clean-room]
+    env:
+      CARGO_HOME: ${{ env.HOME }}/.cargo
+    steps:
+      - uses: Swatinem/rust-cache@v2
+YML
+    case_scan 'step-env-does-not-leak-into-with' fail <<'YML'
+on: [push]
+jobs:
+  t:
+    runs-on: [self-hosted, clean-room]
+    steps:
+      - uses: Swatinem/rust-cache@v2
+        env:
+          RUST_LOG: info
+        with:
+          CARGO_HOME: /srv/not-an-env
+YML
+    case_scan 'dash-env-does-not-leak-into-with' fail <<'YML'
+on: [push]
+jobs:
+  t:
+    runs-on: [self-hosted, clean-room]
+    steps:
+      - env:
+          RUST_LOG: info
+        uses: Swatinem/rust-cache@v2
+        with:
+          CARGO_HOME: /srv/not-an-env
+YML
+    case_scan 'nested-env-under-with-does-not-exonerate' fail <<'YML'
+on: [push]
+jobs:
+  t:
+    runs-on: [self-hosted, clean-room]
+    steps:
+      - uses: Swatinem/rust-cache@v2
+        with:
+          env:
+            CARGO_HOME: /srv/not-an-env
+YML
+    case_scan 'indentless-steps-list-is-scanned' fail <<'YML'
+on: [push]
+jobs:
+  t:
+    runs-on: [self-hosted, clean-room]
+    steps:
+    - uses: Swatinem/rust-cache@v2
+YML
+    case_scan 'quoted-job-id-is-scanned' fail <<'YML'
+on: [push]
+jobs:
+  "t":
+    runs-on: [self-hosted, clean-room]
+    steps:
+      - uses: Swatinem/rust-cache@v2
+  u:
+    runs-on: [self-hosted, clean-room]
+    steps:
+      - run: true
+YML
+    case_scan 'crlf-workflow-is-scanned' fail < <(sed 's/$/\r/' <<'YML'
+on: [push]
+jobs:
+  t:
+    runs-on: [self-hosted, clean-room]
+    steps:
+      - uses: Swatinem/rust-cache@v2
+YML
+)
+    case_scan 'quoted-uses-key-is-scanned' fail <<'YML'
+on: [push]
+jobs:
+  t:
+    runs-on: [self-hosted, clean-room]
+    steps:
+      - "uses": Swatinem/rust-cache@v2
+YML
+    case_scan 'anchored-uses-value-is-scanned' fail <<'YML'
+on: [push]
+jobs:
+  t:
+    runs-on: [self-hosted, clean-room]
+    steps:
+      - uses: &c Swatinem/rust-cache@v2
+YML
+    case_scan 'anchored-job-id-is-scanned' fail <<'YML'
+on: [push]
+jobs:
+  t: &t
+    runs-on: [self-hosted, clean-room]
+    steps:
+      - uses: Swatinem/rust-cache@v2
+YML
+    case_scan 'job-after-anchored-job-is-scanned' fail <<'YML'
+on: [push]
+jobs:
+  a: &a
+    runs-on: ubuntu-latest
+    steps:
+      - run: true
+  t:
+    runs-on: [self-hosted, clean-room]
+    steps:
+      - uses: Swatinem/rust-cache@v2
+YML
+    case_scan 'expr-env-bracket-home-is-shared' fail <<'YML'
+on: [push]
+jobs:
+  t:
+    runs-on: [self-hosted, clean-room]
+    env:
+      CARGO_HOME: ${{ env['HOME'] }}/.cargo
+    steps:
+      - uses: Swatinem/rust-cache@v2
+YML
+    case_scan 'expr-env-dquote-bracket-home-is-shared' fail <<'YML'
+on: [push]
+jobs:
+  t:
+    runs-on: [self-hosted, clean-room]
+    env:
+      CARGO_HOME: ${{ env["HOME"] }}/.cargo
+    steps:
+      - uses: Swatinem/rust-cache@v2
+YML
+    case_scan 'multi-space-dash-env-does-not-leak-into-with' fail <<'YML'
+on: [push]
+jobs:
+  t:
+    runs-on: [self-hosted, clean-room]
+    steps:
+      -   env:
+            RUST_LOG: info
+          uses: Swatinem/rust-cache@v2
+          with:
+            CARGO_HOME: /srv/not-an-env
+YML
+    case_scan 'multi-space-dash-uses-with-sibling-env-is-exonerated' pass <<'YML'
+on: [push]
+jobs:
+  t:
+    runs-on: [self-hosted, clean-room]
+    steps:
+      -   uses: Swatinem/rust-cache@v2
+          env:
+            CARGO_HOME: /srv/job-private
+YML
+    case_scan 'indentless-dash-env-under-with-does-not-exonerate' fail <<'YML'
+on: [push]
+jobs:
+  t:
+    runs-on: [self-hosted, clean-room]
+    steps:
+      - uses: Swatinem/rust-cache@v2
+        with:
+        - env:
+            CARGO_HOME: /srv/not-an-env
+YML
+    case_scan 'quoted-scalar-with-hash-does-not-hide-uses' fail <<'YML'
+on: [push]
+jobs:
+  t:
+    runs-on: [self-hosted, clean-room]
+    steps:
+      - name: "Step #1"
+        uses: Swatinem/rust-cache@v2
+YML
+    case_scan 'quoted-env-with-hash-keeps-cargo-home-exoneration' pass <<'YML'
+on: [push]
+jobs:
+  t:
+    runs-on: [self-hosted, clean-room]
+    env:
+      DESC: "Build #1"
+      CARGO_HOME: /srv/cargo
+      OTHER: "ok"
+    steps:
+      - uses: Swatinem/rust-cache@v2
+YML
+    case_scan 'single-quoted-escaped-hash-keeps-cargo-home-exoneration' pass <<'YML'
+on: [push]
+jobs:
+  t:
+    runs-on: [self-hosted, clean-room]
+    env:
+      DESC1: 'It''s #1' # comment with 'unclosed quote
+      DESC2: "Quote \" #2" # comment with "unclosed quote
+      CARGO_HOME: /srv/cargo
+    steps:
+      - uses: Swatinem/rust-cache@v2
+YML
+    case_scan 'multiline-flow-step-mapping-is-scanned' fail <<'YML'
+on: [push]
+jobs:
+  t:
+    runs-on: [self-hosted, clean-room]
+    steps:
+      - { name: cache,
+          uses: Swatinem/rust-cache@v2 }
+YML
+    case_scan 'multiline-flow-steps-sequence-is-scanned' fail <<'YML'
+on: [push]
+jobs:
+  t:
+    runs-on: [self-hosted, clean-room]
+    steps: [
+      { name: cache,
+        uses: Swatinem/rust-cache@v2 }
+    ]
+YML
+    case_scan 'anchored-bare-dash-step-does-not-match-nested-with-env' fail <<'YML'
+on: [push]
+jobs:
+  t:
+    runs-on: [self-hosted, clean-room]
+    steps:
+     - &s
+      uses: Swatinem/rust-cache@v2
+      with:
+       env:
+         CARGO_HOME: /srv/cargo
+YML
+    case_scan 'anchored-bare-dash-step-keeps-real-sibling-env' pass <<'YML'
+on: [push]
+jobs:
+  t:
+    runs-on: [self-hosted, clean-room]
+    steps:
+      - &s
+          uses: Swatinem/rust-cache@v2
+          env:
+            CARGO_HOME: /srv/cargo
+YML
+    case_scan 'tagged-bare-dash-step-does-not-match-nested-with-env' fail <<'YML'
+on: [push]
+jobs:
+  t:
+    runs-on: [self-hosted, clean-room]
+    steps:
+     - !!map
+      uses: Swatinem/rust-cache@v2
+      with:
+       env:
+         CARGO_HOME: /srv/cargo
+YML
+    case_scan 'multiline-flow-runs-on-brackets-on-own-lines-is-hosted' pass <<'YML'
+on: [push]
+jobs:
+  hosted_build:
+    runs-on: [
+      ubuntu-latest
+    ]
+    steps:
+      - uses: Swatinem/rust-cache@v2
+  fleet:
+    runs-on: [self-hosted, clean-room]
+    steps:
+      - run: cargo test
+YML
+    case_scan 'multiline-flow-runs-on-starting-on-next-line-is-self-hosted' fail <<'YML'
+on: [push]
+jobs:
+  clean:
+    runs-on: [self-hosted, clean-room]
+    steps:
+      - run: cargo test
+  t:
+    runs-on:
+      [ubuntu-latest,
+    self-hosted]
+    steps:
+      - uses: Swatinem/rust-cache@v2
+YML
+    case_scan 'flow-step-space-before-colon-uses-is-scanned' fail <<'YML'
+on: [push]
+jobs:
+  t:
+    runs-on: [self-hosted, clean-room]
+    steps: [{ uses : Swatinem/rust-cache@v2 }]
+YML
+    case_scan 'flow-step-anchored-uses-key-is-scanned' fail <<'YML'
+on: [push]
+jobs:
+  t:
+    runs-on: [self-hosted, clean-room]
+    steps: [{ &u uses: Swatinem/rust-cache@v2 }]
+YML
+    case_scan 'flow-step-tagged-uses-key-is-scanned' fail <<'YML'
+on: [push]
+jobs:
+  t:
+    runs-on: [self-hosted, clean-room]
+    steps: [{ !!str uses: Swatinem/rust-cache@v2 }]
+YML
+    case_scan 'block-step-space-before-colon-uses-is-scanned' fail <<'YML'
+on: [push]
+jobs:
+  t:
+    runs-on: [self-hosted, clean-room]
+    steps:
+      - uses : Swatinem/rust-cache@v2
+YML
+    case_scan 'run-and-env-json-with-uses-brace-is-not-a-cache-use' pass <<'YML'
+on: [push]
+jobs:
+  t:
+    runs-on: [self-hosted, clean-room]
+    env:
+      JSON: '{"uses": ""}'
+    steps:
+      - run: echo '{uses: ""}'
+YML
+    mkdir -p "$tmp/unreadable/.github/workflows"
+    cp "$tmp/good/.github/workflows/ci.yml" "$tmp/unreadable/.github/workflows/good.yml"
+    cp "$tmp/good/.github/workflows/ci.yml" "$tmp/unreadable/.github/workflows/locked.yml"
+    # A dangling link, not chmod 000: root reads a mode-000 file, so a chmod case
+    # passes or fails by who runs it. Require the named unreadable refusal.
+    rm -f "${tmp:?}/unreadable/.github/workflows/locked.yml"
+    ln -s "${tmp:?}/unreadable/no-such-target.yml" "${tmp:?}/unreadable/.github/workflows/locked.yml"
+    local ur urc=0
+    ur=$(scan "$tmp/unreadable" 2>&1) || urc=$?
+    if [ "$urc" -eq 0 ]; then
+        printf '  FAIL unreadable workflow file was silently skipped\n'; rc=1
+    else
+        case "$ur" in *'is unreadable'*) printf '  ok   unreadable-workflow-fails-closed -> fail\n' ;;
+            *) printf '  FAIL unreadable workflow not named as unreadable\n'; rc=1 ;; esac
+    fi
 
     if [ "$rc" -ne 0 ]; then
         printf 'lint-rust-cache-guard --selftest: NO-GO — the instrument is broken\n' >&2
         return 1
     fi
-    printf 'lint-rust-cache-guard --selftest: OK (12 cases)\n'
+    printf 'lint-rust-cache-guard --selftest: OK (%d cases)\n' "$ncase"
     return 0
 }
 

@@ -351,7 +351,7 @@ cmd_worklist() {
     [ -n "$t" ] || continue
     n=$(awk -F'\t' -v t="$t" '$1 == t { print $2; exit }' "$pub")
     if [ -z "$n" ]; then
-      # Whether a tag HAS a release is nightly.yml's parity check, not this one.
+      # Whether a tag HAS a release is release-audit.yml's tag-parity job, not this.
       printf 'skip: %s has no published release (none, or a draft)\n' "$t"
     elif [ "$n" = "0" ]; then
       # v1.0.0 predates the binary pipeline: no assets is not contamination.
