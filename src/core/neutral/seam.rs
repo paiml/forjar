@@ -55,11 +55,13 @@ impl ProviderRegistry {
         self.providers.keys().map(String::as_str).collect()
     }
 
-    /// Register a provider under its [`Provider::name`], rejecting empty or duplicate names.
+    /// Register a provider under its [`Provider::name`], rejecting empty, padded, or duplicate names.
     pub fn register(&mut self, provider: Box<dyn Provider>) -> Result<(), ProviderError> {
-        let name = provider.name().trim();
-        if name.is_empty() {
-            return Err(ProviderError::InvalidResource("empty provider name".into()));
+        let name = provider.name();
+        if name.is_empty() || name.trim() != name {
+            return Err(ProviderError::InvalidResource(
+                "empty or padded provider name".into(),
+            ));
         }
         if self.providers.contains_key(name) {
             return Err(ProviderError::DuplicateProvider(name.into()));
@@ -122,15 +124,7 @@ impl ProviderRegistry {
                 return Ok(provider.as_ref());
             }
         }
-        let missing = self.first_unsatisfied_capability(caps);
-        Err(ProviderError::NoMatchingProvider(missing))
-    }
-
-    fn first_unsatisfied_capability(&self, caps: &[Capability]) -> Capability {
-        caps.iter()
-            .copied()
-            .find(|&c| !self.providers.values().any(|p| p.supports(c)))
-            .unwrap_or_else(|| caps.first().copied().unwrap_or(Capability::Function))
+        Err(ProviderError::NoMatchingProvider(caps.to_vec()))
     }
 }
 
@@ -299,21 +293,89 @@ mod tests {
             .resolve_for_type(RT::Queue, None)
             .err()
             .expect("no match");
-        assert_eq!(by_cap, E::NoMatchingProvider(C::Queue));
+        assert_eq!(by_cap, E::NoMatchingProvider(vec![C::Queue]));
         assert!(by_cap.to_string().contains("Queue"));
 
         let durable_wf = mk("router", "type: workflow\nwf_class: durable");
         let wf_err = reg.resolve_for_resource(&durable_wf).err().expect("wf");
-        assert_eq!(wf_err, E::NoMatchingProvider(C::DurableWorkflow));
+        assert_eq!(
+            wf_err,
+            E::NoMatchingProvider(vec![C::Workflow, C::DurableWorkflow])
+        );
+        assert!(wf_err.to_string().contains("Workflow"));
+        assert!(wf_err.to_string().contains("DurableWorkflow"));
+    }
+
+    #[test]
+    fn refuses_empty_registry_and_split_capabilities() {
+        let empty = ProviderRegistry::new();
+        assert_eq!(
+            empty.resolve_for_type(RT::Queue, None).err(),
+            Some(E::NoMatchingProvider(vec![C::Queue]))
+        );
+        let q = mk("jobs", "type: queue");
+        assert_eq!(
+            empty.resolve_for_resource(&q).err(),
+            Some(E::NoMatchingProvider(vec![C::Queue]))
+        );
+
+        let mut split = ProviderRegistry::new();
+        split
+            .register(Box::new(NamedFake::new("fn-only", vec![C::PublicEndpoint])))
+            .expect("fn-only");
+        split
+            .register(Box::new(NamedFake::new("ep-only", vec![C::Function])))
+            .expect("ep-only");
+        let pub_fn = mk("rx", "type: function\nfn_endpoint: {public: true}");
+        let err = split.resolve_for_resource(&pub_fn).err().expect("split");
+        assert_eq!(
+            err,
+            E::NoMatchingProvider(vec![C::Function, C::PublicEndpoint])
+        );
+        let msg = err.to_string();
+        assert!(msg.contains("Function") && msg.contains("PublicEndpoint"));
+    }
+
+    #[test]
+    fn resolves_non_function_resource_and_maps_error_classes() {
+        let mut reg = ProviderRegistry::new();
+        reg.register(Box::new(NamedFake::new("basic", vec![C::OrderedQueue])))
+            .expect("basic");
+        reg.register(Box::new(NamedFake::new("fifo", vec![])))
+            .expect("fifo");
+
+        let plain_q = mk("events", "type: queue");
+        assert_eq!(
+            reg.resolve_for_resource(&plain_q).expect("plain").name(),
+            "basic"
+        );
+        let ordered_q = mk("orders", "type: queue\nqueue_ordered: true");
+        assert_eq!(
+            reg.resolve_for_resource(&ordered_q)
+                .expect("ordered")
+                .name(),
+            "fifo"
+        );
+
+        for err in [
+            E::UnsupportedResourceType(RT::File),
+            E::DuplicateProvider("dup".into()),
+            E::UnknownProvider("missing".into()),
+            E::NoMatchingProvider(vec![C::Queue]),
+        ] {
+            assert_eq!(ForjarError::from(err).class(), ErrorClass::Validation);
+        }
     }
 
     #[test]
     fn refuses_duplicate_unknown_and_empty_names() {
         let mut reg = ProviderRegistry::new();
-        let empty = reg
-            .register(Box::new(NamedFake::new("   ", vec![])))
-            .expect_err("empty");
-        assert!(matches!(empty, E::InvalidResource(_)));
+        for bad in ["", "   ", " aws ", "aws ", " aws"] {
+            let err = reg
+                .register(Box::new(NamedFake::new(bad, vec![])))
+                .expect_err(bad);
+            assert!(matches!(err, E::InvalidResource(_)));
+        }
 
         reg.register(Box::new(FakeProvider::default()))
             .expect("first");

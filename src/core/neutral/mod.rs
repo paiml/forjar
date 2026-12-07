@@ -113,7 +113,7 @@ pub enum ProviderError {
     UnsupportedResourceType(ResourceType),
     DuplicateProvider(String),
     UnknownProvider(String),
-    NoMatchingProvider(Capability),
+    NoMatchingProvider(Vec<Capability>),
     InvalidResource(String),
     NotFound(String),
     Backend(String),
@@ -128,8 +128,13 @@ impl fmt::Display for ProviderError {
             }
             Self::DuplicateProvider(p) => write!(f, "provider '{p}' is already registered"),
             Self::UnknownProvider(p) => write!(f, "provider '{p}' is not registered"),
-            Self::NoMatchingProvider(c) => {
-                write!(f, "no registered provider supports capability '{c}'")
+            Self::NoMatchingProvider(caps) => {
+                let list = caps
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                write!(f, "no registered provider supports capabilities [{list}]")
             }
             Self::InvalidResource(m) => write!(f, "invalid resource: {m}"),
             Self::NotFound(id) => write!(f, "resource '{id}' not found"),
