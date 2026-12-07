@@ -70,6 +70,8 @@ pub enum ResourceType {
     SqsQueue,
     /// FJ-SERVERLESS-001 W08: one AWS Lambda function.
     LambdaFunction,
+    /// FJ-SERVERLESS-001 W08d: one AWS Lambda Function URL.
+    LambdaUrl,
     /// #1266: one fleet AMI baked from a stock base (declaration only in slice 1).
     AmiBake,
     /// forjar#1262: one EC2 spot box running GitHub runner seats from a pinned image.
@@ -116,6 +118,7 @@ impl fmt::Display for ResourceType {
             Self::IamRole => write!(f, "iam_role"),
             Self::SqsQueue => write!(f, "sqs_queue"),
             Self::LambdaFunction => write!(f, "lambda_function"),
+            Self::LambdaUrl => write!(f, "lambda_url"),
             Self::AmiBake => write!(f, "ami_bake"),
             Self::Ec2SpotSeat => write!(f, "ec2_spot_seat"),
             Self::Function => write!(f, "function"),
@@ -258,6 +261,7 @@ mod tests {
             (ResourceType::IamRole, "iam_role"),
             (ResourceType::SqsQueue, "sqs_queue"),
             (ResourceType::LambdaFunction, "lambda_function"),
+            (ResourceType::LambdaUrl, "lambda_url"),
             (ResourceType::AmiBake, "ami_bake"),
             (ResourceType::Ec2SpotSeat, "ec2_spot_seat"),
             (ResourceType::Function, "function"),
