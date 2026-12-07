@@ -21,6 +21,7 @@ pub mod merge_queue;
 pub mod metric_collector;
 pub mod metric_source;
 pub mod migrate;
+pub mod neutral;
 pub mod observation_mask;
 pub mod observe;
 pub mod parser;
