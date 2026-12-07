@@ -9,6 +9,7 @@ pub mod local_runtime;
 pub mod local_workflow;
 pub mod redelivery;
 pub mod rollback;
+pub mod scaffold;
 pub mod sdk_adapter;
 pub mod seam;
 pub mod trace_context;
