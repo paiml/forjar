@@ -165,26 +165,32 @@ fn extract_aws_error_code(stderr: &str) -> Option<&str> {
 pub fn classify_stderr(stderr: &str) -> AwsErrorKind {
     use AwsErrorKind as K;
     if let Some(code) = extract_aws_error_code(stderr) {
-        return match code {
+        let mapped = match code {
             "ResourceNotFoundException"
             | "NonExistentQueue"
             | "QueueDoesNotExist"
-            | "NoSuchEntity" => K::NotFound,
+            | "NoSuchEntity" => Some(K::NotFound),
             "AccessDenied"
             | "AccessDeniedException"
             | "UnauthorizedOperation"
             | "ExpiredToken"
             | "ExpiredTokenException"
-            | "InvalidClientTokenId" => K::AccessDenied,
+            | "InvalidClientTokenId" => Some(K::AccessDenied),
             "Throttling"
             | "ThrottlingException"
             | "TooManyRequestsException"
             | "RequestLimitExceeded"
             | "RequestThrottled"
-            | "SlowDown" => K::Throttled,
-            "ServiceUnavailable" | "InternalFailure" => K::Transport,
-            _ => K::Backend,
+            | "SlowDown" => Some(K::Throttled),
+            "ServiceUnavailable"
+            | "InternalFailure"
+            | "RequestTimeout"
+            | "RequestTimeoutException" => Some(K::Transport),
+            _ => None,
         };
+        if let Some(kind) = mapped {
+            return kind;
+        }
     }
     let net = ["Could not connect", "Connection reset", "timed out"];
     if net.iter().any(|t| stderr.contains(t)) {
@@ -339,17 +345,20 @@ impl<R: AwsCommandRunner> AwsCliAdapter<R> {
             Some(name),
             false,
         )?;
-        body.get("logGroups")
+        let groups = body
+            .get("logGroups")
             .and_then(Value::as_array)
-            .and_then(|gs| gs.iter().find(|g| g["logGroupName"] == name).cloned())
             .ok_or_else(|| {
-                AwsAdapterError::new(
-                    AwsErrorKind::NotFound,
-                    AwsService::Logs,
-                    "describe-log-groups",
-                    name,
-                )
-                .with_resource(Some(name))
+                let (k, op, m) = (AwsErrorKind::Decode, "describe-log-groups", "bad logGroups");
+                AwsAdapterError::new(k, AwsService::Logs, op, m).with_resource(Some(name))
+            })?;
+        groups
+            .iter()
+            .find(|g| g["logGroupName"] == name)
+            .cloned()
+            .ok_or_else(|| {
+                let (k, op) = (AwsErrorKind::NotFound, "describe-log-groups");
+                AwsAdapterError::new(k, AwsService::Logs, op, name).with_resource(Some(name))
             })
     }
 
@@ -416,7 +425,9 @@ mod tests {
             ("AccessDeniedException: denied", K::AccessDenied, false),
             ("ThrottlingException: slow", K::Throttled, true),
             ("RequestThrottled: slow", K::Throttled, true),
+            ("RequestTimeoutException: slow", K::Transport, true),
             ("InternalFailure: transient", K::Transport, true),
+            ("ClientError: Connection reset by peer", K::Transport, true),
             ("Could not connect to endpoint", K::Transport, true),
             ("InternalError: fault", K::Backend, false),
         ] {
@@ -461,6 +472,11 @@ mod tests {
         a.runner().push_ok_json(&json!({"logGroups": []}));
         let nf = a.logs_describe_log_group("/aws/x").expect_err("nf");
         assert_eq!(E::from(nf), E::NotFound("/aws/x".into()));
+        a.runner().push_ok_json(&json!({"unexpected": 1}));
+        assert_eq!(
+            a.logs_describe_log_group("/aws/x").expect_err("bad").kind,
+            K::Decode
+        );
         let empty = a.iam_get_role("any").expect_err("empty");
         assert_eq!(empty.kind, K::Transport);
         assert!(matches!(E::from(empty), E::Backend(ref m) if m.contains("Transport")));
