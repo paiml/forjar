@@ -124,6 +124,10 @@ jobs:
         run: |
           bash scripts/lint-dp1-dp5-release.sh --self-test
           bash scripts/lint-dp1-dp5-release.sh
+      # Preserved from retired nightly.yml (R297/R298a; paiml/infra#5264 Phase C).
+      # Throwaway mktemp fixtures only; never touches /mnt/nvme-raid0.
+      - name: Reaper fixture suite (red on every bad fixture, red on mutants)
+        run: bash scripts/raid-reap/test-reap.sh
 
   # Regression guard (#179): every shipped standalone example config must pass
   # `forjar validate`. The sovereign-ci `test` job only runs `cargo test --lib`,
