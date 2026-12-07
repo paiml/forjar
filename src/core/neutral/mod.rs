@@ -1,6 +1,7 @@
 //! FJ-SERVERLESS-001 W02: neutral `Provider` trait, capabilities, expansion, and `FakeProvider`.
 
 pub mod contract;
+pub mod sdk_adapter;
 
 use crate::core::error::ForjarError;
 use crate::core::types::neutral_types::*;
