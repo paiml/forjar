@@ -29,8 +29,14 @@ use std::sync::atomic::Ordering;
 /// produces is classified here by the named, deliberately-temporary fallback
 /// [`ForjarError::from_untyped`]. Sites migrate one at a time; the fallback is
 /// what remains until the last one has.
+///
+/// `merge-queue` is typed end to end, so it is routed here, before the
+/// `String` boundary that would discard the class it declared.
 pub fn dispatch_classified(cmd: Commands, verbose: u8, no_color: bool) -> Result<(), ForjarError> {
-    dispatch(cmd, verbose, no_color).map_err(ForjarError::from_untyped)
+    match cmd {
+        Commands::MergeQueue(sub) => super::merge_queue::dispatch_merge_queue(sub),
+        cmd => dispatch(cmd, verbose, no_color).map_err(ForjarError::from_untyped),
+    }
 }
 
 /// Dispatch a CLI command.
@@ -95,7 +101,9 @@ pub fn dispatch(cmd: Commands, verbose: u8, no_color: bool) -> Result<(), String
         // implementation and NO entry point — `forjar lsp` was an unrecognized
         // subcommand. Found by sweeping every interface.
         Commands::Verb(a) => crate::verb::cli::dispatch_verb(a.cmd),
-        Commands::MergeQueue(sub) => super::merge_queue::dispatch_merge_queue(sub),
+        Commands::MergeQueue(sub) => {
+            super::merge_queue::dispatch_merge_queue(sub).map_err(ForjarError::into_message)
+        }
         Commands::Lsp => super::lsp::cmd_lsp(),
         Commands::Drift(DriftArgs {
             file,

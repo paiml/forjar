@@ -285,3 +285,25 @@ fn cli_shadow_check_rejects_empty_ledger() {
     assert!(!fail.status.success());
     assert!(String::from_utf8_lossy(&fail.stderr).contains("empty_ledger"));
 }
+
+/// The class a merge-queue error declares reaches the exit code, even when its
+/// text names a word the untyped prose fallback would read as a connection.
+#[test]
+fn cli_exit_code_is_the_declared_class_not_the_prose() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let ledger = dir.path().join("transport.jsonl");
+    for (body, code) in [("{not-json}\n", 3), ("", 1)] {
+        std::fs::write(&ledger, body).expect("write ledger");
+        let out = Command::new(forjar_bin())
+            .args(["merge-queue", "shadow-check", "--ledger"])
+            .arg(&ledger)
+            .output()
+            .expect("shadow-check");
+        assert_eq!(
+            out.status.code(),
+            Some(code),
+            "stderr: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+}

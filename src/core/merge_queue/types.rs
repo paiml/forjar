@@ -2,6 +2,7 @@
 //!
 //! Zero I/O, zero network, zero side effects.
 
+use crate::core::error::ForjarError;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -58,15 +59,17 @@ impl Default for QueuePolicy {
 
 impl QueuePolicy {
     /// Validate policy invariants, failing closed on out-of-range caps.
-    pub fn validate(&self) -> Result<(), String> {
+    pub fn validate(&self) -> Result<(), ForjarError> {
         if self.max_in_flight == 0 {
-            return Err("invalid_policy: max_in_flight must be >= 1".to_string());
+            return Err(ForjarError::validation(
+                "invalid_policy: max_in_flight must be >= 1",
+            ));
         }
         if self.max_batch == 0 || self.max_batch > 4 {
-            return Err(format!(
+            return Err(ForjarError::validation(format!(
                 "invalid_policy: max_batch must be in 1..=4, got {}",
                 self.max_batch
-            ));
+            )));
         }
         Ok(())
     }
