@@ -89,12 +89,69 @@ usage() { printf 'usage: lint-rust-cache-guard.sh [--selftest]\n'; }
 # `env:`, or in the cache step's own `env:` — the three places the value can
 # actually reach the action. A CARGO_HOME on a DIFFERENT step does not reach it
 # and does not count.
-classify_jobs() { # stdin: stripped workflow text
+classify_jobs() { # stdin: workflow text (comments stripped quote-aware inside awk)
     awk -v ACTIONS="$CACHE_ACTIONS" '
     function ind(s) { match(s, /^ */); return RLENGTH }
     function isdash(s) { return (s ~ /^ *-([ \t]|$)/) }
-    function key(s) { t = s; sub(/^ *(-([ \t]+|$))?/, "", t); t = unanchor(t); if (t ~ /^["\047][^"\047]+["\047]:/) { sub(/^["\047]/, "", t); sub(/["\047]:/, ":", t) }; return t }
     function unanchor(v) { while (v ~ /^(&[^ \t]+|![^ \t]*)([ \t]+|$)/) sub(/^(&[^ \t]+|![^ \t]*)([ \t]+|$)/, "", v); return v }
+    function key(s,   t) {
+        t = s
+        sub(/^ *(-([ \t]+|$))?/, "", t)
+        t = unanchor(t)
+        if (t ~ /^"[^"]+"[ \t]*:/) { sub(/^"/, "", t); sub(/"[ \t]*:/, ":", t) }
+        else if (t ~ /^\047[^\047]+\047[ \t]*:/) { sub(/^\047/, "", t); sub(/\047[ \t]*:/, ":", t) }
+        else if (t ~ /^[A-Za-z0-9_.-]+[ \t]+:([ \t]|$)/) { sub(/[ \t]+:/, ":", t) }
+        return t
+    }
+    # strip_comment(s): strip YAML `# ...` comments outside single- and
+    # double-quoted scalars, handling \" / \\ and '' escapes.
+    function strip_comment(s,   n, idx, c, prev, q, res) {
+        n = length(s); q = ""; prev = ""
+        for (idx = 1; idx <= n; idx++) {
+            c = substr(s, idx, 1)
+            if (q == "\"") {
+                if (c == "\\") { idx++; prev = ""; continue }
+                if (c == "\"") q = ""
+            } else if (q == "\047") {
+                if (c == "\047") {
+                    if (substr(s, idx + 1, 1) == "\047") { idx++; prev = ""; continue }
+                    q = ""
+                }
+            } else {
+                if (c == "#" && (idx == 1 || prev == " " || prev == "\t")) {
+                    if (idx == 1) return ""
+                    res = substr(s, 1, idx - 1)
+                    sub(/[ \t]+$/, "", res)
+                    return res
+                }
+                if ((c == "\"" || c == "\047") && (idx == 1 || prev ~ /[ \t,:{[-]/)) q = c
+            }
+            prev = c
+        }
+        return s
+    }
+    # flow_delta(s): net change in unquoted flow collection brackets ({,[ vs },]).
+    function flow_delta(s,   n, idx, c, prev, q, d) {
+        n = length(s); q = ""; prev = ""; d = 0
+        for (idx = 1; idx <= n; idx++) {
+            c = substr(s, idx, 1)
+            if (q == "\"") {
+                if (c == "\\") { idx++; prev = ""; continue }
+                if (c == "\"") q = ""
+            } else if (q == "\047") {
+                if (c == "\047") {
+                    if (substr(s, idx + 1, 1) == "\047") { idx++; prev = ""; continue }
+                    q = ""
+                }
+            } else {
+                if ((c == "\"" || c == "\047") && (idx == 1 || prev ~ /[ \t,:{[-]/)) q = c
+                else if (c == "{" || c == "[") d++
+                else if (c == "}" || c == "]") d--
+            }
+            prev = c
+        }
+        return d
+    }
     function shared(v) {
         gsub(/^[ \t]+/, "", v)
         v = unanchor(v)
@@ -109,7 +166,7 @@ classify_jobs() { # stdin: stripped workflow text
     # only if EVERY item is a hosted image. One custom label makes the job
     # self-hosted. An empty value has no items and is not hosted here.
     function hosted(v,   n, a, i, ok) {
-        gsub(/[][,]/, " ", v); gsub(/&[^ \t]*/, "", v); gsub(/["\047]/, "", v)
+        gsub(/[][,]/, " ", v); gsub(/&[^ \t]*/, "", v); gsub(/(^|[ \t])![^ \t]*/, " ", v); gsub(/["\047]/, "", v)
         n = split(tolower(v), a, /[ \t]+/); ok = 0
         for (i = 1; i <= n; i++) {
             if (a[i] == "") continue
@@ -122,82 +179,143 @@ classify_jobs() { # stdin: stripped workflow text
     # backslash escapes the next character in a double-quoted scalar; '' escapes
     # a single quote in a single-quoted one.
     function qdone(s, q) { if (q == "\"") { while (s ~ /\\./) sub(/\\./, "", s); return (s ~ /"/) }; gsub(/\047\047/, "", s); return (s ~ /\047/) }
-    # flow_use(s): 1 if an inline {uses: X} or [uses: X] item is a cache action or
-    # cannot be resolved. A flow mapping is not parsed further: it is a use.
-    function flow_use(s,   w, rest, val) {
-        w = s
-        while (match(w, /[{,[][ \t]*["\047]?uses["\047]?:/)) {
-            rest = substr(w, RSTART + RLENGTH); w = rest
-            val = rest; sub(/[,}\]].*$/, "", val); val = unanchor(val); gsub(/^[ \t"\047]+|[ \t"\047]+$/, "", val)
-            if (val == "" || val ~ /^[|>*]/ || tolower(val) ~ ("^(" actions_lc ")")) return 1
+    # flow_use(s): 1 if an inline {uses: X} or [uses: X] item (outside quoted
+    # string values) is a cache action or cannot be resolved.
+    function flow_use(s,   n, idx, c, prev, q, rest, val) {
+        n = length(s); q = ""; prev = ""
+        for (idx = 1; idx <= n; idx++) {
+            c = substr(s, idx, 1)
+            if (q == "\"") {
+                if (c == "\\") { idx++; prev = ""; continue }
+                if (c == "\"") q = ""
+            } else if (q == "\047") {
+                if (c == "\047") {
+                    if (substr(s, idx + 1, 1) == "\047") { idx++; prev = ""; continue }
+                    q = ""
+                }
+            } else {
+                if ((c == "\"" || c == "\047") && (idx == 1 || prev ~ /[ \t,:{[-]/)) {
+                    q = c
+                } else if (c == "{" || c == "," || c == "[") {
+                    rest = substr(s, idx + 1)
+                    if (match(rest, /^[ \t]*((&[^] \t,:}]+|![^] \t,:}]*)[ \t]+)*["\047]?uses["\047]?[ \t]*:/)) {
+                        val = substr(rest, RLENGTH + 1)
+                        sub(/[]},].*$/, "", val)
+                        gsub(/^[ \t]+/, "", val)
+                        val = unanchor(val)
+                        gsub(/^[ \t"\047]+|[ \t"\047]+$/, "", val)
+                        if (val == "" || val ~ /^[|>*]/ || tolower(val) ~ ("^(" actions_lc ")")) return 1
+                    }
+                }
+            }
+            prev = c
         }
         return 0
     }
     function end_step() { if (s_uses) printf "USE %d %d\n", s_uses, (wf_priv || j_priv || s_priv); s_uses = 0; s_priv = 0; in_senv = 0; senv_ind = -1; skcol = -1 }
-    function end_job() { end_step(); if (job != "") printf "JOB %s %d\n", job, (ro_seen ? !ro_hosted : 1); job = ""; j_priv = 0; pind = -1; ro_seen = 0; ro_hosted = 1; in_jenv = 0; in_steps = 0; in_ro = 0 }
-    BEGIN { actions_lc = tolower(ACTIONS); jobs_ind = -1; pind = -1; senv_ind = -1; skcol = -1; bs_ind = -1 }
+    function end_job() { end_step(); if (job != "") printf "JOB %s %d\n", job, (ro_seen ? !ro_hosted : 1); job = ""; j_priv = 0; pind = -1; ro_seen = 0; ro_hosted = 1; ro_items = ""; in_jenv = 0; in_steps = 0; in_ro = 0; stepdash = -1; flow_depth = 0; steps_flow = 0 }
+    BEGIN { actions_lc = tolower(ACTIONS); jobs_ind = -1; pind = -1; senv_ind = -1; skcol = -1; bs_ind = -1; qopen = 0; flow_depth = 0; steps_flow = 0 }
     {
         line = $0
         sub(/\r$/, "", line)   # CRLF workflows: a trailing CR must not hide a key
+        # A quoted scalar left open across lines owns every line until it closes,
+        # whatever their indent (and `#` inside it is content, not a comment).
+        if (qopen) { if (qdone(line, qch)) qopen = 0; next }
+        line = strip_comment(line)
         if (line ~ /^[ \t]*$/) next
         i = ind(line); k = key(line)
         # A block scalar (key: |  or  key: >) owns every deeper line: its text is
         # content, never keys, so a CARGO_HOME: inside NOTE: | exonerates nothing.
-        # A quoted scalar left open across lines owns every line until it closes,
-        # whatever their indent.
-        if (qopen) { if (qdone(line, qch)) qopen = 0; next }
         if (bs_ind >= 0) { if (i > bs_ind) next; bs_ind = -1 }
         # Any non-empty scalar value owns its deeper lines: YAML forbids a child
         # under `key: value`, so those lines are continuation text, never keys.
-        # A flow value ([ or {) is parsed by its own branches instead.
+        # A flow collection ([ or {, including `- { ...`) is parsed by its own
+        # branches and never sets bs_ind.
         v = k; sub(/^[^:]*:[ \t]*/, "", v); v = unanchor(v)
-        if (k ~ /:/ && v != "" && v !~ /^[\[{]/) {
+        was_flow = (flow_depth > 0)
+        if (was_flow || k ~ /^[{[]/ || (k ~ /:/ && v ~ /^[{[]/)) {
+            flow_depth += flow_delta(k)
+            if (flow_depth < 0) flow_depth = 0
+        }
+        if (!was_flow && k !~ /^[{[]/ && k ~ /:/ && v != "" && v !~ /^[{[]/) {
             kc = i; if (match(line, /^ *-[ \t]+/)) kc = RLENGTH; bs_ind = kc
             if (v ~ /^"/ && !qdone(substr(v, 2), "\"")) { qopen = 1; qch = "\"" }
             else if (v ~ /^\047/ && !qdone(substr(v, 2), "\047")) { qopen = 1; qch = "\047" }
         }
         if (i == 0) {
-            end_job(); in_jobs = (k ~ /^jobs:/); in_wfenv = (k ~ /^env:/); jobs_ind = -1; next
+            end_job(); in_jobs = (k ~ /^jobs:/); in_wfenv = (k ~ /^env:/); jobs_ind = -1; flow_depth = 0; steps_flow = 0; next
         }
         if (in_wfenv) { if (k ~ /^CARGO_HOME:/) { v = k; sub(/^CARGO_HOME:/, "", v); if (!shared(v)) wf_priv = 1 }; next }
         if (!in_jobs) next
         if (jobs_ind < 0) jobs_ind = i   # first child line of jobs: fixes the job indent
-        if (i == jobs_ind && k ~ /^["\047]?[A-Za-z0-9_.-]+["\047]?:[ \t]*([&!][^ \t]*[ \t]*)*$/) { end_job(); job = k; sub(/:.*/, "", job); gsub(/["\047]/, "", job); jind = i; pind = -1; next }
+        if (!was_flow && i == jobs_ind && k ~ /^["\047]?[A-Za-z0-9_.-]+["\047]?:[ \t]*([&!][^ \t]*[ \t]*)*$/) { end_job(); job = k; sub(/:.*/, "", job); gsub(/["\047]/, "", job); jind = i; pind = -1; next }
         if (job == "") next
         if (pind < 0 && i > jind) pind = i
-        # An inline {uses: ...} step on any job line (flow steps: [ ... ] or a
-        # dash item) is a cache use with no step env of its own, so it cannot be
-        # exonerated by a step-level CARGO_HOME. Jobs with private env still pass.
-        if (flow_use(k)) printf "USE %d %d\n", NR, (wf_priv || j_priv)
-        # An open flow runs-on list ([ubuntu-latest,) continues at the job-key
-        # column: those lines are items, not the next job key.
-        if (i == pind && !((in_steps || in_ro) && isdash(line)) && !(in_ro && ro_items ~ /^\[/ && ro_items !~ /\]/)) {   # an indentless steps: list has dash items at pind
-            end_step(); in_jenv = 0; in_steps = 0; in_ro = 0; stepdash = -1
+        # An open flow runs-on list ([ubuntu-latest,) or open flow steps list
+        # continues even at the job-key column: those lines are items, not keys.
+        ro_t = ro_items; sub(/^[ \t]+/, "", ro_t)
+        ro_open = (in_ro && ((ro_t ~ /^\[/ && (ro_t !~ /\]/ || was_flow)) || (ro_t == "" && k ~ /^\[/)))
+        was_sflow = (steps_flow > 0)
+        steps_open = (in_steps && (was_sflow || (stepdash < 0 && k ~ /^\[/)))
+        if (i == pind && !((in_steps || in_ro) && isdash(line)) && !ro_open && !steps_open) {   # an indentless steps: list has dash items at pind
+            end_step(); in_jenv = 0; in_steps = 0; in_ro = 0; stepdash = -1; steps_flow = 0
             if (k ~ /^env:/) { in_jenv = 1; next }
-            if (k ~ /^steps:/) { in_steps = 1; stepdash = -1; next }
+            if (k ~ /^steps:/) {
+                in_steps = 1; stepdash = -1; steps_flow = 0
+                if (v ~ /^[{[]/) {
+                    if (flow_use(v)) printf "USE %d %d\n", NR, (wf_priv || j_priv)
+                    steps_flow = flow_delta(v); if (steps_flow < 0) steps_flow = 0
+                }
+                next
+            }
             if (k ~ /^runs-on:/) {
-                v = k; sub(/^runs-on:[ \t]*/, "", v); v = unanchor(v); ro_seen = 1
+                ro_seen = 1
                 # An empty value or an open flow list ([ubuntu-latest,) continues on
-                # deeper lines: those items decide the job, not the first line alone.
-                if (v == "" || (v ~ /^\[/ && v !~ /\]/)) { in_ro = 1; ro_items = v; ro_hosted = (v == "" ? 1 : hosted(v)) } else ro_hosted = hosted(v)
+                # deeper lines: accumulate all items before deciding hosted().
+                if (v == "" || (v ~ /^\[/ && (v !~ /\]/ || flow_depth > 0))) {
+                    in_ro = 1; ro_items = v; ro_hosted = hosted(v)
+                } else {
+                    ro_hosted = hosted(v)
+                }
             }
             next
         }
-        if (in_ro) { ro_items = ro_items " " k; if (!hosted(k)) ro_hosted = 0; next }
+        if (in_ro) {
+            ro_items = (ro_items == "" ? k : ro_items " " k)
+            ro_hosted = hosted(ro_items)
+            next
+        }
         if (in_jenv) { if (k ~ /^CARGO_HOME:/) { v = k; sub(/^CARGO_HOME:/, "", v); if (!shared(v)) j_priv = 1 }; next }
         if (in_steps) {
             if (isdash(line) && stepdash < 0) stepdash = i
-            if (isdash(line) && i == stepdash) { end_step(); if (match(line, /^ *-[ \t]+[^ \t]/)) skcol = RLENGTH - 1 }
-            # A bare dash (no key on its line) takes its key column from the first
-            # child line, not from a fixed offset from the dash.
-            if (skcol < 0 && stepdash >= 0 && i > stepdash && !isdash(line)) skcol = i
+            if (isdash(line) && i == stepdash) {
+                end_step()
+                steps_flow = 0
+                if (k != "" && k !~ /^[{[]/ && match(line, /^ *-[ \t]+[^ \t]/)) skcol = RLENGTH - 1
+            }
+            # A bare dash (no key on its line, or only anchor/tag properties) takes
+            # its key column from the first child line, not from a fixed offset.
+            if (skcol < 0 && stepdash >= 0 && i > stepdash && !isdash(line) && k != "" && k !~ /^[{[]/) skcol = i
             if (in_senv && i <= senv_ind) in_senv = 0
-            if (k ~ /^uses:[ \t]*/) {
-                uval = k; sub(/^uses:[ \t]*/, "", uval); uval = unanchor(uval)
+            in_flow_step = (was_sflow || (isdash(line) && i == stepdash && k ~ /^[{[]/) || (skcol < 0 && !isdash(line) && k ~ /^[{[]/))
+            flow_emitted = 0
+            if (in_flow_step) {
+                if (flow_use(k)) { printf "USE %d %d\n", NR, (wf_priv || j_priv); flow_emitted = 1 }
+                steps_flow += flow_delta(k)
+                if (steps_flow < 0) steps_flow = 0
+            }
+            if (!flow_emitted && k ~ /^uses:[ \t]*/) {
+                uval = k; sub(/^uses:[ \t]*/, "", uval)
+                if (in_flow_step) sub(/[]},].*$/, "", uval)
+                gsub(/^[ \t]+/, "", uval)
+                uval = unanchor(uval)
                 gsub(/^[ \t"\047]+|[ \t"\047]+$/, "", uval)
                 # An unresolvable value (empty = multiline plain, a block scalar
                 # indicator, or an alias) cannot be proven hosted: it is a use.
-                if (uval == "" || uval ~ /^[|>*]/ || tolower(uval) ~ ("^(" actions_lc ")")) s_uses = NR
+                if (uval == "" || uval ~ /^[|>*]/ || tolower(uval) ~ ("^(" actions_lc ")")) {
+                    if (in_flow_step && s_uses) end_step()
+                    s_uses = NR
+                }
             }
             # A step own env: is either the dash line (dash env, whose keys sit
             # at skcol) or a non-dash key at the step column (skcol). A deeper
@@ -221,7 +339,7 @@ scan() { # $1 = directory holding .github/workflows
             return 1
         fi
         scanned=$((scanned + 1))
-        if ! out=$(sed -e 's/[[:space:]]#.*$//' -e 's/^#.*$//' "$wf" | classify_jobs); then
+        if ! out=$(classify_jobs < "$wf"); then
             printf 'ERROR: failed to scan %s — unmeasured is not clean\n' "$wf" >&2
             return 1
         fi
@@ -1080,6 +1198,160 @@ jobs:
         with:
         - env:
             CARGO_HOME: /srv/not-an-env
+YML
+    case_scan 'quoted-scalar-with-hash-does-not-hide-uses' fail <<'YML'
+on: [push]
+jobs:
+  t:
+    runs-on: [self-hosted, clean-room]
+    steps:
+      - name: "Step #1"
+        uses: Swatinem/rust-cache@v2
+YML
+    case_scan 'quoted-env-with-hash-keeps-cargo-home-exoneration' pass <<'YML'
+on: [push]
+jobs:
+  t:
+    runs-on: [self-hosted, clean-room]
+    env:
+      DESC: "Build #1"
+      CARGO_HOME: /srv/cargo
+      OTHER: "ok"
+    steps:
+      - uses: Swatinem/rust-cache@v2
+YML
+    case_scan 'single-quoted-escaped-hash-keeps-cargo-home-exoneration' pass <<'YML'
+on: [push]
+jobs:
+  t:
+    runs-on: [self-hosted, clean-room]
+    env:
+      DESC1: 'It''s #1' # comment with 'unclosed quote
+      DESC2: "Quote \" #2" # comment with "unclosed quote
+      CARGO_HOME: /srv/cargo
+    steps:
+      - uses: Swatinem/rust-cache@v2
+YML
+    case_scan 'multiline-flow-step-mapping-is-scanned' fail <<'YML'
+on: [push]
+jobs:
+  t:
+    runs-on: [self-hosted, clean-room]
+    steps:
+      - { name: cache,
+          uses: Swatinem/rust-cache@v2 }
+YML
+    case_scan 'multiline-flow-steps-sequence-is-scanned' fail <<'YML'
+on: [push]
+jobs:
+  t:
+    runs-on: [self-hosted, clean-room]
+    steps: [
+      { name: cache,
+        uses: Swatinem/rust-cache@v2 }
+    ]
+YML
+    case_scan 'anchored-bare-dash-step-does-not-match-nested-with-env' fail <<'YML'
+on: [push]
+jobs:
+  t:
+    runs-on: [self-hosted, clean-room]
+    steps:
+     - &s
+      uses: Swatinem/rust-cache@v2
+      with:
+       env:
+         CARGO_HOME: /srv/cargo
+YML
+    case_scan 'anchored-bare-dash-step-keeps-real-sibling-env' pass <<'YML'
+on: [push]
+jobs:
+  t:
+    runs-on: [self-hosted, clean-room]
+    steps:
+      - &s
+          uses: Swatinem/rust-cache@v2
+          env:
+            CARGO_HOME: /srv/cargo
+YML
+    case_scan 'tagged-bare-dash-step-does-not-match-nested-with-env' fail <<'YML'
+on: [push]
+jobs:
+  t:
+    runs-on: [self-hosted, clean-room]
+    steps:
+     - !!map
+      uses: Swatinem/rust-cache@v2
+      with:
+       env:
+         CARGO_HOME: /srv/cargo
+YML
+    case_scan 'multiline-flow-runs-on-brackets-on-own-lines-is-hosted' pass <<'YML'
+on: [push]
+jobs:
+  hosted_build:
+    runs-on: [
+      ubuntu-latest
+    ]
+    steps:
+      - uses: Swatinem/rust-cache@v2
+  fleet:
+    runs-on: [self-hosted, clean-room]
+    steps:
+      - run: cargo test
+YML
+    case_scan 'multiline-flow-runs-on-starting-on-next-line-is-self-hosted' fail <<'YML'
+on: [push]
+jobs:
+  clean:
+    runs-on: [self-hosted, clean-room]
+    steps:
+      - run: cargo test
+  t:
+    runs-on:
+      [ubuntu-latest,
+    self-hosted]
+    steps:
+      - uses: Swatinem/rust-cache@v2
+YML
+    case_scan 'flow-step-space-before-colon-uses-is-scanned' fail <<'YML'
+on: [push]
+jobs:
+  t:
+    runs-on: [self-hosted, clean-room]
+    steps: [{ uses : Swatinem/rust-cache@v2 }]
+YML
+    case_scan 'flow-step-anchored-uses-key-is-scanned' fail <<'YML'
+on: [push]
+jobs:
+  t:
+    runs-on: [self-hosted, clean-room]
+    steps: [{ &u uses: Swatinem/rust-cache@v2 }]
+YML
+    case_scan 'flow-step-tagged-uses-key-is-scanned' fail <<'YML'
+on: [push]
+jobs:
+  t:
+    runs-on: [self-hosted, clean-room]
+    steps: [{ !!str uses: Swatinem/rust-cache@v2 }]
+YML
+    case_scan 'block-step-space-before-colon-uses-is-scanned' fail <<'YML'
+on: [push]
+jobs:
+  t:
+    runs-on: [self-hosted, clean-room]
+    steps:
+      - uses : Swatinem/rust-cache@v2
+YML
+    case_scan 'run-and-env-json-with-uses-brace-is-not-a-cache-use' pass <<'YML'
+on: [push]
+jobs:
+  t:
+    runs-on: [self-hosted, clean-room]
+    env:
+      JSON: '{"uses": ""}'
+    steps:
+      - run: echo '{uses: ""}'
 YML
     mkdir -p "$tmp/unreadable/.github/workflows"
     cp "$tmp/good/.github/workflows/ci.yml" "$tmp/unreadable/.github/workflows/good.yml"
