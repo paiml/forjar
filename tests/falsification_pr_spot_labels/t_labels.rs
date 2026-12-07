@@ -233,7 +233,7 @@ fn r5_fromjson_branches_are_judged_one_by_one() {
     r5_red(
         "fj-nonlit",
         &secret_job("workflow_dispatch", mixed_nonlit),
-        "non-literal fromJSON",
+        "not a literal fromJSON",
     );
 
     let non_array = r#"${{ fromJSON('{"a":1}') }}"#;
@@ -242,4 +242,29 @@ fn r5_fromjson_branches_are_judged_one_by_one() {
         &secret_job("workflow_dispatch", non_array),
         "not a list of strings",
     );
+
+    for (name, expr) in [
+        (
+            "fj-or-bare-str",
+            r#"${{ inputs.pool == 'fixed' && fromJSON('["self-hosted","clean-room"]') || 'self-hosted' }}"#,
+        ),
+        (
+            "fj-or-vars",
+            r#"${{ inputs.pool == 'fixed' && fromJSON('["self-hosted","clean-room"]') || vars.R }}"#,
+        ),
+        (
+            "fj-leading-input",
+            r#"${{ inputs.runner || fromJSON('["self-hosted","clean-room"]') }}"#,
+        ),
+        (
+            "fj-indexed",
+            r#"${{ fromJSON('["self-hosted","clean-room"]')[0] }}"#,
+        ),
+        (
+            "fj-trailing-and",
+            r#"${{ fromJSON('["self-hosted","clean-room"]') && 'ubuntu-public' }}"#,
+        ),
+    ] {
+        r5_red(name, &secret_job("workflow_dispatch", expr), "spot");
+    }
 }
