@@ -222,6 +222,9 @@ fn resolve_build_and_overlay_fields(
     r.s3.region = resolve_opt(&r.s3.region, params, machines, secrets)?;
     // W08a: every lambda_function string reaches the aws or cargo command line.
     resolve_lambda_fields(&mut r.lambda, params, machines, secrets)?;
+    if r.resource_type == ResourceType::LambdaFunction {
+        validate_lambda_spec(&r.lambda).map_err(|e| e.to_string())?;
+    }
     // W04: sqs_queue names and region reach the aws command line.
     r.sqs.queue = resolve_opt(&r.sqs.queue, params, machines, secrets)?;
     r.sqs.region = resolve_opt(&r.sqs.region, params, machines, secrets)?;
