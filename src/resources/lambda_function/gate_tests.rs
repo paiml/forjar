@@ -95,3 +95,37 @@ fn refused_invalid_declaration_also_passes_the_i8_gate() {
     assert!(spec_of(&r).is_err());
     assert_all_phases_pass(&r, "invalid-refusal");
 }
+
+#[test]
+fn absent_state_and_hostile_env_values_pass_the_i8_gate() {
+    let mut absent = make_resource(
+        "user-file-dir-name",
+        "arm64",
+        "crates/receiver",
+        "receiver",
+        "arn:aws:iam::123456789012:role/service/receiver",
+        Some("live"),
+    );
+    absent.state = Some("absent".into());
+    spec_of(&absent).expect("valid absent");
+    assert_all_phases_pass(&absent, "absent");
+
+    let mut hostile_env = make_resource(
+        "gh-webhook-receiver",
+        "x86_64",
+        "crates/receiver",
+        "receiver",
+        "arn:aws:iam::123456789012:role/service/receiver",
+        Some("live"),
+    );
+    hostile_env.lambda.lambda_env.insert(
+        "USER_FILE_DIR".into(),
+        "name/path/input; 'quoted' \"dq\" $(echo PWNED)".into(),
+    );
+    hostile_env
+        .lambda
+        .lambda_env
+        .insert("PLAIN_TOKEN".into(), "a=b&c=d 123".into());
+    spec_of(&hostile_env).expect("valid hostile env");
+    assert_all_phases_pass(&hostile_env, "hostile-env");
+}

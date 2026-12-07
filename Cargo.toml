@@ -272,8 +272,25 @@ pre-release-replacements = [
   { file = "CHANGELOG.md", search = "Unreleased", replace = "{{version}}" },
 ]
 
+# Dev/test RAM diet (CB-2130..CB-2132): match CI's RS-06 profile settings
+# (CARGO_PROFILE_{DEV,TEST}_DEBUG=0, CARGO_INCREMENTAL=0) directly in the
+# manifest so local dev/test builds avoid full-DWARF peak RSS and incremental
+# cache bloat. Preserves `panic = "abort"` on dev and default
+# `debug-assertions = true` / `overflow-checks = true`.
 [profile.dev]
 panic = "abort"
+debug = 0
+incremental = false
+
+[profile.dev.package."*"]
+debug = 0
+
+[profile.test]
+debug = 0
+incremental = false
+
+[profile.test.package."*"]
+debug = 0
 
 [profile.release]
 opt-level = 3

@@ -44,7 +44,7 @@ fn spec_of_applies_defaults_and_preserves_fields() {
 
 #[test]
 fn spec_of_refuses_unsupported_state() {
-    for bad_state in ["absent", "stopped"] {
+    for bad_state in ["stopped", "disabled"] {
         let mut r = sample_resource("arm64");
         r.state = Some(bad_state.into());
         let err = spec_of(&r).unwrap_err().to_string();
@@ -52,7 +52,10 @@ fn spec_of_refuses_unsupported_state() {
     }
     let mut r = sample_resource("arm64");
     r.state = Some("present".into());
-    assert!(spec_of(&r).is_ok());
+    assert!(!spec_of(&r).expect("present").absent);
+
+    r.state = Some("absent".into());
+    assert!(spec_of(&r).expect("absent").absent);
 }
 
 #[test]
@@ -194,17 +197,12 @@ fn resolved_template_bypass_is_blocked_at_resolution_and_codegen() {
 
 #[cfg(unix)]
 #[test]
-fn apply_script_refuses_cleanly_for_valid_and_invalid_specs() {
+fn apply_script_routes_valid_specs_and_refuses_invalid_specs() {
     let valid = sample_resource("arm64");
     let script = codegen::apply_script(&valid).expect("routed");
-    let out = std::process::Command::new("sh")
-        .args(["-c", &script])
-        .output()
-        .expect("sh runs");
-    assert_eq!(out.status.code(), Some(1), "{script}");
-    assert!(out.stdout.is_empty(), "{script}");
-    let err = String::from_utf8_lossy(&out.stderr);
-    assert!(err.contains("W08c"), "{err}");
+    assert!(script.contains("aws lambda create-function"), "{script}");
+    assert!(script.contains("aws lambda update-alias"), "{script}");
+    assert!(script.contains("lambda-published-sha-mismatch"), "{script}");
 
     let invalid = Resource {
         resource_type: ResourceType::LambdaFunction,
@@ -273,6 +271,13 @@ fn build_remaps_work_target_dir_for_deterministic_code_sha256() {
            -l) echo '  LOAD 0x0 0x0 0x0 0x1 0x1 R E 0x1000';;\n\
            -d) echo 'There is no dynamic section in this file.';;\n\
          esac\n",
+    );
+    write_exe(
+        "zip",
+        "#!/bin/sh\n\
+         while [ $# -gt 0 ] && [ \"$1\" != \"${1#-}\" ]; do shift; done\n\
+         out=\"$1\"; shift\n\
+         cat \"$@\" > \"$out\"\n",
     );
 
     let spec = spec_of(&sample_resource("arm64")).expect("valid");
