@@ -87,6 +87,7 @@ fn handlers(resource_type: &ResourceType) -> Option<ScriptHandlers> {
         | ResourceType::S3Bucket
         | ResourceType::SqsQueue
         | ResourceType::LambdaFunction
+        | ResourceType::LambdaUrl
         | ResourceType::AmiBake
         | ResourceType::IamRole
         | ResourceType::Function
@@ -145,6 +146,7 @@ fn handlers_host(resource_type: &ResourceType) -> Option<ScriptHandlers> {
         | ResourceType::S3Bucket
         | ResourceType::SqsQueue
         | ResourceType::LambdaFunction
+        | ResourceType::LambdaUrl
         | ResourceType::Ec2SpotSeat
         | ResourceType::Recipe => return None,
     };
@@ -183,6 +185,7 @@ fn handlers_workload(resource_type: &ResourceType) -> Option<ScriptHandlers> {
         | ResourceType::S3Bucket
         | ResourceType::SqsQueue
         | ResourceType::LambdaFunction
+        | ResourceType::LambdaUrl
         | ResourceType::AmiBake
         | ResourceType::IamRole
         | ResourceType::Function
@@ -211,6 +214,7 @@ fn handlers_fleet(resource_type: &ResourceType) -> Option<ScriptHandlers> {
         ResourceType::S3Bucket => from_module!(resources::s3_bucket),
         ResourceType::SqsQueue => from_module!(resources::sqs_queue),
         ResourceType::LambdaFunction => from_module!(resources::lambda_function),
+        ResourceType::LambdaUrl => from_module!(resources::lambda_url),
         ResourceType::Ec2SpotSeat => from_module!(resources::ec2_spot_seat),
 
         // Routed to a sibling group by `handlers`.

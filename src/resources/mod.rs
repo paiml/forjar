@@ -18,6 +18,7 @@ pub mod github_release;
 mod github_release_check;
 pub mod gpu;
 pub mod lambda_function;
+pub mod lambda_url;
 pub mod model;
 pub mod mount;
 pub mod nas_archive;

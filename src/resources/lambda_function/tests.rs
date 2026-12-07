@@ -272,6 +272,13 @@ fn build_remaps_work_target_dir_for_deterministic_code_sha256() {
            -d) echo 'There is no dynamic section in this file.';;\n\
          esac\n",
     );
+    write_exe(
+        "zip",
+        "#!/bin/sh\n\
+         while [ $# -gt 0 ] && [ \"$1\" != \"${1#-}\" ]; do shift; done\n\
+         out=\"$1\"; shift\n\
+         cat \"$@\" > \"$out\"\n",
+    );
 
     let spec = spec_of(&sample_resource("arm64")).expect("valid");
     let script = format!(

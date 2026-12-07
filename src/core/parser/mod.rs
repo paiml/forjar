@@ -21,6 +21,7 @@ mod ec2_spot_seat_validate;
 mod includes;
 mod known_fields;
 mod lambda_function_validate;
+mod lambda_url_validate;
 pub(crate) mod neutral_validate;
 mod policy;
 mod recipes;

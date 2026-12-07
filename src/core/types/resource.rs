@@ -480,11 +480,9 @@ pub struct Resource {
     /// FJ-038: `nas_archive` declaration fields.
     #[serde(flatten)]
     pub archive: ArchiveSpec,
-
     /// FJ-861: `cloud_instance` declaration fields.
     #[serde(flatten)]
     pub cloud: CloudSpec,
-
     /// PMAT-1242: `s3_bucket` declaration fields.
     #[serde(flatten)]
     pub s3: S3Spec,
@@ -497,4 +495,6 @@ pub struct Resource {
     pub spot: super::ec2_spot_seat_types::SpotSeatSpec,
     #[serde(flatten)]
     pub lambda: super::lambda_function_spec::LambdaSpec,
+    #[serde(flatten)]
+    pub lambda_url: super::lambda_url_spec::LambdaUrlSpec,
 }
