@@ -175,13 +175,14 @@ fn read_request_head(reader: &mut BufReader<TcpStream>) -> Option<(String, Strin
     Some((method, path, content_length))
 }
 
-/// Consume exactly `content_length` body bytes so curl's write completes.
+/// Consume exactly `content_length` body bytes so the upload write completes
+/// without allocating a multi-MiB buffer per concurrent test.
 fn drain_body(reader: &mut BufReader<TcpStream>, content_length: usize) {
     if content_length == 0 {
         return;
     }
-    let mut body = vec![0u8; content_length];
-    let _ = reader.read_exact(&mut body);
+    let limit = u64::try_from(content_length).unwrap_or(u64::MAX);
+    let _ = std::io::copy(&mut reader.take(limit), &mut std::io::sink());
 }
 
 /// Serialize a [`Reply`] into an HTTP/1.1 response with `Connection: close`.
