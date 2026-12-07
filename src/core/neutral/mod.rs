@@ -180,7 +180,7 @@ pub fn validate_resource(p: &dyn Provider, r: &NeutralResource) -> Result<(), Pr
     Ok(())
 }
 
-/// Deterministic BLAKE3 hex hash over any serializable value.
+/// Deterministic BLAKE3 hex hash over canonical (e.g., `BTreeMap`-keyed) serializable values.
 pub fn canonical_hash<T: Serialize + ?Sized>(v: &T) -> Result<String, ProviderError> {
     let bytes = serde_json::to_vec(v).map_err(|e| ProviderError::Backend(e.to_string()))?;
     Ok(blake3::hash(&bytes).to_hex().to_string())
