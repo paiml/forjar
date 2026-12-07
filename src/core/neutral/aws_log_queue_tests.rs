@@ -41,7 +41,7 @@ fn log_group_full_lifecycle_and_rendered_json() {
     let p = AwsLogQueueProvider::fake();
     assert_eq!(p.name(), "aws");
     let v1 = mk("lg", "type: log_sink\nlog_name: a\nlog_retention_days: 30");
-    let v2 = mk("lg", "type: log_sink\nlog_name: a\nlog_retention_days: 90");
+    let v2 = mk("lg", "type: log_sink\nlog_name: a\nlog_retention_days: 400");
     let r1 = p.render(&v1).expect("r1");
     assert_eq!(r1.len(), 1);
     assert_eq!(r1[0].kind, "log_group");
@@ -57,6 +57,8 @@ fn log_group_full_lifecycle_and_rendered_json() {
     );
     verify_lifecycle(&p, &v1, &v2, || {
         assert_eq!(p.logs.writes.get(), 2);
+        let obs = p.observe("lg").expect("obs").expect("some");
+        assert_eq!(obs.attributes[0]["body"]["retention_in_days"], json!(400));
         p.logs.inject_drift("lg", Default::default()).expect("dr");
     });
 }
@@ -157,6 +159,19 @@ fn id_reuse_across_kinds_rejected_and_destroy_cleans_both() {
     assert_eq!(p.destroy("dup").expect("destroy dup"), DestroyOutcome(true));
     assert!(p.logs.describe_log_group("dup").expect("c1").is_none());
     assert!(p.sqs.describe_queue("dup").expect("c2").is_none());
+
+    // Destroy error path must NOT short-circuit: even when logs delete fails, sqs delete runs.
+    p.logs
+        .put_log_group("err-dup", &AwsLogGroup::default())
+        .expect("put log err");
+    p.sqs
+        .put_queue("err-dup", &AwsSqsQueue::default())
+        .expect("put sqs err");
+    p.logs.fail_deletes.set(true);
+    assert!(matches!(p.destroy("err-dup"), Err(E::Backend(_))));
+    assert!(p.sqs.describe_queue("err-dup").expect("c3").is_none());
+    p.logs.fail_deletes.set(false);
+    assert_eq!(p.destroy("err-dup").expect("c4"), DestroyOutcome(true));
 }
 
 #[test]
@@ -169,7 +184,8 @@ fn refusals_and_read_errors() {
         ("l1", "type: log_sink\nlog_name: ''\nlog_retention_days: 30"),
         ("l2", "type: log_sink\nlog_name: a"),
         ("l3", "type: log_sink\nlog_name: a\nlog_retention_days: 0"),
-        ("l4", "type: log_sink\nlog_name: a\nlog_retention_days: 366"),
+        ("l4", "type: log_sink\nlog_name: a\nlog_retention_days: 2"),
+        ("l5", "type: log_sink\nlog_name: a\nlog_retention_days: 366"),
         ("q1", "type: queue\nqueue_name: 'a b'"),
         ("q2", "type: queue\nqueue_name: s.fifo"),
     ];
@@ -182,6 +198,9 @@ fn refusals_and_read_errors() {
         "queue_retention_s: 59",
         "queue_long_poll_s: 21",
         "queue_dead_letter: d",
+        "queue_dead_letter: ''\nqueue_max_deliveries: 3",
+        "queue_dead_letter: d.fifo\nqueue_max_deliveries: 3",
+        "queue_dead_letter: d\nqueue_max_deliveries: 1001",
         "queue_max_deliveries: 3",
         "queue_is_dead_letter: true\nqueue_dead_letter: d",
         "queue_dedup: message_id",
@@ -191,6 +210,8 @@ fn refusals_and_read_errors() {
         let r = mk("q", &format!("type: queue\nqueue_name: q\n{extra}"));
         assert!(matches!(p.plan(&r), Err(E::InvalidResource(_))));
     }
+    assert!(matches!(p.observe(""), Err(E::InvalidResource(_))));
+    assert!(matches!(p.destroy("  "), Err(E::InvalidResource(_))));
     p.logs.fail_reads.set(true);
     assert!(matches!(p.observe("lg"), Err(E::Backend(_))));
     p.logs.fail_reads.set(false);

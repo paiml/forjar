@@ -57,10 +57,11 @@ pub trait SqsApi {
     fn delete_queue(&self, id: &str) -> Result<bool, E>;
 }
 
-/// Deterministic in-memory AWS service fake with drift and read-fault injection.
+/// Deterministic in-memory AWS service fake with drift, read, and delete fault injection.
 #[derive(Debug, Default)]
 pub struct FakeAwsStore<T> {
     pub fail_reads: Cell<bool>,
+    pub fail_deletes: Cell<bool>,
     pub writes: Cell<usize>,
     items: RefCell<BTreeMap<String, T>>,
 }
@@ -84,8 +85,11 @@ impl<T: Clone> FakeAwsStore<T> {
         self.items.borrow_mut().insert(id.into(), val.clone());
         self.writes.set(self.writes.get() + 1);
     }
-    fn remove(&self, id: &str) -> bool {
-        self.items.borrow_mut().remove(id).is_some()
+    fn remove(&self, id: &str, svc: &str) -> Result<bool, E> {
+        if self.fail_deletes.get() {
+            return Err(E::Backend(format!("{svc} delete failure")));
+        }
+        Ok(self.items.borrow_mut().remove(id).is_some())
     }
 }
 
@@ -101,7 +105,7 @@ impl LogsApi for FakeLogsClient {
         Ok(())
     }
     fn delete_log_group(&self, id: &str) -> Result<bool, E> {
-        Ok(self.remove(id))
+        self.remove(id, "logs")
     }
 }
 
@@ -114,7 +118,7 @@ impl SqsApi for FakeSqsClient {
         Ok(())
     }
     fn delete_queue(&self, id: &str) -> Result<bool, E> {
-        Ok(self.remove(id))
+        self.remove(id, "sqs")
     }
 }
 
@@ -168,11 +172,27 @@ fn unsup(s: &Spec) -> E {
     E::UnsupportedCapability("aws".into(), cap)
 }
 
+/// Allowed AWS CloudWatch Logs retention values (in days).
+const CW_RETENTION_DAYS: &[u32] = &[
+    1, 3, 5, 7, 14, 30, 60, 90, 120, 150, 180, 365, 400, 545, 731, 1096, 1827, 2192, 2557, 2922,
+    3288, 3653,
+];
+
+fn validate_retention(v: Option<u32>) -> Result<u32, E> {
+    let d = v.ok_or_else(|| E::InvalidResource("missing log_retention_days".into()))?;
+    if CW_RETENTION_DAYS.contains(&d) {
+        return Ok(d);
+    }
+    Err(E::InvalidResource(format!(
+        "log_retention_days {d} is not an allowed CloudWatch retention value"
+    )))
+}
+
 /// Lower a neutral [`LogSinkSpec`] to an AWS CloudWatch [`AwsLogGroup`].
 pub fn lower_log_group(spec: &LogSinkSpec) -> Result<AwsLogGroup, E> {
     Ok(AwsLogGroup {
         log_group_name: req_name(spec.log_name.as_deref().unwrap_or(""), "log_name")?,
-        retention_in_days: req_u32(spec.log_retention_days, 1, 365, "log_retention_days")?,
+        retention_in_days: validate_retention(spec.log_retention_days)?,
         encryption: "aws:kms".into(),
         tags: BTreeMap::from([("managed_by".into(), "forjar".into())]),
     })
@@ -304,8 +324,10 @@ impl<L: LogsApi, S: SqsApi> Provider for AwsLogQueueProvider<L, S> {
     }
     fn destroy(&self, id: &str) -> Result<DestroyOutcome, E> {
         req_name(id, "id")?;
-        let d_log = self.logs.delete_log_group(id)?;
-        let d_q = self.sqs.delete_queue(id)?;
+        let r_log = self.logs.delete_log_group(id);
+        let r_q = self.sqs.delete_queue(id);
+        let d_log = r_log?;
+        let d_q = r_q?;
         if d_log || d_q {
             return Ok(DestroyOutcome(true));
         }
