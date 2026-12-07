@@ -382,15 +382,22 @@ any_bad=0
 if [ -n "$pr_meta" ]; then
   dogfood_store_require
 fi
+declare -A _R_RECEIPT_CACHE=()
 while read -r pr oid headref head; do
   [ -n "$pr" ] || continue
   slug="${headref//\//-}"
   path=".quorum/${slug}.json"
-  blob="$(dogfood_receipt_pick "$oid" "$path")"
-  if [ -z "$blob" ]; then
-    status="missing"
+  rkey="${oid}|${path}"
+  if [ -n "${_R_RECEIPT_CACHE[$rkey]+x}" ]; then
+    status="${_R_RECEIPT_CACHE[$rkey]}"
   else
-    status="$(receipt_status "$blob" "$oid" "${oid}^1" "$oid" HEAD)"
+    blob="$(dogfood_receipt_pick "$oid" "$path")"
+    if [ -z "$blob" ]; then
+      status="missing"
+    else
+      status="$(receipt_status "$blob" "$oid" "${oid}^1" "$oid" HEAD)"
+    fi
+    _R_RECEIPT_CACHE["$rkey"]="$status"
   fi
   store="-"
   if [ "$status" = "ok" ]; then
