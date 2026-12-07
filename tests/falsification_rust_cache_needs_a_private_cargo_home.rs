@@ -170,3 +170,267 @@ fn quorum_without_its_private_cargo_home_is_refused_by_name() {
         "the lint failed, but not naming quorum.yml job `receipt`:\n{text}"
     );
 }
+
+fn run_lint_in_temp(tag: &str, files: &[(&str, &str)]) -> (i32, String) {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let script = root.join("scripts/lint-rust-cache-guard.sh");
+    let tmp = std::env::temp_dir().join(format!(
+        "forjar-lint-rust-cache-{tag}-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&tmp);
+    let wf = tmp.join(".github/workflows");
+    std::fs::create_dir_all(&wf).expect("temp workflows dir");
+    for (name, body) in files {
+        std::fs::write(wf.join(name), body).expect("write fixture workflow");
+    }
+    let out = Command::new("bash")
+        .arg(&script)
+        .current_dir(&tmp)
+        .output()
+        .expect("bash must run");
+    let _ = std::fs::remove_dir_all(&tmp);
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let rc = out.status.code().unwrap_or(-1);
+    // A non-zero exit is a refusal only when it names a job. A NO-GO (no
+    // self-hosted job found, or a broken classifier) also exits non-zero, and
+    // used to pass every `assert_ne!(rc, 0)` below: a vacuous green.
+    assert!(
+        rc == 0 || text.contains("cache action on a self-hosted job"),
+        "lint exited {rc} without a per-job refusal (a NO-GO, not a refusal):\n{text}"
+    );
+    (rc, text)
+}
+
+const CLEAN_SELF_HOSTED: &str = "\
+on: [push]
+jobs:
+  ok_job:
+    runs-on: [self-hosted, clean-room]
+    steps:
+      - run: cargo test
+";
+
+#[test]
+fn quoted_and_lowercase_cache_action_is_refused() {
+    let quoted = "\
+on: [push]
+jobs:
+  q:
+    runs-on: [self-hosted, clean-room]
+    steps:
+      - uses: \"Swatinem/rust-cache@v2\"
+";
+    let (rc_q, out_q) = run_lint_in_temp("quoted", &[("ci.yml", quoted)]);
+    assert_ne!(
+        rc_q, 0,
+        "quoted Swatinem/rust-cache on self-hosted passed:\n{out_q}"
+    );
+
+    let lower = "\
+on: [push]
+jobs:
+  l:
+    runs-on: [self-hosted, clean-room]
+    steps:
+      - uses: swatinem/rust-cache@v2
+";
+    let (rc_l, out_l) = run_lint_in_temp("lower", &[("ci.yml", lower)]);
+    assert_ne!(
+        rc_l, 0,
+        "lowercase swatinem/rust-cache on self-hosted passed:\n{out_l}"
+    );
+}
+
+#[test]
+fn four_space_indented_job_and_steps_are_scanned() {
+    let four_space = "\
+on: [push]
+jobs:
+    deep_job:
+        runs-on: [self-hosted, clean-room]
+        steps:
+            - uses: Swatinem/rust-cache@v2
+";
+    let (rc, out) = run_lint_in_temp(
+        "indent4",
+        &[("clean.yml", CLEAN_SELF_HOSTED), ("deep.yml", four_space)],
+    );
+    assert_ne!(
+        rc, 0,
+        "4-space indented self-hosted rust-cache job was silently skipped:\n{out}"
+    );
+}
+
+#[test]
+fn root_cargo_home_and_expr_home_are_shared() {
+    let root_home = "\
+on: [push]
+jobs:
+  r:
+    runs-on: [self-hosted, clean-room]
+    env:
+      CARGO_HOME: /root/.cargo
+    steps:
+      - uses: Swatinem/rust-cache@v2
+";
+    let (rc_r, out_r) = run_lint_in_temp("root-home", &[("ci.yml", root_home)]);
+    assert_ne!(
+        rc_r, 0,
+        "CARGO_HOME=/root/.cargo was treated as private:\n{out_r}"
+    );
+
+    let expr_home = "\
+on: [push]
+jobs:
+  e:
+    runs-on: [self-hosted, clean-room]
+    env:
+      CARGO_HOME: ${{ env.HOME }}/.cargo
+    steps:
+      - uses: Swatinem/rust-cache@v2
+";
+    let (rc_e, out_e) = run_lint_in_temp("expr-home", &[("ci.yml", expr_home)]);
+    assert_ne!(
+        rc_e, 0,
+        "CARGO_HOME=${{{{ env.HOME }}}}/.cargo was treated as private:\n{out_e}"
+    );
+}
+
+#[test]
+fn step_env_does_not_leak_across_sibling_keys() {
+    let leaked = "\
+on: [push]
+jobs:
+  t:
+    runs-on: [self-hosted, clean-room]
+    steps:
+      - uses: Swatinem/rust-cache@v2
+        env:
+          RUST_LOG: info
+        with:
+          CARGO_HOME: /srv/not-an-env
+";
+    let (rc, out) = run_lint_in_temp("step-env-leak", &[("ci.yml", leaked)]);
+    assert_ne!(
+        rc, 0,
+        "CARGO_HOME under with: after env: exonerated the cache step:\n{out}"
+    );
+}
+
+#[test]
+fn bracket_expr_env_home_with_spaces_is_shared() {
+    let single = "\
+on: [push]
+jobs:
+  e:
+    runs-on: [self-hosted, clean-room]
+    env:
+      CARGO_HOME: ${{ env['HOME'] }}/.cargo
+    steps:
+      - uses: Swatinem/rust-cache@v2
+";
+    let (rc_s, out_s) = run_lint_in_temp("expr-bracket-single", &[("ci.yml", single)]);
+    assert_ne!(
+        rc_s, 0,
+        "CARGO_HOME=${{{{ env['HOME'] }}}}/.cargo was treated as private:\n{out_s}"
+    );
+
+    let double = "\
+on: [push]
+jobs:
+  e:
+    runs-on: [self-hosted, clean-room]
+    env:
+      CARGO_HOME: ${{ env[\"HOME\"] }}/.cargo
+    steps:
+      - uses: Swatinem/rust-cache@v2
+";
+    let (rc_d, out_d) = run_lint_in_temp("expr-bracket-double", &[("ci.yml", double)]);
+    assert_ne!(
+        rc_d, 0,
+        "CARGO_HOME=${{{{ env[\"HOME\"] }}}}/.cargo was treated as private:\n{out_d}"
+    );
+}
+
+#[test]
+fn multi_space_dash_tracks_exact_sibling_indent() {
+    let leak = "\
+on: [push]
+jobs:
+  t:
+    runs-on: [self-hosted, clean-room]
+    steps:
+      -   env:
+            RUST_LOG: info
+          uses: Swatinem/rust-cache@v2
+          with:
+            CARGO_HOME: /srv/not-an-env
+";
+    let (rc_leak, out_leak) = run_lint_in_temp("multi-dash-env-leak", &[("ci.yml", leak)]);
+    assert_ne!(
+        rc_leak, 0,
+        "-   env: let sibling with.CARGO_HOME clear the guard:\n{out_leak}"
+    );
+
+    let real_env = "\
+on: [push]
+jobs:
+  t:
+    runs-on: [self-hosted, clean-room]
+    steps:
+      -   uses: Swatinem/rust-cache@v2
+          env:
+            CARGO_HOME: /srv/job-private
+";
+    let (rc_env, out_env) = run_lint_in_temp("multi-dash-real-env", &[("ci.yml", real_env)]);
+    assert_eq!(
+        rc_env, 0,
+        "-   uses: missed real sibling env: at sind + 4:\n{out_env}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn unreadable_workflow_file_fails_closed() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let script = root.join("scripts/lint-rust-cache-guard.sh");
+    let tmp = std::env::temp_dir().join(format!(
+        "forjar-lint-rust-cache-unreadable-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&tmp);
+    let wf = tmp.join(".github/workflows");
+    std::fs::create_dir_all(&wf).expect("temp workflows dir");
+    std::fs::write(wf.join("clean.yml"), CLEAN_SELF_HOSTED).expect("write clean");
+    // A dangling symlink, not chmod 000: mode bits do not stop root (UID 0 in CI
+    // containers) from reading a file, so a chmod test passes or fails by who
+    // runs it. A dangling link is unreadable for every user.
+    let secret = wf.join("unreadable.yml");
+    std::os::unix::fs::symlink(tmp.join("no-such-target.yml"), &secret).expect("dangling link");
+
+    let out = Command::new("bash")
+        .arg(&script)
+        .current_dir(&tmp)
+        .output()
+        .expect("bash must run");
+    let _ = std::fs::remove_dir_all(&tmp);
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_ne!(
+        out.status.code(),
+        Some(0),
+        "unreadable workflow file was silently skipped and lint exited 0:\n{text}"
+    );
+    assert!(
+        text.contains("is unreadable"),
+        "lint exited non-zero but did not name the unreadable file:\n{text}"
+    );
+}
