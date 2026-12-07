@@ -277,21 +277,35 @@ fn error_paths_config_spec_and_replay_validation() {
         .create_queue(QueueConfig::fifo("fifo-target"))
         .expect("fifo");
 
-    // Duplicate queue and invalid configs rejected.
+    // Duplicate queue, self-DLQ, dangling DLQ, and FIFO/standard DLQ mismatch rejected.
+    let with_dlq = |name: &str, fifo: bool, dlq: &str| {
+        let mut c = if fifo {
+            QueueConfig::fifo(name)
+        } else {
+            QueueConfig::standard(name)
+        };
+        c.dead_letter_queue = Some(dlq.into());
+        c
+    };
     assert_eq!(
         broker.create_queue(QueueConfig::standard("jobs")),
         Err(QueueError::DuplicateQueue("jobs".into()))
     );
-    assert!(matches!(
-        broker.create_queue(QueueConfig::standard(" ")),
-        Err(QueueError::InvalidConfig(_))
-    ));
-    let mut bad_self_dlq = QueueConfig::standard("loop");
-    bad_self_dlq.dead_letter_queue = Some("loop".into());
-    assert!(matches!(
-        broker.create_queue(bad_self_dlq),
-        Err(QueueError::InvalidConfig(_))
-    ));
+    assert_eq!(
+        broker.create_queue(with_dlq("dangling", false, "no-dlq")),
+        Err(QueueError::QueueNotFound("no-dlq".into()))
+    );
+    for bad in [
+        QueueConfig::standard(" "),
+        with_dlq("loop", false, "loop"),
+        with_dlq("std-bad-dlq", false, "fifo-target"),
+        with_dlq("fifo-bad-dlq", true, "jobs-dlq"),
+    ] {
+        assert!(matches!(
+            broker.create_queue(bad),
+            Err(QueueError::InvalidConfig(_))
+        ));
+    }
 
     // Missing queue and invalid replay paths.
     assert_eq!(

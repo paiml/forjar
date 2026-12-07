@@ -39,6 +39,18 @@ impl LocalQueueBroker {
         if self.queues.contains_key(&config.name) {
             return Err(QueueError::DuplicateQueue(config.name));
         }
+        if let Some(ref dlq_name) = config.dead_letter_queue {
+            let dlq = self
+                .queues
+                .get(dlq_name)
+                .ok_or_else(|| QueueError::QueueNotFound(dlq_name.clone()))?;
+            if dlq.config.fifo != config.fifo {
+                return Err(QueueError::InvalidConfig(format!(
+                    "dead_letter_queue '{dlq_name}' fifo={} must match source fifo={}",
+                    dlq.config.fifo, config.fifo
+                )));
+            }
+        }
         self.queues
             .insert(config.name.clone(), QueueState::new(config));
         Ok(())
@@ -376,7 +388,7 @@ fn lease_selected_messages(
     let mut out = Vec::with_capacity(indices.len());
     for (idx, handle) in indices.into_iter().zip(handles) {
         let msg = &mut messages[idx];
-        msg.receive_count += 1;
+        msg.receive_count = msg.receive_count.saturating_add(1);
         msg.visible_at_s = visible_at;
         msg.in_flight = Some(InFlight {
             receipt_handle: handle.clone(),
