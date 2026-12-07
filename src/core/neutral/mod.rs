@@ -1,10 +1,11 @@
 //! FJ-SERVERLESS-001 W02: neutral `Provider` trait, capabilities, expansion, and `FakeProvider`.
 
 pub mod contract;
+pub mod seam;
 
 use crate::core::error::ForjarError;
 use crate::core::types::neutral_types::*;
-use crate::core::types::PlanAction;
+use crate::core::types::{PlanAction, ResourceType};
 use serde::{Deserialize, Serialize};
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
@@ -109,6 +110,10 @@ pub struct DestroyOutcome(pub bool);
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ProviderError {
     UnsupportedCapability(String, Capability),
+    UnsupportedResourceType(ResourceType),
+    DuplicateProvider(String),
+    UnknownProvider(String),
+    NoMatchingProvider(Capability),
     InvalidResource(String),
     NotFound(String),
     Backend(String),
@@ -118,6 +123,14 @@ impl fmt::Display for ProviderError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::UnsupportedCapability(p, c) => write!(f, "provider '{p}' lacks capability '{c}'"),
+            Self::UnsupportedResourceType(rt) => {
+                write!(f, "resource type '{rt}' is not a neutral provider resource")
+            }
+            Self::DuplicateProvider(p) => write!(f, "provider '{p}' is already registered"),
+            Self::UnknownProvider(p) => write!(f, "provider '{p}' is not registered"),
+            Self::NoMatchingProvider(c) => {
+                write!(f, "no registered provider supports capability '{c}'")
+            }
             Self::InvalidResource(m) => write!(f, "invalid resource: {m}"),
             Self::NotFound(id) => write!(f, "resource '{id}' not found"),
             Self::Backend(d) => write!(f, "provider backend failed: {d}"),
