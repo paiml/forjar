@@ -3,6 +3,7 @@
 use super::merge_queue::{
     append_ledger_entry, load_policy, read_ledger_entries, run_reconcile, run_shadow_check,
 };
+use crate::core::error::ErrorClass;
 use crate::core::merge_queue::{
     BaseState, BotComment, CheckState, PrSnapshot, QueueInput, QueueState, ShadowLedgerEntry,
 };
@@ -80,7 +81,7 @@ fn reconcile_stamps_wall_clock_and_rejects_forged_stdin_window() {
     let mut check_fail = Vec::new();
     let err =
         run_shadow_check(&ledger_path, 7200, &mut check_fail).expect_err("forged span must fail");
-    assert!(err.contains("insufficient_window"));
+    assert!(err.message().contains("insufficient_window"));
 
     let mut check_zero = Vec::new();
     run_shadow_check(&ledger_path, 0, &mut check_zero).expect("zero min_secs passes");
@@ -146,7 +147,7 @@ fn reconcile_apply_flag_and_invalid_policy_error() {
         &mut out_err,
     )
     .expect_err("invalid policy must fail");
-    assert!(err.contains("max_batch"));
+    assert!(err.message().contains("max_batch"));
 }
 
 #[test]
@@ -156,7 +157,8 @@ fn io_and_parse_errors_fail_closed() {
 
     let bad_yaml = dir.path().join("invalid.yaml");
     std::fs::write(&bad_yaml, "max_in_flight: [unclosed").expect("write");
-    assert!(load_policy(&bad_yaml).is_err());
+    let bad = load_policy(&bad_yaml).expect_err("malformed policy");
+    assert_eq!(bad.class(), ErrorClass::Validation);
 
     let policy_path = dir.path().join("policy.yaml");
     std::fs::write(&policy_path, sample_policy_yaml()).expect("write");
@@ -190,5 +192,5 @@ fn io_and_parse_errors_fail_closed() {
     append_ledger_entry(&short_ledger, &entry).expect("append");
     let mut check_out = Vec::new();
     let err = run_shadow_check(&short_ledger, 7200, &mut check_out).expect_err("short fails");
-    assert!(err.contains("insufficient_window"));
+    assert!(err.message().contains("insufficient_window"));
 }

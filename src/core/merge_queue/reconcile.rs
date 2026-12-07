@@ -178,7 +178,7 @@ pub fn reconcile(policy: &QueuePolicy, state: &QueueState, prs: &[PrSnapshot]) -
             base_state: state.base_state,
             in_flight_pr: state.in_flight_pr,
             actions: Vec::new(),
-            faults: vec![fault],
+            faults: vec![fault.into_message()],
             serial_violation: false,
         };
     }
