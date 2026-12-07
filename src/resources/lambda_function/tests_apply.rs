@@ -226,3 +226,37 @@ fn apply_error_safety_and_hostile_env_round_trip() {
     assert!(err.contains("lambda-alias-lookup-failed"), "{err}");
     assert!(!has_aws_write(&calls), "{calls}");
 }
+
+#[test]
+fn apply_env_value_none_detects_missing_key_with_same_count_then_converges() {
+    let h = StatefulHarness::new("env-none");
+    let mut live = sample_resource("arm64");
+    live.lambda.lambda_env.insert("BAR".into(), "x".into());
+    assert_eq!(h.run_with(&apply_script(&live), &[]).0, 0);
+    assert_eq!(h.alias_ver("live").as_deref(), Some("1"));
+
+    // Declared env has same count (1), but key FOO is absent and its desired value is "None".
+    let mut desired = sample_resource("arm64");
+    desired
+        .lambda
+        .lambda_env
+        .insert("FOO".into(), "None".into());
+    let (rc, out, err, calls) = h.run_with(&apply_script(&desired), &[]);
+    assert_eq!(rc, 0, "stdout={out}\nstderr={err}\ncalls={calls}");
+    assert!(!out.contains("lambda-unchanged"), "{out}");
+    assert!(
+        calls.contains("update-function-configuration"),
+        "expected env drift update:\n{calls}"
+    );
+    assert!(calls.contains(r#""FOO":"None""#), "{calls}");
+    assert_eq!(h.alias_ver("live").as_deref(), Some("2"));
+
+    // Second apply with FOO="None" now present is a 0-write no-op.
+    let (rc2, out2, err2, calls2) = h.run_with(&apply_script(&desired), &[]);
+    assert_eq!(rc2, 0, "stdout={out2}\nstderr={err2}");
+    assert!(
+        out2.contains("lambda-unchanged:gh-receiver:live:2"),
+        "{out2}"
+    );
+    assert!(!has_aws_write(&calls2), "expected 0 writes:\n{calls2}");
+}

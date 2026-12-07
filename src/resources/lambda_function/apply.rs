@@ -66,10 +66,17 @@ fn env_drift_snippet(s: &LambdaFunction, qualifier: Option<&str>, flag: &str) ->
         count = s.env.len(),
     );
     for (k, v) in &s.env {
+        let has_q = sh_squote(&format!(
+            "contains(keys(Environment.Variables || `{{}}`), '{k}')"
+        ));
         let key_q = sh_squote(&format!("Environment.Variables.{k}"));
         let val_q = sh_squote(v);
         out.push_str(&format!(
-            "cur_env=\"$(aws lambda get-function-configuration --function-name {fn_q}{qual_arg} \
+            "has_env=\"$(aws lambda get-function-configuration --function-name {fn_q}{qual_arg} \
+             --region {region_q} --query {has_q} --output text 2>\"$errf\")\" \
+             || {{ show_err; die 'lambda-env-read-failed'; }}\n\
+             [ \"$has_env\" = True ] || {flag}=1\n\
+             cur_env=\"$(aws lambda get-function-configuration --function-name {fn_q}{qual_arg} \
              --region {region_q} --query {key_q} --output text 2>\"$errf\")\" \
              || {{ show_err; die 'lambda-env-read-failed'; }}\n\
              [ \"$cur_env\" = {val_q} ] || {flag}=1\n"

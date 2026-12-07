@@ -120,7 +120,7 @@ fn absent_state_and_hostile_env_values_pass_the_i8_gate() {
     );
     hostile_env.lambda.lambda_env.insert(
         "USER_FILE_DIR".into(),
-        "name/path/input; 'quoted' \"dq\"".into(),
+        "name/path/input; 'quoted' \"dq\" $(echo PWNED)".into(),
     );
     hostile_env
         .lambda

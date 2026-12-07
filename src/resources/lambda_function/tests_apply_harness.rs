@@ -79,6 +79,7 @@ json_env_query() {
       kv[k] = v; seen[k] = 1; n++
     }
     if (key == "__LEN__") { print n }
+    else if (substr(key, 1, 8) == "__HAS__:") { print (seen[substr(key, 9)] ? "True" : "False") }
     else if (seen[key]) { print kv[key] }
     else { print "None" }
   }' "$2"
@@ -161,6 +162,9 @@ case "$op" in
     case "$query" in
       FunctionName) printf '%s\n' "$fn";;
       'length(Environment.Variables)') json_env_query '__LEN__' "$st/${slot}.env";;
+      'contains(keys(Environment.Variables || `{}`), '"'"*"'"')')
+        k="${query#*, }"; k="${k%)}"; k="${k#?}"; k="${k%?}"
+        json_env_query "__HAS__:${k}" "$st/${slot}.env";;
       Environment.Variables.*) json_env_query "${query#Environment.Variables.}" "$st/${slot}.env";;
       *) cat "$st/${slot}.cfg";;
     esac;;
