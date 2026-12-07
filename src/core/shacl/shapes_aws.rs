@@ -324,6 +324,14 @@ mod tests {
 
         let ok = "[package]\nname = \"r\"\n[package.metadata.lambda]\nmemory = 256\ntimeout = 5\narch = \"x86_64\"\n";
         assert!(check_cargo_lambda_metadata_agreement(ok, &cfg).is_ok());
+        // None forjar values ignore overlapping Cargo metadata keys.
+        assert!(check_cargo_lambda_metadata_agreement(ok, &ForjarLambdaConfig::default()).is_ok());
+        // Non-string/integer scalar in Cargo metadata still formats cleanly on mismatch.
+        let bad_bool = "[package]\nname = \"r\"\n[package.metadata.lambda]\nmemory = true\n";
+        assert!(matches!(
+            check_cargo_lambda_metadata_agreement(bad_bool, &cfg),
+            Err(Stage1Error::MetadataDisagreement { ref cargo_val, .. }) if cargo_val == "true"
+        ));
     }
 
     #[test]
