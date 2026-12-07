@@ -9181,7 +9181,7 @@ roadmap:
   notes: 'RULING CADENCE-48H 2026-11-26: one retro row per pre-freeze PR so gate T can link it; data only, no waiver.'
   release: 1.34.2
 - id: GH-1087
-  github_issue: null
+  github_issue: 1086
   item_type: task
   title: 'retro row for PR #1087: gate T pre-enforcement history (no ticket named at merge)'
   status: completed
@@ -9199,7 +9199,7 @@ roadmap:
   notes: 'RULING CADENCE-48H 2026-11-26: one retro row per pre-freeze PR so gate T can link it; data only, no waiver.'
   release: 1.34.2
 - id: GH-1091
-  github_issue: null
+  github_issue: 1090
   item_type: task
   title: 'retro row for PR #1091: gate T pre-enforcement history (no ticket named at merge)'
   status: completed
@@ -9217,7 +9217,7 @@ roadmap:
   notes: 'RULING CADENCE-48H 2026-11-26: one retro row per pre-freeze PR so gate T can link it; data only, no waiver.'
   release: 1.34.2
 - id: GH-1094
-  github_issue: null
+  github_issue: 847
   item_type: task
   title: 'retro row for PR #1094: gate T pre-enforcement history (no ticket named at merge)'
   status: completed
