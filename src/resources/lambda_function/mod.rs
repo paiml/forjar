@@ -1,12 +1,17 @@
-//! W08b (#1659): `lambda_function` build, static ELF check, deterministic zip, and sha256
-//! drift check. W08c (#1660) adds publish + alias-last `apply_script`.
+//! W08b/W08c (#1659, #1660): `lambda_function` build, static ELF check, deterministic zip,
+//! sha256 drift check, and publish + alias-last apply.
 
+mod apply;
 pub mod artifact;
 #[cfg(test)]
 mod gate_tests;
 mod script;
 #[cfg(test)]
 mod tests;
+#[cfg(all(test, unix))]
+mod tests_apply;
+#[cfg(all(test, unix))]
+mod tests_apply_harness;
 #[cfg(all(test, unix))]
 mod tests_check;
 #[cfg(all(test, unix))]
@@ -19,7 +24,8 @@ use crate::core::types::{
     validate_lambda_spec, Resource, DEFAULT_ALIAS, DEFAULT_MEMORY, DEFAULT_TIMEOUT,
 };
 
-pub use script::{apply_script, check_script, state_query_script};
+pub use apply::apply_script;
+pub use script::{check_script, state_query_script};
 
 /// Fixed AWS Lambda runtime enforced by spec A02.
 pub const RUNTIME: &str = "provided.al2023";
@@ -41,6 +47,7 @@ pub struct LambdaFunction {
     pub timeout: u32,
     pub alias: String,
     pub env: BTreeMap<String, String>,
+    pub absent: bool,
 }
 
 fn require_field(value: &Option<String>, name: &str) -> Result<String, ForjarError> {
@@ -58,14 +65,14 @@ fn require_field(value: &Option<String>, name: &str) -> Result<String, ForjarErr
 /// # Errors
 ///
 /// Returns `ForjarError::Validation` when any required field is absent or invalid, or when
-/// `state` is anything other than `present` (or unset).
+/// `state` is anything other than `present`, `absent`, or unset.
 pub fn spec_of(resource: &Resource) -> Result<LambdaFunction, ForjarError> {
     validate_lambda_spec(&resource.lambda)?;
     match resource.state.as_deref() {
-        None | Some("present") => {}
+        None | Some("present" | "absent") => {}
         Some(other) => {
             return Err(ForjarError::validation(format!(
-                "lambda_function: state '{other}' is not supported (must be present)"
+                "lambda_function: state '{other}' is not supported (must be present or absent)"
             )));
         }
     }
@@ -84,5 +91,6 @@ pub fn spec_of(resource: &Resource) -> Result<LambdaFunction, ForjarError> {
             .clone()
             .unwrap_or_else(|| DEFAULT_ALIAS.to_string()),
         env: l.lambda_env.clone(),
+        absent: resource.state.as_deref() == Some("absent"),
     })
 }

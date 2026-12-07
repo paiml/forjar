@@ -221,7 +221,9 @@ fn is_eligible_thresholds() {
 #[test]
 fn patch_script_copy_never_sigpipes_on_a_large_basis() {
     let dir = tempfile::tempdir().unwrap();
-    let basis = blob(7, 4 << 20);
+    // 1 MiB is 16x the 64 KiB Linux pipe buffer, enough to trigger SIGPIPE on
+    // any `tail | head` regression without allocating 4 MiB in heap + tmpfs.
+    let basis = blob(7, 1 << 20);
     let path = dir.path().join("basis.bin");
     std::fs::write(&path, &basis).unwrap();
     let mut d = copia::Delta::new(BLOCK_SIZE as u32, basis.len() as u64, 0);
