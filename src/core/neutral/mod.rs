@@ -4,6 +4,7 @@ pub mod aws_iam_role;
 pub mod aws_log_queue;
 pub mod contract;
 pub mod event_fixtures;
+pub mod local_queue;
 pub mod local_workflow;
 pub mod sdk_adapter;
 pub mod seam;
