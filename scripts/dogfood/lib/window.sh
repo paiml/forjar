@@ -159,12 +159,16 @@ dogfood_prs_between() {
       *) fail "dogfood_pr_member_of left DOGFOOD_PR_MEMBER='${DOGFOOD_PR_MEMBER:-}' for PR #${num}: its place in this window is UNMEASURED" ;;
     esac
   done < <(printf '%s' "$raw" | jq -j '
+    # Codepoint test, not contains(): jq 1.6 truncates the NUL-escape literal
+    # in a program, so a contains() test on it matches every string.
+    # Codepoints: 0=NUL 10=LF 13=CR 31=unit separator.
+    def has_ctl: any(explode[]; . == 0 or . == 10 or . == 13 or . == 31);
     def clean_num:
       if . == null then ""
       elif (type == "number" or type == "string") then tostring
       else error("PR number has unexpected type")
       end |
-      if contains("\u0000") or contains("\n") or contains("\r") or contains("\u001f")
+      if has_ctl
       then error("PR number carries control or framing character")
       else . end;
     def clean_oid:
@@ -172,7 +176,7 @@ dogfood_prs_between() {
       elif type == "string" then .
       else error("PR mergeCommit.oid has unexpected type")
       end |
-      if contains("\u0000") or contains("\n") or contains("\r") or contains("\u001f")
+      if has_ctl
       then error("PR mergeCommit.oid carries control or framing character")
       else . end;
     .[] | if type != "object" then error("PR row is not an object") else . end
@@ -270,7 +274,8 @@ _dogfood_pr_index() {
   # stops, the unpacked count falls short of DOGFOOD_PR_COUNT, and the check
   # below reports UNMEASURED. Nothing is read past the refusal.
   done < <(printf '%s' "$DOGFOOD_PR_JSON" | jq -j '
-    def nonul: if type == "string" and contains("\u0000")
+    # Codepoint 0 test: see has_ctl above for why contains() is not used.
+    def nonul: if type == "string" and any(explode[]; . == 0)
       then error("a PR field carries a NUL byte") else . end;
     .[] | [((.number // "") | tostring | nonul), ((.headRefName // "") | nonul),
            ((.title // "") | nonul), ((.body // "") | nonul),
