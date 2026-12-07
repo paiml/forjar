@@ -17,6 +17,7 @@ pub mod gitenv;
 pub mod host_metrics;
 pub mod inode_pressure;
 pub mod key_source;
+pub mod merge_queue;
 pub mod metric_collector;
 pub mod metric_source;
 pub mod migrate;

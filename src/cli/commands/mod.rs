@@ -6,6 +6,7 @@ mod lint_args;
 mod lint_gate_args;
 mod lock_core_args;
 mod lock_ops_args;
+mod merge_queue_args;
 mod misc_analysis_args;
 mod misc_args;
 mod misc_ops_args;
@@ -28,6 +29,7 @@ pub use lint_args::*;
 pub use lint_gate_args::*;
 pub use lock_core_args::*;
 pub use lock_ops_args::*;
+pub use merge_queue_args::*;
 pub use misc_analysis_args::*;
 pub use misc_args::*;
 pub use misc_ops_args::*;
@@ -455,4 +457,7 @@ pub enum Commands {
     Trigger(TriggerArgs),
     /// FJ-3600: Generate distribution artifacts (installer, Homebrew, Nix, etc.)
     Dist(DistArgs),
+    /// Serial merge queue + auto-arm reconciler and shadow-window verifier
+    #[command(name = "merge-queue", subcommand)]
+    MergeQueue(MergeQueueCmd),
 }

@@ -95,6 +95,7 @@ pub fn dispatch(cmd: Commands, verbose: u8, no_color: bool) -> Result<(), String
         // implementation and NO entry point — `forjar lsp` was an unrecognized
         // subcommand. Found by sweeping every interface.
         Commands::Verb(a) => crate::verb::cli::dispatch_verb(a.cmd),
+        Commands::MergeQueue(sub) => super::merge_queue::dispatch_merge_queue(sub),
         Commands::Lsp => super::lsp::cmd_lsp(),
         Commands::Drift(DriftArgs {
             file,
