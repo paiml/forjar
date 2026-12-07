@@ -2,6 +2,7 @@
 //! (operator PULL, 3 Dec), not the SDK crate in the spec. `state: absent` deletes the
 //! queue and its messages.
 
+mod check;
 #[cfg(test)]
 mod gate_tests;
 mod script;
@@ -10,8 +11,13 @@ mod tests;
 #[cfg(all(test, unix))]
 mod tests_apply;
 #[cfg(all(test, unix))]
+mod tests_check;
+#[cfg(all(test, unix))]
+mod tests_mutants;
+#[cfg(all(test, unix))]
 mod tests_state;
-pub use script::{apply_script, check_script, state_query_script};
+pub use check::check_script;
+pub use script::{apply_script, state_query_script};
 
 use crate::core::types::Resource;
 

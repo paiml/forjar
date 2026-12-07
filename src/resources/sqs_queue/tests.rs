@@ -128,7 +128,9 @@ fn run_check(mode: &str) -> (i32, String) {
     let aws = dir.join("aws");
     std::fs::write(
         &aws,
-        "#!/bin/sh\ncase \"$FAKE_AWS\" in\n\
+        "#!/bin/sh\n\
+         if [ \"$2\" = get-queue-attributes ]; then printf '30\\t345600\\t0\\n'; exit 0; fi\n\
+         case \"$FAKE_AWS\" in\n\
          ok) echo https://sqs.us-east-1.amazonaws.com/1/gh-agents; exit 0;;\n\
          missing) echo 'An error occurred (AWS.SimpleQueueService.NonExistentQueue) when calling the GetQueueUrl operation' >&2; exit 254;;\n\
          *) echo 'An error occurred (AccessDenied) when calling the GetQueueUrl operation' >&2; exit 255;;\n\
@@ -315,11 +317,20 @@ pub(super) fn run_logged_aws(script: String, mode: &str) -> (i32, String) {
          printf '%s\\n' \"$*\" >> \"$FAKE_LOG\"\n\
          case \"$2\" in\n  \
          get-queue-url)\n    \
-         case \"$*\" in *gh-dlq*) case \"$FAKE_AWS\" in *dlq_missing*) echo 'An error occurred (AWS.SimpleQueueService.NonExistentQueue) when calling the GetQueueUrl operation' >&2; exit 254;; esac; echo https://sqs.us-east-1.amazonaws.com/1/gh-dlq; exit 0;; esac\n    \
-         case \"$FAKE_AWS\" in missing*) echo 'An error occurred (AWS.SimpleQueueService.NonExistentQueue) when calling the GetQueueUrl operation' >&2; exit 254;; esac\n    \
-         echo https://sqs.us-east-1.amazonaws.com/1/gh-agents; exit 0;;\n  \
-         get-queue-attributes) case \"$*\" in *QueueArn*) [ \"$FAKE_AWS\" = dlq_arn_fail ] && { echo boom >&2; exit 255; }; echo arn:aws:sqs:us-east-1:1:gh-dlq; exit 0;; *RedrivePolicy*) case \"$FAKE_AWS\" in redrive_match) echo '{\"deadLetterTargetArn\":\"arn:aws:sqs:us-east-1:1:gh-dlq\",\"maxReceiveCount\":5}'; exit 0;; *redrive_read_fail*) echo boom >&2; exit 255;; *) echo None; exit 0;; esac;; esac; case \"$FAKE_AWS\" in *attrs_drift*) printf '60\\t86400\\t5\\n';; *) printf '30\\t345600\\t0\\n';; esac; exit 0;;\n  \
-         create-queue) echo https://sqs.us-east-1.amazonaws.com/1/gh-agents; exit 0;;\n  \
+         case \"$*\" in *gh-dlq*) case \"$FAKE_AWS\" in *dlq_missing*) echo 'An error occurred (AWS.SimpleQueueService.NonExistentQueue) when calling the GetQueueUrl operation' >&2; exit 254;; esac; case \"$*\" in *.fifo*) echo https://sqs.us-east-1.amazonaws.com/1/gh-dlq.fifo;; *) echo https://sqs.us-east-1.amazonaws.com/1/gh-dlq;; esac; exit 0;; esac\n    \
+         case \"$FAKE_AWS\" in\n      \
+         missing*) echo 'An error occurred (AWS.SimpleQueueService.NonExistentQueue) when calling the GetQueueUrl operation' >&2; exit 254;;\n      \
+         denied*) echo 'An error occurred (AccessDenied) when calling the GetQueueUrl operation' >&2; exit 255;;\n      \
+         dot_spoof*) echo 'An error occurred (AWSxSimpleQueueServicexNonExistentQueue) when calling the GetQueueUrl operation' >&2; exit 254;;\n    \
+         esac\n    \
+         case \"$*\" in *.fifo*) echo https://sqs.us-east-1.amazonaws.com/1/gh-agents.fifo;; *) echo https://sqs.us-east-1.amazonaws.com/1/gh-agents;; esac; exit 0;;\n  \
+         get-queue-attributes)\n    \
+         case \"$*\" in\n      \
+         *QueueArn*) [ \"$FAKE_AWS\" = dlq_arn_fail ] && { echo boom >&2; exit 255; }; case \"$*\" in *.fifo*) echo arn:aws:sqs:us-east-1:1:gh-dlq.fifo;; *) echo arn:aws:sqs:us-east-1:1:gh-dlq;; esac; exit 0;;\n      \
+         *RedrivePolicy*) case \"$FAKE_AWS\" in redrive_match) case \"$*\" in *.fifo*) echo '{\"deadLetterTargetArn\":\"arn:aws:sqs:us-east-1:1:gh-dlq.fifo\",\"maxReceiveCount\":5}';; *) echo '{\"deadLetterTargetArn\":\"arn:aws:sqs:us-east-1:1:gh-dlq\",\"maxReceiveCount\":5}';; esac; exit 0;; *redrive_read_fail*) echo boom >&2; exit 255;; *) echo None; exit 0;; esac;;\n    \
+         esac\n    \
+         case \"$FAKE_AWS\" in *attrs_denied*) echo 'An error occurred (AccessDenied) when calling the GetQueueAttributes operation' >&2; exit 255;; *attrs_drift*) printf '60\\t86400\\t5\\n';; *) printf '30\\t345600\\t0\\n';; esac; exit 0;;\n  \
+         create-queue) case \"$*\" in *.fifo*) echo https://sqs.us-east-1.amazonaws.com/1/gh-agents.fifo;; *) echo https://sqs.us-east-1.amazonaws.com/1/gh-agents;; esac; exit 0;;\n  \
          list-queue-tags) case \"$FAKE_AWS\" in *tag_read_fail*) echo boom >&2; exit 1;; esac; if [ \"$FAKE_TAG\" = FAIL ]; then echo boom >&2; exit 1; fi; printf '%s\\n' \"$FAKE_TAG\"; exit 0;;\n  \
          set-queue-attributes) case \"$FAKE_AWS\" in *set_fail*) echo boom >&2; exit 255;; esac; exit 0;;\n  \
          delete-queue|tag-queue) exit 0;;\n  \
