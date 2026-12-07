@@ -47,9 +47,8 @@ cookbook_floor: v1.29.0
 # Frozen at the merge commit of the newest aliased PR (#1252): a PR merged after it names its
 # ticket or stays red, and the freeze cannot move without that commit being an aliased PR.
 # NOT mapped, no evidence that names an existing row: #1026 (its trailer names the v1.34.1 cut
-# ticket, but the work is CI runner opt-in), #1087, #1091 (5 of 6 trailers name PMAT-1090, no
-# row), #1094, #1218, #1219, #1255 (no ticket trailer). They stay red until the ONE ledger ticket for gate-T
-# pre-enforcement history lists them.
+# ticket, but the work is CI runner opt-in), #1218, #1219, #1255 (no ticket trailer). They stay
+# red until the ONE ledger ticket for gate-T pre-enforcement history lists them.
 pr_ticket_aliases_frozen_at: 93b4532e18e24ea1474e0294d8b5e4fe3c072781
 pr_ticket_aliases:
   - pr: 935
@@ -88,12 +87,21 @@ pr_ticket_aliases:
   - pr: 1085
     ticket: PMAT-858
     evidence: "squash trailer Pmat-Ticket: PMAT-858 (2 of 2)"
+  - pr: 1087
+    ticket: GH-1087
+    evidence: "squash trailer Pmat-Ticket: PMAT-1086 (3 of 3)"
   - pr: 1088
     ticket: PMAT-858
     evidence: "squash trailer Pmat-Ticket: PMAT-858 (3 of 3)"
   - pr: 1089
     ticket: PMAT-858
     evidence: "squash trailer Pmat-Ticket: PMAT-858 (3 of 5); the other, PMAT-1076 (2 of 5), is no row"
+  - pr: 1091
+    ticket: GH-1091
+    evidence: "squash trailer Pmat-Ticket: PMAT-1090 (5 of 6); the remaining trailer names PMAT-881 (1 of 6)"
+  - pr: 1094
+    ticket: GH-1094
+    evidence: "squash trailer Pmat-Ticket: PMAT-847 (1 of 1)"
   - pr: 1097
     ticket: PMAT-861
     evidence: "squash trailer Pmat-Ticket: PMAT-861 (1 of 1)"
@@ -261,11 +269,11 @@ releases:
   - tag: v1.34.2
     cut: 2026-11-23T13:49:37Z
     prs: [935, 951, 1025, 1026, 1036, 1054, 1058, 1061, 1062, 1063, 1066, 1068, 1071, 1072, 1073, 1084, 1085, 1087, 1088, 1089, 1091, 1094, 1097, 1099, 1100, 1101, 1102, 1103, 1104, 1105, 1106, 1107, 1108, 1118, 1119, 1120, 1126, 1127, 1138, 1140, 1142, 1144, 1145, 1146, 1148, 1151, 1152, 1154, 1156, 1175, 1201, 1202, 1203, 1204, 1205, 1207, 1209, 1211, 1212, 1217, 1218, 1219, 1220, 1221, 1222, 1223, 1224, 1225, 1226, 1227, 1228, 1229, 1231, 1233, 1237, 1238, 1240, 1241, 1243, 1244, 1246, 1247, 1248, 1249, 1250, 1251, 1252, 1255]
-    tickets: [GH-881, GH-1026, GH-1087, GH-1091, GH-1094, GH-1218, GH-1219, PMAT-225, PMAT-492, PMAT-572, PMAT-840, PMAT-858, PMAT-859, PMAT-861, PMAT-876, PMAT-894, PMAT-913, PMAT-1027, PMAT-1044, PMAT-1045, PMAT-1048, PMAT-1049, PMAT-1059, PMAT-1065, PMAT-1067, PMAT-1074, PMAT-1078, PMAT-1082, PMAT-1093, PMAT-1114, PMAT-1115, PMAT-1116, PMAT-1117, PMAT-1122, PMAT-1139, PMAT-1141, PMAT-1143, PMAT-1149, PMAT-1150, PMAT-1153, PMAT-1160, PMAT-1164, PMAT-1166, PMAT-1167, PMAT-1168, PMAT-1169, PMAT-1173, PMAT-1174, PMAT-1176, PMAT-1177, PMAT-1178, PMAT-1179, PMAT-1180, PMAT-1181, PMAT-1182, PMAT-1183, PMAT-1184, PMAT-1185, PMAT-1186, PMAT-1187, PMAT-1188, PMAT-1189, PMAT-1190, PMAT-1191, PMAT-1192, PMAT-1193, PMAT-1194, PMAT-1195, PMAT-1196, PMAT-1197, PMAT-1198, PMAT-1199, PMAT-1230, PMAT-1232, PMAT-1235, PMAT-1242, PMAT-1245]
+    tickets: [GH-731, GH-881, GH-1026, GH-1087, GH-1091, GH-1094, GH-1218, GH-1219, GH-1239, GH-1254, PMAT-225, PMAT-492, PMAT-572, PMAT-840, PMAT-858, PMAT-859, PMAT-861, PMAT-876, PMAT-894, PMAT-913, PMAT-1027, PMAT-1044, PMAT-1045, PMAT-1048, PMAT-1049, PMAT-1059, PMAT-1065, PMAT-1067, PMAT-1074, PMAT-1078, PMAT-1082, PMAT-1093, PMAT-1114, PMAT-1115, PMAT-1116, PMAT-1117, PMAT-1122, PMAT-1139, PMAT-1141, PMAT-1143, PMAT-1149, PMAT-1150, PMAT-1153, PMAT-1160, PMAT-1164, PMAT-1166, PMAT-1167, PMAT-1168, PMAT-1169, PMAT-1173, PMAT-1174, PMAT-1176, PMAT-1177, PMAT-1178, PMAT-1179, PMAT-1180, PMAT-1181, PMAT-1182, PMAT-1183, PMAT-1184, PMAT-1185, PMAT-1186, PMAT-1187, PMAT-1188, PMAT-1189, PMAT-1190, PMAT-1191, PMAT-1192, PMAT-1193, PMAT-1194, PMAT-1195, PMAT-1196, PMAT-1197, PMAT-1198, PMAT-1199, PMAT-1230, PMAT-1232, PMAT-1235, PMAT-1242, PMAT-1245]
     dogfood: docs/audits/dogfood-1.34.2-receipt.md
     crux: docs/audits/crux-1.34.2.md
     cookbook: d676d819c5afe51071c8416360d7de523a712f8c
-    # PRs naming no roadmap ticket: #1026 #1087 #1091 #1094 #1218 #1219 #1248 #1250 #1251 #1252 #1255
+    # PRs naming no roadmap ticket: #1026 #1218 #1219 #1255
 next:
   tag: v1.34.3
   due: 2026-11-25T13:49:37Z
