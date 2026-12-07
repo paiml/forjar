@@ -1271,6 +1271,36 @@ resources:
 | `sqs_sse` | bool | `true` | SQS-managed encryption; `false` is refused |
 | `sqs_tags` | map | `{}` | Queue tags |
 
+## Lambda Function
+
+Declare one AWS Lambda function (FJ-SERVERLESS-001 W08a). The fields are parsed and validated only: check, apply and state query refuse with a non-zero exit until W08b and W08c. The runtime (`provided.al2023`), handler (`bootstrap`) and tracing (`Active`) are fixed and are not fields.
+
+```yaml
+resources:
+  receiver:
+    type: lambda_function
+    machine: localhost
+    lambda_function: gh-webhook-receiver
+    lambda_region: us-east-1
+    lambda_arch: arm64
+    lambda_crate: crates/receiver
+    lambda_bin: receiver
+    lambda_role: arn:aws:iam::123456789012:role/receiver
+```
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `lambda_function` | string | required | 1-64 chars of letters, digits, `-` and `_` |
+| `lambda_region` | string | required | AWS region, e.g. `us-east-1` |
+| `lambda_arch` | string | required | `x86_64` or `arm64` |
+| `lambda_crate` | string | required | Relative path to the Cargo package |
+| `lambda_bin` | string | required | Cargo bin name |
+| `lambda_role` | string | required | `arn:aws:iam::<12 digits>:role/<path+name>` |
+| `lambda_memory` | u32 | `128` | MB (128..=10240) |
+| `lambda_timeout` | u32 | `30` | Seconds (1..=900) |
+| `lambda_alias` | string | `live` | 1-128 chars of letters, digits, `-` and `_`, not all digits |
+| `lambda_env` | map | `{}` | Keys `[A-Za-z][A-Za-z0-9_]*`; `AWS_` keys are reserved |
+
 ## Common Patterns
 
 ### Template Resolution in Resources

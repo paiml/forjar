@@ -78,6 +78,7 @@ fn classify_destroy(resource: &Resource) -> Reversibility {
         ResourceType::S3Bucket => Reversibility::Irreversible,
         // Queued messages are lost on delete.
         ResourceType::SqsQueue => Reversibility::Irreversible,
+        ResourceType::LambdaFunction => Reversibility::Irreversible,
         ResourceType::AmiBake => Reversibility::Irreversible,
         ResourceType::IamRole => Reversibility::Reversible,
         ResourceType::Function => Reversibility::Reversible,

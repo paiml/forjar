@@ -1,7 +1,7 @@
 //! W08a (#1658): `lambda_function` declaration fields and their validation.
 //!
-//! Slice 1 of #1658: the standalone spec and its checks. Wiring into `Resource` and the
-//! parser comes in the next slice. Every field is `lambda_`-prefixed; the renderer fixes
+//! Flattened into `Resource`; every field skips serialising when unset, so no existing
+//! desired-state hash moves. Every field is `lambda_`-prefixed; the renderer fixes
 //! runtime `provided.al2023`, handler `bootstrap` and tracing `Active` (spec A02), so none
 //! of them is configurable here.
 
@@ -13,46 +13,67 @@ use crate::core::error::ForjarError;
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct LambdaSpec {
     /// Function name: 1-64 of `A-Za-z0-9_-`.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub lambda_function: Option<String>,
     /// AWS region, e.g. `us-east-1`.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub lambda_region: Option<String>,
     /// `x86_64` or `arm64`.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub lambda_arch: Option<String>,
     /// Relative path to the Cargo package that builds the function.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub lambda_crate: Option<String>,
     /// Cargo bin name inside that package.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub lambda_bin: Option<String>,
     /// Execution role: `arn:aws:iam::<12 digits>:role/<path+name>`.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub lambda_role: Option<String>,
     /// Memory in MB, 128..=10240. Defaults to 128.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub lambda_memory: Option<u32>,
     /// Timeout in seconds, 1..=900. Defaults to 30.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub lambda_timeout: Option<u32>,
     /// Alias moved to each new version. Defaults to `live`.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub lambda_alias: Option<String>,
     /// Environment variables. Keys: `[A-Za-z][A-Za-z0-9_]*`, never `AWS_`-prefixed.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub lambda_env: BTreeMap<String, String>,
 }
+
+/// Memory in MB when `lambda_memory` is unset.
+pub const DEFAULT_MEMORY: u32 = 128;
+/// Timeout in seconds when `lambda_timeout` is unset.
+pub const DEFAULT_TIMEOUT: u32 = 30;
+/// Alias when `lambda_alias` is unset.
+pub const DEFAULT_ALIAS: &str = "live";
 
 /// Check a `lambda_function` declaration. Returns the first problem found, phrased for
 /// the user. Absent optional fields take their defaults before the range check.
 pub fn validate_lambda_spec(spec: &LambdaSpec) -> Result<(), ForjarError> {
     check_required(spec)?;
     check_name(spec.lambda_function.as_deref().unwrap_or_default())?;
+    check_region(spec.lambda_region.as_deref().unwrap_or_default())?;
     check_arch(spec.lambda_arch.as_deref().unwrap_or_default())?;
+    check_crate(spec.lambda_crate.as_deref().unwrap_or_default())?;
+    check_bin(spec.lambda_bin.as_deref().unwrap_or_default())?;
     check_role(spec.lambda_role.as_deref().unwrap_or_default())?;
-    let memory = spec.lambda_memory.unwrap_or(128);
+    let memory = spec.lambda_memory.unwrap_or(DEFAULT_MEMORY);
     if !(128..=10240).contains(&memory) {
         return Err(ForjarError::validation(format!(
             "lambda_memory {memory} must be 128..=10240"
         )));
     }
-    let timeout = spec.lambda_timeout.unwrap_or(30);
+    let timeout = spec.lambda_timeout.unwrap_or(DEFAULT_TIMEOUT);
     if !(1..=900).contains(&timeout) {
         return Err(ForjarError::validation(format!(
             "lambda_timeout {timeout} must be 1..=900"
         )));
     }
+    check_alias(spec.lambda_alias.as_deref().unwrap_or(DEFAULT_ALIAS))?;
     spec.lambda_env.keys().try_for_each(|k| check_env_key(k))
 }
 
@@ -71,19 +92,50 @@ fn check_required(spec: &LambdaSpec) -> Result<(), ForjarError> {
     }
 }
 
-fn check_name(name: &str) -> Result<(), ForjarError> {
-    let ok = !name.is_empty()
-        && name.len() <= 64
-        && name
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-');
+/// Non-empty and made only of `A-Za-z0-9_-`.
+fn is_word(s: &str) -> bool {
+    !s.is_empty()
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+}
+
+fn ensure(ok: bool, message: impl FnOnce() -> String) -> Result<(), ForjarError> {
     if ok {
         Ok(())
     } else {
-        Err(ForjarError::validation(format!(
-            "lambda_function '{name}' must be 1-64 of A-Za-z0-9_-"
-        )))
+        Err(ForjarError::validation(message()))
     }
+}
+
+fn check_name(name: &str) -> Result<(), ForjarError> {
+    ensure(name.len() <= 64 && is_word(name), || {
+        format!("lambda_function '{name}' must be 1-64 of A-Za-z0-9_-")
+    })
+}
+
+fn check_region(region: &str) -> Result<(), ForjarError> {
+    ensure(crate::resources::s3_bucket::is_region(region), || {
+        format!("lambda_region '{region}' is not an AWS region")
+    })
+}
+
+fn check_crate(path: &str) -> Result<(), ForjarError> {
+    ensure(!path.is_empty() && !path.starts_with('/'), || {
+        format!("lambda_crate '{path}' must be a relative path")
+    })
+}
+
+fn check_bin(bin: &str) -> Result<(), ForjarError> {
+    ensure(is_word(bin), || {
+        format!("lambda_bin '{bin}' must be a cargo bin name (A-Za-z0-9_-)")
+    })
+}
+
+fn check_alias(alias: &str) -> Result<(), ForjarError> {
+    let numeric = alias.bytes().all(|b| b.is_ascii_digit());
+    ensure(alias.len() <= 128 && is_word(alias) && !numeric, || {
+        format!("lambda_alias '{alias}' must be 1-128 of A-Za-z0-9_-, not all digits")
+    })
 }
 
 fn check_arch(arch: &str) -> Result<(), ForjarError> {
@@ -100,7 +152,7 @@ fn check_role(role: &str) -> Result<(), ForjarError> {
         .strip_prefix("arn:aws:iam::")
         .and_then(|rest| rest.split_once(":role/"))
         .is_some_and(|(account, path)| {
-            account.len() == 12 && account.bytes().all(|b| b.is_ascii_digit()) && !path.is_empty()
+            account.len() == 12 && account.bytes().all(|b| b.is_ascii_digit()) && is_role_path(path)
         });
     if ok {
         Ok(())
@@ -109,6 +161,15 @@ fn check_role(role: &str) -> Result<(), ForjarError> {
             "lambda_role '{role}' must be arn:aws:iam::<12 digits>:role/<name>"
         )))
     }
+}
+
+/// IAM path and role name: no empty name, only IAM's own characters.
+fn is_role_path(path: &str) -> bool {
+    !path.is_empty()
+        && !path.ends_with('/')
+        && path
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"+=,.@_/-".contains(&b))
 }
 
 fn check_env_key(key: &str) -> Result<(), ForjarError> {
@@ -222,6 +283,32 @@ mod tests {
             .unwrap_err()
             .to_string()
             .contains("lambda_env"));
+    }
+
+    #[test]
+    fn region_crate_bin_alias_and_role_name_are_checked() {
+        type Set = fn(&mut LambdaSpec);
+        let cases: [(Set, &str); 7] = [
+            (
+                |s| s.lambda_region = Some("useast1".into()),
+                "lambda_region",
+            ),
+            (|s| s.lambda_crate = Some("/abs".into()), "lambda_crate"),
+            (|s| s.lambda_crate = Some(String::new()), "lambda_crate"),
+            (|s| s.lambda_bin = Some("a b".into()), "lambda_bin"),
+            (|s| s.lambda_alias = Some("7".into()), "lambda_alias"),
+            (|s| s.lambda_alias = Some("a".repeat(129)), "lambda_alias"),
+            (
+                |s| s.lambda_role = Some("arn:aws:iam::123456789012:role/*".into()),
+                "lambda_role",
+            ),
+        ];
+        for (set, field) in cases {
+            let mut s = ok_spec();
+            set(&mut s);
+            let err = validate_lambda_spec(&s).unwrap_err().to_string();
+            assert!(err.contains(field), "{field}: {err}");
+        }
     }
 
     #[test]
