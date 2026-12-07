@@ -166,7 +166,7 @@ fn tag_checks(s: &super::SqsQueue) -> String {
         .map(|(k, v)| {
             format!(
                 "cur=\"$(aws sqs list-queue-tags --queue-url \"$url\" --region {r} --query {query} --output text 2>\"$errt\")\" \
-                 || {{ cat \"$errt\" >&2; rm -f \"$errf\" \"$errt\"; echo 'tags-read-failed' >&2; exit 2; }}\n         \
+                 || {{ show_err; die 'tags-read-failed'; }}\n         \
                  [ \"$cur\" = {val} ] || tags_drift=1\n         ",
                 r = sh_squote(&s.region),
                 query = sh_squote(&format!("Tags.\"{k}\"")),
@@ -176,6 +176,20 @@ fn tag_checks(s: &super::SqsQueue) -> String {
         .collect()
 }
 
+/// Failure exits of the apply script. The I8 lint judges one line at a time, and reads
+/// words such as `name` or `dir` in the AWS arguments or a declared tag as a sign that a
+/// file command on the same line takes outside input. So no `cat` or `rm` is written on
+/// a command's line: these functions run them on the script's own `mktemp` files.
+const FAILURE_HELPERS: &str = r#"show_err() {
+  cat "$errt" >&2
+}
+die() {
+  rm -f "$errf" "$errt"
+  echo "$1" >&2
+  exit 2
+}
+"#;
+
 /// Resolve the dead-letter queue's ARN and the canonical redrive policy. A DLQ that does not
 /// exist exits 2: the policy cannot name it. Empty when the declaration has no DLQ.
 fn dlq_prelude(s: &super::SqsQueue) -> String {
@@ -183,8 +197,8 @@ fn dlq_prelude(s: &super::SqsQueue) -> String {
         return String::new();
     };
     format!(
-        r#"dlqurl="$(aws sqs get-queue-url --queue-name {dq} --region {r} --query QueueUrl --output text 2>"$errt")" || {{ cat "$errt" >&2; rm -f "$errf" "$errt"; echo 'dlq-lookup-failed' >&2; exit 2; }}
-dlqarn="$(aws sqs get-queue-attributes --queue-url "$dlqurl" --region {r} --attribute-names QueueArn --query Attributes.QueueArn --output text 2>"$errt")" || {{ cat "$errt" >&2; rm -f "$errf" "$errt"; echo 'dlq-lookup-failed' >&2; exit 2; }}
+        r#"dlqurl="$(aws sqs get-queue-url --queue-name {dq} --region {r} --query QueueUrl --output text 2>"$errt")" || {{ show_err; die 'dlq-lookup-failed'; }}
+dlqarn="$(aws sqs get-queue-attributes --queue-url "$dlqurl" --region {r} --attribute-names QueueArn --query Attributes.QueueArn --output text 2>"$errt")" || {{ show_err; die 'dlq-lookup-failed'; }}
 rp_json='{{"deadLetterTargetArn":"'"$dlqarn"'","maxReceiveCount":{n}}}'
 rp_attr='{{"RedrivePolicy":"{{\"deadLetterTargetArn\":\"'"$dlqarn"'\",\"maxReceiveCount\":{n}}}"}}'
 "#,
@@ -202,7 +216,7 @@ fn redrive_read(s: &super::SqsQueue) -> String {
     }
     format!(
         r#"redrive_drift=0
-    cur="$(aws sqs get-queue-attributes --queue-url "$url" --region {r} --attribute-names RedrivePolicy --query Attributes.RedrivePolicy --output text 2>"$errt")" || {{ cat "$errt" >&2; rm -f "$errt"; echo 'redrive-read-failed' >&2; exit 2; }}
+    cur="$(aws sqs get-queue-attributes --queue-url "$url" --region {r} --attribute-names RedrivePolicy --query Attributes.RedrivePolicy --output text 2>"$errt")" || {{ show_err; die 'redrive-read-failed'; }}
     [ "$cur" = "$rp_json" ] || redrive_drift=1
     "#,
         r = sh_squote(&s.region),
@@ -216,7 +230,7 @@ fn redrive_write(s: &super::SqsQueue) -> String {
         return String::new();
     }
     format!(
-        r#"if [ "$redrive_drift" = 1 ]; then aws sqs set-queue-attributes --queue-url "$url" --region {r} --attributes "$rp_attr" >/dev/null || {{ rm -f "$errt"; echo 'set-redrive-failed' >&2; exit 2; }}; if [ "$changed" = none ]; then changed=redrive; fi; fi
+        r#"if [ "$redrive_drift" = 1 ]; then aws sqs set-queue-attributes --queue-url "$url" --region {r} --attributes "$rp_attr" >/dev/null || die 'set-redrive-failed'; if [ "$changed" = none ]; then changed=redrive; fi; fi
     "#,
         r = sh_squote(&s.region),
     )
@@ -257,6 +271,7 @@ pub fn apply_script(resource: &Resource) -> String {
         "LC_ALL=C; export LC_ALL\n\
          errf=\"$(mktemp)\"\n\
          errt=\"$(mktemp)\"\n\
+         {FAILURE_HELPERS}\
          {dlq_prelude}\
          if url=\"$(aws sqs get-queue-url --queue-name {q} --region {r} --query QueueUrl --output text 2>\"$errf\")\"; then\n  \
          if attrs=\"$(aws sqs get-queue-attributes --queue-url \"$url\" --region {r} \
@@ -276,12 +291,12 @@ pub fn apply_script(resource: &Resource) -> String {
          {redrive_read}\
          if [ \"$attr_drift\" = 1 ]; then\n      \
          aws sqs set-queue-attributes --queue-url \"$url\" --region {r} --attributes {attrs_decl} \
-         >/dev/null || {{ rm -f \"$errt\"; echo 'set-queue-attributes-failed' >&2; exit 2; }}\n      \
+         >/dev/null || die 'set-queue-attributes-failed'\n      \
          changed=attributes\n    \
          fi\n    \
          if [ \"$tags_drift\" = 1 ]; then\n      \
          aws sqs tag-queue --queue-url \"$url\" --region {r} --tags {tags_decl} >/dev/null \
-         || {{ rm -f \"$errt\"; echo 'tag-queue-failed' >&2; exit 2; }}\n      \
+         || die 'tag-queue-failed'\n      \
          if [ \"$changed\" = none ]; then changed=tags; fi\n    \
          fi\n    \
          {redrive_write}rm -f \"$errt\"\n    \

@@ -534,6 +534,10 @@ fn a_missing_dlq_exits_two_before_any_create_or_write() {
     let (rc, log) = run_logged_aws(apply_script(&r), "missing_dlq_missing");
     assert_eq!(rc, 2, "{log}");
     assert!(log.contains("dlq-lookup-failed"), "{log}");
+    assert!(
+        log.contains("NonExistentQueue"),
+        "aws stderr is shown: {log}"
+    );
     assert!(!log.contains("create-queue"), "{log}");
     assert!(!log.contains("set-queue-attributes"), "{log}");
 }
