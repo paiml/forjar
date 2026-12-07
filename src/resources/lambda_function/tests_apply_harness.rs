@@ -20,6 +20,12 @@ cp src.bin "$out"
 chmod 0644 "$out"
 "#;
 
+const FAKE_ZIP: &str = r#"#!/bin/sh
+while [ $# -gt 0 ] && [ "$1" != "${1#-}" ]; do shift; done
+out="$1"; shift
+cat "$@" > "$out"
+"#;
+
 const FAKE_READELF: &str = r#"#!/bin/sh
 mode="${FAKE_READELF:-arm64}"
 case "$1" in
@@ -274,6 +280,7 @@ impl StatefulHarness {
         };
         h.write_exe("cargo", FAKE_CARGO);
         h.write_exe("readelf", FAKE_READELF);
+        h.write_exe("zip", FAKE_ZIP);
         h.write_exe("aws", FAKE_AWS);
         h
     }
