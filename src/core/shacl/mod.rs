@@ -251,7 +251,7 @@ fn check_value_constraints(ctx: &mut CheckCtx<'_>, vals: &[Term], c: &Constraint
         Constraint::Pattern(re) => {
             let re = Regex::new(re).ok();
             vals.iter()
-                .filter(|v| !re.as_ref().is_some_and(|r| r.is_match(v.text())))
+                .filter(|v| re.as_ref().is_none_or(|r| !r.is_match(v.text())))
                 .for_each(|v| ctx.fail("sh:pattern", format!("{} does not match", v.text())));
         }
         Constraint::Datatype(dt) => vals
@@ -279,16 +279,16 @@ fn check_numeric_constraints(ctx: &mut CheckCtx<'_>, vals: &[Term], c: &Constrai
     match c {
         Constraint::MinInclusive(min) => vals
             .iter()
-            .filter(|v| !parse_int(v).is_some_and(|n| n >= *min))
+            .filter(|v| parse_int(v).is_none_or(|n| n < *min))
             .for_each(|v| ctx.fail("sh:minInclusive", format!("{} < {min}", v.text()))),
         Constraint::MaxInclusive(max) => vals
             .iter()
-            .filter(|v| !parse_int(v).is_some_and(|n| n <= *max))
+            .filter(|v| parse_int(v).is_none_or(|n| n > *max))
             .for_each(|v| ctx.fail("sh:maxInclusive", format!("{} > {max}", v.text()))),
         Constraint::LessThanOrEquals(other) => {
             let others = ctx.g.objects(ctx.focus.text(), other);
             for (v, o) in vals.iter().flat_map(|v| others.iter().map(move |o| (v, o))) {
-                if !parse_int(v).zip(parse_int(o)).is_some_and(|(a, b)| a <= b) {
+                if parse_int(v).zip(parse_int(o)).is_none_or(|(a, b)| a > b) {
                     ctx.fail(
                         "sh:lessThanOrEquals",
                         format!("{} > {} ({other})", v.text(), o.text()),
