@@ -308,9 +308,9 @@ fn run_logged_aws(script: String, mode: &str) -> (i32, String) {
          case \"$*\" in *gh-dlq*) case \"$FAKE_AWS\" in *dlq_missing*) echo 'An error occurred (AWS.SimpleQueueService.NonExistentQueue) when calling the GetQueueUrl operation' >&2; exit 254;; esac; echo https://sqs.us-east-1.amazonaws.com/1/gh-dlq; exit 0;; esac\n    \
          case \"$FAKE_AWS\" in missing*) echo 'An error occurred (AWS.SimpleQueueService.NonExistentQueue) when calling the GetQueueUrl operation' >&2; exit 254;; esac\n    \
          echo https://sqs.us-east-1.amazonaws.com/1/gh-agents; exit 0;;\n  \
-         get-queue-attributes) case \"$*\" in *QueueArn*) [ \"$FAKE_AWS\" = dlq_arn_fail ] && { echo boom >&2; exit 255; }; echo arn:aws:sqs:us-east-1:1:gh-dlq; exit 0;; *RedrivePolicy*) case \"$FAKE_AWS\" in redrive_match) echo '{\"deadLetterTargetArn\":\"arn:aws:sqs:us-east-1:1:gh-dlq\",\"maxReceiveCount\":5}'; exit 0;; redrive_read_fail) echo boom >&2; exit 255;; *) echo None; exit 0;; esac;; esac; printf '30\\t345600\\t0\\n'; exit 0;;\n  \
+         get-queue-attributes) case \"$*\" in *QueueArn*) [ \"$FAKE_AWS\" = dlq_arn_fail ] && { echo boom >&2; exit 255; }; echo arn:aws:sqs:us-east-1:1:gh-dlq; exit 0;; *RedrivePolicy*) case \"$FAKE_AWS\" in redrive_match) echo '{\"deadLetterTargetArn\":\"arn:aws:sqs:us-east-1:1:gh-dlq\",\"maxReceiveCount\":5}'; exit 0;; *redrive_read_fail*) echo boom >&2; exit 255;; *) echo None; exit 0;; esac;; esac; case \"$FAKE_AWS\" in *attrs_drift*) printf '60\\t86400\\t5\\n';; *) printf '30\\t345600\\t0\\n';; esac; exit 0;;\n  \
          create-queue) echo https://sqs.us-east-1.amazonaws.com/1/gh-agents; exit 0;;\n  \
-         list-queue-tags) if [ \"$FAKE_TAG\" = FAIL ]; then echo boom >&2; exit 1; fi; printf '%s\\n' \"$FAKE_TAG\"; exit 0;;\n  \
+         list-queue-tags) case \"$FAKE_AWS\" in *tag_read_fail*) echo boom >&2; exit 1;; esac; if [ \"$FAKE_TAG\" = FAIL ]; then echo boom >&2; exit 1; fi; printf '%s\\n' \"$FAKE_TAG\"; exit 0;;\n  \
          set-queue-attributes) case \"$FAKE_AWS\" in *set_fail*) echo boom >&2; exit 255;; esac; exit 0;;\n  \
          delete-queue|tag-queue) exit 0;;\n  \
          *) exit 255;;\n\
@@ -548,6 +548,57 @@ fn a_missing_dlq_on_a_present_queue_exits_two_before_any_write() {
     assert_eq!(rc, 2, "{log}");
     assert!(log.contains("dlq-lookup-failed"), "{log}");
     assert!(!log.contains("set-queue-attributes"), "{log}");
+}
+
+#[cfg(unix)]
+#[test]
+fn drifted_attributes_and_tags_with_a_failing_redrive_read_write_nothing() {
+    let mut r = res();
+    r.sqs.dlq = Some("gh-dlq".into());
+    r.sqs.max_receive = Some(5);
+    r.sqs.tags.insert("Owner".into(), "team a".into());
+    let (rc, log) = run_logged_aws(apply_script(&r), "attrs_drift_redrive_read_fail");
+    assert_eq!(rc, 2, "{log}");
+    assert!(log.contains("redrive-read-failed"), "{log}");
+    assert!(!log.contains("set-queue-attributes"), "{log}");
+    assert!(!log.contains("tag-queue"), "{log}");
+}
+
+#[cfg(unix)]
+#[test]
+fn drifted_attributes_with_a_failing_tag_read_write_nothing() {
+    let mut r = res();
+    r.sqs.tags.insert("Owner".into(), "team a".into());
+    let (rc, log) = run_logged_aws(apply_script(&r), "attrs_drift_tag_read_fail");
+    assert_eq!(rc, 2, "{log}");
+    assert!(log.contains("tags-read-failed"), "{log}");
+    assert!(!log.contains("set-queue-attributes"), "{log}");
+    assert!(!log.contains("tag-queue"), "{log}");
+}
+
+#[cfg(unix)]
+#[test]
+fn drifted_attributes_tags_and_redrive_are_all_read_before_the_first_write() {
+    let mut r = res();
+    r.sqs.dlq = Some("gh-dlq".into());
+    r.sqs.max_receive = Some(5);
+    r.sqs.tags.insert("Owner".into(), "team a".into());
+    let (rc, log) = run_logged_aws(apply_script(&r), "attrs_drift");
+    assert_eq!(rc, 0, "{log}");
+    let calls = &log[log.find("calls:").unwrap()..];
+    let last_read = calls
+        .rfind("list-queue-tags")
+        .unwrap()
+        .max(calls.find("--attribute-names RedrivePolicy").unwrap());
+    let first_write = calls
+        .find("set-queue-attributes")
+        .unwrap()
+        .min(calls.find("tag-queue").unwrap());
+    assert!(
+        first_write > last_read,
+        "a write ran before a read: {calls}"
+    );
+    assert!(log.contains("queue=gh-agents changed=attributes"), "{log}");
 }
 
 #[cfg(unix)]

@@ -150,15 +150,29 @@ rp_attr='{{"RedrivePolicy":"{{\"deadLetterTargetArn\":\"'"$dlqarn"'\",\"maxRecei
     )
 }
 
-/// Read back the redrive policy of a present queue; write it when it differs. A failed read
-/// exits 2. Empty when the declaration has no DLQ.
-fn redrive_present(s: &super::SqsQueue) -> String {
+/// Read back the redrive policy of a present queue and set `redrive_drift` when it differs.
+/// A failed read exits 2 and no write has run yet. Empty when the declaration has no DLQ.
+fn redrive_read(s: &super::SqsQueue) -> String {
     if s.dlq.is_none() {
         return String::new();
     }
     format!(
-        r#"cur="$(aws sqs get-queue-attributes --queue-url "$url" --region {r} --attribute-names RedrivePolicy --query Attributes.RedrivePolicy --output text 2>"$errt")" || {{ cat "$errt" >&2; rm -f "$errt"; echo 'redrive-read-failed' >&2; exit 2; }}
-    if [ "$cur" != "$rp_json" ]; then aws sqs set-queue-attributes --queue-url "$url" --region {r} --attributes "$rp_attr" >/dev/null || {{ rm -f "$errt"; echo 'set-redrive-failed' >&2; exit 2; }}; if [ "$changed" = none ]; then changed=redrive; fi; fi
+        r#"redrive_drift=0
+    cur="$(aws sqs get-queue-attributes --queue-url "$url" --region {r} --attribute-names RedrivePolicy --query Attributes.RedrivePolicy --output text 2>"$errt")" || {{ cat "$errt" >&2; rm -f "$errt"; echo 'redrive-read-failed' >&2; exit 2; }}
+    [ "$cur" = "$rp_json" ] || redrive_drift=1
+    "#,
+        r = sh_squote(&s.region),
+    )
+}
+
+/// Write the redrive policy of a present queue when `redrive_read` found it differs. Runs
+/// after every read. Empty when the declaration has no DLQ.
+fn redrive_write(s: &super::SqsQueue) -> String {
+    if s.dlq.is_none() {
+        return String::new();
+    }
+    format!(
+        r#"if [ "$redrive_drift" = 1 ]; then aws sqs set-queue-attributes --queue-url "$url" --region {r} --attributes "$rp_attr" >/dev/null || {{ rm -f "$errt"; echo 'set-redrive-failed' >&2; exit 2; }}; if [ "$changed" = none ]; then changed=redrive; fi; fi
     "#,
         r = sh_squote(&s.region),
     )
@@ -178,8 +192,9 @@ fn redrive_create(s: &super::SqsQueue) -> String {
 
 /// Converge one queue to its declaration. A queue that is absent is created with its
 /// attributes and tags; a present queue is written only when an attribute or a declared
-/// tag differs, so a second apply makes zero writes. A lookup or read that fails for any
-/// other reason exits 2 and never creates or writes.
+/// tag differs, so a second apply makes zero writes. A present queue reads every attribute,
+/// tag and redrive policy first and computes drift flags; all writes run after the last
+/// read. A lookup or read that fails for any other reason exits 2 and never creates or writes.
 pub fn apply_script(resource: &Resource) -> String {
     let s = match spec_of(resource) {
         Ok(s) => s,
@@ -210,19 +225,22 @@ pub fn apply_script(resource: &Resource) -> String {
          fi\n    \
          rm -f \"$errf\"\n    \
          changed=none\n    \
-         if [ \"$1\" != {vt} ] || [ \"$2\" != {ret} ] || [ \"$3\" != {rw} ]; then\n      \
+         attr_drift=0\n    \
+         if [ \"$1\" != {vt} ] || [ \"$2\" != {ret} ] || [ \"$3\" != {rw} ]; then attr_drift=1; fi\n    \
+         tags_drift=0\n    \
+         {tag_checks}\
+         {redrive_read}\
+         if [ \"$attr_drift\" = 1 ]; then\n      \
          aws sqs set-queue-attributes --queue-url \"$url\" --region {r} --attributes {attrs_decl} \
          >/dev/null || {{ rm -f \"$errt\"; echo 'set-queue-attributes-failed' >&2; exit 2; }}\n      \
          changed=attributes\n    \
          fi\n    \
-         tags_drift=0\n    \
-         {tag_checks}\
          if [ \"$tags_drift\" = 1 ]; then\n      \
          aws sqs tag-queue --queue-url \"$url\" --region {r} --tags {tags_decl} >/dev/null \
          || {{ rm -f \"$errt\"; echo 'tag-queue-failed' >&2; exit 2; }}\n      \
          if [ \"$changed\" = none ]; then changed=tags; fi\n    \
          fi\n    \
-         {redrive_present}rm -f \"$errt\"\n    \
+         {redrive_write}rm -f \"$errt\"\n    \
          if [ \"$changed\" = none ]; then\n      \
          echo {unchanged}\n    \
          else\n      \
@@ -250,7 +268,8 @@ pub fn apply_script(resource: &Resource) -> String {
         tags_decl = sh_squote(&tags_json(&s)),
         tag_checks = tag_checks(&s),
         dlq_prelude = dlq_prelude(&s),
-        redrive_present = redrive_present(&s),
+        redrive_read = redrive_read(&s),
+        redrive_write = redrive_write(&s),
         redrive_create = redrive_create(&s),
         fifo = fifo_attr,
         create_tags = create_tags,
