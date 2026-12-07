@@ -225,6 +225,16 @@ fn resolve_build_and_overlay_fields(
     if r.resource_type == ResourceType::LambdaFunction {
         validate_lambda_spec(&r.lambda).map_err(|e| e.to_string())?;
     }
+    // W08d: every lambda_url string reaches the aws command line.
+    r.lambda_url.url_function = resolve_opt(&r.lambda_url.url_function, params, machines, secrets)?;
+    r.lambda_url.url_region = resolve_opt(&r.lambda_url.url_region, params, machines, secrets)?;
+    r.lambda_url.url_auth = resolve_opt(&r.lambda_url.url_auth, params, machines, secrets)?;
+    r.lambda_url.url_verify = resolve_opt(&r.lambda_url.url_verify, params, machines, secrets)?;
+    r.lambda_url.url_qualifier =
+        resolve_opt(&r.lambda_url.url_qualifier, params, machines, secrets)?;
+    if r.resource_type == ResourceType::LambdaUrl {
+        validate_lambda_url_spec(&r.lambda_url).map_err(|e| e.to_string())?;
+    }
     // W04: sqs_queue names and region reach the aws command line.
     r.sqs.queue = resolve_opt(&r.sqs.queue, params, machines, secrets)?;
     r.sqs.region = resolve_opt(&r.sqs.region, params, machines, secrets)?;

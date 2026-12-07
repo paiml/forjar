@@ -110,6 +110,9 @@ pub const fn coverage(t: &ResourceType) -> Coverage {
         ResourceType::LambdaFunction => {
             Coverage::NotApplicable("W08a: declaration only; handlers land in W08b/W08c")
         }
+        ResourceType::LambdaUrl => {
+            Coverage::NotApplicable("talks to AWS; tested against a stub aws")
+        }
         ResourceType::SqsQueue => {
             Coverage::NotApplicable("talks to AWS; tested against a stub aws")
         }
@@ -160,6 +163,7 @@ pub const ALL_TYPES: &[ResourceType] = &[
     ResourceType::S3Bucket,
     ResourceType::SqsQueue,
     ResourceType::LambdaFunction,
+    ResourceType::LambdaUrl,
     ResourceType::AmiBake,
     ResourceType::IamRole,
     ResourceType::Ec2SpotSeat,

@@ -222,6 +222,12 @@ pub(crate) const RESOURCE_FIELDS: &[&str] = &[
     "lambda_timeout",
     "lambda_alias",
     "lambda_env",
+    // W08d lambda_url
+    "url_function",
+    "url_region",
+    "url_auth",
+    "url_verify",
+    "url_qualifier",
     // W04 sqs_queue
     "sqs_queue",
     "sqs_region",
