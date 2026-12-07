@@ -472,10 +472,20 @@ fn replay_detects_state_branch_and_output_divergence() {
         replay(&wf, json!({ "seed": 7 }), &long_hist, &exec_orig),
         Err(WorkflowError::Divergence { step_index: 5, .. })
     ));
+    let mut wf_nocatch = pipeline_workflow();
+    wf_nocatch.states.insert(
+        "dispatch".into(),
+        WorkflowStep::Task {
+            task: "queue_send".into(),
+            retry: RetryPolicy::default(),
+            catch: None,
+            next: Some("done".into()),
+        },
+    );
     let exec_fail = FakeTaskExecutor::default()
-        .on_task("dispatch_ci", vec![Err(TaskError::new("boom", "fail"))]);
+        .on_task("queue_send", vec![Err(TaskError::new("boom", "fail"))]);
     assert!(matches!(
-        replay(&wf, json!({ "seed": 7 }), &outcome.history, &exec_fail),
-        Err(WorkflowError::Divergence { step_index: 3, .. })
+        replay(&wf_nocatch, json!({ "seed": 7 }), &outcome.history, &exec_fail),
+        Err(WorkflowError::Divergence { step_index: 3, ref actual, .. }) if actual.contains("boom")
     ));
 }
