@@ -780,6 +780,16 @@ main() {
   if [[ "${SKIP_EXTERNAL_TOOLS}" -eq 0 ]]; then
     check_admit_tool "${ADMIT_BIN}"
     check_render_tool "${RENDER_BIN}"
+    if bash .gates/gate-wrapper.sh --self-test >/dev/null 2>&1; then
+      ok 'gate-wrapper.sh --self-test passed (verifies bundled gate-run.sh)'
+    else
+      fail 'gate-wrapper.sh --self-test failed'
+    fi
+    if bash .gates/gate-edit.sh --self-test >/dev/null 2>&1; then
+      ok 'gate-edit.sh --self-test passed'
+    else
+      fail 'gate-edit.sh --self-test failed'
+    fi
   fi
 
   printf 'SUMMARY: %s passed, %s failed\n' "${PASS_COUNT}" "${FAIL_COUNT}"

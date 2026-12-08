@@ -1,5 +1,5 @@
 # .gates/gates.yaml - GATE-FLOW-001 M4 manifest for paiml/forjar (section 4.2).
-# Shared .gates/ runtime scripts (admit-static.sh, gate-render.sh, gate-wrapper.sh, gate-edit.sh) are bundled alongside this manifest.
+# Shared .gates/ runtime scripts (admit-static.sh, gate-render.sh, gate-run.sh, gate-wrapper.sh, gate-edit.sh) are bundled alongside this manifest.
 repo: paiml/forjar
 runner_owner: infra-cop
 tool_owner: forjar-cop
