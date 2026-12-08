@@ -1,8 +1,8 @@
 //! `bootable_media` target validation (#713): the pure checks on `media_device`.
 //!
 //! A target must be a whole-disk `/dev/disk/by-id/usb-*` path, on a removable
-//! disk or USB transport, with no mounted partition. Anything else is refused
-//! before a byte is written.
+//! disk or USB transport, with nothing mounted, no swap, no holder and no
+//! ZFS/LVM/md/LUKS signature. Anything else is refused before a byte is written.
 
 /// Facts read from the host about the target disk (supplied by the caller).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -13,6 +13,15 @@ pub struct MediaDiskFacts {
     pub usb_transport: bool,
     /// Any partition of the disk is currently mounted.
     pub has_mounted_partition: bool,
+    /// The disk itself, with no partition table, is currently mounted.
+    pub whole_disk_mounted: bool,
+    /// The disk or a partition is active swap.
+    pub has_active_swap: bool,
+    /// The disk or a partition has a kernel holder (device-mapper or md).
+    pub has_holders: bool,
+    /// The disk or a partition carries a ZFS, LVM, md or LUKS member
+    /// signature, active or not (an imported ZFS pool shows no holder).
+    pub has_member_signature: bool,
 }
 
 /// Validate the shape of a `media_device` path.
@@ -61,12 +70,35 @@ pub fn validate_media_target(path: &str, facts: &MediaDiskFacts) -> Result<(), S
             "media_device {path}: disk is neither removable nor on a USB transport"
         ));
     }
-    if facts.has_mounted_partition {
-        return Err(format!(
-            "media_device {path}: a partition is mounted; unmount it first"
-        ));
+    match in_use_reason(facts) {
+        Some(why) => Err(format!("media_device {path}: {why}")),
+        None => Ok(()),
     }
-    Ok(())
+}
+
+/// Why writing the disk would destroy something in use or stored on it.
+fn in_use_reason(facts: &MediaDiskFacts) -> Option<&'static str> {
+    [
+        (
+            facts.has_mounted_partition,
+            "a partition is mounted; unmount it first",
+        ),
+        (
+            facts.whole_disk_mounted,
+            "the whole disk is mounted; unmount it first",
+        ),
+        (facts.has_active_swap, "active swap; run swapoff first"),
+        (
+            facts.has_holders,
+            "held by device-mapper or md; close it first",
+        ),
+        (
+            facts.has_member_signature,
+            "carries a ZFS, LVM, md or LUKS signature; wipe it first",
+        ),
+    ]
+    .into_iter()
+    .find_map(|(found, why)| found.then_some(why))
 }
 
 #[cfg(test)]
@@ -80,7 +112,41 @@ mod tests {
             removable: true,
             usb_transport: true,
             has_mounted_partition: false,
+            whole_disk_mounted: false,
+            has_active_swap: false,
+            has_holders: false,
+            has_member_signature: false,
         }
+    }
+
+    fn refusal(set: fn(&mut MediaDiskFacts)) -> String {
+        let mut f = facts();
+        set(&mut f);
+        validate_media_target(GOOD, &f).unwrap_err()
+    }
+
+    #[test]
+    fn refuses_whole_disk_mount() {
+        let e = refusal(|f| f.whole_disk_mounted = true);
+        assert!(e.contains("whole disk is mounted"), "{e}");
+    }
+
+    #[test]
+    fn refuses_active_swap() {
+        let e = refusal(|f| f.has_active_swap = true);
+        assert!(e.contains("swap"), "{e}");
+    }
+
+    #[test]
+    fn refuses_held_disk() {
+        let e = refusal(|f| f.has_holders = true);
+        assert!(e.contains("held by"), "{e}");
+    }
+
+    #[test]
+    fn refuses_storage_member_signature() {
+        let e = refusal(|f| f.has_member_signature = true);
+        assert!(e.contains("signature"), "{e}");
     }
 
     #[test]
