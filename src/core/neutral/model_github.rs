@@ -312,6 +312,19 @@ impl ModelGitHub {
         Ok(())
     }
 
+    /// Create an additional branch ref pointing to an existing commit.
+    pub fn create_branch(&mut self, repo: &str, branch: &str, sha: &str) -> ModelResult<()> {
+        let st = self
+            .repos
+            .get_mut(repo)
+            .ok_or_else(|| ModelGitHubError::RepoNotFound(repo.into()))?;
+        if !st.commits.contains_key(sha) {
+            return Err(ModelGitHubError::CommitNotFound(sha.into()));
+        }
+        st.refs.insert(branch.into(), sha.into());
+        Ok(())
+    }
+
     /// Update an open PR's head SHA and emit `pull_request.synchronize` (used by M04/M07 C-18).
     pub fn update_pr_head(&mut self, repo: &str, pr: u64, new_head_sha: &str) -> ModelResult<()> {
         let st = self

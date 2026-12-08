@@ -134,34 +134,40 @@ fn c18_rejects_head_moved_closed_retargeted_and_forged_batch_without_moving_ref(
         "base0"
     );
 
-    // C-18: PR 2 retargeted to another branch after build (and wrong base rejected at build time)
+    // C-18: PR 2 retargeted to release branch after build (and wrong base rejected at build time)
     let mut gh_retarget = gh.clone();
     gh_retarget
-        .init_repo("paiml/other", "dev", "d0")
-        .expect("other");
-    let c3 = gh_retarget
-        .create_commit("paiml/other", "d0", "pr")
-        .expect("c3");
-    let p3 = gh_retarget
-        .open_pr("paiml/other", "PR", &c3, "dev", None)
-        .expect("p3");
-    assert!(matches!(
-        build_batch_commit(&mut gh_retarget, "paiml/other", "dev", &[999]),
-        Err(E::GitHub(ModelGitHubError::PrNotFound(999)))
-    ));
-    let mut bad_base_batch = batch.clone();
-    bad_base_batch.base_ref = "release".into();
+        .create_branch("paiml/forjar", "release", "base0")
+        .expect("branch");
+    gh_retarget
+        .retarget_pr("paiml/forjar", 2, "release")
+        .expect("retarget");
     assert!(matches!(
         verify_and_fast_forward(
             &mut gh_retarget,
             "tok-merge-app",
-            &bad_base_batch,
+            &batch,
             &batch.batch_sha,
             &["ci/gate"]
         ),
-        Err(E::BaseRefMismatch { pr: 1, .. })
+        Err(E::BaseRefMismatch { pr: 2, .. })
     ));
-    assert_eq!(p3, 1);
+    assert_eq!(
+        gh_retarget.get_ref("paiml/forjar", "main").expect("ref"),
+        "base0"
+    );
+    assert_eq!(
+        gh_retarget.get_ref("paiml/forjar", "release").expect("rel"),
+        "base0"
+    );
+    assert!(matches!(
+        build_batch_commit(&mut gh_retarget, "paiml/forjar", "main", &[2]),
+        Err(E::BaseRefMismatch { pr: 2, .. })
+    ));
+    assert!(matches!(
+        build_batch_commit(&mut gh_retarget, "paiml/forjar", "main", &[999]),
+        Err(E::GitHub(ModelGitHubError::PrNotFound(999)))
+    ));
 }
 
 #[test]
