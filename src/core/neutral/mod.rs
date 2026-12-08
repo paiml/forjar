@@ -20,6 +20,7 @@ pub mod mq_bisect;
 pub mod mq_identity_drift;
 pub mod mq_monitors_canary;
 pub mod mq_rollout_gate;
+pub mod mq_speculation;
 pub mod mq_state_types;
 pub mod redelivery;
 pub mod rollback;
