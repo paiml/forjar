@@ -171,6 +171,7 @@ cat > "$W/bin/gh" <<'STUB'
 echo "$*" >> "${GH_LOG:-/dev/null}"
 case "$*" in
   *"--method POST"*statuses*)
+    [ "${STUB_STATUS_FAIL:-0}" = 1 ] && exit 1
     for a in "$@"; do case $a in state=*) echo "${a#state=}" ;; esac; done ;;
   *"run rerun"*) [ "${STUB_RERUN_FAIL:-0}" = 1 ] && exit 1; exit 0 ;;
   *"run view"*) [ "${STUB_LOGVIEW_FAIL:-0}" = 1 ] && exit 1; exit 0 ;;
@@ -237,9 +238,9 @@ else
   red=$((red + 1)); printf 'FAIL  git-fixture-headless-commit-changed-paths-readable: got "%s"\n' "$GOT_PATHS"
 fi
 
-# post_case NAME STATE RESULTS LOG CHANGED RUNS_VERDICT RUNS WANT_RC WANT_POST
+# post_case NAME STATE RESULTS LOG CHANGED RUNS_VERDICT RUNS WANT_RC WANT_POST [WANT_RERUNS]
 # runs TSVs: RUNS_VERDICT = name, run conclusion, counted checks; RUNS = name, id, suite, status, conclusion, attempt
-# WANT_POST is the status state posted on the head commit, or - for none
+# WANT_POST is the status state posted on the head commit, or - for none; WANT_RERUNS defaults to 0
 post_case() {
   n=$((n + 1))
   c="$W/case-$n"; mkdir -p "$c"
@@ -255,11 +256,14 @@ post_case() {
     sh "$POST_SH" > "$c/stdout" 2>&1; rc=$?
   posted=$(sed -n 's/.*statuses.* -f state=\([a-z]*\) .*/\1/p' "$c/gh.log" | head -n 1)
   [ -n "$posted" ] || posted=-
-  if [ "$rc" -eq "$8" ] && [ "$posted" = "$9" ]; then
-    printf 'PASS  %s (exit %s, posted %s)\n' "$1" "$rc" "$posted"
+  reruns=$(grep -c 'run rerun' "$c/gh.log" 2>/dev/null || true)
+  want_reruns=${10:-0}
+  if [ "$rc" -eq "$8" ] && [ "$posted" = "$9" ] && [ "$reruns" -eq "$want_reruns" ]; then
+    printf 'PASS  %s (exit %s, posted %s, reruns %s)\n' "$1" "$rc" "$posted" "$reruns"
   else
     red=$((red + 1))
-    printf 'FAIL  %s: want exit %s posted %s, got exit %s posted %s\n' "$1" "$8" "$9" "$rc" "$posted"
+    printf 'FAIL  %s: want exit %s posted %s reruns %s, got exit %s posted %s reruns %s\n' \
+      "$1" "$8" "$9" "$want_reruns" "$rc" "$posted" "$reruns"
   fi
 }
 ALL_OK="authorize=success
@@ -276,26 +280,38 @@ PR Gate	2	2	completed	failure	1" 0 failure
 post_case post-wait-posts-nothing WAIT "" "" "" "" "" 0 -
 post_case post-infra-rerun-once-posts-error-exit-0 DECIDE "$DEF_FAIL" "runner lost: connection reset" "src/lib.rs" "CI	success	1
 PR Gate	failure	1" "CI	1	1	completed	success	1
-PR Gate	2	2	completed	failure	1" 0 error
-# second-attempt INFRA posts error on PR SHA without rerunning and exits 0 (no main pollution)
+PR Gate	2	2	completed	failure	1" 0 error 1
+# mutation: $6 == 1 -> $6 >= 1 must fail this case (2nd-attempt INFRA posts error, 0 reruns, exit 0)
 post_case post-infra-second-attempt-posts-error-exit-0 DECIDE "$DEF_FAIL" "runner lost: connection reset" "src/lib.rs" "CI	success	1
 PR Gate	failure	1" "CI	1	1	completed	success	1
-PR Gate	2	2	completed	failure	2" 0 error
-# defect 3: a failure with an empty changed set (head already in the base) is UNMEASURED, not INFRA: no rerun, posted error, exit 0
+PR Gate	2	2	completed	failure	2" 0 error 0
+# defect 3: a failure with an empty changed set (head already in the base) is UNMEASURED, not INFRA: 0 reruns, posted error, exit 0
 post_case post-empty-diff-failure-is-UNMEASURED-exit-0 DECIDE "$DEF_FAIL" "runner lost: connection reset" "" "CI	success	1
 PR Gate	failure	1" "CI	1	1	completed	success	1
-PR Gate	2	2	completed	failure	1" 0 error
+PR Gate	2	2	completed	failure	1" 0 error 0
 # an empty changed set with every check green is still PASS: the empty-diff rule never turns a pass into a block
 post_case post-empty-diff-pass-stays-PASS DECIDE "$ALL_OK" "" "" "CI	success	1
 PR Gate	success	1" "CI	1	1	completed	success	1
-PR Gate	2	2	completed	success	1" 0 success
+PR Gate	2	2	completed	success	1" 0 success 0
 
 # a refused rerun of an INFRA run whose status is already queued is WAIT for that run, not a failure: exit 0, posted error
 export STUB_RERUN_FAIL=1 STUB_RUN_STATUS=queued
 post_case post-refused-rerun-queued-WAITs-exit-0 DECIDE "$DEF_FAIL" "runner lost: connection reset" "src/lib.rs" "CI	success	1
 PR Gate	failure	1" "CI	1	1	completed	success	1
-PR Gate	2	2	completed	failure	1" 0 error
+PR Gate	2	2	completed	failure	1" 0 error 1
+# rerun API failure on a non-running run must still exit 1
+export STUB_RUN_STATUS=completed
+post_case post-infra-rerun-api-fails-exit-1 DECIDE "$DEF_FAIL" "runner lost: connection reset" "src/lib.rs" "CI	success	1
+PR Gate	failure	1" "CI	1	1	completed	success	1
+PR Gate	2	2	completed	failure	1" 1 error 1
 unset STUB_RERUN_FAIL STUB_RUN_STATUS
+# status-post confirmation failures must still exit 1 (fail closed on API error)
+export STUB_STATUS_FAIL=1
+post_case post-unmeasured-status-not-confirmed-exit-1 UNMEASURED "" "" "" "" "" 1 error 0
+post_case post-decide-status-not-confirmed-exit-1 DECIDE "$ALL_OK" "" "src/lib.rs" "CI	success	1
+PR Gate	success	1" "CI	1	1	completed	success	1
+PR Gate	2	2	completed	success	1" 1 success 0
+unset STUB_STATUS_FAIL
 
 # collect (gate-verdict-collect.sh) in a git checkout: a head with no PR, diffed against the default branch
 COLLECT_SH=$(cd "$(dirname "$SCRIPT")" && pwd)/gate-verdict-collect.sh
