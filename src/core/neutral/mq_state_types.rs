@@ -66,6 +66,10 @@ pub enum MqEntryError {
         pr: u64,
         max: usize,
     },
+    TooManyHotfixActors {
+        count: usize,
+        max: usize,
+    },
     SequenceExhausted,
 }
 
@@ -98,6 +102,9 @@ impl fmt::Display for MqEntryError {
             }
             Self::QueueFull { pr, max } => {
                 write!(f, "PR #{pr} rejected: merge queue at capacity ({max})")
+            }
+            Self::TooManyHotfixActors { count, max } => {
+                write!(f, "configured {count} distinct hotfix actors (max {max})")
             }
             Self::SequenceExhausted => write!(f, "merge queue sequence counter exhausted"),
         }

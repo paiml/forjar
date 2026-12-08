@@ -139,6 +139,10 @@ fn priority_ordering_display_and_event_serde_roundtrip() {
     let full = E::QueueFull { pr: 8, max: 1024 };
     assert!(full.to_string().contains("capacity (1024)"));
     assert_eq!(
+        E::TooManyHotfixActors { count: 65, max: 64 }.to_string(),
+        "configured 65 distinct hotfix actors (max 64)"
+    );
+    assert_eq!(
         E::SequenceExhausted.to_string(),
         "merge queue sequence counter exhausted"
     );

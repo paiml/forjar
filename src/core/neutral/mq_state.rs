@@ -36,23 +36,29 @@ pub struct MergeQueueState {
 }
 
 impl MergeQueueState {
-    /// Create an empty queue state. Deduplicates normalized non-empty `hotfix_actors`
-    /// before capping at [`MAX_HOTFIX_ACTORS`].
+    /// Create an empty queue state. Normalizes and deduplicates non-empty `hotfix_actors`;
+    /// fails closed with [`MqEntryError::TooManyHotfixActors`] if more than [`MAX_HOTFIX_ACTORS`]
+    /// distinct actors are configured (never silently drops operator-configured actors).
     pub fn new(
         repo: impl Into<String>,
         base_sha: impl Into<String>,
         hotfix_actors: &[&str],
-    ) -> Self {
+    ) -> Result<Self, MqEntryError> {
         let deduped: BTreeSet<String> = hotfix_actors
             .iter()
             .map(|s| norm_id(s))
             .filter(|s| !s.is_empty())
             .collect();
-        let capped: BTreeSet<String> = deduped.into_iter().take(MAX_HOTFIX_ACTORS).collect();
-        Self {
+        if deduped.len() > MAX_HOTFIX_ACTORS {
+            return Err(MqEntryError::TooManyHotfixActors {
+                count: deduped.len(),
+                max: MAX_HOTFIX_ACTORS,
+            });
+        }
+        Ok(Self {
             repo: repo.into(),
             base_sha: base_sha.into(),
-            hotfix_actors: capped,
+            hotfix_actors: deduped,
             hotfix_denials: Vec::new(),
             batch_epoch: 0,
             entries: BTreeMap::new(),
@@ -60,7 +66,7 @@ impl MergeQueueState {
             synced_head: BTreeMap::new(),
             retired_shas: BTreeMap::new(),
             next_seq: 1,
-        }
+        })
     }
 
     /// Generation counter incremented (wrapping on `u64::MAX`) on queue-invalidating state
@@ -80,12 +86,11 @@ impl MergeQueueState {
         &self.hotfix_actors
     }
 
-    /// Remove a PR from the queue and prune all per-PR tracking metadata.
+    /// Remove a PR from the queue and prune its per-PR active/head tracking metadata while
+    /// preserving the bounded [`Self::hotfix_denials`] audit trail.
     ///
-    /// No tombstone is retained so closed/merged PRs do not consume `MAX_TRACKED_PRS`:
-    /// clearing `retired_shas` and `synced_head` means C-18 freshness does not reject a
-    /// late replay for a closed PR inside this fold alone; callers MUST verify live open
-    /// state against GitHub before enqueuing.
+    /// No closed-PR tombstone is retained so closed/merged PRs do not consume `MAX_TRACKED_PRS`;
+    /// callers MUST verify live open state against GitHub before enqueuing.
     pub fn prune_pr(&mut self, pr_number: u64) {
         if self.entries.remove(&pr_number).is_some() {
             self.bump_epoch();
@@ -93,7 +98,6 @@ impl MergeQueueState {
         self.latest_head.remove(&pr_number);
         self.synced_head.remove(&pr_number);
         self.retired_shas.remove(&pr_number);
-        self.hotfix_denials.retain(|(pr, _)| *pr != pr_number);
     }
 
     fn bump_epoch(&mut self) {
@@ -171,16 +175,15 @@ impl MergeQueueState {
 
     fn check_enqueue_freshness(&self, pr: u64, head_sha: &str) -> Result<(), MqEntryError> {
         let stale_retired = self.is_retired(pr, head_sha);
-        let stale_before_first = !self.entries.contains_key(&pr)
-            && self
+        let stale_vs_synced = self
+            .synced_head
+            .get(&pr)
+            .is_some_and(|s| s.as_str() != head_sha);
+        if stale_retired || stale_vs_synced {
+            let latest = self
                 .synced_head
                 .get(&pr)
-                .is_some_and(|s| s.as_str() != head_sha);
-        if stale_retired || stale_before_first {
-            let latest = self
-                .latest_head
-                .get(&pr)
-                .or_else(|| self.synced_head.get(&pr))
+                .or_else(|| self.latest_head.get(&pr))
                 .cloned()
                 .unwrap_or_default();
             return Err(MqEntryError::StaleHeadSha {
@@ -225,7 +228,6 @@ impl MergeQueueState {
             }
         }
         self.record_head_advance(pr, &entry.head_sha);
-        self.synced_head.remove(&pr);
         self.entries.insert(pr, entry);
     }
 
@@ -245,8 +247,17 @@ impl MergeQueueState {
         }
     }
 
+    /// Record an unauthorized hotfix attempt deduplicated by `(pr, normalized_actor)` (mapping
+    /// blank actors to `"<blank>"`) so repeated attempts from one actor cannot flood the
+    /// bounded [`MAX_HOTFIX_DENIALS`] FIFO audit log.
     fn record_hotfix_denial(&mut self, pr: u64, actor: &str) {
-        let record = (pr, norm_id(actor));
+        let norm = norm_id(actor);
+        let key = if norm.is_empty() {
+            "<blank>".to_owned()
+        } else {
+            norm
+        };
+        let record = (pr, key);
         if self.hotfix_denials.contains(&record) {
             return;
         }
@@ -328,6 +339,11 @@ impl MergeQueueState {
         self.check_pr_capacity(pr_number)?;
         if retired {
             self.unretire_sha(pr_number, &new_head_sha);
+        }
+        if let Some(before) = before_sha {
+            if !before.trim().is_empty() && before != new_head_sha {
+                self.retire_sha(pr_number, before.to_owned());
+            }
         }
         self.update_synced_head(pr_number, new_head_sha);
         Ok(())
