@@ -124,7 +124,7 @@ fn edge_cases_empty_sha_hotfix_fifo_equal_seq_and_c16_guards() {
         .contract_id,
         "C-18"
     );
-    // Hotfix lane FIFO inversion and equal-seq C-17 check
+    // Hotfix lane FIFO inversion and equal-seq C-15 check
     assert!(mon
         .observe(&MqSpanEvent::PrMerged {
             repo: "r2".into(),
@@ -140,7 +140,19 @@ fn edge_cases_empty_sha_hotfix_fifo_equal_seq_and_c16_guards() {
             priority_hotfix: true,
             enqueued_seq: 5,
         })
-        .expect("c17-hotfix-eq")
+        .expect("c15-hotfix-eq")
+        .contract_id,
+        "C-15"
+    );
+    // C-17: the same PR merged twice is a duplicate, not a FIFO inversion
+    assert_eq!(
+        mon.observe(&MqSpanEvent::PrMerged {
+            repo: "r2".into(),
+            pr_number: 1,
+            priority_hotfix: true,
+            enqueued_seq: 6,
+        })
+        .expect("c17-dup")
         .contract_id,
         "C-17"
     );

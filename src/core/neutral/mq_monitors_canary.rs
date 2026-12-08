@@ -18,8 +18,8 @@ pub enum MqSpanEvent {
         tested_sha: String,
         pushed_sha: String,
     },
-    /// C-15 / C-17: merge order must respect FIFO within each priority lane (both Hotfix
-    /// and Normal) without duplicate merges.
+    /// C-15: merge order must respect FIFO within each priority lane (both Hotfix and Normal).
+    /// C-17: no PR may be merged twice.
     PrMerged {
         repo: String,
         pr_number: u64,
@@ -151,7 +151,7 @@ impl MqContractMonitor {
         let seen = self.merged_prs.entry(repo.to_owned()).or_default();
         if !seen.insert(pr_number) {
             return Some(MqViolation {
-                contract_id: "C-15".into(),
+                contract_id: "C-17".into(),
                 repo: repo.to_owned(),
                 detail: format!("PR #{pr_number} merged more than once"),
             });
@@ -160,7 +160,7 @@ impl MqContractMonitor {
         if let Some(&prev) = self.last_lane_seq.get(&lane_key) {
             if enqueued_seq <= prev {
                 return Some(MqViolation {
-                    contract_id: "C-17".into(),
+                    contract_id: "C-15".into(),
                     repo: repo.to_owned(),
                     detail: format!(
                         "PR #{pr_number} seq {enqueued_seq} merged out of FIFO order after seq {prev}"
@@ -323,13 +323,13 @@ pub fn run_mq_canary_suite() -> Vec<CanaryScenarioResult> {
             vec![
                 MqSpanEvent::PrMerged {
                     repo: target.into(),
-                    pr_number: 2,
+                    pr_number: 3,
                     priority_hotfix: false,
-                    enqueued_seq: 1,
+                    enqueued_seq: 5,
                 },
                 MqSpanEvent::PrMerged {
                     repo: target.into(),
-                    pr_number: 2,
+                    pr_number: 4,
                     priority_hotfix: false,
                     enqueued_seq: 2,
                 },
@@ -349,13 +349,13 @@ pub fn run_mq_canary_suite() -> Vec<CanaryScenarioResult> {
             vec![
                 MqSpanEvent::PrMerged {
                     repo: target.into(),
-                    pr_number: 3,
+                    pr_number: 2,
                     priority_hotfix: false,
-                    enqueued_seq: 5,
+                    enqueued_seq: 1,
                 },
                 MqSpanEvent::PrMerged {
                     repo: target.into(),
-                    pr_number: 4,
+                    pr_number: 2,
                     priority_hotfix: false,
                     enqueued_seq: 2,
                 },
