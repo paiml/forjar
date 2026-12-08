@@ -1,9 +1,18 @@
 use super::*;
 
+fn rerun(red: &str, rerun: &str, rerun_verdict: PrefixVerdict) -> Option<FlakeConfirmation> {
+    Some(FlakeConfirmation {
+        red_batch_sha: red.into(),
+        rerun_sha: rerun.into(),
+        rerun_verdict,
+    })
+}
+
 #[test]
 fn seeded_violations_c14_to_c18_trip_repo_scoped_andon() {
     let results = run_mq_canary_suite();
-    assert_eq!(results.len(), 5);
+    let ids: Vec<&str> = results.iter().map(|r| r.contract_id).collect();
+    assert_eq!(ids, ["C-14", "C-15", "C-16", "C-16", "C-17", "C-18"]);
     for r in &results {
         assert!(r.tripped_andon, "{} failed to trip andon", r.contract_id);
         assert!(
@@ -11,6 +20,30 @@ fn seeded_violations_c14_to_c18_trip_repo_scoped_andon() {
             "{} leaked to sibling",
             r.contract_id
         );
+    }
+}
+
+#[test]
+fn c16_no_culprit_requeue_without_flake_confirmation_trips_andon() {
+    for flake_confirmation in [
+        None,
+        rerun("sha1", "sha1", PrefixVerdict::Red),
+        rerun("sha1", "sha1", PrefixVerdict::Inconclusive),
+        rerun("sha1", "sha2", PrefixVerdict::Green),
+        rerun(" ", " ", PrefixVerdict::Green),
+    ] {
+        let mut mon = MqContractMonitor::new();
+        let ev = MqSpanEvent::BisectCompleted {
+            repo: "r".into(),
+            batch_prs: vec![1, 2],
+            ejected_pr: None,
+            requeued_prs: vec![1, 2],
+            flake_confirmation,
+        };
+        let v = mon.observe(&ev).unwrap_or_else(|| panic!("passed: {ev:?}"));
+        assert_eq!(v.contract_id, "C-16");
+        assert!(v.detail.contains("without a green re-run"), "{v}");
+        assert!(mon.is_repo_halted("r"));
     }
 }
 
@@ -42,6 +75,7 @@ fn clean_spans_seq0_flake_none_and_clear_preserves_evidence() {
             batch_prs: vec![10, 20, 30],
             ejected_pr: Some(20),
             requeued_prs: vec![10, 30],
+            flake_confirmation: None,
         },
         // Flake-confirmed full-batch requeue (ejected_pr: None)
         MqSpanEvent::BisectCompleted {
@@ -49,6 +83,7 @@ fn clean_spans_seq0_flake_none_and_clear_preserves_evidence() {
             batch_prs: vec![10, 30],
             ejected_pr: None,
             requeued_prs: vec![10, 30],
+            flake_confirmation: rerun("batch1", "batch1", PrefixVerdict::Green),
         },
         MqSpanEvent::BatchHeadCheck {
             repo: "paiml/forjar".into(),
@@ -163,24 +198,28 @@ fn edge_cases_empty_sha_hotfix_fifo_equal_seq_and_c16_guards() {
             batch_prs: vec![],
             ejected_pr: None,
             requeued_prs: vec![],
+            flake_confirmation: None,
         },
         MqSpanEvent::BisectCompleted {
             repo: "r3".into(),
             batch_prs: vec![1, 1],
             ejected_pr: Some(1),
             requeued_prs: vec![],
+            flake_confirmation: None,
         },
         MqSpanEvent::BisectCompleted {
             repo: "r3".into(),
             batch_prs: vec![1, 2],
             ejected_pr: Some(99),
             requeued_prs: vec![1, 2],
+            flake_confirmation: None,
         },
         MqSpanEvent::BisectCompleted {
             repo: "r3".into(),
             batch_prs: vec![1, 2],
             ejected_pr: None,
             requeued_prs: vec![1],
+            flake_confirmation: rerun("batch1", "batch1", PrefixVerdict::Green),
         },
     ] {
         assert_eq!(mon.observe(&bad).expect("c16").contract_id, "C-16");

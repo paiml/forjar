@@ -4,9 +4,28 @@
 //! Note: this module holds the pure in-memory span monitor and canary suite; durable andon
 //! file persistence and merge-time halt enforcement live in the runtime/workflow adapter layer.
 
+use super::mq_bisect::PrefixVerdict;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+
+/// Evidence that a red batch was a flake: the re-run of that same batch commit and its verdict.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FlakeConfirmation {
+    pub red_batch_sha: String,
+    pub rerun_sha: String,
+    pub rerun_verdict: PrefixVerdict,
+}
+
+impl FlakeConfirmation {
+    /// A flake is confirmed only by a `Green` re-run of the exact commit that was red.
+    /// `Red`, `Inconclusive`, another commit or an empty SHA confirm nothing.
+    fn confirms_flake(&self) -> bool {
+        !self.red_batch_sha.trim().is_empty()
+            && self.red_batch_sha == self.rerun_sha
+            && self.rerun_verdict == PrefixVerdict::Green
+    }
+}
 
 /// Runtime OpenTelemetry span event observed from a merge-queue execution.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -29,12 +48,13 @@ pub enum MqSpanEvent {
     /// C-16: red-batch bisect must have a non-empty, duplicate-free batch; when a culprit is
     /// ejected it must belong to the batch and all non-ejected PRs must be requeued in FIFO
     /// order; `ejected_pr: None` is permitted only for a flake-confirmed full-batch requeue
-    /// (`requeued_prs == batch_prs`).
+    /// (`requeued_prs == batch_prs` and `flake_confirmation` shows a green re-run).
     BisectCompleted {
         repo: String,
         batch_prs: Vec<u64>,
         ejected_pr: Option<u64>,
         requeued_prs: Vec<u64>,
+        flake_confirmation: Option<FlakeConfirmation>,
     },
     /// C-18: every PR in a merged batch must still have the exact head SHA that was tested.
     BatchHeadCheck {
@@ -124,7 +144,14 @@ impl MqContractMonitor {
                 batch_prs,
                 ejected_pr,
                 requeued_prs,
-            } => check_c16(repo, batch_prs, *ejected_pr, requeued_prs),
+                flake_confirmation,
+            } => check_c16(
+                repo,
+                batch_prs,
+                *ejected_pr,
+                requeued_prs,
+                flake_confirmation.as_ref(),
+            ),
             MqSpanEvent::BatchHeadCheck {
                 repo,
                 pr_number,
@@ -231,6 +258,7 @@ fn check_c16(
     batch_prs: &[u64],
     ejected_pr: Option<u64>,
     requeued_prs: &[u64],
+    flake_confirmation: Option<&FlakeConfirmation>,
 ) -> Option<MqViolation> {
     if batch_prs.is_empty() {
         return Some(MqViolation {
@@ -262,7 +290,19 @@ fn check_c16(
                 .filter(|&p| p != culprit)
                 .collect()
         }
-        None => batch_prs.to_vec(),
+        None => {
+            if !flake_confirmation.is_some_and(FlakeConfirmation::confirms_flake) {
+                return Some(MqViolation {
+                    contract_id: "C-16".into(),
+                    repo: repo.to_owned(),
+                    detail: format!(
+                        "bisect ejected no PR from {batch_prs:?} without a green re-run of the \
+                         red commit: {flake_confirmation:?}"
+                    ),
+                });
+            }
+            batch_prs.to_vec()
+        }
     };
     if requeued_prs != expected_requeue.as_slice() {
         return Some(MqViolation {
@@ -342,6 +382,18 @@ pub fn run_mq_canary_suite() -> Vec<CanaryScenarioResult> {
                 batch_prs: vec![10, 20, 30],
                 ejected_pr: Some(20),
                 requeued_prs: vec![30, 10],
+                flake_confirmation: None,
+            }],
+        ),
+        // C-16: full-batch requeue with no culprit and no flake confirmation
+        (
+            "C-16",
+            vec![MqSpanEvent::BisectCompleted {
+                repo: target.into(),
+                batch_prs: vec![10, 20, 30],
+                ejected_pr: None,
+                requeued_prs: vec![10, 20, 30],
+                flake_confirmation: None,
             }],
         ),
         (
