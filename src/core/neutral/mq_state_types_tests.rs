@@ -138,6 +138,10 @@ fn priority_ordering_display_and_event_serde_roundtrip() {
         .contains("submitted head old != latest new"));
     let full = E::QueueFull { pr: 8, max: 1024 };
     assert!(full.to_string().contains("capacity (1024)"));
+    assert_eq!(
+        E::SequenceExhausted.to_string(),
+        "merge queue sequence counter exhausted"
+    );
 
     let events = vec![
         MqEvent::Enqueue {

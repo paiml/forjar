@@ -66,6 +66,7 @@ pub enum MqEntryError {
         pr: u64,
         max: usize,
     },
+    SequenceExhausted,
 }
 
 impl fmt::Display for MqEntryError {
@@ -98,6 +99,7 @@ impl fmt::Display for MqEntryError {
             Self::QueueFull { pr, max } => {
                 write!(f, "PR #{pr} rejected: merge queue at capacity ({max})")
             }
+            Self::SequenceExhausted => write!(f, "merge queue sequence counter exhausted"),
         }
     }
 }
