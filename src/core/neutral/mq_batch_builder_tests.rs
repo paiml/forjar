@@ -1,7 +1,6 @@
 use super::{BatchBuilderError as E, *};
-use crate::core::neutral::model_github::ModelCommit;
 
-fn setup() -> (ModelGitHub, Vec<u64>) {
+pub(super) fn setup() -> (ModelGitHub, Vec<u64>) {
     let mut gh = ModelGitHub::new("tok-merge-app").expect("gh");
     gh.init_repo("paiml/forjar", "main", "base0").expect("init");
     let c1 = gh
@@ -19,14 +18,45 @@ fn setup() -> (ModelGitHub, Vec<u64>) {
     (gh, vec![p1, p2])
 }
 
+/// First-parent walk from `tip`: the merged head of each commit, newest first.
+fn merged_heads(gh: &ModelGitHub, tip: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = tip.to_owned();
+    while let Ok(c) = gh.get_commit("paiml/forjar", &cur) {
+        out.extend(c.merge_parent.clone());
+        match &c.parent {
+            Some(p) => cur = p.clone(),
+            None => break,
+        }
+    }
+    out
+}
+
 #[test]
-fn c14_tested_sha_equals_pushed_sha_and_order_is_deterministic() {
+fn batch_sha_is_deterministic_and_follows_fifo_order() {
+    let (gh, prs) = setup();
+    let head = |pr: u64| gh.get_pr("paiml/forjar", pr).expect("pr").head_sha.clone();
+    let (h1, h2) = (head(prs[0]), head(prs[1]));
+    let build = |order: &[u64]| {
+        let mut g = gh.clone();
+        let b = build_batch_commit(&mut g, "paiml/forjar", "main", order).expect("batch");
+        (merged_heads(&g, &b.batch_sha), b)
+    };
+    let (chain_a, a) = build(&prs);
+    let (_, again) = build(&prs);
+    let (chain_s, swapped) = build(&[prs[1], prs[0]]);
+    assert_eq!(a, again, "same state and order give the same batch");
+    assert_eq!(chain_a, [h2.clone(), h1.clone()]);
+    assert_eq!(chain_s, [h1, h2]);
+    assert_eq!(swapped.pr_numbers, [prs[1], prs[0]]);
+    assert_ne!(a.batch_sha, swapped.batch_sha);
+}
+
+#[test]
+fn c14_tested_sha_equals_pushed_sha_and_batched_prs_are_merged() {
     let (mut gh, prs) = setup();
     let batch = build_batch_commit(&mut gh, "paiml/forjar", "main", &prs).expect("batch");
     assert_eq!(batch.pr_numbers, prs);
-    let swapped =
-        build_batch_commit(&mut gh, "paiml/forjar", "main", &[prs[1], prs[0]]).expect("swap");
-    assert_ne!(batch.batch_sha, swapped.batch_sha);
 
     gh.set_check(
         "paiml/forjar",
@@ -54,6 +84,38 @@ fn c14_tested_sha_equals_pushed_sha_and_order_is_deterministic() {
     assert_eq!(
         gh.get_ref("paiml/forjar", "main").expect("ref"),
         batch.batch_sha
+    );
+    for &pr in &prs {
+        let state = gh.get_pr("paiml/forjar", pr).expect("pr").state;
+        assert_eq!(state, PrState::Merged, "PR #{pr}");
+    }
+    let tail: Vec<_> = gh.events()[gh.events().len() - 3..]
+        .iter()
+        .map(|e| (e.kind.as_str(), e.subject.clone()))
+        .collect();
+    let b = &batch.batch_sha;
+    assert_eq!(
+        tail,
+        [
+            ("push", format!("main:{b}")),
+            ("pull_request.closed", format!("#1:merged:{b}")),
+            ("pull_request.closed", format!("#2:merged:{b}")),
+        ]
+    );
+    // A merged PR cannot be merged twice: neither the same record nor a new batch.
+    assert_eq!(
+        verify_and_fast_forward(&mut gh, "tok-merge-app", &batch, b, &["ci/gate", "gate"]),
+        Err(E::PrNotOpen {
+            pr: 1,
+            state: PrState::Merged
+        })
+    );
+    assert_eq!(
+        build_batch_commit(&mut gh, "paiml/forjar", "main", &[2]),
+        Err(E::PrNotOpen {
+            pr: 2,
+            state: PrState::Merged
+        })
     );
 }
 
@@ -138,7 +200,7 @@ fn c18_rejects_head_moved_closed_retargeted_and_forged_batch_without_moving_ref(
     // C-18: PR 2 retargeted to release branch after build (and wrong base rejected at build time)
     let mut gh_retarget = gh.clone();
     gh_retarget
-        .create_branch("paiml/forjar", "release", "base0")
+        .create_branch("tok-merge-app", "paiml/forjar", "release", "base0")
         .expect("branch");
     gh_retarget
         .retarget_pr("paiml/forjar", 2, "release")
@@ -342,66 +404,5 @@ fn pr_set_is_rederived_from_chain_dropped_or_altered_record_is_rejected() {
         )
         .expect("ff"),
         batch.batch_sha
-    );
-}
-
-/// Verify a record declaring exactly PR 1 whose chain tip is `tip`, with green checks, so
-/// only the chain walk can refuse it. Returns the refusal text; `main` must not move.
-fn chain_refusal(gh: &mut ModelGitHub, tip: &str) -> String {
-    let head = gh.get_pr("paiml/forjar", 1).expect("pr").head_sha.clone();
-    let batch = BatchCommit {
-        repo: "paiml/forjar".into(),
-        base_ref: "main".into(),
-        base_sha: "base0".into(),
-        pr_numbers: vec![1],
-        pr_head_shas: BTreeMap::from([(1, head)]),
-        batch_sha: tip.into(),
-    };
-    gh.set_check("paiml/forjar", tip, "ci/gate", CheckConclusion::Success)
-        .expect("chk");
-    let got = verify_and_fast_forward(gh, "tok-merge-app", &batch, tip, &["ci/gate"]);
-    assert_eq!(gh.get_ref("paiml/forjar", "main").expect("ref"), "base0");
-    match got {
-        Err(E::InconsistentBatch(msg)) => msg,
-        other => panic!("expected InconsistentBatch, got {other:?}"),
-    }
-}
-
-#[test]
-fn chain_with_a_non_batch_commit_or_another_base_ref_is_rejected() {
-    let (mut gh, _) = setup();
-    let head = gh.get_pr("paiml/forjar", 1).expect("pr").head_sha.clone();
-    for message in [
-        "wip: unrelated commit".to_string(),
-        // Well formed, right PR and head, but built for a different base_ref.
-        format!("mq-batch: merge #1 ({head}) into release"),
-    ] {
-        let tip = gh
-            .create_commit("paiml/forjar", "base0", &message)
-            .expect("tip");
-        assert_eq!(
-            chain_refusal(&mut gh, &tip),
-            format!("commit {tip} is not a batch merge")
-        );
-    }
-}
-
-#[test]
-fn chain_that_ends_before_reaching_base_is_rejected() {
-    let (mut gh, _) = setup();
-    let head = gh.get_pr("paiml/forjar", 1).expect("pr").head_sha.clone();
-    // The public API cannot make a parentless batch commit, so plant one in the model.
-    let st = gh.repos.get_mut("paiml/forjar").expect("repo");
-    st.commits.insert(
-        "rootless".into(),
-        ModelCommit {
-            sha: "rootless".into(),
-            parent: None,
-            message: format!("mq-batch: merge #1 ({head}) into main"),
-        },
-    );
-    assert_eq!(
-        chain_refusal(&mut gh, "rootless"),
-        "chain from rootless does not reach base base0"
     );
 }

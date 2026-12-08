@@ -88,7 +88,11 @@ pub enum PrState {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModelCommit {
     pub sha: String,
+    /// First parent (the line of history the commit was made on).
     pub parent: Option<String>,
+    /// Second parent of a merge commit: the merged head. Its history is part of this commit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub merge_parent: Option<String>,
     pub message: String,
 }
 
@@ -123,23 +127,25 @@ pub(super) struct RepoState {
     next_commit: u64,
 }
 
-fn is_descendant<'a>(
-    commits: &'a BTreeMap<String, ModelCommit>,
+/// True when `ancestor` is `cur` or reachable from it through any parent (first or merge).
+pub(super) fn is_descendant(
+    commits: &BTreeMap<String, ModelCommit>,
     ancestor: &str,
-    mut cur: &'a str,
+    cur: &str,
 ) -> bool {
-    if cur == ancestor {
-        return true;
-    }
+    let mut stack = vec![cur];
     let mut visited = BTreeSet::new();
-    while let Some(parent) = commits.get(cur).and_then(|c| c.parent.as_deref()) {
-        if parent == ancestor {
+    while let Some(sha) = stack.pop() {
+        if sha == ancestor {
             return true;
         }
-        if !visited.insert(parent) {
-            break;
+        if !visited.insert(sha) {
+            continue;
         }
-        cur = parent;
+        if let Some(c) = commits.get(sha) {
+            stack.extend(c.parent.as_deref());
+            stack.extend(c.merge_parent.as_deref());
+        }
     }
     false
 }
@@ -176,7 +182,7 @@ impl ModelGitHub {
         })
     }
 
-    fn require_token(&self, token: &str) -> ModelResult<()> {
+    pub(super) fn require_token(&self, token: &str) -> ModelResult<()> {
         if token == self.app_token {
             Ok(())
         } else {
@@ -222,6 +228,7 @@ impl ModelGitHub {
             ModelCommit {
                 sha: init_sha.into(),
                 parent: None,
+                merge_parent: None,
                 message: "init".into(),
             },
         );
@@ -254,6 +261,7 @@ impl ModelGitHub {
             ModelCommit {
                 sha: sha.clone(),
                 parent: Some(parent_sha.into()),
+                merge_parent: None,
                 message: msg.into(),
             },
         );
