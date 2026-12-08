@@ -144,6 +144,32 @@ fn c18_synchronize_rejected_enqueue_reconcile_and_base_pushed() {
     })
     .expect("enq5");
 
+    // Gate-failing enqueue at an unseen/older SHA OR same SHA while s5-new is queued
+    // MUST NOT eject s5-new, retire s5-new, bump epoch, or discard authoritative synced_head
+    mq.apply_event(MqEvent::ReconcileHead {
+        pr_number: 5,
+        authoritative_head_sha: "s5-new".into(),
+    })
+    .expect("rec-same");
+    let ep_before_bad = mq.batch_epoch();
+    for bad_sha in ["s5-unseen", "s5-new"] {
+        let mut bad = good_entry(5, bad_sha);
+        bad.receipt = None;
+        assert_eq!(
+            mq.apply_event(MqEvent::Enqueue {
+                entry: bad,
+                requested_hotfix_by: None,
+            }),
+            Err(MqEntryError::MissingReceipt(5))
+        );
+    }
+    assert_eq!(mq.batch_epoch(), ep_before_bad);
+    assert_eq!(mq.ordered_queue().len(), 1);
+    assert_eq!(mq.ordered_queue()[0].head_sha, "s5-new");
+    assert_eq!(mq.synced_head.get(&5).map(String::as_str), Some("s5-new"));
+    assert_eq!(mq.latest_head.get(&5).map(String::as_str), Some("s5-new"));
+    assert!(!mq.is_retired(5, "s5-new"));
+
     // Synchronize to s5-v2 ejects queued s5-new and retires s5-new
     let ep_before = mq.batch_epoch();
     mq.apply_event(MqEvent::Synchronize {
@@ -273,14 +299,93 @@ fn capacity_cap_pr_closed_pruning_and_sequence_exhaustion() {
         })
     );
 
-    // PrClosed frees capacity cleanly
+    // PrClosed clears entry, retired_shas, synced_head, latest_head, AND hotfix_denials
+    mq.apply_event(MqEvent::Enqueue {
+        entry: good_entry(1, "sha-1"),
+        requested_hotfix_by: Some("rogue-1".into()),
+    })
+    .expect("deny1");
+    mq.apply_event(MqEvent::Synchronize {
+        pr_number: 1,
+        before_sha: Some("sha-1".into()),
+        new_head_sha: "sha-1-v2".into(),
+    })
+    .expect("sync1");
+    assert!(mq.hotfix_denials().contains(&(1, "rogue-1".to_owned())));
+    assert!(mq.is_retired(1, "sha-1"));
+    assert_eq!(mq.synced_head.get(&1).map(String::as_str), Some("sha-1-v2"));
+
     mq.apply_event(MqEvent::PrClosed { pr_number: 1 })
         .expect("close1");
+    assert!(!mq.hotfix_denials().iter().any(|(pr, _)| *pr == 1));
+    assert!(!mq.retired_shas.contains_key(&1));
+    assert!(!mq.synced_head.contains_key(&1));
+    assert!(!mq.latest_head.contains_key(&1));
     mq.apply_event(MqEvent::Enqueue {
         entry: good_entry(over, "sha-over"),
         requested_hotfix_by: None,
     })
     .expect("fits-now");
+
+    // FIFO eviction + deduplication for MAX_HOTFIX_DENIALS (256)
+    let mut denials_mq = MergeQueueState::new("paiml/forjar", "base0", &["arbiter-cop"]);
+    denials_mq
+        .apply_event(MqEvent::Enqueue {
+            entry: good_entry(1, "s1"),
+            requested_hotfix_by: Some("actor-0".into()),
+        })
+        .expect("d0");
+    denials_mq
+        .apply_event(MqEvent::Enqueue {
+            entry: good_entry(1, "s1"),
+            requested_hotfix_by: Some(" ACTOR-0 ".into()),
+        })
+        .expect("d0-dup");
+    assert_eq!(denials_mq.hotfix_denials().len(), 1);
+    for i in 1..=(MAX_HOTFIX_DENIALS + 4) {
+        denials_mq
+            .apply_event(MqEvent::Enqueue {
+                entry: good_entry(1, "s1"),
+                requested_hotfix_by: Some(format!("actor-{i}")),
+            })
+            .expect("d-fill");
+    }
+    assert_eq!(denials_mq.hotfix_denials().len(), MAX_HOTFIX_DENIALS);
+    assert_eq!(denials_mq.hotfix_denials()[0], (1, "actor-5".to_owned()));
+    assert_eq!(
+        denials_mq.hotfix_denials().last(),
+        Some(&(1, format!("actor-{}", MAX_HOTFIX_DENIALS + 4)))
+    );
+
+    // FIFO eviction for MAX_RETIRED_SHAS_PER_PR (64)
+    let mut ret_mq = MergeQueueState::new("paiml/forjar", "base0", &["arbiter-cop"]);
+    for step in 0..=(MAX_RETIRED_SHAS_PER_PR + 4) {
+        ret_mq
+            .apply_event(MqEvent::Enqueue {
+                entry: good_entry(7, &format!("h-{step}")),
+                requested_hotfix_by: None,
+            })
+            .expect("ret-step");
+    }
+    // h-0..=h-3 were evicted FIFO; h-4..=h-67 remain retired (64 entries); h-68 is latest_head
+    assert_eq!(
+        ret_mq.retired_shas.get(&7).map(Vec::len),
+        Some(MAX_RETIRED_SHAS_PER_PR)
+    );
+    assert!(!ret_mq.is_retired(7, "h-0"));
+    assert!(!ret_mq.is_retired(7, "h-3"));
+    assert!(ret_mq.is_retired(7, "h-4"));
+    assert_eq!(
+        ret_mq.apply_event(MqEvent::Enqueue {
+            entry: good_entry(7, "h-4"),
+            requested_hotfix_by: None,
+        }),
+        Err(MqEntryError::StaleHeadSha {
+            pr: 7,
+            submitted: "h-4".into(),
+            latest: format!("h-{}", MAX_RETIRED_SHAS_PER_PR + 4),
+        })
+    );
 
     // Sequence exhaustion fails closed without mutating entries or hotfix_denials
     let mut exhausted = MergeQueueState::new("paiml/forjar", "base0", &["arbiter-cop"]);

@@ -63,7 +63,9 @@ impl MergeQueueState {
         }
     }
 
-    /// Monotonic generation counter incremented on every queue-invalidating state change.
+    /// Generation counter incremented (wrapping on `u64::MAX`) on queue-invalidating state
+    /// changes (`Hotfix` preemption, priority change, head update, eject, `PrClosed`, `BasePushed`).
+    /// Tail `Normal` appends do not preempt an already-formed front batch and do not bump epoch.
     pub fn batch_epoch(&self) -> u64 {
         self.batch_epoch
     }
@@ -80,8 +82,10 @@ impl MergeQueueState {
 
     /// Remove a PR from the queue and prune all per-PR tracking metadata.
     ///
-    /// No tombstone is retained so closed/merged PRs do not consume `MAX_TRACKED_PRS`;
-    /// callers verify live open state against GitHub before enqueuing.
+    /// No tombstone is retained so closed/merged PRs do not consume `MAX_TRACKED_PRS`:
+    /// clearing `retired_shas` and `synced_head` means C-18 freshness does not reject a
+    /// late replay for a closed PR inside this fold alone; callers MUST verify live open
+    /// state against GitHub before enqueuing.
     pub fn prune_pr(&mut self, pr_number: u64) {
         if self.entries.remove(&pr_number).is_some() {
             self.bump_epoch();
@@ -142,10 +146,9 @@ impl MergeQueueState {
     ) -> Result<(), MqEntryError> {
         let pr = entry.pr_number;
         self.check_enqueue_freshness(pr, &entry.head_sha)?;
-        if let Err(err) = validate_entry_gate(&entry) {
-            self.handle_rejected_enqueue(pr, &entry.head_sha);
-            return Err(err);
-        }
+        // Gate-failing enqueues are unverified and MUST NOT mutate queue entries, retire
+        // existing valid heads, or clear authoritative synced_head state.
+        validate_entry_gate(&entry)?;
         self.check_pr_capacity(pr)?;
         let prev = self.entries.get(&pr).cloned();
         let same_head = prev.as_ref().is_some_and(|p| p.head_sha == entry.head_sha);
@@ -187,23 +190,6 @@ impl MergeQueueState {
             });
         }
         Ok(())
-    }
-
-    fn handle_rejected_enqueue(&mut self, pr: u64, head_sha: &str) {
-        if head_sha.trim().is_empty() {
-            return;
-        }
-        if self.entries.remove(&pr).is_some() {
-            self.bump_epoch();
-        }
-        if self.check_pr_capacity(pr).is_ok() {
-            self.record_head_advance(pr, head_sha);
-            // Preserve synced_head when the rejected head equals synced_head so any older
-            // stale SHA submitted before the next valid enqueue is still rejected.
-            if self.synced_head.get(&pr).map(String::as_str) != Some(head_sha) {
-                self.synced_head.remove(&pr);
-            }
-        }
     }
 
     fn insert_entry(
