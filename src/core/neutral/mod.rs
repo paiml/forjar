@@ -13,6 +13,7 @@ pub mod event_fixtures;
 pub mod local_queue;
 pub mod local_runtime;
 pub mod local_workflow;
+pub mod model_github;
 pub mod mq_bisect;
 pub mod redelivery;
 pub mod rollback;
