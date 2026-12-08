@@ -28,6 +28,37 @@ fn golden_deterministic_asl_and_validation() {
         render_asl(&bad_branch),
         Err(SfnError::InvalidWorkflow(m)) if m.contains("branch scope")
     ));
+    let mut bad_bnext = wf(30, "durable");
+    bad_bnext.steps.get_mut("notify").unwrap().next = Some("dlq".into());
+    assert!(matches!(
+        render_asl(&bad_bnext),
+        Err(SfnError::InvalidWorkflow(m)) if m.contains("branch scope")
+    ));
+    for (desc, mut w) in [
+        ("start", wf(30, "durable")),
+        ("next", wf(30, "durable")),
+        ("catch", wf(30, "durable")),
+        ("choice", wf(30, "durable")),
+    ] {
+        match desc {
+            "start" => w.start = "notify".into(),
+            "next" => w.steps.get_mut("delay").unwrap().next = Some("notify".into()),
+            "catch" => {
+                w.steps.get_mut("dispatch").unwrap().catch = Some("notify".into());
+                w.steps.remove("dlq");
+            }
+            _ => w
+                .steps
+                .get_mut("route")
+                .unwrap()
+                .branches
+                .push("notify".into()),
+        }
+        assert!(
+            matches!(render_asl(&w), Err(SfnError::InvalidWorkflow(m)) if desc == "start" || m.contains("parallel branch")),
+            "inbound {desc} should fail"
+        );
+    }
     let mut bs = wf(30, "durable");
     bs.start = "missing".into();
     assert!(matches!(render_asl(&bs), Err(SfnError::InvalidWorkflow(_))));

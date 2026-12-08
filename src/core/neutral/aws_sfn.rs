@@ -107,6 +107,26 @@ fn compute_hash(mtype: &str, role: &str, def: &str) -> String {
         .to_string()
 }
 
+fn check_inbound(wf: &WorkflowModel, owned: &std::collections::BTreeSet<&str>) -> SfnResult<()> {
+    let jumps = wf.steps.values().flat_map(|s| {
+        let choice = (K::parse(&s.kind) == Some(K::Choice)).then_some(&s.branches);
+        s.next
+            .as_deref()
+            .into_iter()
+            .chain(s.catch.as_deref())
+            .chain(choice.into_iter().flatten().map(String::as_str))
+    });
+    if let Some(t) = std::iter::once(wf.start.as_str())
+        .chain(jumps)
+        .find(|t| owned.contains(t))
+    {
+        return Err(SfnError::InvalidWorkflow(format!(
+            "'{t}' is owned by a parallel branch and cannot be targeted from root"
+        )));
+    }
+    Ok(())
+}
+
 /// Render a validated [`WorkflowModel`] into canonical AWS Step Functions ASL JSON.
 pub fn render_asl(workflow: &WorkflowModel) -> SfnResult<Value> {
     validate_workflow_model(workflow)?;
@@ -117,6 +137,7 @@ pub fn render_asl(workflow: &WorkflowModel) -> SfnResult<Value> {
         .filter(|s| K::parse(&s.kind) == Some(K::Parallel))
         .flat_map(|s| s.branches.iter().map(String::as_str))
         .collect();
+    check_inbound(workflow, &branch_owned)?;
     let mut states = Obj::new();
     for (name, step) in &workflow.steps {
         if branch_owned.contains(name.as_str()) {
