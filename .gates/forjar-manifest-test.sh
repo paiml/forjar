@@ -5,6 +5,7 @@
 # live file-health check, and fail-closed cross-tool admission/render checks.
 
 set -euo pipefail
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
 export LC_ALL=C
 
 MANIFEST='.gates/gates.yaml'
@@ -470,6 +471,7 @@ check_stub_falsifiers() {
   cat >"${fstub_cargo}" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
 sub="${1:-}"
 arg2="${2:-}"
 if [[ "${arg2}" == '--version' ]]; then
@@ -638,6 +640,7 @@ check_wrapper_end_to_end() {
   cat >"${e2e_runner}" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
 work_dir=''
 budget='30'
 ran_file=''
@@ -901,13 +904,35 @@ main() {
     printf 'src/main.rs\n' >"${gr_changed}"
     printf 'manifest=%s\nchanged=%s\nprobe=ok\nphase=run\nexit=0\n' "${gr_pwd}/${MANIFEST}" "${gr_changed}" >"${gr_facts}"
     for gr_gid in build test lint file-health; do
-      sh .gates/gate-run.sh "${gr_gid}" "${gr_facts}" >"${gr_out}" 2>&1 || true
+      if ! sh .gates/gate-run.sh "${gr_gid}" "${gr_facts}" >"${gr_out}" 2>&1; then
+        :
+      fi
       if grep -Eq "^GATE ${gr_gid} PASS ok " "${gr_out}"; then
         ok "gate-run.sh accepts real .gates/gates.yaml for ${gr_gid} (PASS ok)"
       else
         fail "gate-run.sh refused real .gates/gates.yaml for ${gr_gid}"
       fi
     done
+
+    printf 'crates/forjar-agent/src/lib.rs\n' >"${gr_changed}"
+    for gr_gid in build test lint; do
+      if ! sh .gates/gate-run.sh "${gr_gid}" "${gr_facts}" >"${gr_out}" 2>&1; then
+        :
+      fi
+      if grep -Eq "^GATE ${gr_gid} PASS ok " "${gr_out}"; then
+        ok "gate-run.sh runs ${gr_gid} on crates-only diff (PASS ok)"
+      else
+        fail "gate-run.sh did not run ${gr_gid} on crates-only diff"
+      fi
+    done
+    if ! sh .gates/gate-run.sh file-health "${gr_facts}" >"${gr_out}" 2>&1; then
+      :
+    fi
+    if grep -Eq '^GATE file-health PASS na ' "${gr_out}"; then
+      ok 'gate-run.sh marks file-health PASS na on crates-only diff'
+    else
+      fail 'gate-run.sh did not mark file-health PASS na on crates-only diff'
+    fi
     rm -rf "${gr_dir:?}"
   fi
 
