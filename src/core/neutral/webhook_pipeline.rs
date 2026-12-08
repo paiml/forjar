@@ -147,17 +147,20 @@ pub fn receive_webhook(
     now_ms: u64,
     queue: &mut LocalQueueBroker,
 ) -> Result<TrimmedEnvelope, WebhookPipelineError> {
+    if cfg.secret.trim().is_empty() {
+        return Err(WebhookPipelineError::UnauthorizedSignature);
+    }
     if cfg.max_body_bytes == 0 || body.len() > cfg.max_body_bytes {
         return Err(invalid("body exceeds max_body_bytes or limit is zero"));
     }
     let sig =
-        hdr(headers, "x-hub-signature-256").ok_or(WebhookPipelineError::UnauthorizedSignature)?;
+        hdr(headers, "x-hub-signature-256")?.ok_or(WebhookPipelineError::UnauthorizedSignature)?;
     verify_github_signature(&cfg.secret, body, sig)
         .map_err(|_| WebhookPipelineError::UnauthorizedSignature)?;
-    let delivery_id = hdr(headers, "x-github-delivery")
+    let delivery_id = hdr(headers, "x-github-delivery")?
         .ok_or(WebhookPipelineError::MissingDeliveryId)?
         .to_string();
-    let event_type = hdr(headers, "x-github-event")
+    let event_type = hdr(headers, "x-github-event")?
         .ok_or_else(|| invalid("missing x-github-event"))?
         .to_string();
     let (repo, pr_number) = parse_repo_and_pr(body)?;
@@ -166,7 +169,7 @@ pub fn receive_webhook(
         event_type,
         repo,
         pr_number,
-        traceparent: hdr(headers, "traceparent").map(str::to_string),
+        traceparent: hdr(headers, "traceparent")?.map(str::to_string),
         received_at_ms: now_ms,
     };
     let encoded = serde_json::to_string(&env).map_err(|e| invalid(e.to_string()))?;
@@ -238,12 +241,20 @@ fn invalid(msg: impl Into<String>) -> WebhookPipelineError {
     WebhookPipelineError::InvalidPayload(msg.into())
 }
 
-fn hdr<'a>(headers: &'a BTreeMap<String, String>, name: &str) -> Option<&'a str> {
-    headers
+fn hdr<'a>(
+    headers: &'a BTreeMap<String, String>,
+    name: &str,
+) -> Result<Option<&'a str>, WebhookPipelineError> {
+    let mut matches = headers
         .iter()
-        .find(|(k, _)| k.eq_ignore_ascii_case(name))
+        .filter(|(k, _)| k.eq_ignore_ascii_case(name))
         .map(|(_, v)| v.trim())
-        .filter(|v| !v.is_empty())
+        .filter(|v| !v.is_empty());
+    let first = matches.next();
+    if matches.next().is_some() {
+        return Err(invalid(format!("duplicate header '{name}'")));
+    }
+    Ok(first)
 }
 
 fn parse_repo_and_pr(body: &[u8]) -> Result<(String, Option<u64>), WebhookPipelineError> {
@@ -406,6 +417,17 @@ mod tests {
         let rf_err = E::RefetchFailed("boom".into());
         assert_eq!(rf_err.http_status(), 502);
         assert!(ForjarError::from(rf_err).to_string().contains("boom"));
+        let mut dup_h = f.clone();
+        dup_h.headers.insert("X-GitHub-Event".into(), "push".into());
+        assert!(matches!(
+            receive_webhook(&c, &dup_h.headers, dup_h.body.as_bytes(), 1, &mut q),
+            Err(E::InvalidPayload(m)) if m.contains("duplicate header")
+        ));
+        c.secret.clear();
+        assert_eq!(
+            receive_webhook(&c, &f.headers, f.body.as_bytes(), 1, &mut q).unwrap_err(),
+            E::UnauthorizedSignature
+        );
         assert!(rf.refetch("paiml/forjar", "missing").is_err());
     }
 }
