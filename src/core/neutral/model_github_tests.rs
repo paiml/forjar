@@ -178,3 +178,70 @@ fn model_github_prs_events_checks_and_error_paths() {
     ];
     assert!(errs.iter().all(|e| !e.to_string().is_empty()));
 }
+
+#[test]
+fn model_github_error_arms_for_branch_head_close_and_retarget() {
+    let mut gh = ModelGitHub::new("app-secret-tok").expect("gh");
+    assert!(matches!(
+        gh.create_branch("nope/none", "b", "x"),
+        Err(E::RepoNotFound(_))
+    ));
+    gh.init_repo("paiml/forjar", "main", "base0").expect("init");
+    assert!(matches!(
+        gh.create_branch("paiml/forjar", "b", "missing"),
+        Err(E::CommitNotFound(_))
+    ));
+    assert!(matches!(
+        gh.update_pr_head("nope/none", 1, "base0"),
+        Err(E::RepoNotFound(_))
+    ));
+    assert!(matches!(
+        gh.update_pr_head("paiml/forjar", 1, "missing"),
+        Err(E::CommitNotFound(_))
+    ));
+    assert!(matches!(
+        gh.update_pr_head("paiml/forjar", 9, "base0"),
+        Err(E::PrNotFound(9))
+    ));
+    assert!(matches!(
+        gh.close_pr("nope/none", 1),
+        Err(E::RepoNotFound(_))
+    ));
+    assert!(matches!(
+        gh.close_pr("paiml/forjar", 9),
+        Err(E::PrNotFound(9))
+    ));
+    assert!(matches!(
+        gh.retarget_pr("nope/none", 1, "main"),
+        Err(E::RepoNotFound(_))
+    ));
+    let c1 = gh
+        .create_commit("paiml/forjar", "base0", "pr1")
+        .expect("c1");
+    let pr = gh
+        .open_pr("paiml/forjar", "PR", &c1, "main", None)
+        .expect("pr");
+    assert!(matches!(
+        gh.retarget_pr("paiml/forjar", pr, "release"),
+        Err(E::RefNotFound(_))
+    ));
+    assert!(matches!(
+        gh.retarget_pr("paiml/forjar", 9, "main"),
+        Err(E::PrNotFound(9))
+    ));
+    assert!(matches!(
+        gh.get_commit("paiml/forjar", "missing"),
+        Err(E::CommitNotFound(_))
+    ));
+    assert!(matches!(
+        gh.get_commit("nope/none", "base0"),
+        Err(E::RepoNotFound(_))
+    ));
+    assert_eq!(
+        gh.get_commit("paiml/forjar", &c1)
+            .expect("c")
+            .parent
+            .as_deref(),
+        Some("base0")
+    );
+}

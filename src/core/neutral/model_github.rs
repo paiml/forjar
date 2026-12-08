@@ -475,6 +475,17 @@ impl ModelGitHub {
             .ok_or_else(|| ModelGitHubError::RefNotFound(reference.into()))
     }
 
+    /// Look up a recorded commit (sha, parent, message) so callers can walk a chain.
+    pub fn get_commit(&self, repo: &str, sha: &str) -> ModelResult<&ModelCommit> {
+        let st = self
+            .repos
+            .get(repo)
+            .ok_or_else(|| ModelGitHubError::RepoNotFound(repo.into()))?;
+        st.commits
+            .get(sha)
+            .ok_or_else(|| ModelGitHubError::CommitNotFound(sha.into()))
+    }
+
     pub fn get_check(&self, repo: &str, sha: &str, check_name: &str) -> Option<CheckConclusion> {
         self.repos
             .get(repo)?

@@ -284,3 +284,62 @@ fn rejects_wrong_token_untested_sha_failed_check_cas_race_and_formats_errors() {
         assert!(!err.to_string().is_empty());
     }
 }
+
+#[test]
+fn pr_set_is_rederived_from_chain_dropped_or_altered_record_is_rejected() {
+    let (mut gh, prs) = setup();
+    let batch = build_batch_commit(&mut gh, "paiml/forjar", "main", &prs).expect("batch");
+    gh.set_check(
+        "paiml/forjar",
+        &batch.batch_sha,
+        "ci/gate",
+        CheckConclusion::Success,
+    )
+    .expect("chk");
+
+    // Rehydrated record drops PR 2, but batch_sha was built from [1, 2]. PR 2 is still open
+    // and at its batched head, so only the chain binding can reject this.
+    let mut dropped = batch.clone();
+    dropped.pr_numbers = vec![prs[0]];
+    dropped.pr_head_shas.remove(&prs[1]);
+    assert!(matches!(
+        verify_and_fast_forward(
+            &mut gh,
+            "tok-merge-app",
+            &dropped,
+            &batch.batch_sha,
+            &["ci/gate"]
+        ),
+        Err(E::InconsistentBatch(_))
+    ));
+    assert_eq!(gh.get_ref("paiml/forjar", "main").expect("ref"), "base0");
+
+    // Declared head for PR 1 replaced by PR 2's head: chain says otherwise.
+    let mut altered = batch.clone();
+    let head2 = batch.pr_head_shas[&prs[1]].clone();
+    altered.pr_head_shas.insert(prs[0], head2);
+    assert!(matches!(
+        verify_and_fast_forward(
+            &mut gh,
+            "tok-merge-app",
+            &altered,
+            &batch.batch_sha,
+            &["ci/gate"]
+        ),
+        Err(E::InconsistentBatch(_))
+    ));
+    assert_eq!(gh.get_ref("paiml/forjar", "main").expect("ref"), "base0");
+
+    // The honest record still fast-forwards.
+    assert_eq!(
+        verify_and_fast_forward(
+            &mut gh,
+            "tok-merge-app",
+            &batch,
+            &batch.batch_sha,
+            &["ci/gate"]
+        )
+        .expect("ff"),
+        batch.batch_sha
+    );
+}
