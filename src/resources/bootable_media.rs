@@ -1,0 +1,117 @@
+//! `bootable_media` target validation (#713): the pure checks on `media_device`.
+//!
+//! A target must be a whole-disk `/dev/disk/by-id/usb-*` path, on a removable
+//! disk or USB transport, with no mounted partition. Anything else is refused
+//! before a byte is written.
+
+/// Facts read from the host about the target disk (supplied by the caller).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MediaDiskFacts {
+    /// The kernel reports the disk as removable.
+    pub removable: bool,
+    /// The disk is attached over a USB transport.
+    pub usb_transport: bool,
+    /// Any partition of the disk is currently mounted.
+    pub has_mounted_partition: bool,
+}
+
+/// Validate the shape of a `media_device` path.
+pub fn validate_media_device_path(path: &str) -> Result<(), String> {
+    let Some(name) = path.strip_prefix("/dev/disk/by-id/") else {
+        return Err(format!(
+            "media_device {path}: must be a /dev/disk/by-id/usb-* path"
+        ));
+    };
+    if !name.starts_with("usb-") || name.contains('/') {
+        return Err(format!(
+            "media_device {path}: must be a /dev/disk/by-id/usb-* path"
+        ));
+    }
+    if is_partition_name(name) {
+        return Err(format!(
+            "media_device {path}: names a partition; use the whole disk"
+        ));
+    }
+    Ok(())
+}
+
+/// A by-id partition link ends in `-partN`.
+fn is_partition_name(name: &str) -> bool {
+    match name.rsplit_once("-part") {
+        Some((_, n)) => !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()),
+        None => false,
+    }
+}
+
+/// Validate the path and the disk facts together.
+pub fn validate_media_target(path: &str, facts: &MediaDiskFacts) -> Result<(), String> {
+    validate_media_device_path(path)?;
+    if !facts.removable && !facts.usb_transport {
+        return Err(format!(
+            "media_device {path}: disk is neither removable nor on a USB transport"
+        ));
+    }
+    if facts.has_mounted_partition {
+        return Err(format!(
+            "media_device {path}: a partition is mounted; unmount it first"
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const GOOD: &str = "/dev/disk/by-id/usb-SanDisk_Ultra_1234-0:0";
+
+    fn facts() -> MediaDiskFacts {
+        MediaDiskFacts {
+            removable: true,
+            usb_transport: true,
+            has_mounted_partition: false,
+        }
+    }
+
+    #[test]
+    fn accepts_whole_disk_usb_by_id() {
+        assert!(validate_media_device_path(GOOD).is_ok());
+        assert!(validate_media_target(GOOD, &facts()).is_ok());
+    }
+
+    #[test]
+    fn refuses_dev_sdx() {
+        assert!(validate_media_device_path("/dev/sdb").is_err());
+    }
+
+    #[test]
+    fn refuses_partition_path() {
+        let e = validate_media_device_path("/dev/disk/by-id/usb-SanDisk_Ultra_1234-0:0-part1")
+            .unwrap_err();
+        assert!(e.contains("partition"));
+    }
+
+    #[test]
+    fn refuses_non_usb_by_id() {
+        assert!(validate_media_device_path("/dev/disk/by-id/nvme-Samsung_980").is_err());
+        assert!(validate_media_device_path("/dev/disk/by-id/usb-x/../../sda").is_err());
+    }
+
+    #[test]
+    fn refuses_non_removable_non_usb_disk() {
+        let mut f = facts();
+        f.removable = false;
+        f.usb_transport = false;
+        assert!(validate_media_target(GOOD, &f).is_err());
+        f.usb_transport = true;
+        assert!(validate_media_target(GOOD, &f).is_ok());
+    }
+
+    #[test]
+    fn refuses_mounted_partition() {
+        let mut f = facts();
+        f.has_mounted_partition = true;
+        let e = validate_media_target(GOOD, &f).unwrap_err();
+        assert!(e.contains("mounted"));
+    }
+}
