@@ -6,7 +6,7 @@
 //! sealed journal as a consistency witness rather than an unverified cache, so resealed N22
 //! hotfix forgeries, allow-list removals, head moves, and stale bases can never bypass gates.
 
-use crate::core::neutral::model_github::{ModelGitHub, ModelGitHubError};
+use crate::core::neutral::model_github::{ModelEvent, ModelGitHub, ModelGitHubError};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -179,9 +179,16 @@ fn sort_rebuilt_entries(entries: &mut [RebuiltEntry]) {
 }
 
 fn index_label_events(gh: &ModelGitHub, repo: &str) -> (BTreeMap<u64, u64>, BTreeMap<u64, String>) {
+    index_label_event_slice(gh.events(), repo)
+}
+
+fn index_label_event_slice(
+    events: &[ModelEvent],
+    repo: &str,
+) -> (BTreeMap<u64, u64>, BTreeMap<u64, String>) {
     let mut queue_seqs = BTreeMap::new();
     let mut hotfix_requesters = BTreeMap::new();
-    for ev in gh.events() {
+    for ev in events {
         if ev.repo != repo {
             continue;
         }

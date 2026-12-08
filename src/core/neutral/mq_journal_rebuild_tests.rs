@@ -31,19 +31,9 @@ fn build_model() -> ModelGitHub {
         .expect("p6");
     gh.add_label("paiml/forjar", p6, QUEUE_LABEL, "dev")
         .expect("l6");
-    gh.add_label("paiml/forjar", p2, QUEUE_LABEL, "dev")
-        .expect("l2");
-    gh.add_label("paiml/forjar", p1, QUEUE_LABEL, "dev")
-        .expect("l1");
-    gh.add_label("paiml/forjar", p1, HOTFIX_LABEL, " Rogue-Bot ")
-        .expect("h1");
-    // Duplicate add_label while already labeled MUST NOT overwrite rogue-bot or reset FIFO seq
-    gh.add_label("paiml/forjar", p1, HOTFIX_LABEL, "arbiter-cop")
-        .expect("dup-h1");
-    gh.add_label("paiml/forjar", p2, QUEUE_LABEL, "dev")
-        .expect("dup-l2");
-    // Second repo emits allow-listed hotfix on the SAME PR number AFTER forjar's Rogue-Bot
-    // event: deleting `ev.repo != repo` would overwrite hotfix_requesters[p1] and flip hotfix=true!
+    // Second repo emits allow-listed hotfix on the SAME PR number BEFORE forjar's Rogue-Bot
+    // event: with first-labeler-wins, deleting `ev.repo != repo` lets paiml/other's
+    // arbiter-cop win hotfix_requesters[p1] and flip paiml/forjar PR #1 to hotfix=true!
     gh.init_repo("paiml/other", "main", "other0")
         .expect("other");
     let oc1 = gh
@@ -55,6 +45,19 @@ fn build_model() -> ModelGitHub {
     assert_eq!(op1, p1);
     gh.add_label("paiml/other", op1, HOTFIX_LABEL, "arbiter-cop")
         .expect("oh1");
+    gh.add_label("paiml/forjar", p2, QUEUE_LABEL, "dev")
+        .expect("l2");
+    gh.add_label("paiml/forjar", p1, QUEUE_LABEL, "dev")
+        .expect("l1");
+    gh.add_label("paiml/forjar", p1, HOTFIX_LABEL, " Rogue-Bot ")
+        .expect("h1");
+    // Duplicate add_label on ModelGitHub is a no-op (asserted by unchanged event count)
+    let ev_before_dup = gh.events().len();
+    gh.add_label("paiml/forjar", p1, HOTFIX_LABEL, "arbiter-cop")
+        .expect("dup-h1");
+    gh.add_label("paiml/forjar", p2, QUEUE_LABEL, "dev")
+        .expect("dup-l2");
+    assert_eq!(gh.events().len(), ev_before_dup);
     gh.add_label("paiml/forjar", p3, QUEUE_LABEL, "Arbiter-Cop")
         .expect("l3");
     gh.add_label("paiml/forjar", p3, HOTFIX_LABEL, " Arbiter-Cop ")
@@ -90,7 +93,7 @@ fn deleted_corrupt_bad_digest_and_resealed_forgeries_rebuild_identically() {
     assert!(!expected
         .entries
         .iter()
-        .any(|e| matches!(e.pr_number, 4 | 5 | 6)));
+        .any(|e| matches!(e.pr_number, 4..=6)));
     assert_eq!(expected.hotfix_denials, vec![(1, "rogue-bot".into())]);
 
     let sealed = JournalEnvelope::seal(expected.clone());
@@ -280,6 +283,74 @@ fn base_move_unlabel_relabel_blank_actor_and_error_diagnostics() {
     sort_rebuilt_entries(&mut mixed);
     let sorted_prs: Vec<u64> = mixed.iter().map(|e| e.pr_number).collect();
     assert_eq!(sorted_prs, vec![20, 3, 10]);
+
+    // Direct unit test of index_label_event_slice: injected duplicate labeled events keep
+    // first labeler/seq, malformed/non-queue subjects are ignored, and resolve_hotfix(None)
+    // records "<unknown>" denial
+    let synth = vec![
+        ModelEvent {
+            seq: 1,
+            repo: "paiml/forjar".into(),
+            kind: "pull_request.labeled".into(),
+            actor: "dev".into(),
+            subject: "#1:merge-queue".into(),
+        },
+        ModelEvent {
+            seq: 2,
+            repo: "paiml/forjar".into(),
+            kind: "pull_request.labeled".into(),
+            actor: "late-dev".into(),
+            subject: "#1:merge-queue".into(),
+        },
+        ModelEvent {
+            seq: 3,
+            repo: "paiml/forjar".into(),
+            kind: "pull_request.labeled".into(),
+            actor: "rogue".into(),
+            subject: "#1:hotfix".into(),
+        },
+        ModelEvent {
+            seq: 4,
+            repo: "paiml/forjar".into(),
+            kind: "pull_request.labeled".into(),
+            actor: "arbiter-cop".into(),
+            subject: "#1:hotfix".into(),
+        },
+        ModelEvent {
+            seq: 5,
+            repo: "paiml/forjar".into(),
+            kind: "pull_request.labeled".into(),
+            actor: "dev".into(),
+            subject: "#1:other-label".into(),
+        },
+        ModelEvent {
+            seq: 6,
+            repo: "paiml/forjar".into(),
+            kind: "pull_request.labeled".into(),
+            actor: "dev".into(),
+            subject: "#notnum:hotfix".into(),
+        },
+        ModelEvent {
+            seq: 7,
+            repo: "paiml/forjar".into(),
+            kind: "pull_request.labeled".into(),
+            actor: "dev".into(),
+            subject: "no-hash".into(),
+        },
+    ];
+    let (s_seqs, s_hf) = index_label_event_slice(&synth, "paiml/forjar");
+    assert_eq!(s_seqs.get(&1), Some(&1));
+    assert_eq!(s_hf.get(&1).map(String::as_str), Some("rogue"));
+    let allowed_set: BTreeSet<String> = ["arbiter-cop".to_owned()].into_iter().collect();
+    let mut none_denials = Vec::new();
+    assert!(!resolve_hotfix(
+        99,
+        true,
+        None,
+        &allowed_set,
+        &mut none_denials
+    ));
+    assert_eq!(none_denials, vec![(99, "<unknown>".to_owned())]);
 
     assert!(matches!(
         rebuild_from_model_github(&gh, "paiml/missing", "main", actors),
