@@ -37,7 +37,14 @@ fn build_model() -> ModelGitHub {
         .expect("p6");
     gh.add_label("paiml/forjar", p6, QUEUE_LABEL, "dev")
         .expect("l6");
-    // Second repo where allow-listed arbiter-cop labels PR #1 hotfix (must NOT leak into paiml/forjar)
+    gh.add_label("paiml/forjar", p2, QUEUE_LABEL, "dev")
+        .expect("l2");
+    gh.add_label("paiml/forjar", p1, QUEUE_LABEL, "dev")
+        .expect("l1");
+    gh.add_label("paiml/forjar", p1, HOTFIX_LABEL, " Rogue-Bot ")
+        .expect("h1");
+    // Second repo emits allow-listed hotfix on the SAME PR number AFTER forjar's Rogue-Bot
+    // event: deleting `ev.repo != repo` would overwrite hotfix_requesters[p1] and flip hotfix=true!
     gh.init_repo("paiml/other", "main", "other0")
         .expect("other");
     let oc1 = gh
@@ -46,14 +53,9 @@ fn build_model() -> ModelGitHub {
     let op1 = gh
         .open_pr("paiml/other", "OP1", &oc1, "main", Some("PMAT-1579"))
         .expect("op1");
+    assert_eq!(op1, p1);
     gh.add_label("paiml/other", op1, HOTFIX_LABEL, "arbiter-cop")
         .expect("oh1");
-    gh.add_label("paiml/forjar", p2, QUEUE_LABEL, "dev")
-        .expect("l2");
-    gh.add_label("paiml/forjar", p1, QUEUE_LABEL, "dev")
-        .expect("l1");
-    gh.add_label("paiml/forjar", p1, HOTFIX_LABEL, " Rogue-Bot ")
-        .expect("h1");
     gh.add_label("paiml/forjar", p3, QUEUE_LABEL, "Arbiter-Cop")
         .expect("l3");
     gh.add_label("paiml/forjar", p3, HOTFIX_LABEL, " Arbiter-Cop ")
@@ -230,6 +232,39 @@ fn base_move_unlabel_relabel_blank_actor_and_error_diagnostics() {
     let (q_seqs, hf_reqs) = index_label_events(&gh, "paiml/forjar");
     assert!(!q_seqs.contains_key(&3));
     assert!(!hf_reqs.contains_key(&3));
+
+    // Unlogged PRs default to labeled_seq = u64::MAX and sort after logged PRs, tied by pr_number
+    let mut seq_map = BTreeMap::new();
+    seq_map.insert(20, 5);
+    assert_eq!(labeled_seq_for(&seq_map, 20), 5);
+    assert_eq!(labeled_seq_for(&seq_map, 10), u64::MAX);
+    assert_eq!(labeled_seq_for(&seq_map, 3), u64::MAX);
+    let mut mixed = vec![
+        RebuiltEntry {
+            pr_number: 10,
+            head_sha: "s10".into(),
+            hotfix: false,
+            labeled_seq: labeled_seq_for(&seq_map, 10),
+            pmat_ticket: "PMAT-1579".into(),
+        },
+        RebuiltEntry {
+            pr_number: 3,
+            head_sha: "s3".into(),
+            hotfix: false,
+            labeled_seq: labeled_seq_for(&seq_map, 3),
+            pmat_ticket: "PMAT-1579".into(),
+        },
+        RebuiltEntry {
+            pr_number: 20,
+            head_sha: "s20".into(),
+            hotfix: false,
+            labeled_seq: labeled_seq_for(&seq_map, 20),
+            pmat_ticket: "PMAT-1579".into(),
+        },
+    ];
+    sort_rebuilt_entries(&mut mixed);
+    let sorted_prs: Vec<u64> = mixed.iter().map(|e| e.pr_number).collect();
+    assert_eq!(sorted_prs, vec![20, 3, 10]);
 
     assert!(matches!(
         rebuild_from_model_github(&gh, "paiml/missing", "main", actors),

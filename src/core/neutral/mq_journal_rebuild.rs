@@ -128,9 +128,7 @@ pub fn rebuild_from_model_github(
             &allowed,
             &mut hotfix_denials,
         );
-        // PRs labeled before the event log began have no recorded labeled_seq; default to
-        // u64::MAX so they sort deterministically after logged entries (tie-broken by pr_number).
-        let labeled_seq = queue_seqs.get(&pr.number).copied().unwrap_or(u64::MAX);
+        let labeled_seq = labeled_seq_for(&queue_seqs, pr.number);
         entries.push(RebuiltEntry {
             pr_number: pr.number,
             head_sha: pr.head_sha.clone(),
@@ -139,7 +137,7 @@ pub fn rebuild_from_model_github(
             pmat_ticket: ticket.to_owned(),
         });
     }
-    entries.sort_by_key(|e| (!e.hotfix, e.labeled_seq, e.pr_number));
+    sort_rebuilt_entries(&mut entries);
     hotfix_denials.sort();
     Ok(RebuiltQueue {
         repo: repo.to_owned(),
@@ -148,6 +146,16 @@ pub fn rebuild_from_model_github(
         entries,
         hotfix_denials,
     })
+}
+
+/// Return the logged `labeled_seq` for `pr`, defaulting to `u64::MAX` for PRs labeled before
+/// the event log began so they sort deterministically after logged entries (tied by `pr_number`).
+fn labeled_seq_for(queue_seqs: &BTreeMap<u64, u64>, pr: u64) -> u64 {
+    queue_seqs.get(&pr).copied().unwrap_or(u64::MAX)
+}
+
+fn sort_rebuilt_entries(entries: &mut [RebuiltEntry]) {
+    entries.sort_by_key(|e| (!e.hotfix, e.labeled_seq, e.pr_number));
 }
 
 fn index_label_events(gh: &ModelGitHub, repo: &str) -> (BTreeMap<u64, u64>, BTreeMap<u64, String>) {
