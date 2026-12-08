@@ -1,6 +1,10 @@
 //! FJ-SERVERLESS-001 M04: merge-queue batch commit builder and App-token fast-forward
 //! operations against [`ModelGitHub`], enforcing C-14 (tested SHA == pushed SHA) and
-//! C-18 (live PR head unchanged at merge time).
+//! C-18 (live PR head, open state, and base_ref unchanged at merge time).
+//!
+//! Model abstraction note: [`ModelGitHub::create_commit`] records a single-parent commit
+//! chain referencing each PR's head SHA in the commit message rather than full multi-parent
+//! Git tree merges; real Git merge-tree construction lives in the live git adapter.
 
 use crate::core::neutral::model_github::{CheckConclusion, ModelGitHub, ModelGitHubError, PrState};
 use serde::{Deserialize, Serialize};
@@ -23,6 +27,7 @@ pub struct BatchCommit {
 pub enum BatchBuilderError {
     EmptyBatch,
     DuplicatePr(u64),
+    InconsistentBatch(String),
     NoRequiredChecks,
     PrNotOpen {
         pr: u64,
@@ -61,6 +66,7 @@ impl fmt::Display for BatchBuilderError {
         match self {
             Self::EmptyBatch => write!(f, "cannot build merge-queue batch with zero PRs"),
             Self::DuplicatePr(pr) => write!(f, "duplicate PR #{pr} in merge-queue batch"),
+            Self::InconsistentBatch(msg) => write!(f, "inconsistent batch record: {msg}"),
             Self::NoRequiredChecks => {
                 write!(f, "fast-forward requires at least one required check")
             }
@@ -118,6 +124,7 @@ pub fn build_batch_commit(
         }
     }
     let base_sha = gh.get_ref(repo, base_ref)?.to_owned();
+    let mut ordered_heads = Vec::with_capacity(pr_numbers.len());
     let mut pr_head_shas = BTreeMap::new();
     for &pr_num in pr_numbers {
         let pr = gh.get_pr(repo, pr_num)?;
@@ -134,11 +141,11 @@ pub fn build_batch_commit(
                 actual: pr.base_ref.clone(),
             });
         }
+        ordered_heads.push((pr_num, pr.head_sha.clone()));
         pr_head_shas.insert(pr_num, pr.head_sha.clone());
     }
     let mut tip = base_sha.clone();
-    for &pr_num in pr_numbers {
-        let head = &pr_head_shas[&pr_num];
+    for (pr_num, head) in ordered_heads {
         let msg = format!("mq-batch: merge #{pr_num} ({head}) into {base_ref}");
         tip = gh.create_commit(repo, &tip, &msg)?;
     }
@@ -152,31 +159,42 @@ pub fn build_batch_commit(
     })
 }
 
-/// Enforce C-14 (`tested_sha == batch.batch_sha`), C-18 (every PR still open at tested head),
-/// and green required checks, then fast-forward `base_ref` using the merge App `token` with
-/// compare-and-swap on `batch.base_sha`. Returns the pushed SHA.
-pub fn verify_and_fast_forward(
-    gh: &mut ModelGitHub,
-    token: &str,
-    batch: &BatchCommit,
-    tested_sha: &str,
-    required_checks: &[&str],
-) -> Result<String, BatchBuilderError> {
-    if required_checks.is_empty() {
-        return Err(BatchBuilderError::NoRequiredChecks);
+fn validate_batch_consistency(batch: &BatchCommit) -> Result<(), BatchBuilderError> {
+    if batch.pr_numbers.is_empty() {
+        return Err(BatchBuilderError::EmptyBatch);
     }
-    if tested_sha != batch.batch_sha {
-        return Err(BatchBuilderError::TestedShaMismatch {
-            batch_sha: batch.batch_sha.clone(),
-            tested_sha: tested_sha.to_owned(),
-        });
+    let mut seen = BTreeSet::new();
+    for &pr in &batch.pr_numbers {
+        if !seen.insert(pr) {
+            return Err(BatchBuilderError::DuplicatePr(pr));
+        }
     }
-    for (&pr_num, expected_head) in &batch.pr_head_shas {
+    let map_keys: BTreeSet<u64> = batch.pr_head_shas.keys().copied().collect();
+    if seen != map_keys {
+        return Err(BatchBuilderError::InconsistentBatch(
+            "pr_numbers and pr_head_shas keys disagree".into(),
+        ));
+    }
+    Ok(())
+}
+
+fn check_live_prs(gh: &ModelGitHub, batch: &BatchCommit) -> Result<(), BatchBuilderError> {
+    for &pr_num in &batch.pr_numbers {
+        let expected_head = batch.pr_head_shas.get(&pr_num).ok_or_else(|| {
+            BatchBuilderError::InconsistentBatch(format!("missing head_sha for PR #{pr_num}"))
+        })?;
         let live = gh.get_pr(&batch.repo, pr_num)?;
         if live.state != PrState::Open {
             return Err(BatchBuilderError::PrNotOpen {
                 pr: pr_num,
                 state: live.state,
+            });
+        }
+        if live.base_ref != batch.base_ref {
+            return Err(BatchBuilderError::BaseRefMismatch {
+                pr: pr_num,
+                expected: batch.base_ref.clone(),
+                actual: live.base_ref.clone(),
             });
         }
         if &live.head_sha != expected_head {
@@ -187,8 +205,20 @@ pub fn verify_and_fast_forward(
             });
         }
     }
+    Ok(())
+}
+
+fn check_required_green(
+    gh: &ModelGitHub,
+    repo: &str,
+    tested_sha: &str,
+    required_checks: &[&str],
+) -> Result<(), BatchBuilderError> {
+    if required_checks.is_empty() {
+        return Err(BatchBuilderError::NoRequiredChecks);
+    }
     for &check in required_checks {
-        let conclusion = gh.get_check(&batch.repo, tested_sha, check);
+        let conclusion = gh.get_check(repo, tested_sha, check);
         if conclusion != Some(CheckConclusion::Success) {
             return Err(BatchBuilderError::RequiredCheckNotGreen {
                 sha: tested_sha.to_owned(),
@@ -197,6 +227,28 @@ pub fn verify_and_fast_forward(
             });
         }
     }
+    Ok(())
+}
+
+/// Enforce C-14 (`tested_sha == batch.batch_sha == pushed_sha`), C-18 (every PR still open,
+/// targeting `batch.base_ref`, at tested head), and green required checks, then fast-forward
+/// `base_ref` using the merge App `token` with CAS on `batch.base_sha`. Returns the pushed SHA.
+pub fn verify_and_fast_forward(
+    gh: &mut ModelGitHub,
+    token: &str,
+    batch: &BatchCommit,
+    tested_sha: &str,
+    required_checks: &[&str],
+) -> Result<String, BatchBuilderError> {
+    validate_batch_consistency(batch)?;
+    if tested_sha != batch.batch_sha {
+        return Err(BatchBuilderError::TestedShaMismatch {
+            batch_sha: batch.batch_sha.clone(),
+            tested_sha: tested_sha.to_owned(),
+        });
+    }
+    check_live_prs(gh, batch)?;
+    check_required_green(gh, &batch.repo, tested_sha, required_checks)?;
     gh.fast_forward_ref(
         token,
         &batch.repo,
@@ -205,162 +257,15 @@ pub fn verify_and_fast_forward(
         tested_sha,
     )?;
     let pushed = gh.get_ref(&batch.repo, &batch.base_ref)?.to_owned();
+    if pushed != tested_sha {
+        return Err(BatchBuilderError::TestedShaMismatch {
+            batch_sha: pushed,
+            tested_sha: tested_sha.to_owned(),
+        });
+    }
     Ok(pushed)
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{BatchBuilderError as E, *};
-
-    fn setup() -> (ModelGitHub, Vec<u64>) {
-        let mut gh = ModelGitHub::new("tok-merge-app").expect("gh");
-        gh.init_repo("paiml/forjar", "main", "base0").expect("init");
-        let c1 = gh
-            .create_commit("paiml/forjar", "base0", "pr1")
-            .expect("c1");
-        let c2 = gh
-            .create_commit("paiml/forjar", "base0", "pr2")
-            .expect("c2");
-        let p1 = gh
-            .open_pr("paiml/forjar", "PR 1", &c1, "main", Some("PMAT-1579"))
-            .expect("p1");
-        let p2 = gh
-            .open_pr("paiml/forjar", "PR 2", &c2, "main", Some("PMAT-1579"))
-            .expect("p2");
-        (gh, vec![p1, p2])
-    }
-
-    #[test]
-    fn c14_tested_sha_equals_pushed_sha_on_model_github() {
-        let (mut gh, prs) = setup();
-        let batch = build_batch_commit(&mut gh, "paiml/forjar", "main", &prs).expect("batch");
-        gh.set_check(
-            "paiml/forjar",
-            &batch.batch_sha,
-            "ci/gate",
-            CheckConclusion::Success,
-        )
-        .expect("chk1");
-        gh.set_check(
-            "paiml/forjar",
-            &batch.batch_sha,
-            "gate",
-            CheckConclusion::Success,
-        )
-        .expect("chk2");
-        let pushed = verify_and_fast_forward(
-            &mut gh,
-            "tok-merge-app",
-            &batch,
-            &batch.batch_sha,
-            &["ci/gate", "gate"],
-        )
-        .expect("ff");
-        assert_eq!(pushed, batch.batch_sha);
-        assert_eq!(
-            gh.get_ref("paiml/forjar", "main").expect("ref"),
-            batch.batch_sha
-        );
-    }
-
-    #[test]
-    fn rejects_wrong_token_untested_sha_red_check_cas_race_and_invalid_batches() {
-        let (mut gh, prs) = setup();
-        assert_eq!(
-            build_batch_commit(&mut gh, "paiml/forjar", "main", &[]),
-            Err(E::EmptyBatch)
-        );
-        assert_eq!(
-            build_batch_commit(&mut gh, "paiml/forjar", "main", &[1, 1]),
-            Err(E::DuplicatePr(1))
-        );
-        let batch = build_batch_commit(&mut gh, "paiml/forjar", "main", &prs).expect("batch");
-        assert_eq!(
-            verify_and_fast_forward(&mut gh, "tok-merge-app", &batch, &batch.batch_sha, &[]),
-            Err(E::NoRequiredChecks)
-        );
-        assert!(matches!(
-            verify_and_fast_forward(&mut gh, "tok-merge-app", &batch, "other-sha", &["ci/gate"]),
-            Err(E::TestedShaMismatch { .. })
-        ));
-        assert!(matches!(
-            verify_and_fast_forward(
-                &mut gh,
-                "tok-merge-app",
-                &batch,
-                &batch.batch_sha,
-                &["ci/gate"]
-            ),
-            Err(E::RequiredCheckNotGreen {
-                conclusion: None,
-                ..
-            })
-        ));
-        gh.set_check(
-            "paiml/forjar",
-            &batch.batch_sha,
-            "ci/gate",
-            CheckConclusion::Success,
-        )
-        .expect("chk");
-        // Wrong App token rejected
-        assert!(matches!(
-            verify_and_fast_forward(
-                &mut gh,
-                "wrong-token",
-                &batch,
-                &batch.batch_sha,
-                &["ci/gate"]
-            ),
-            Err(E::GitHub(ModelGitHubError::Unauthorized(_)))
-        ));
-        // Out-of-band push to main triggers CAS mismatch
-        let race = gh
-            .create_commit("paiml/forjar", "base0", "race")
-            .expect("race");
-        gh.fast_forward_ref("tok-merge-app", "paiml/forjar", "main", "base0", &race)
-            .expect("race-ff");
-        assert!(matches!(
-            verify_and_fast_forward(
-                &mut gh,
-                "tok-merge-app",
-                &batch,
-                &batch.batch_sha,
-                &["ci/gate"]
-            ),
-            Err(E::GitHub(ModelGitHubError::CasMismatch { .. }))
-        ));
-        // Display coverage
-        for err in [
-            E::EmptyBatch,
-            E::DuplicatePr(1),
-            E::NoRequiredChecks,
-            E::PrNotOpen {
-                pr: 1,
-                state: PrState::Closed,
-            },
-            E::BaseRefMismatch {
-                pr: 1,
-                expected: "main".into(),
-                actual: "dev".into(),
-            },
-            E::HeadMoved {
-                pr: 1,
-                expected: "a".into(),
-                actual: "b".into(),
-            },
-            E::RequiredCheckNotGreen {
-                sha: "s".into(),
-                check: "c".into(),
-                conclusion: None,
-            },
-            E::TestedShaMismatch {
-                batch_sha: "a".into(),
-                tested_sha: "b".into(),
-            },
-            E::GitHub(ModelGitHubError::PrNotFound(1)),
-        ] {
-            assert!(!err.to_string().is_empty());
-        }
-    }
-}
+#[path = "mq_batch_builder_tests.rs"]
+mod tests;
