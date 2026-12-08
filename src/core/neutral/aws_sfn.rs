@@ -7,7 +7,7 @@ use crate::core::types::PlanAction;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::cell::{Cell, RefCell};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 /// Typed error taxonomy for Step Functions rendering and apply operations.
@@ -107,7 +107,23 @@ fn compute_hash(mtype: &str, role: &str, def: &str) -> String {
         .to_string()
 }
 
-fn check_inbound(wf: &WorkflowModel, owned: &std::collections::BTreeSet<&str>) -> SfnResult<()> {
+fn collect_branch_owned(wf: &WorkflowModel) -> SfnResult<BTreeSet<&str>> {
+    let mut owned = BTreeSet::new();
+    for s in wf.steps.values() {
+        if K::parse(&s.kind) == Some(K::Parallel) {
+            for b in &s.branches {
+                if !owned.insert(b.as_str()) {
+                    return Err(SfnError::InvalidWorkflow(format!(
+                        "parallel branch '{b}' claimed more than once"
+                    )));
+                }
+            }
+        }
+    }
+    Ok(owned)
+}
+
+fn check_inbound(wf: &WorkflowModel, owned: &BTreeSet<&str>) -> SfnResult<()> {
     let jumps = wf.steps.values().flat_map(|s| {
         let choice = (K::parse(&s.kind) == Some(K::Choice)).then_some(&s.branches);
         s.next
@@ -131,12 +147,7 @@ fn check_inbound(wf: &WorkflowModel, owned: &std::collections::BTreeSet<&str>) -
 pub fn render_asl(workflow: &WorkflowModel) -> SfnResult<Value> {
     validate_workflow_model(workflow)?;
     let mtype = machine_type_for(&workflow.wf_class)?;
-    let branch_owned: std::collections::BTreeSet<&str> = workflow
-        .steps
-        .values()
-        .filter(|s| K::parse(&s.kind) == Some(K::Parallel))
-        .flat_map(|s| s.branches.iter().map(String::as_str))
-        .collect();
+    let branch_owned = collect_branch_owned(workflow)?;
     check_inbound(workflow, &branch_owned)?;
     let mut states = Obj::new();
     for (name, step) in &workflow.steps {
@@ -165,6 +176,19 @@ fn render_step(
 ) -> SfnResult<Value> {
     let kind = K::parse(&step.kind)
         .ok_or_else(|| SfnError::InvalidWorkflow(format!("unsupported kind '{}'", step.kind)))?;
+    let has_policy = step.retry_max.is_some() || step.catch.is_some();
+    if matches!(kind, K::Wait | K::Pass | K::Choice) && has_policy {
+        return Err(SfnError::InvalidWorkflow(format!(
+            "step '{name}' ({}) does not support retry_max/catch",
+            step.kind
+        )));
+    }
+    if matches!(kind, K::Pass | K::Choice | K::Parallel) && step.timeout_s.is_some() {
+        return Err(SfnError::InvalidWorkflow(format!(
+            "step '{name}' ({}) does not support timeout_s",
+            step.kind
+        )));
+    }
     let mut s = match kind {
         K::Task | K::Callback => task_obj(name, step, kind == K::Callback, mtype)?,
         K::Wait => wait_obj(name, step)?,
@@ -219,9 +243,10 @@ fn parallel_obj(
             .next
             .as_deref()
             .is_some_and(|n| Some(n) != step.next.as_deref());
-        if bad_next || target.catch.is_some() || K::parse(&target.kind) == Some(K::Choice) {
+        let bad_kind = matches!(K::parse(&target.kind), Some(K::Choice | K::Parallel));
+        if bad_next || target.catch.is_some() || bad_kind {
             return Err(SfnError::InvalidWorkflow(format!(
-                "parallel branch '{b}' cannot jump outside branch scope"
+                "parallel branch '{b}' must be a single non-branching leaf step"
             )));
         }
         let scoped = format!("{parent}::{b}");
@@ -266,6 +291,11 @@ fn task_obj(name: &str, step: &ModelStep, cb: bool, mtype: &str) -> SfnResult<Ob
         s.insert("OutputPath".into(), json!("$.Payload"));
     }
     if let Some(t) = step.timeout_s {
+        if t == 0 {
+            return Err(SfnError::InvalidWorkflow(format!(
+                "task '{name}' timeout_s must be > 0"
+            )));
+        }
         s.insert("TimeoutSeconds".into(), json!(t));
     }
     attach_policy(step, &mut s);

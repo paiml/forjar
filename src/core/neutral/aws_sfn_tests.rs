@@ -12,6 +12,10 @@ fn golden_deterministic_asl_and_validation() {
     let got = serde_json::to_string(&render_asl(&wf(30, "durable")).unwrap()).unwrap();
     let expected = r#"{"Comment":"forjar: router","StartAt":"dispatch","States":{"delay":{"Next":"done","Seconds":5,"Type":"Wait"},"dispatch":{"Catch":[{"ErrorEquals":["States.ALL"],"Next":"dlq"}],"Next":"route","OutputPath":"$.Payload","Parameters":{"FunctionName":"dispatch","Payload.$":"$"},"Resource":"arn:aws:states:::lambda:invoke","Retry":[{"BackoffRate":2.0,"ErrorEquals":["States.ALL"],"IntervalSeconds":2,"MaxAttempts":3}],"TimeoutSeconds":30,"Type":"Task"},"dlq":{"End":true,"Type":"Pass"},"done":{"End":true,"Type":"Pass"},"fanout":{"Branches":[{"StartAt":"fanout::notify","States":{"fanout::notify":{"End":true,"Parameters":{"FunctionName":"notify","Payload":{"TaskToken.$":"$$.Task.Token","input.$":"$"}},"Resource":"arn:aws:states:::lambda:invoke.waitForTaskToken","Type":"Task"}}}],"Next":"done","Type":"Parallel"},"route":{"Choices":[{"Next":"fanout","StringEquals":"fanout","Variable":"$.branch"},{"Next":"delay","StringEquals":"delay","Variable":"$.branch"}],"Default":"done","Type":"Choice"}},"TimeoutSeconds":300}"#;
     assert_eq!(got, expected);
+}
+
+#[test]
+fn validation_and_inbound_branch_guards() {
     assert!(matches!(
         render_asl(&wf(30, "short")),
         Err(SfnError::InvalidWorkflow(m)) if m.to_lowercase().contains("durable")
@@ -26,22 +30,54 @@ fn golden_deterministic_asl_and_validation() {
     bad_branch.steps.get_mut("notify").unwrap().catch = Some("dlq".into());
     assert!(matches!(
         render_asl(&bad_branch),
-        Err(SfnError::InvalidWorkflow(m)) if m.contains("branch scope")
+        Err(SfnError::InvalidWorkflow(m)) if m.contains("leaf step")
     ));
     let mut bad_bnext = wf(30, "durable");
     bad_bnext.steps.get_mut("notify").unwrap().next = Some("dlq".into());
     assert!(matches!(
         render_asl(&bad_bnext),
-        Err(SfnError::InvalidWorkflow(m)) if m.contains("branch scope")
+        Err(SfnError::InvalidWorkflow(m)) if m.contains("leaf step")
+    ));
+    let mut dup_b = wf(30, "durable");
+    dup_b
+        .steps
+        .get_mut("fanout")
+        .unwrap()
+        .branches
+        .push("notify".into());
+    assert!(matches!(
+        render_asl(&dup_b),
+        Err(SfnError::InvalidWorkflow(m)) if m.contains("more than once")
+    ));
+    let mut bad_pol = wf(30, "durable");
+    bad_pol.steps.get_mut("delay").unwrap().retry_max = Some(2);
+    assert!(matches!(
+        render_asl(&bad_pol),
+        Err(SfnError::InvalidWorkflow(m)) if m.contains("retry_max/catch")
+    ));
+    let mut bad_zero = wf(0, "durable");
+    bad_zero.steps.get_mut("dispatch").unwrap().timeout_s = Some(0);
+    assert!(matches!(
+        render_asl(&bad_zero),
+        Err(SfnError::InvalidWorkflow(m)) if m.contains("timeout")
+    ));
+}
+
+#[test]
+fn inbound_branch_target_guards() {
+    let mut start_in = wf(30, "durable");
+    start_in.start = "notify".into();
+    let owned = std::collections::BTreeSet::from(["notify"]);
+    assert!(matches!(
+        check_inbound(&start_in, &owned),
+        Err(SfnError::InvalidWorkflow(m)) if m.contains("owned by a parallel branch")
     ));
     for (desc, mut w) in [
-        ("start", wf(30, "durable")),
         ("next", wf(30, "durable")),
         ("catch", wf(30, "durable")),
         ("choice", wf(30, "durable")),
     ] {
         match desc {
-            "start" => w.start = "notify".into(),
             "next" => w.steps.get_mut("delay").unwrap().next = Some("notify".into()),
             "catch" => {
                 w.steps.get_mut("dispatch").unwrap().catch = Some("notify".into());
@@ -55,7 +91,7 @@ fn golden_deterministic_asl_and_validation() {
                 .push("notify".into()),
         }
         assert!(
-            matches!(render_asl(&w), Err(SfnError::InvalidWorkflow(m)) if desc == "start" || m.contains("parallel branch")),
+            matches!(render_asl(&w), Err(SfnError::InvalidWorkflow(m)) if m.contains("owned by a parallel branch")),
             "inbound {desc} should fail"
         );
     }
