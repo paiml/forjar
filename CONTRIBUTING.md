@@ -34,6 +34,7 @@ All contributions must pass:
 3. Ensure all quality gates pass
 4. Update CHANGELOG.md with your changes
 5. Submit a pull request with a clear description
+6. **Name the roadmap ticket** (`PMAT-<n>`, a row of `docs/roadmaps/roadmap.yaml`) in the branch name, the PR title or the PR body, in upper case as written, e.g. `feat/PMAT-225-release-goal` or `fix: ... (PMAT-225)`. Release gate T (`scripts/dogfood/tagged.sh`) links every merged PR to the release it shipped in through that id; a PR that names none fails it ("name no roadmap ticket in branch, title or body"). A GitHub issue number (`#1234`) is not a roadmap ticket; if the work has no row, add one with `pmat work`, or declare an alias with `scripts/release-goal.sh alias STRAY OWNER`. Branch and title are read first, then the body.
 
 ## Filing Tickets
 
