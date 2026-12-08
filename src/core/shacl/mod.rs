@@ -10,6 +10,7 @@ pub mod ntriples;
 pub mod shapes_aws;
 pub mod shapes_n01_n06;
 pub mod shapes_n07_n12;
+pub mod shapes_n18_n23;
 
 pub const RDF_TYPE: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
 pub const XSD_STRING: &str = "http://www.w3.org/2001/XMLSchema#string";
