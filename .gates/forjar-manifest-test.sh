@@ -612,6 +612,101 @@ check_render_tool() {
   fi
 }
 
+check_wrapper_end_to_end() {
+  local e2e_root=''
+  local e2e_repo=''
+  local e2e_runner=''
+  local out_pass=''
+  local out_fail=''
+  local base_sha=''
+  local head_pass=''
+  local head_fail=''
+  local vline=''
+
+  TMP_DIR="${TMP_DIR:-$(mktemp -d)}"
+  e2e_root="${TMP_DIR}/wrapper-e2e"
+  e2e_repo="${e2e_root}/repo"
+  e2e_runner="${e2e_root}/sandbox-runner.sh"
+  out_pass="${e2e_root}/verdict-pass.txt"
+  out_fail="${e2e_root}/verdict-fail.txt"
+
+  mkdir -p "${e2e_repo}/.gates" "${e2e_repo}/src"
+  cp .gates/gates.yaml "${e2e_repo}/.gates/gates.yaml"
+  cp .gates/run-file-health.sh "${e2e_repo}/.gates/run-file-health.sh"
+  chmod +x "${e2e_repo}/.gates/run-file-health.sh"
+
+  cat >"${e2e_runner}" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+work_dir=''
+budget='30'
+ran_file=''
+while [[ "$#" -gt 0 ]]; do
+  case "$1" in
+    --work-dir) work_dir="$2"; shift 2 ;;
+    --budget) budget="$2"; shift 2 ;;
+    --ran-file) ran_file="$2"; shift 2 ;;
+    --gate | --shard | --scope | --head-copies) shift 2 ;;
+    --) shift; break ;;
+    *) shift ;;
+  esac
+done
+cmd="$1"
+printf '1\n' >"${ran_file}"
+cd "${work_dir}" || exit 2
+read -r -a cmd_argv <<<"${cmd}"
+if timeout "${budget}" "${cmd_argv[@]}"; then
+  exit 0
+else
+  exit $?
+fi
+EOF
+  chmod +x "${e2e_runner}"
+
+  git init --quiet "${e2e_repo}"
+  git -C "${e2e_repo}" config user.name 'e2e-test'
+  git -C "${e2e_repo}" config user.email 'e2e-test@local'
+
+  printf 'const BASE_OK: u32 = 1;\n' >"${e2e_repo}/src/lib.rs"
+  git -C "${e2e_repo}" add .
+  git -C "${e2e_repo}" -c core.hooksPath=/dev/null commit --quiet -m 'base'
+  base_sha="$(git -C "${e2e_repo}" rev-parse HEAD)"
+
+  git -C "${e2e_repo}" checkout --quiet -b pr-pass "${base_sha}"
+  printf 'const PASS_OK: u32 = 2;\n' >"${e2e_repo}/src/lib.rs"
+  git -C "${e2e_repo}" add src/lib.rs
+  git -C "${e2e_repo}" -c core.hooksPath=/dev/null commit --quiet -m 'clean change'
+  head_pass="$(git -C "${e2e_repo}" rev-parse HEAD)"
+
+  git -C "${e2e_repo}" checkout --quiet -b pr-defect "${base_sha}"
+  : >"${e2e_repo}/src/empty_defect.rs"
+  git -C "${e2e_repo}" add src/empty_defect.rs
+  git -C "${e2e_repo}" -c core.hooksPath=/dev/null commit --quiet -m 'planted empty-file defect'
+  head_fail="$(git -C "${e2e_repo}" rev-parse HEAD)"
+
+  GATE_BASE="${base_sha}" GATE_HEAD="${head_pass}" GATE_SCOPE=auto \
+    bash .gates/gate-wrapper.sh \
+      --gate file-health --shard 1/1 --budget 30 --out "${out_pass}" \
+      --repo "${e2e_repo}" --manifest .gates/gates.yaml --sandbox-runner "${e2e_runner}"
+  vline="$(cat "${out_pass}")"
+  if [[ "${vline}" == 'GATE file-health PASS ok '* ]]; then
+    ok 'gate-wrapper.sh emitted GATE file-health PASS ok on clean tree'
+  else
+    fail "gate-wrapper.sh clean verdict mismatch: ${vline}"
+  fi
+
+  GATE_BASE="${base_sha}" GATE_HEAD="${head_fail}" GATE_SCOPE=auto \
+    bash .gates/gate-wrapper.sh \
+      --gate file-health --shard 1/1 --budget 30 --out "${out_fail}" \
+      --repo "${e2e_repo}" --manifest .gates/gates.yaml --sandbox-runner "${e2e_runner}"
+  vline="$(cat "${out_fail}")"
+  if [[ "${vline}" == 'GATE file-health FAIL defect '* ]]; then
+    ok 'gate-wrapper.sh emitted GATE file-health FAIL defect on planted defect'
+  else
+    fail "gate-wrapper.sh defect verdict mismatch: ${vline}"
+  fi
+}
+
 run_self_test() {
   local st_dir=''
   local st_fail=0
@@ -785,6 +880,7 @@ main() {
     else
       fail 'gate-wrapper.sh --self-test failed'
     fi
+    check_wrapper_end_to_end
     if bash .gates/gate-edit.sh --self-test >/dev/null 2>&1; then
       ok 'gate-edit.sh --self-test passed'
     else

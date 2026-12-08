@@ -39,4 +39,4 @@ gates:
   andon: forjar-cop
   command: bash .gates/run-file-health.sh
   falsifier: .gates/falsify-file-health.sh
-  paths: src/**
+  paths: src/** crates/**

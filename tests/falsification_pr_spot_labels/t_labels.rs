@@ -267,4 +267,25 @@ fn r5_fromjson_branches_are_judged_one_by_one() {
     ] {
         r5_red(name, &secret_job("workflow_dispatch", expr), "spot");
     }
+
+    for (name, expr) in [
+        (
+            "fj-burst-branch",
+            r#"${{ inputs.pool == 'fixed' && fromJSON('["self-hosted","Linux","X64","clean-room"]') || fromJSON('["self-hosted","Linux","X64","burst-x64"]') }}"#,
+        ),
+        (
+            "fj-pool-canary-branch",
+            r#"${{ inputs.pool == 'fixed' && fromJSON('["self-hosted","Linux","X64","clean-room"]') || fromJSON('["self-hosted","Linux","X64","pool-canary"]') }}"#,
+        ),
+        (
+            "fj-burst-with-clean-room",
+            r#"${{ inputs.pool == 'fixed' && fromJSON('["self-hosted","clean-room","burst-x64"]') || fromJSON('["self-hosted","tier2"]') }}"#,
+        ),
+    ] {
+        r5_red(
+            name,
+            &secret_job("workflow_dispatch", expr),
+            "names burst or pool-canary",
+        );
+    }
 }
