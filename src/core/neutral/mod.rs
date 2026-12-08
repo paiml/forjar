@@ -19,6 +19,7 @@ pub mod mq_batch_builder;
 pub mod mq_bisect;
 pub mod mq_monitors_canary;
 pub mod mq_rollout_gate;
+pub mod mq_state;
 pub mod redelivery;
 pub mod rollback;
 pub mod scaffold;
