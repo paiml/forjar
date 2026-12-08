@@ -1,7 +1,7 @@
 //! FJ-SERVERLESS-001 M05: merge-train workflow in provider-neutral form (`form` -> `test` ->
-//! `green` fast-forward) executed against [`ModelGitHub`] with two-parent merge commits,
-//! atomic [`ModelGitHub::fast_forward_merging_prs`], C-14 postcondition enforcement, and
-//! deterministic local replay history verification.
+//! `green` fast-forward) executed against [`ModelGitHub`] with up-front App-token validation,
+//! two-parent merge commits, pre-merge C-18 head re-verification, C-14 postcondition check,
+//! and deterministic trace comparison.
 //!
 //! Any non-`Success` check conclusion (`Failure` or `Pending`) is conservatively treated as
 //! red (`BisectRequired`) so no untested or partial batch can fast-forward.
@@ -32,7 +32,7 @@ pub struct TrainSpec<'a> {
     pub required_checks: &'a [&'a str],
 }
 
-/// Deterministic trace entry recorded for local workflow replay.
+/// Deterministic trace entry recorded for workflow replay comparison.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TrainTraceEntry {
     pub step: TrainStep,
@@ -51,19 +51,24 @@ pub struct TrainRunResult {
     pub trace: Vec<TrainTraceEntry>,
 }
 
-/// Typed errors for M05 train workflow execution and local replay.
+/// Typed errors for M05 train workflow execution and trace comparison.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TrainError {
     EmptyBatch,
     DuplicatePr(u64),
     NoRequiredChecks,
-    BlankCheckName,
+    InvalidCheckName(String),
     DuplicateCheck(String),
     PrNotOpen(u64),
     BaseRefMismatch {
         pr: u64,
         expected: String,
         actual: String,
+    },
+    PrHeadMoved {
+        pr: u64,
+        tested_head: String,
+        live_head: String,
     },
     C14Violation {
         tested: String,
@@ -89,7 +94,9 @@ impl fmt::Display for TrainError {
             Self::EmptyBatch => write!(f, "train workflow requires at least one PR"),
             Self::DuplicatePr(pr) => write!(f, "duplicate PR #{pr} in train batch"),
             Self::NoRequiredChecks => write!(f, "train workflow requires at least one check"),
-            Self::BlankCheckName => write!(f, "required check name must be non-blank"),
+            Self::InvalidCheckName(c) => {
+                write!(f, "required check name '{c}' must be non-blank and trimmed")
+            }
             Self::DuplicateCheck(c) => write!(f, "duplicate required check '{c}' in train spec"),
             Self::PrNotOpen(pr) => write!(f, "PR #{pr} is not open"),
             Self::BaseRefMismatch {
@@ -97,6 +104,14 @@ impl fmt::Display for TrainError {
                 expected,
                 actual,
             } => write!(f, "PR #{pr} targets '{actual}', expected '{expected}'"),
+            Self::PrHeadMoved {
+                pr,
+                tested_head,
+                live_head,
+            } => write!(
+                f,
+                "PR #{pr} head moved during test: tested '{tested_head}' != live '{live_head}' (C-18)"
+            ),
             Self::C14Violation { tested, landed } => {
                 write!(
                     f,
@@ -129,12 +144,44 @@ pub fn check_c14(tested: &str, landed: &str) -> Result<(), TrainError> {
     Ok(())
 }
 
+/// Re-verify before landing that every PR in `formed_heads` is still `Open`, targets
+/// `spec.base_ref`, and has not moved away from the `head_sha` merged into the tested commit.
+pub fn verify_pre_merge_state(
+    gh: &ModelGitHub,
+    spec: &TrainSpec<'_>,
+    formed_heads: &[(u64, String)],
+) -> Result<(), TrainError> {
+    for (pr_num, tested_head) in formed_heads {
+        let pr = gh.get_pr(spec.repo, *pr_num)?;
+        if pr.state != PrState::Open {
+            return Err(TrainError::PrNotOpen(*pr_num));
+        }
+        if pr.base_ref != spec.base_ref {
+            return Err(TrainError::BaseRefMismatch {
+                pr: *pr_num,
+                expected: spec.base_ref.to_owned(),
+                actual: pr.base_ref.clone(),
+            });
+        }
+        if pr.head_sha != *tested_head {
+            return Err(TrainError::PrHeadMoved {
+                pr: *pr_num,
+                tested_head: tested_head.clone(),
+                live_head: pr.head_sha.clone(),
+            });
+        }
+    }
+    Ok(())
+}
+
 /// Run one deterministic merge-train cycle (`form` -> `test` -> `green` or `bisect`).
 ///
-/// `run_checks` is called once with `(tested_sha, check_name)` per required check to model
-/// CI execution. Only when every required check concludes `Success` does the workflow
-/// atomically fast-forward `base_ref` to the exact `tested_sha` and mark every PR in the
-/// batch `Merged` (enforcing the C-14 postcondition).
+/// Validates the App token up front before creating commits or invoking `run_checks`.
+/// `run_checks` is called once with `(tested_sha, check_name)` per required check.
+/// Only when every required check concludes `Success` does the workflow re-verify open/head
+/// state (`verify_pre_merge_state`), delegate fast-forward + PR merge to
+/// `ModelGitHub::fast_forward_merging_prs`, and assert the non-rolling-back `check_c14`
+/// postcondition (which surfaces `C14Violation { tested, landed }` if `base_ref` diverges).
 pub fn run_train_cycle<F>(
     gh: &mut ModelGitHub,
     spec: &TrainSpec<'_>,
@@ -143,9 +190,10 @@ pub fn run_train_cycle<F>(
 where
     F: FnMut(&str, &str) -> CheckConclusion,
 {
+    gh.require_token(spec.token)?;
     validate_train_inputs(gh, spec)?;
     let base_sha = gh.get_ref(spec.repo, spec.base_ref)?.to_owned();
-    let tip = form_batch_chain(gh, spec, &base_sha)?;
+    let (tip, formed_heads) = form_batch_chain(gh, spec, &base_sha)?;
     let mut trace = vec![TrainTraceEntry {
         step: TrainStep::Form,
         sha: tip.clone(),
@@ -154,6 +202,7 @@ where
 
     let all_green = run_required_checks(gh, spec, &tip, &mut trace, &mut run_checks)?;
     let merged_sha = if all_green {
+        verify_pre_merge_state(gh, spec, &formed_heads)?;
         let cas = CasUpdate {
             reference: spec.base_ref,
             expected_parent: &base_sha,
@@ -191,14 +240,16 @@ fn form_batch_chain(
     gh: &mut ModelGitHub,
     spec: &TrainSpec<'_>,
     base_sha: &str,
-) -> Result<String, TrainError> {
+) -> Result<(String, Vec<(u64, String)>), TrainError> {
     let mut tip = base_sha.to_owned();
+    let mut formed_heads = Vec::with_capacity(spec.batch_prs.len());
     for &pr_num in spec.batch_prs {
         let head = gh.get_pr(spec.repo, pr_num)?.head_sha.clone();
         tip =
             gh.create_merge_commit(spec.repo, &tip, &head, &format!("train: #{pr_num}@{head}"))?;
+        formed_heads.push((pr_num, head));
     }
-    Ok(tip)
+    Ok((tip, formed_heads))
 }
 
 fn run_required_checks<F>(
@@ -233,8 +284,8 @@ fn validate_unique_checks(checks: &[&str]) -> Result<(), TrainError> {
     }
     let mut seen = BTreeSet::new();
     for &chk in checks {
-        if chk.trim().is_empty() {
-            return Err(TrainError::BlankCheckName);
+        if chk.trim().is_empty() || chk.trim() != chk {
+            return Err(TrainError::InvalidCheckName(chk.to_owned()));
         }
         if !seen.insert(chk) {
             return Err(TrainError::DuplicateCheck(chk.to_owned()));
@@ -268,7 +319,7 @@ fn validate_train_inputs(gh: &ModelGitHub, spec: &TrainSpec<'_>) -> Result<(), T
     Ok(())
 }
 
-/// Verify that a replayed trace matches a recorded trace step-for-step (W18/M05 local replay).
+/// Verify that a replayed trace matches a recorded trace step-for-step (W18/M05).
 pub fn verify_replay(
     recorded: &[TrainTraceEntry],
     replayed: &[TrainTraceEntry],
