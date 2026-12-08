@@ -3,7 +3,7 @@
 repo: paiml/forjar
 runner_owner: infra-cop
 tool_owner: forjar-cop
-inert: docs/**/*.png docs/**/*.svg LICENSE* .gitignore
+inert: LICENSE* .gitignore
 gates:
 - id: build
   kind: must

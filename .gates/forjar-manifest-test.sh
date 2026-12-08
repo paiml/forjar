@@ -207,8 +207,8 @@ check_manifest() {
     fail "manifest header owner not in roster: runner=${hdr_runner} tool=${hdr_tool}"
   fi
 
-  if [[ "${hdr_inert}" == 'docs/**/*.png docs/**/*.svg LICENSE* .gitignore' ]]; then
-    ok 'manifest inert matches PC5 allowlist'
+  if [[ "${hdr_inert}" == 'LICENSE* .gitignore' ]]; then
+    ok 'manifest inert matches PC3 allowlist'
   else
     fail "manifest inert mismatch: ${hdr_inert}"
   fi
@@ -790,6 +790,26 @@ main() {
     else
       fail 'gate-edit.sh --self-test failed'
     fi
+
+    local gr_dir=''
+    local gr_changed=''
+    local gr_facts=''
+    local gr_out=''
+    local gr_gid=''
+    gr_dir="$(mktemp -d)"
+    gr_changed="${gr_dir}/changed.txt"
+    gr_facts="${gr_dir}/facts.txt"
+    printf 'src/main.rs\n' >"${gr_changed}"
+    printf 'manifest=%s\nchanged=%s\nprobe=ok\nphase=run\nexit=0\n' "$(pwd)/${MANIFEST}" "${gr_changed}" >"${gr_facts}"
+    for gr_gid in build test lint file-health; do
+      gr_out="$(sh .gates/gate-run.sh "${gr_gid}" "${gr_facts}" 2>&1 || true)"
+      if printf '%s\n' "${gr_out}" | grep -Eq "^GATE ${gr_gid} PASS ok "; then
+        ok "gate-run.sh accepts real .gates/gates.yaml for ${gr_gid} (PASS ok)"
+      else
+        fail "gate-run.sh refused real .gates/gates.yaml for ${gr_gid}: ${gr_out}"
+      fi
+    done
+    rm -rf "${gr_dir}"
   fi
 
   printf 'SUMMARY: %s passed, %s failed\n' "${PASS_COUNT}" "${FAIL_COUNT}"
