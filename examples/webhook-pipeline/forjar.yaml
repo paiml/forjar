@@ -1,0 +1,63 @@
+version: "1.0"
+name: webhook-pipeline
+machines:
+  localhost: {hostname: localhost, addr: 127.0.0.1}
+resources:
+  webhook-id:
+    type: service_identity
+    provider: local
+    machine: localhost
+    identity_name: webhook-receiver
+    identity_for: function
+    identity_grants:
+      - {to: webhook-logs, verbs: [write]}
+      - {to: tracing, verbs: [write]}
+      - {to: webhook-events, verbs: [send]}
+      - {to: secret:fleet/github-webhook-secret, verbs: [read]}
+  webhook-logs:
+    {type: log_sink, provider: local, machine: localhost, log_name: webhook-pipeline, log_retention_days: 30}
+  webhook-dlq:
+    {type: queue, provider: local, machine: localhost, queue_name: webhook-events-dlq, queue_ordered: true, queue_is_dead_letter: true}
+  webhook-events:
+    type: queue
+    provider: local
+    machine: localhost
+    queue_name: webhook-events
+    queue_ordered: true
+    queue_dedup: body_blake3
+    queue_dead_letter: webhook-dlq
+    queue_max_deliveries: 3
+  webhook-receiver:
+    type: function
+    provider: local
+    machine: localhost
+    fn_name: webhook-receiver
+    fn_memory_mb: 256
+    fn_timeout_s: 10
+    fn_identity: webhook-id
+    fn_log_sink: webhook-logs
+    fn_tracing: true
+    fn_collector: sidecar
+    fn_envelope: trimmed
+    fn_endpoint: {public: true, verify: github_hmac_sha256, verify_secret: fleet/github-webhook-secret, max_body_kb: 512}
+  consumer-id:
+    type: service_identity
+    provider: local
+    machine: localhost
+    identity_name: webhook-consumer
+    identity_for: function
+    identity_grants:
+      - {to: webhook-logs, verbs: [write]}
+      - {to: webhook-events, verbs: [receive, ack]}
+      - {to: webhook-dlq, verbs: [receive, ack]}
+  webhook-consumer:
+    type: function
+    provider: local
+    machine: localhost
+    fn_name: webhook-consumer
+    fn_memory_mb: 256
+    fn_timeout_s: 30
+    fn_identity: consumer-id
+    fn_log_sink: webhook-logs
+    fn_tracing: true
+    fn_collector: sidecar
