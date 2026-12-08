@@ -1,4 +1,5 @@
 use super::{BatchBuilderError as E, *};
+use crate::core::neutral::model_github::ModelCommit;
 
 fn setup() -> (ModelGitHub, Vec<u64>) {
     let mut gh = ModelGitHub::new("tok-merge-app").expect("gh");
@@ -341,5 +342,66 @@ fn pr_set_is_rederived_from_chain_dropped_or_altered_record_is_rejected() {
         )
         .expect("ff"),
         batch.batch_sha
+    );
+}
+
+/// Verify a record declaring exactly PR 1 whose chain tip is `tip`, with green checks, so
+/// only the chain walk can refuse it. Returns the refusal text; `main` must not move.
+fn chain_refusal(gh: &mut ModelGitHub, tip: &str) -> String {
+    let head = gh.get_pr("paiml/forjar", 1).expect("pr").head_sha.clone();
+    let batch = BatchCommit {
+        repo: "paiml/forjar".into(),
+        base_ref: "main".into(),
+        base_sha: "base0".into(),
+        pr_numbers: vec![1],
+        pr_head_shas: BTreeMap::from([(1, head)]),
+        batch_sha: tip.into(),
+    };
+    gh.set_check("paiml/forjar", tip, "ci/gate", CheckConclusion::Success)
+        .expect("chk");
+    let got = verify_and_fast_forward(gh, "tok-merge-app", &batch, tip, &["ci/gate"]);
+    assert_eq!(gh.get_ref("paiml/forjar", "main").expect("ref"), "base0");
+    match got {
+        Err(E::InconsistentBatch(msg)) => msg,
+        other => panic!("expected InconsistentBatch, got {other:?}"),
+    }
+}
+
+#[test]
+fn chain_with_a_non_batch_commit_or_another_base_ref_is_rejected() {
+    let (mut gh, _) = setup();
+    let head = gh.get_pr("paiml/forjar", 1).expect("pr").head_sha.clone();
+    for message in [
+        "wip: unrelated commit".to_string(),
+        // Well formed, right PR and head, but built for a different base_ref.
+        format!("mq-batch: merge #1 ({head}) into release"),
+    ] {
+        let tip = gh
+            .create_commit("paiml/forjar", "base0", &message)
+            .expect("tip");
+        assert_eq!(
+            chain_refusal(&mut gh, &tip),
+            format!("commit {tip} is not a batch merge")
+        );
+    }
+}
+
+#[test]
+fn chain_that_ends_before_reaching_base_is_rejected() {
+    let (mut gh, _) = setup();
+    let head = gh.get_pr("paiml/forjar", 1).expect("pr").head_sha.clone();
+    // The public API cannot make a parentless batch commit, so plant one in the model.
+    let st = gh.repos.get_mut("paiml/forjar").expect("repo");
+    st.commits.insert(
+        "rootless".into(),
+        ModelCommit {
+            sha: "rootless".into(),
+            parent: None,
+            message: format!("mq-batch: merge #1 ({head}) into main"),
+        },
+    );
+    assert_eq!(
+        chain_refusal(&mut gh, "rootless"),
+        "chain from rootless does not reach base base0"
     );
 }

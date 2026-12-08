@@ -164,6 +164,11 @@ fn model_github_prs_events_checks_and_error_paths() {
         E::RefNotFound("c".into()),
         E::CommitNotFound("d".into()),
         E::PrNotFound(1),
+        E::PrNotOpen {
+            pr: 1,
+            state: PrState::Merged,
+        },
+        E::RefExists("main".into()),
         E::CasMismatch {
             reference: "m".into(),
             expected: "a".into(),
@@ -244,4 +249,75 @@ fn model_github_error_arms_for_branch_head_close_and_retarget() {
             .as_deref(),
         Some("base0")
     );
+}
+
+/// A repo with one open PR, a second commit (returned) and a `release` branch.
+fn one_open_pr() -> (ModelGitHub, u64, String) {
+    let mut gh = ModelGitHub::new("tok").expect("gh");
+    gh.init_repo("paiml/forjar", "main", "base0").expect("init");
+    let c1 = gh.create_commit("paiml/forjar", "base0", "v1").expect("c1");
+    let c2 = gh.create_commit("paiml/forjar", "base0", "v2").expect("c2");
+    gh.create_branch("paiml/forjar", "release", "base0")
+        .expect("release");
+    let pr = gh
+        .open_pr("paiml/forjar", "PR", &c1, "main", None)
+        .expect("pr");
+    (gh, pr, c2)
+}
+
+#[test]
+fn model_github_create_branch_never_moves_an_existing_ref() {
+    let (mut gh, _, c2) = one_open_pr();
+    for branch in ["main", "release"] {
+        assert_eq!(
+            gh.create_branch("paiml/forjar", branch, &c2),
+            Err(E::RefExists(branch.into()))
+        );
+        assert_eq!(gh.get_ref("paiml/forjar", branch).expect("ref"), "base0");
+    }
+}
+
+#[test]
+fn model_github_closed_and_merged_prs_reject_head_close_and_retarget() {
+    for state in [PrState::Closed, PrState::Merged] {
+        let (mut gh, pr, c2) = one_open_pr();
+        // No public merge operation exists, so set the terminal state directly.
+        let st = gh.repos.get_mut("paiml/forjar").expect("repo");
+        st.prs.get_mut(&pr).expect("pr").state = state;
+        let before = gh.get_pr("paiml/forjar", pr).expect("pr").clone();
+        let events = gh.events().len();
+        let refused = Err(E::PrNotOpen { pr, state });
+        assert_eq!(gh.update_pr_head("paiml/forjar", pr, &c2), refused);
+        assert_eq!(gh.close_pr("paiml/forjar", pr), refused);
+        assert_eq!(gh.retarget_pr("paiml/forjar", pr, "release"), refused);
+        assert_eq!(gh.get_pr("paiml/forjar", pr).expect("pr"), &before);
+        assert_eq!(gh.events().len(), events);
+    }
+}
+
+#[test]
+fn model_github_head_retarget_and_close_emit_their_events() {
+    let (mut gh, pr, c2) = one_open_pr();
+    let opened = gh.events().len();
+    gh.update_pr_head("paiml/forjar", pr, &c2).expect("head");
+    gh.retarget_pr("paiml/forjar", pr, "release").expect("base");
+    gh.close_pr("paiml/forjar", pr).expect("close");
+    let got: Vec<_> = gh.events()[opened..]
+        .iter()
+        .map(|e| {
+            (
+                e.repo.as_str(),
+                e.kind.as_str(),
+                e.actor.as_str(),
+                e.subject.clone(),
+            )
+        })
+        .collect();
+    let want = [
+        ("pull_request.synchronize", format!("#{pr}:{c2}")),
+        ("pull_request.edited", format!("#{pr}:release")),
+        ("pull_request.closed", format!("#{pr}")),
+    ]
+    .map(|(kind, subject)| ("paiml/forjar", kind, "author", subject));
+    assert_eq!(got, want);
 }

@@ -13,6 +13,11 @@ pub enum ModelGitHubError {
     RefNotFound(String),
     CommitNotFound(String),
     PrNotFound(u64),
+    PrNotOpen {
+        pr: u64,
+        state: PrState,
+    },
+    RefExists(String),
     CasMismatch {
         reference: String,
         expected: String,
@@ -34,6 +39,8 @@ impl fmt::Display for ModelGitHubError {
             Self::RefNotFound(r) => write!(f, "ref '{r}' not found"),
             Self::CommitNotFound(s) => write!(f, "commit '{s}' not found"),
             Self::PrNotFound(n) => write!(f, "PR #{n} not found"),
+            Self::PrNotOpen { pr, state } => write!(f, "PR #{pr} is {state:?}, expected Open"),
+            Self::RefExists(r) => write!(f, "ref '{r}' already exists"),
             Self::CasMismatch {
                 reference,
                 expected,
