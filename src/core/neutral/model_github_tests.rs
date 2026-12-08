@@ -4,7 +4,8 @@ use super::{CheckConclusion as C, ModelGitHubError as E, *};
 fn model_github_cas_descendant_ff_noop_and_unique_shas() {
     assert!(matches!(ModelGitHub::new(""), Err(E::InvalidInput(_))));
     let mut gh = ModelGitHub::new("app-secret-tok").expect("gh");
-    assert!(!format!("{gh:?}").contains("app-secret-tok"));
+    let dbg = format!("{gh:?}");
+    assert!(dbg.contains("<redacted>") && !dbg.contains("app-secret-tok"));
     assert!(matches!(
         gh.init_repo("", "main", "0"),
         Err(E::InvalidInput(_))
@@ -25,7 +26,7 @@ fn model_github_cas_descendant_ff_noop_and_unique_shas() {
     let c2 = gh
         .create_commit("paiml/forjar", &c1, "batch-2")
         .expect("c2");
-    // No-op fast-forward (same SHA) succeeds
+    // No-op fast-forward (same SHA) succeeds without emitting a phantom push event
     gh.fast_forward_ref(
         "app-secret-tok",
         "paiml/forjar",
@@ -34,7 +35,8 @@ fn model_github_cas_descendant_ff_noop_and_unique_shas() {
         "000000000000",
     )
     .expect("noop ff");
-    // Multi-commit descendant fast-forward succeeds
+    assert!(gh.events().is_empty());
+    // Multi-commit descendant fast-forward succeeds and emits one push event
     gh.fast_forward_ref(
         "app-secret-tok",
         "paiml/forjar",
@@ -44,6 +46,15 @@ fn model_github_cas_descendant_ff_noop_and_unique_shas() {
     )
     .expect("ff");
     assert_eq!(gh.get_ref("paiml/forjar", "main").expect("ref"), c2);
+    assert_eq!(gh.events().len(), 1);
+    assert_eq!(
+        (
+            gh.events()[0].kind.as_str(),
+            gh.events()[0].actor.as_str(),
+            gh.events()[0].subject.as_str()
+        ),
+        ("push", "merge-app", format!("main:{c2}").as_str())
+    );
     // Divergent sibling commit rejected as NonFastForward
     assert!(matches!(
         gh.fast_forward_ref("app-secret-tok", "paiml/forjar", "main", &c2, &c1_dup),

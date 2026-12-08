@@ -364,6 +364,9 @@ impl ModelGitHub {
                 actual: cur,
             });
         }
+        if cur == new_sha {
+            return Ok(());
+        }
         if !st.commits.contains_key(new_sha) {
             return Err(ModelGitHubError::CommitNotFound(new_sha.into()));
         }
