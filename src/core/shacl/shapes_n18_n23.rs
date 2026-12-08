@@ -32,7 +32,18 @@ fn s_lit(v: &str) -> Term {
 fn is_true(local: &str) -> C {
     prop(
         local,
-        vec![C::MinCount(1), C::HasValue(Term::lit("true", XSD_BOOLEAN))],
+        vec![
+            C::MinCount(1),
+            C::MaxCount(1),
+            C::HasValue(Term::lit("true", XSD_BOOLEAN)),
+        ],
+    )
+}
+
+fn exact_str(local: &str, val: &str) -> C {
+    prop(
+        local,
+        vec![C::MinCount(1), C::MaxCount(1), C::HasValue(s_lit(val))],
     )
 }
 
@@ -104,18 +115,13 @@ pub fn n20_mq_merge_identity_not_author() -> Shape {
         N20_IRI,
         "merge_queue must merge as app with merge identity and fast_forward_tested_commit",
         vec![
-            prop("mergeAs", vec![C::MinCount(1), C::HasValue(s_lit("app"))]),
+            exact_str("mergeAs", "app"),
+            prop("identity", vec![C::MinCount(1), C::MaxCount(1)]),
             seq(
                 &["identity", "identityFor"],
-                vec![C::MinCount(1), C::HasValue(s_lit("merge"))],
+                vec![C::MinCount(1), C::MaxCount(1), C::HasValue(s_lit("merge"))],
             ),
-            prop(
-                "method",
-                vec![
-                    C::MinCount(1),
-                    C::HasValue(s_lit("fast_forward_tested_commit")),
-                ],
-            ),
+            exact_str("method", "fast_forward_tested_commit"),
         ],
     )
 }
@@ -163,18 +169,9 @@ pub fn n23_mq_entry_receipt_bound() -> Shape {
         N23_IRI,
         "merge_queue entry requires prah-quorum receipt bound to head_sha and Pmat-Ticket",
         vec![
-            prop(
-                "entryReceipt",
-                vec![C::MinCount(1), C::HasValue(s_lit("prah-quorum"))],
-            ),
-            prop(
-                "entryReceiptBoundTo",
-                vec![C::MinCount(1), C::HasValue(s_lit("head_sha"))],
-            ),
-            prop(
-                "entryTrailer",
-                vec![C::MinCount(1), C::HasValue(s_lit("Pmat-Ticket"))],
-            ),
+            exact_str("entryReceipt", "prah-quorum"),
+            exact_str("entryReceiptBoundTo", "head_sha"),
+            exact_str("entryTrailer", "Pmat-Ticket"),
         ],
     )
 }
@@ -201,7 +198,8 @@ pub struct RepoCiMetrics {
 
 /// Compute §8.2 upper-bound merges/hour/repo for parallel-prefix bisect (`b >= 1`, `d >= 1`).
 pub fn parallel_prefix_merges_per_hour(m: &RepoCiMetrics, batch_size: u32, depth: u32) -> f64 {
-    if m.check_wall_minutes <= 0.0
+    if !m.check_wall_minutes.is_finite()
+        || m.check_wall_minutes <= 0.0
         || !(0.0..1.0).contains(&m.pr_failure_rate)
         || batch_size == 0
         || depth == 0
@@ -210,7 +208,7 @@ pub fn parallel_prefix_merges_per_hour(m: &RepoCiMetrics, batch_size: u32, depth
     }
     let b = f64::from(batch_size);
     let d = f64::from(depth);
-    let p_green = (1.0 - m.pr_failure_rate).powi(batch_size as i32);
+    let p_green = (1.0 - m.pr_failure_rate).powf(b);
     let expected_merged = b * (1.0 - m.pr_failure_rate);
     let time_per_batch = m.check_wall_minutes * (1.0 + (1.0 - p_green));
     d * expected_merged * 60.0 / time_per_batch
@@ -266,6 +264,17 @@ mod tests {
         let rate = parallel_prefix_merges_per_hour(&m, 8, 1);
         assert!((rate - 22.7).abs() < 0.2, "got {rate}");
         assert_eq!(parallel_prefix_merges_per_hour(&m, 0, 1), 0.0);
+        let nan_m = RepoCiMetrics {
+            check_wall_minutes: f64::NAN,
+            ..m
+        };
+        assert_eq!(parallel_prefix_merges_per_hour(&nan_m, 8, 1), 0.0);
+        // Contradictory multi-valued mergeAs must fail N20 (MaxCount(1))
+        let mut multi = valid_mq_graph();
+        multi.add("urn:forjar:mq", &fj("mergeAs"), s_lit("author"));
+        assert!(validate(&multi, &merge_queue_shapes_n18_n23())
+            .iter()
+            .any(|v| v.shape == N20_IRI));
     }
 
     #[test]
