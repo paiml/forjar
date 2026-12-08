@@ -13,6 +13,11 @@ pub enum ModelGitHubError {
     RefNotFound(String),
     CommitNotFound(String),
     PrNotFound(u64),
+    PrNotOpen {
+        pr: u64,
+        state: PrState,
+    },
+    RefExists(String),
     CasMismatch {
         reference: String,
         expected: String,
@@ -34,6 +39,8 @@ impl fmt::Display for ModelGitHubError {
             Self::RefNotFound(r) => write!(f, "ref '{r}' not found"),
             Self::CommitNotFound(s) => write!(f, "commit '{s}' not found"),
             Self::PrNotFound(n) => write!(f, "PR #{n} not found"),
+            Self::PrNotOpen { pr, state } => write!(f, "PR #{pr} is {state:?}, expected Open"),
+            Self::RefExists(r) => write!(f, "ref '{r}' already exists"),
             Self::CasMismatch {
                 reference,
                 expected,
@@ -81,7 +88,11 @@ pub enum PrState {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModelCommit {
     pub sha: String,
+    /// First parent (the line of history the commit was made on).
     pub parent: Option<String>,
+    /// Second parent of a merge commit: the merged head. Its history is part of this commit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub merge_parent: Option<String>,
     pub message: String,
 }
 
@@ -107,32 +118,34 @@ pub struct ModelEvent {
 }
 
 #[derive(Debug, Default, Clone)]
-struct RepoState {
-    refs: BTreeMap<String, String>,
-    commits: BTreeMap<String, ModelCommit>,
-    prs: BTreeMap<u64, ModelPr>,
+pub(super) struct RepoState {
+    pub(super) refs: BTreeMap<String, String>,
+    pub(super) commits: BTreeMap<String, ModelCommit>,
+    pub(super) prs: BTreeMap<u64, ModelPr>,
     checks: BTreeMap<(String, String), CheckConclusion>,
     next_pr: u64,
     next_commit: u64,
 }
 
-fn is_descendant<'a>(
-    commits: &'a BTreeMap<String, ModelCommit>,
+/// True when `ancestor` is `cur` or reachable from it through any parent (first or merge).
+pub(super) fn is_descendant(
+    commits: &BTreeMap<String, ModelCommit>,
     ancestor: &str,
-    mut cur: &'a str,
+    cur: &str,
 ) -> bool {
-    if cur == ancestor {
-        return true;
-    }
+    let mut stack = vec![cur];
     let mut visited = BTreeSet::new();
-    while let Some(parent) = commits.get(cur).and_then(|c| c.parent.as_deref()) {
-        if parent == ancestor {
+    while let Some(sha) = stack.pop() {
+        if sha == ancestor {
             return true;
         }
-        if !visited.insert(parent) {
-            break;
+        if !visited.insert(sha) {
+            continue;
         }
-        cur = parent;
+        if let Some(c) = commits.get(sha) {
+            stack.extend(c.parent.as_deref());
+            stack.extend(c.merge_parent.as_deref());
+        }
     }
     false
 }
@@ -141,7 +154,7 @@ fn is_descendant<'a>(
 #[derive(Clone)]
 pub struct ModelGitHub {
     app_token: String,
-    repos: BTreeMap<String, RepoState>,
+    pub(super) repos: BTreeMap<String, RepoState>,
     events: Vec<ModelEvent>,
 }
 
@@ -169,7 +182,7 @@ impl ModelGitHub {
         })
     }
 
-    fn require_token(&self, token: &str) -> ModelResult<()> {
+    pub(super) fn require_token(&self, token: &str) -> ModelResult<()> {
         if token == self.app_token {
             Ok(())
         } else {
@@ -177,7 +190,7 @@ impl ModelGitHub {
         }
     }
 
-    fn emit(&mut self, repo: &str, kind: &str, actor: &str, subject: String) {
+    pub(super) fn emit(&mut self, repo: &str, kind: &str, actor: &str, subject: String) {
         let seq = self.events.len() as u64 + 1;
         self.events.push(ModelEvent {
             seq,
@@ -215,6 +228,7 @@ impl ModelGitHub {
             ModelCommit {
                 sha: init_sha.into(),
                 parent: None,
+                merge_parent: None,
                 message: "init".into(),
             },
         );
@@ -247,6 +261,7 @@ impl ModelGitHub {
             ModelCommit {
                 sha: sha.clone(),
                 parent: Some(parent_sha.into()),
+                merge_parent: None,
                 message: msg.into(),
             },
         );
@@ -399,6 +414,17 @@ impl ModelGitHub {
             .get(reference)
             .map(String::as_str)
             .ok_or_else(|| ModelGitHubError::RefNotFound(reference.into()))
+    }
+
+    /// Look up a recorded commit (sha, parent, message) so callers can walk a chain.
+    pub fn get_commit(&self, repo: &str, sha: &str) -> ModelResult<&ModelCommit> {
+        let st = self
+            .repos
+            .get(repo)
+            .ok_or_else(|| ModelGitHubError::RepoNotFound(repo.into()))?;
+        st.commits
+            .get(sha)
+            .ok_or_else(|| ModelGitHubError::CommitNotFound(sha.into()))
     }
 
     pub fn get_check(&self, repo: &str, sha: &str, check_name: &str) -> Option<CheckConclusion> {
