@@ -7,6 +7,9 @@
 # The verdict is posted as commit status `gate-verdict` on the PR head commit (success = PASS,
 # failure = DEFECT, error = INFRA or UNMEASURED). It blocks a merge only once `gate-verdict` is added to the
 # branch protection required checks, which is an admin setting and is not made here.
+# Because workflow_run attaches this job's check-run to the default branch (main) HEAD rather than
+# the PR, gate-verdict-post.sh exits 0 once the PR commit status is confirmed on SHA (and exits 1
+# only on workflow/API errors such as failing to post the status or rerun a failed run).
 # A WAIT (CI or PR Gate not yet completed on the head commit) posts nothing; the later
 # workflow_run completion decides. An API or log read that fails is UNMEASURED (C22), never WAIT or INFRA.
 name: Gate Verdict
