@@ -15,6 +15,7 @@ pub mod local_runtime;
 pub mod local_workflow;
 pub mod model_github;
 pub mod mq_bisect;
+pub mod mq_monitors_canary;
 pub mod mq_rollout_gate;
 pub mod redelivery;
 pub mod rollback;
