@@ -2,9 +2,12 @@
 # gate-verdict-post.sh -- the verdict step of .github/workflows/gate-verdict.yml (GATE-TRUTH-001 A).
 # Reads the state file the collect step wrote and posts one verdict on the head commit.
 # Four states: PASS, DEFECT, INFRA (from gate-verdict.sh) and UNMEASURED (a read gap, C22).
-#   state DECIDE: run gate-verdict.sh on the collected files and post PASS/DEFECT/INFRA.
-#   state UNMEASURED: post error and exit 1 (blocking, no waiver, never rerun).
+#   state DECIDE: run gate-verdict.sh on the collected files and post PASS/DEFECT/INFRA on SHA.
+#   state UNMEASURED: post error on SHA (blocking, no waiver, never rerun).
 #   any other state (WAIT, absent): exit 0, nothing posted.
+# Exit code: 0 once the PR commit status is confirmed on SHA (so workflow_run never pollutes
+# default-branch main check-runs with PR-level DEFECT/INFRA/UNMEASURED); non-zero only on
+# status-post or rerun API errors.
 # env: RUNNER_TEMP, REPO, SHA, PR_NUMBER, GITHUB_STEP_SUMMARY, GITHUB_OUTPUT; gh on PATH.
 HERE=$(cd "$(dirname "$0")" && pwd)
 T=$RUNNER_TEMP
@@ -26,7 +29,7 @@ if [ "$state" = UNMEASURED ]; then
   posted=$(gh api --method POST "repos/$REPO/statuses/$SHA" -f state=error -f context=gate-verdict \
     -f "description=GATE-VERDICT: UNMEASURED (PR #$PR_NUMBER)" -q .state 2>/dev/null) || posted=""
   if [ "$posted" != error ]; then echo "GATE-VERDICT: status on $SHA not confirmed (wanted error, got '$posted')"; exit 1; fi
-  exit 1
+  exit 0
 fi
 if [ "$state" != DECIDE ]; then exit 0; fi
 echo "GATE-VERDICT: $verdict (PR #$PR_NUMBER, $SHA)" >> "$GITHUB_STEP_SUMMARY"
@@ -38,7 +41,7 @@ posted=$(gh api --method POST "repos/$REPO/statuses/$SHA" -f state="$st" -f cont
   -f "description=GATE-VERDICT: $verdict (PR #$PR_NUMBER)" -q .state 2>/dev/null) || posted=""
 if [ "$posted" != "$st" ]; then echo "GATE-VERDICT: status on $SHA not confirmed (wanted $st, got '$posted')"; exit 1; fi
 if [ "$verdict" = PASS ]; then exit 0; fi
-# INFRA: the first attempt of each failed or cancelled run is re-run once; a second INFRA stops (exit rc)
+# INFRA: the first attempt of each failed or cancelled run is re-run once; a second INFRA stops after posting error on SHA
 if [ "$verdict" = INFRA ]; then
   rerun=$(awk -F'\t' '$6 == 1 && ($5 == "failure" || $5 == "cancelled" || $5 == "timed_out") { print $2 }' "$T/runs.txt")
   if [ -n "$rerun" ]; then
@@ -62,4 +65,6 @@ if [ "$verdict" = INFRA ]; then
     exit 0
   fi
 fi
-exit "$rc"
+# PR verdict is already confirmed on $SHA via commit status `gate-verdict`; exit 0 so
+# workflow_run does not mark default-branch main red for a PR-level DEFECT/INFRA.
+exit 0

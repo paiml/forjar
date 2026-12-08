@@ -266,21 +266,25 @@ ALL_OK="authorize=success
 no-pull-request-target=success"
 DEF_FAIL="authorize=success
 no-pull-request-target=failure"
-post_case post-unmeasured-posts-error-exit-1 UNMEASURED "" "" "" "" "" 1 error
+post_case post-unmeasured-posts-error-exit-0 UNMEASURED "" "" "" "" "" 0 error
 post_case post-pass-posts-success-exit-0 DECIDE "$ALL_OK" "" "src/lib.rs" "CI	success	1
 PR Gate	success	1" "CI	1	1	completed	success	1
 PR Gate	2	2	completed	success	1" 0 success
-post_case post-defect-posts-failure-exit-1 DECIDE "$DEF_FAIL" "src/lib.rs:12: boom" "src/lib.rs" "CI	success	1
+post_case post-defect-posts-failure-exit-0 DECIDE "$DEF_FAIL" "src/lib.rs:12: boom" "src/lib.rs" "CI	success	1
 PR Gate	failure	1" "CI	1	1	completed	success	1
-PR Gate	2	2	completed	failure	1" 1 failure
+PR Gate	2	2	completed	failure	1" 0 failure
 post_case post-wait-posts-nothing WAIT "" "" "" "" "" 0 -
 post_case post-infra-rerun-once-posts-error-exit-0 DECIDE "$DEF_FAIL" "runner lost: connection reset" "src/lib.rs" "CI	success	1
 PR Gate	failure	1" "CI	1	1	completed	success	1
 PR Gate	2	2	completed	failure	1" 0 error
-# defect 3: a failure with an empty changed set (head already in the base) is UNMEASURED, not INFRA: no rerun, posted error, exit 1
-post_case post-empty-diff-failure-is-UNMEASURED-exit-1 DECIDE "$DEF_FAIL" "runner lost: connection reset" "" "CI	success	1
+# second-attempt INFRA posts error on PR SHA without rerunning and exits 0 (no main pollution)
+post_case post-infra-second-attempt-posts-error-exit-0 DECIDE "$DEF_FAIL" "runner lost: connection reset" "src/lib.rs" "CI	success	1
 PR Gate	failure	1" "CI	1	1	completed	success	1
-PR Gate	2	2	completed	failure	1" 1 error
+PR Gate	2	2	completed	failure	2" 0 error
+# defect 3: a failure with an empty changed set (head already in the base) is UNMEASURED, not INFRA: no rerun, posted error, exit 0
+post_case post-empty-diff-failure-is-UNMEASURED-exit-0 DECIDE "$DEF_FAIL" "runner lost: connection reset" "" "CI	success	1
+PR Gate	failure	1" "CI	1	1	completed	success	1
+PR Gate	2	2	completed	failure	1" 0 error
 # an empty changed set with every check green is still PASS: the empty-diff rule never turns a pass into a block
 post_case post-empty-diff-pass-stays-PASS DECIDE "$ALL_OK" "" "" "CI	success	1
 PR Gate	success	1" "CI	1	1	completed	success	1
@@ -338,17 +342,17 @@ collect_case collect-failed-log-read-UNMEASURED UNMEASURED main "$RUNS_CI_FAILED
 collect_case collect-success-run-log-not-read-DECIDE DECIDE main "$RUNS_OK" "$CHECKS_OK"
 unset STUB_LOGVIEW_FAIL
 
-# end to end: a failed base read leaves UNMEASURED in the state file, and the verdict step posts error and exits 1
+# end to end: a failed base read leaves UNMEASURED in the state file, and the verdict step posts error on SHA and exits 0 (no main pollution)
 n=$((n + 1))
 c="$W/e2e"; mkdir -p "$c"; printf '%s\n' "$RUNS_OK" > "$c/runs.in"; printf '%s\n' "$CHECKS_OK" > "$c/checks.in"; : > "$c/gh.log"
 (cd "$G" && RUNNER_TEMP="$c" REPO=paiml/forjar SHA="$HEAD_SHA" BASE_REF="" STUB_PULLS_FAIL=1 STUB_DEFAULT=main \
   STUB_RUNS_TSV="$c/runs.in" STUB_CHECKS_TSV="$c/checks.in" sh "$COLLECT_SH" > "$c/collect.out" 2>&1)
 RUNNER_TEMP="$c" REPO=paiml/forjar SHA="$HEAD_SHA" PR_NUMBER=1 GH_LOG="$c/gh.log" \
   GITHUB_STEP_SUMMARY="$c/summary" GITHUB_OUTPUT="$c/output" sh "$POST_SH" > "$c/post.out" 2>&1; rc=$?
-if [ "$rc" -eq 1 ] && grep -q 'statuses.* -f state=error ' "$c/gh.log"; then
-  printf 'PASS  e2e-base-read-failed-posts-error-exit-1 (state %s)\n' "$(cat "$c/state")"
+if [ "$rc" -eq 0 ] && grep -q 'statuses.* -f state=error ' "$c/gh.log"; then
+  printf 'PASS  e2e-base-read-failed-posts-error-exit-0 (state %s)\n' "$(cat "$c/state")"
 else
-  red=$((red + 1)); printf 'FAIL  e2e-base-read-failed-posts-error-exit-1: exit %s, state "%s"\n' "$rc" "$(cat "$c/state" 2>/dev/null)"
+  red=$((red + 1)); printf 'FAIL  e2e-base-read-failed-posts-error-exit-0: exit %s, state "%s"\n' "$rc" "$(cat "$c/state" 2>/dev/null)"
 fi
 
 # the workflow file runs the helpers; the verdict step and its POST text live in the post script
