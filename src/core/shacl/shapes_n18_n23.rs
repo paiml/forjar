@@ -75,6 +75,7 @@ pub fn n18_mq_required_checks_declared() -> Shape {
                 "checkTimeoutSeconds",
                 vec![
                     C::MinCount(1),
+                    C::MaxCount(1),
                     C::Datatype(XSD_INTEGER.into()),
                     C::MinInclusive(1),
                     C::MaxInclusive(7200),
@@ -92,16 +93,29 @@ pub fn n19_mq_batch_capped() -> Shape {
         vec![
             prop(
                 "batchMax",
-                vec![C::MinCount(1), C::MinInclusive(1), C::MaxInclusive(16)],
+                vec![
+                    C::MinCount(1),
+                    C::MaxCount(1),
+                    C::Datatype(XSD_INTEGER.into()),
+                    C::MinInclusive(1),
+                    C::MaxInclusive(16),
+                ],
             ),
             prop(
                 "speculationDepth",
-                vec![C::MinCount(1), C::MinInclusive(1), C::MaxInclusive(4)],
+                vec![
+                    C::MinCount(1),
+                    C::MaxCount(1),
+                    C::Datatype(XSD_INTEGER.into()),
+                    C::MinInclusive(1),
+                    C::MaxInclusive(4),
+                ],
             ),
             prop(
                 "bisect",
                 vec![
                     C::MinCount(1),
+                    C::MaxCount(1),
                     C::In(vec![s_lit("parallel_prefix"), s_lit("binary")]),
                 ],
             ),
@@ -132,7 +146,10 @@ pub fn n21_mq_event_fed_no_polling() -> Shape {
         N21_IRI,
         "merge_queue must consume an ordered fj:Queue with no pollIntervalSeconds",
         vec![
-            prop("events", vec![C::MinCount(1), C::Class(fj("Queue"))]),
+            prop(
+                "events",
+                vec![C::MinCount(1), C::MaxCount(1), C::Class(fj("Queue"))],
+            ),
             is_true("eventsQueueOrdered"),
             prop("pollIntervalSeconds", vec![C::MaxCount(0)]),
         ],
@@ -269,12 +286,19 @@ mod tests {
             ..m
         };
         assert_eq!(parallel_prefix_merges_per_hour(&nan_m, 8, 1), 0.0);
-        // Contradictory multi-valued mergeAs must fail N20 (MaxCount(1))
-        let mut multi = valid_mq_graph();
-        multi.add("urn:forjar:mq", &fj("mergeAs"), s_lit("author"));
-        assert!(validate(&multi, &merge_queue_shapes_n18_n23())
-            .iter()
-            .any(|v| v.shape == N20_IRI));
+        // Contradictory multi-valued scalar fields must fail MaxCount(1)
+        for &(iri, pred, extra, dt) in &[
+            (N18_IRI, "checkTimeoutSeconds", "60", XSD_INTEGER),
+            (N19_IRI, "batchMax", "4", XSD_INTEGER),
+            (N19_IRI, "bisect", "binary", XSD_STRING),
+            (N20_IRI, "mergeAs", "author", XSD_STRING),
+        ] {
+            let mut multi = valid_mq_graph();
+            multi.add("urn:forjar:mq", &fj(pred), Term::lit(extra, dt));
+            assert!(validate(&multi, &merge_queue_shapes_n18_n23())
+                .iter()
+                .any(|v| v.shape == iri));
+        }
     }
 
     #[test]
