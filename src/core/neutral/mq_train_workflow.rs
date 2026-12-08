@@ -302,6 +302,14 @@ fn form_batch_chain(
     Ok((tip, formed_heads))
 }
 
+fn conclusion_wire(c: CheckConclusion) -> &'static str {
+    match c {
+        CheckConclusion::Pending => "pending",
+        CheckConclusion::Success => "success",
+        CheckConclusion::Failure => "failure",
+    }
+}
+
 fn run_required_checks<F>(
     gh: &mut ModelGitHub,
     spec: &TrainSpec<'_>,
@@ -320,7 +328,7 @@ where
         trace.push(TrainTraceEntry {
             step: TrainStep::Test,
             sha: tip.to_owned(),
-            detail: format!("{chk}={conclusion:?}"),
+            detail: format!("{chk}={}", conclusion_wire(conclusion)),
         });
         match conclusion {
             CheckConclusion::Failure => any_failed = true,
