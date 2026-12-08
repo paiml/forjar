@@ -113,6 +113,53 @@ fn green_train_merges_prs_and_enforces_failure_over_pending_precedence() {
             res.trace.last().map(|t| t.step),
             Some(TrainStep::BisectRequired)
         );
+        assert!(res.trace.iter().any(|t| t.detail.ends_with("=failure")));
+        assert!(res.trace.iter().any(|t| t.detail.ends_with("=pending")));
+    }
+}
+
+#[test]
+fn pending_then_success_rerun_on_same_model_merges_cleanly() {
+    let (mut gh_rerun, prs_rr) = fresh_model();
+    let spec_rr = spec_for("main", &prs_rr, &["ci/gate", "gate"]);
+    let pend = run_train_cycle(&mut gh_rerun, &spec_rr, |_, _, chk| {
+        if chk == "gate" {
+            CheckConclusion::Pending
+        } else {
+            CheckConclusion::Success
+        }
+    })
+    .expect("pend");
+    assert_eq!(pend.merged_sha, None);
+    assert_eq!(pend.trace[1].detail, "ci/gate=success");
+    assert_eq!(pend.trace[2].detail, "gate=pending");
+    let settled =
+        run_train_cycle(&mut gh_rerun, &spec_rr, |_, _, _| CheckConclusion::Success).expect("ok");
+    assert_eq!(settled.tested_sha, pend.tested_sha);
+    assert_eq!(
+        settled.merged_sha.as_deref(),
+        Some(settled.tested_sha.as_str())
+    );
+    assert_eq!(settled.trace[2].detail, "gate=success");
+    assert_eq!(
+        gh_rerun.get_ref("paiml/forjar", "main").unwrap(),
+        settled.tested_sha
+    );
+    for &pr in &prs_rr {
+        assert_eq!(
+            gh_rerun.get_pr("paiml/forjar", pr).unwrap().state,
+            PrState::Merged
+        );
+    }
+}
+
+fn spec_for<'a>(base: &'a str, b: &'a [u64], chks: &'a [&'a str]) -> TrainSpec<'a> {
+    TrainSpec {
+        token: "tok-merge",
+        repo: "paiml/forjar",
+        base_ref: base,
+        batch_prs: b,
+        required_checks: chks,
     }
 }
 
@@ -122,16 +169,7 @@ fn rejects_unauthorized_token_upfront_invalid_inputs_and_closed_pr() {
     let p0 = prs[0];
     let dup = [p0, p0];
     let one = [p0];
-    let mk = |tok: &'static str,
-              base: &'static str,
-              b: &'static [u64],
-              chks: &'static [&'static str]| TrainSpec {
-        token: tok,
-        repo: "paiml/forjar",
-        base_ref: base,
-        batch_prs: b,
-        required_checks: chks,
-    };
+    let ok_cb = |_: &mut ModelGitHub, _: &str, _: &str| CheckConclusion::Success;
 
     for conclusion in [CheckConclusion::Success, CheckConclusion::Failure] {
         let events_before = gh.events().len();
@@ -157,91 +195,33 @@ fn rejects_unauthorized_token_upfront_invalid_inputs_and_closed_pr() {
     }
 
     assert_eq!(
-        run_train_cycle(
-            &mut gh,
-            &mk("tok-merge", "main", &[], &["gate"]),
-            |_, _, _| CheckConclusion::Success
-        ),
+        run_train_cycle(&mut gh, &spec_for("main", &[], &["gate"]), ok_cb),
         Err(TrainError::EmptyBatch)
     );
     assert_eq!(
-        run_train_cycle(
-            &mut gh,
-            &TrainSpec {
-                token: "tok-merge",
-                repo: "paiml/forjar",
-                base_ref: "main",
-                batch_prs: &dup,
-                required_checks: &["gate"],
-            },
-            |_, _, _| CheckConclusion::Success
-        ),
+        run_train_cycle(&mut gh, &spec_for("main", &dup, &["gate"]), ok_cb),
         Err(TrainError::DuplicatePr(p0))
     );
     assert_eq!(
-        run_train_cycle(
-            &mut gh,
-            &TrainSpec {
-                token: "tok-merge",
-                repo: "paiml/forjar",
-                base_ref: "main",
-                batch_prs: &one,
-                required_checks: &[],
-            },
-            |_, _, _| CheckConclusion::Success
-        ),
+        run_train_cycle(&mut gh, &spec_for("main", &one, &[]), ok_cb),
         Err(TrainError::NoRequiredChecks)
     );
     for bad_chk in ["  ", " gate", "gate "] {
         assert_eq!(
-            run_train_cycle(
-                &mut gh,
-                &TrainSpec {
-                    token: "tok-merge",
-                    repo: "paiml/forjar",
-                    base_ref: "main",
-                    batch_prs: &one,
-                    required_checks: &[bad_chk],
-                },
-                |_, _, _| CheckConclusion::Success
-            ),
+            run_train_cycle(&mut gh, &spec_for("main", &one, &[bad_chk]), ok_cb),
             Err(TrainError::InvalidCheckName(bad_chk.to_owned()))
         );
     }
     assert_eq!(
-        run_train_cycle(
-            &mut gh,
-            &TrainSpec {
-                token: "tok-merge",
-                repo: "paiml/forjar",
-                base_ref: "main",
-                batch_prs: &one,
-                required_checks: &["gate", "gate"],
-            },
-            |_, _, _| CheckConclusion::Success
-        ),
+        run_train_cycle(&mut gh, &spec_for("main", &one, &["gate", "gate"]), ok_cb),
         Err(TrainError::DuplicateCheck("gate".into()))
     );
     assert!(matches!(
-        run_train_cycle(
-            &mut gh,
-            &mk("tok-merge", "main", &[999], &["gate"]),
-            |_, _, _| CheckConclusion::Success
-        ),
+        run_train_cycle(&mut gh, &spec_for("main", &[999], &["gate"]), ok_cb),
         Err(TrainError::GitHub(ModelGitHubError::PrNotFound(999)))
     ));
     assert_eq!(
-        run_train_cycle(
-            &mut gh,
-            &TrainSpec {
-                token: "tok-merge",
-                repo: "paiml/forjar",
-                base_ref: "dev",
-                batch_prs: &one,
-                required_checks: &["gate"],
-            },
-            |_, _, _| CheckConclusion::Success
-        ),
+        run_train_cycle(&mut gh, &spec_for("dev", &one, &["gate"]), ok_cb),
         Err(TrainError::BaseRefMismatch {
             pr: p0,
             expected: "dev".into(),
@@ -250,17 +230,7 @@ fn rejects_unauthorized_token_upfront_invalid_inputs_and_closed_pr() {
     );
     gh.close_pr("paiml/forjar", p0).expect("close");
     assert_eq!(
-        run_train_cycle(
-            &mut gh,
-            &TrainSpec {
-                token: "tok-merge",
-                repo: "paiml/forjar",
-                base_ref: "main",
-                batch_prs: &one,
-                required_checks: &["gate"],
-            },
-            |_, _, _| CheckConclusion::Success
-        ),
+        run_train_cycle(&mut gh, &spec_for("main", &one, &["gate"]), ok_cb),
         Err(TrainError::PrNotOpen(p0))
     );
 }
