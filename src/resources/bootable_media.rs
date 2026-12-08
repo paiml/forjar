@@ -14,9 +14,9 @@ pub struct MediaDiskFacts {
     /// The disk is attached over a USB transport.
     pub usb_transport: bool,
     /// Any partition of the disk is currently mounted.
-    pub has_mounted_partition: bool,
-    /// The disk itself, with no partition table, is currently mounted.
     /// For this and the facts below, `None` means not measured: refused.
+    pub has_mounted_partition: Option<bool>,
+    /// The disk itself, with no partition table, is currently mounted.
     pub whole_disk_mounted: Option<bool>,
     /// The disk or a partition is active swap.
     pub has_active_swap: Option<bool>,
@@ -80,10 +80,12 @@ pub fn validate_media_target(path: &str, facts: &MediaDiskFacts) -> Result<(), F
 /// Why writing the disk would destroy something in use or stored on it, or
 /// which of those facts nothing measured.
 fn in_use_reason(facts: &MediaDiskFacts) -> Option<String> {
-    if facts.has_mounted_partition {
-        return Some("a partition is mounted; unmount it first".to_string());
-    }
     [
+        (
+            facts.has_mounted_partition,
+            "partition mounts",
+            "a partition is mounted; unmount it first",
+        ),
         (
             facts.whole_disk_mounted,
             "whole-disk mount",
@@ -124,7 +126,7 @@ mod tests {
         MediaDiskFacts {
             removable: true,
             usb_transport: true,
-            has_mounted_partition: false,
+            has_mounted_partition: Some(false),
             whole_disk_mounted: Some(false),
             has_active_swap: Some(false),
             has_holders: Some(false),
@@ -265,10 +267,10 @@ mod tests {
 
     #[test]
     fn refuses_mounted_partition() {
-        let mut f = facts();
-        f.has_mounted_partition = true;
-        let e = validate_media_target(GOOD, &f).unwrap_err();
-        assert_eq!(e.class(), ErrorClass::Validation);
-        assert!(e.to_string().contains("mounted"));
+        refused_fact(
+            |f, v| f.has_mounted_partition = v,
+            "a partition is mounted",
+            "partition mounts not measured",
+        );
     }
 }
