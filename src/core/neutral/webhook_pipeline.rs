@@ -173,9 +173,12 @@ pub fn receive_webhook(
         received_at_ms: now_ms,
     };
     let encoded = serde_json::to_string(&env).map_err(|e| invalid(e.to_string()))?;
+    // Deduplicate on signed-body BLAKE3 digest so replaying a captured signed body
+    // under a fresh unsigned x-github-delivery header cannot bypass deduplication.
+    let body_digest = blake3::hash(body).to_hex().to_string();
     let req = SendRequest::new(encoded)
         .with_group(format!("{}#{}", env.repo, env.pr_number.unwrap_or(0)))
-        .with_dedup(env.delivery_id.clone());
+        .with_dedup(body_digest);
     queue.send(&cfg.queue_name, req, now_ms / 1000)?;
     Ok(env)
 }
@@ -314,9 +317,21 @@ mod tests {
         f.headers.insert("traceparent".into(), tp.into());
         let e1 = receive_webhook(&c, &f.headers, f.body.as_bytes(), 1_000_000, &mut q).expect("1");
         let e2 = receive_webhook(&c, &f.headers, f.body.as_bytes(), 1_005_000, &mut q).expect("2");
+        let mut replay = f.clone();
+        replay
+            .headers
+            .insert("x-github-delivery".into(), "replayed-id".into());
+        let _ = receive_webhook(
+            &c,
+            &replay.headers,
+            replay.body.as_bytes(),
+            1_006_000,
+            &mut q,
+        )
+        .expect("replay");
         assert_eq!((&e1.delivery_id, e1.pr_number), (&e2.delivery_id, Some(42)));
         assert_eq!(e1.traceparent.as_deref(), Some(tp));
-        assert_eq!(q.stats(Q, 1_005).expect("stats").ready, 1);
+        assert_eq!(q.stats(Q, 1_006).expect("stats").ready, 1);
         let mut rf = FakeRefetchClient::default();
         rf.insert("paiml/forjar", &e1.delivery_id, json!({"state": "open"}));
         let out = consume_one(&mut q, Q, &rf, 1_010_000, 3).expect("c");
