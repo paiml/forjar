@@ -141,6 +141,8 @@ pub struct AndonClearRecord {
     pub reason: String,
     pub cleared_violations: Vec<MqViolation>,
     pub cleared_collector_down: Option<String>,
+    /// Wall-clock time of the clear; only a clean snapshot dated after it is new evidence.
+    pub cleared_at_unix_ms: u64,
 }
 
 /// Typed error for clearing a repo-scoped andon.
@@ -171,19 +173,25 @@ pub struct MqContractMonitor {
     halted_repos: BTreeMap<String, Vec<MqViolation>>,
     collector_down: BTreeMap<String, String>,
     ledger: ledger::QueueLedger,
+    /// Newest snapshot per repo that is freshness evidence; see [`Self::record_snapshot`].
+    clean_snapshot_at: BTreeMap<String, u64>,
+    /// Per repo, the time of the last andon clear: older snapshots are not evidence.
+    evidence_floor: BTreeMap<String, u64>,
     spent_flake_shas: BTreeSet<(String, String)>,
     clear_log: Vec<AndonClearRecord>,
 }
 
 impl MqContractMonitor {
-    /// A monitor that calls a repo healthy only while its newest queue snapshot is at most
-    /// `max_snapshot_age_ms` old.
+    /// A monitor that calls a repo healthy only while its newest clean queue snapshot is at
+    /// most `max_snapshot_age_ms` old.
     pub fn new(max_snapshot_age_ms: u64) -> Self {
         Self {
             max_snapshot_age_ms,
             halted_repos: BTreeMap::new(),
             collector_down: BTreeMap::new(),
             ledger: ledger::QueueLedger::default(),
+            clean_snapshot_at: BTreeMap::new(),
+            evidence_floor: BTreeMap::new(),
             spent_flake_shas: BTreeSet::new(),
             clear_log: Vec::new(),
         }
@@ -222,7 +230,17 @@ impl MqContractMonitor {
             } => checks::check_c18(repo, *pr_number, tested_head_sha, live_head_sha),
             MqSpanEvent::CollectorDown { repo, detail } => {
                 self.collector_down.insert(repo.clone(), detail.clone());
+                self.clean_snapshot_at.remove(repo);
                 None
+            }
+            MqSpanEvent::QueueSnapshot {
+                repo, at_unix_ms, ..
+            } => {
+                let found = self.ledger.observe(event);
+                if found.is_none() {
+                    self.record_snapshot(repo, *at_unix_ms);
+                }
+                found
             }
             queue_event => self.ledger.observe(queue_event),
         };
@@ -233,6 +251,23 @@ impl MqContractMonitor {
                 .push(v.clone());
         }
         violation
+    }
+
+    /// The only path that advances freshness. A snapshot that reconciled cleanly counts, unless
+    /// the collector is down (spans may be missing) or it is dated at or before the last clear.
+    fn record_snapshot(&mut self, repo: &str, at: u64) {
+        if self.collector_down.contains_key(repo) {
+            return;
+        }
+        if self
+            .evidence_floor
+            .get(repo)
+            .is_some_and(|&floor| at <= floor)
+        {
+            return;
+        }
+        let newest = self.clean_snapshot_at.entry(repo.to_owned()).or_insert(at);
+        *newest = (*newest).max(at);
     }
 
     /// C-16: a flake confirmation (accepted shape-wise) permits one full-batch requeue of
@@ -265,8 +300,10 @@ impl MqContractMonitor {
         if let Some(detail) = self.collector_down.get(repo) {
             return MqRepoStatus::NotMeasured(format!("collector down: {detail}"));
         }
-        let Some(at) = self.ledger.last_snapshot_at(repo) else {
-            return MqRepoStatus::NotMeasured("no queue snapshot observed".into());
+        let Some(&at) = self.clean_snapshot_at.get(repo) else {
+            return MqRepoStatus::NotMeasured(
+                "no clean queue snapshot observed since the last clear".into(),
+            );
         };
         if at > now_unix_ms {
             return MqRepoStatus::NotMeasured(format!(
@@ -297,12 +334,13 @@ impl MqContractMonitor {
 
     /// Clear a repo-scoped andon (open violations and/or a collector outage) with a logged actor
     /// and reason, preserving what was cleared. Clearing never makes a repo healthy by itself:
-    /// a fresh queue snapshot is still required.
+    /// every earlier snapshot stops counting, and a clean one dated after `now_unix_ms` is needed.
     pub fn clear_andon(
         &mut self,
         repo: &str,
         actor: &str,
         reason: &str,
+        now_unix_ms: u64,
     ) -> Result<(), AndonClearError> {
         if actor.trim().is_empty() {
             return Err(AndonClearError::EmptyActor);
@@ -319,7 +357,11 @@ impl MqContractMonitor {
             reason: reason.trim().to_owned(),
             cleared_violations: self.halted_repos.remove(repo).unwrap_or_default(),
             cleared_collector_down: self.collector_down.remove(repo),
+            cleared_at_unix_ms: now_unix_ms,
         });
+        self.clean_snapshot_at.remove(repo);
+        let floor = self.evidence_floor.entry(repo.to_owned()).or_insert(0);
+        *floor = (*floor).max(now_unix_ms);
         Ok(())
     }
 }

@@ -16,14 +16,9 @@ enum PrState {
 pub(super) struct QueueLedger {
     prs: BTreeMap<String, BTreeMap<u64, PrState>>,
     last_lane_seq: BTreeMap<(String, bool), u64>,
-    last_snapshot_at: BTreeMap<String, u64>,
 }
 
 impl QueueLedger {
-    pub(super) fn last_snapshot_at(&self, repo: &str) -> Option<u64> {
-        self.last_snapshot_at.get(repo).copied()
-    }
-
     pub(super) fn observe(&mut self, event: &MqSpanEvent) -> Option<MqViolation> {
         match event {
             MqSpanEvent::PrEnqueued {
@@ -159,9 +154,9 @@ impl QueueLedger {
         Some(violation("C-17", repo, detail))
     }
 
+    /// Reconcile only. Whether the snapshot counts as freshness evidence is the monitor's call,
+    /// made after this returns `None`.
     fn snapshot(&mut self, repo: &str, queued: &[u64], at: u64) -> Option<MqViolation> {
-        let newest = self.last_snapshot_at.entry(repo.to_owned()).or_insert(at);
-        *newest = (*newest).max(at);
         let listed: BTreeSet<u64> = queued.iter().copied().collect();
         let mut problems = Vec::new();
         if listed.len() != queued.len() {
