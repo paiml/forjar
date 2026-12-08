@@ -223,8 +223,10 @@ fn check_identity_posture(
             app_slug: spec.merge_app.app_slug.clone(),
         });
     }
+    // A required scope missing from either the desired spec or the observed App is drift
+    // (one finding per scope, reusing MissingMergeAppPermission).
     for req in REQUIRED_MERGE_PERMISSIONS {
-        if !obs.observed_permissions.contains(*req) {
+        if !spec.merge_app.permissions.contains(*req) || !obs.observed_permissions.contains(*req) {
             drift.push(BranchProtectionDrift::MissingMergeAppPermission {
                 repo: spec.repo.clone(),
                 permission: (*req).to_owned(),
@@ -374,6 +376,67 @@ mod tests {
                     app_slug: "forjar-merge-app".into(),
                 },
             ]
+        );
+    }
+
+    #[test]
+    fn same_slug_app_with_wrong_id_is_rejected_as_bypass() {
+        let (spec, mut obs) = fixture();
+        // Different App reusing the merge App's slug: kind and slug match, id does not.
+        let impostor = BypassActor {
+            kind: BypassActorKind::App,
+            actor_id: 9999,
+            slug: "forjar-merge-app".into(),
+        };
+        obs.bypass_actors = [impostor.clone()].into_iter().collect();
+        assert_eq!(
+            detect_branch_protection_drift(&spec, &obs),
+            vec![
+                D::UnauthorizedBypassActor {
+                    repo: "paiml/forjar".into(),
+                    actor: impostor,
+                },
+                D::MissingMergeAppBypass {
+                    repo: "paiml/forjar".into(),
+                    app_slug: "forjar-merge-app".into(),
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn zero_app_id_is_invalid_identity_and_never_matches_bypass() {
+        let (mut spec, obs) = fixture();
+        spec.merge_app.app_id = 0;
+        // Zero-id App with the matching slug must not be accepted by the app_id != 0 guard.
+        let mut obs = obs;
+        obs.bypass_actors = [BypassActor {
+            kind: BypassActorKind::App,
+            actor_id: 0,
+            slug: "forjar-merge-app".into(),
+        }]
+        .into_iter()
+        .collect();
+        let drift = detect_branch_protection_drift(&spec, &obs);
+        assert!(drift.contains(&D::InvalidMergeAppIdentity {
+            repo: "paiml/forjar".into(),
+        }));
+        assert!(drift.contains(&D::MissingMergeAppBypass {
+            repo: "paiml/forjar".into(),
+            app_slug: "forjar-merge-app".into(),
+        }));
+    }
+
+    #[test]
+    fn spec_missing_required_scope_is_reported_as_missing_permission() {
+        let (mut spec, obs) = fixture();
+        spec.merge_app.permissions.remove("pull_requests:write");
+        assert_eq!(
+            detect_branch_protection_drift(&spec, &obs),
+            vec![D::MissingMergeAppPermission {
+                repo: "paiml/forjar".into(),
+                permission: "pull_requests:write".into(),
+            }]
         );
     }
 
