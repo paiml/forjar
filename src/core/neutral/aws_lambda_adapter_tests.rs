@@ -89,12 +89,16 @@ fn builders_wire_snapshot_and_validation_guards() {
         .map(|i| format!("arn:aws:lambda:us-east-1:123456789012:layer:l{i}:1"))
         .collect();
     assert!(build_create_function(&off, "us-east-1", role, code("v1.zip"), &six).is_err());
-    for bad_v in ["$LATEST", "0", "+1", "abc"] {
+    for bad_v in ["$LATEST", "0", "01", "+1", "abc"] {
         assert!(build_upsert_alias("gh-rx", "live", bad_v).is_err());
     }
-    let mut num_ch = sample(None);
-    num_ch.fn_release_channel = Some("1".into());
-    assert!(build_put_function_url(&num_ch).is_err());
+    for bad_alias in ["0", "1", "$LATEST", "a b", ""] {
+        assert!(build_upsert_alias("gh-rx", bad_alias, "1").is_err());
+        let mut ch = sample(None);
+        ch.fn_release_channel = Some(bad_alias.into());
+        assert!(build_put_function_url(&ch).is_err());
+    }
+    assert!(build_publish_version("gh-rx", "not-base64").is_err());
 }
 
 #[test]
@@ -105,8 +109,14 @@ fn fake_adapter_fault_does_not_consume_version_and_display() {
     let ad = SdkLambdaAdapter::new(FakeLambdaApi::default(), "us-east-1").expect("ad");
     assert_eq!(ad.region(), "us-east-1");
     let cr = build_create_function(&s, "us-east-1", role, code("v1.zip"), &[]).expect("cr");
+    let eu_cr = build_create_function(&s, "eu-west-1", role, code("v1.zip"), &[]).expect("eu");
+    assert!(matches!(
+        ad.execute(&Q::CreateFunction(eu_cr)),
+        Err(E::InvalidRegion(_))
+    ));
     let u = build_update_function_code("gh-rx", "arm64", code("v2.zip")).expect("u");
-    let p = build_publish_version("gh-rx", "sha2").expect("p");
+    let sha = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
+    let p = build_publish_version("gh-rx", sha).expect("p");
     assert!(ad
         .execute(&Q::CreateFunction(cr))
         .expect("c")

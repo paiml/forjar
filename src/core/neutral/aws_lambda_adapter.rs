@@ -47,7 +47,24 @@ fn all_of(s: &str, pred: fn(&u8) -> bool) -> bool {
 }
 
 fn is_positive_version(s: &str) -> bool {
-    all_of(s, u8::is_ascii_digit) && s.parse::<u32>().is_ok_and(|v| v > 0)
+    !s.starts_with('0') && all_of(s, u8::is_ascii_digit) && s.parse::<u32>().is_ok_and(|v| v > 0)
+}
+
+fn alias_name(a: &str) -> R<String> {
+    let charset = all_of(a, |b| {
+        b.is_ascii_alphanumeric() || matches!(*b, b'-' | b'_')
+    });
+    let ok = charset && a.len() <= 128 && !a.bytes().all(|b| b.is_ascii_digit());
+    ok.then(|| a.into())
+        .ok_or_else(|| LambdaAdapterError::InvalidRequest(format!("bad alias '{a}'")))
+}
+
+fn is_base64_sha256(s: &str) -> bool {
+    s.len() == 44
+        && s.ends_with('=')
+        && s[..43]
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/'))
 }
 
 /// Validate a commercial AWS region identifier (e.g. `us-east-1`; rejects GovCloud/China).
@@ -287,9 +304,14 @@ pub fn build_update_function_code(
 }
 
 pub fn build_publish_version(n: &str, sha: &str) -> R<PublishVersionRequest> {
+    if !is_base64_sha256(sha) {
+        return Err(LambdaAdapterError::InvalidRequest(
+            "code_sha256 must be 44-char base64".into(),
+        ));
+    }
     Ok(PublishVersionRequest {
         function_name: req(n, "function_name")?,
-        code_sha256: req(sha, "code_sha256")?,
+        code_sha256: sha.into(),
     })
 }
 
@@ -301,27 +323,20 @@ pub fn build_upsert_alias(n: &str, alias: &str, ver: &str) -> R<UpsertAliasReque
     }
     Ok(UpsertAliasRequest {
         function_name: req(n, "function_name")?,
-        name: req(alias, "alias")?,
+        name: alias_name(alias)?,
         function_version: ver.into(),
     })
 }
 
 pub fn build_put_function_url(s: &FunctionSpec) -> R<PutFunctionUrlRequest> {
     let function_name = req(s.fn_name.as_deref().unwrap_or(""), "fn_name")?;
-    let qualifier = req(
-        s.fn_release_channel.as_deref().unwrap_or(""),
-        "fn_release_channel",
-    )?;
-    if qualifier == "$LATEST" || is_positive_version(&qualifier) {
-        return Err(LambdaAdapterError::InvalidRequest(
-            "qualifier must be an alias".into(),
-        ));
-    }
+    let qualifier = alias_name(s.fn_release_channel.as_deref().unwrap_or(""))?;
     let pub_ = s.fn_endpoint.as_ref().and_then(|e| e.public) == Some(true);
+    let auth_type = if pub_ { "NONE" } else { "AWS_IAM" }.into();
     Ok(PutFunctionUrlRequest {
         function_name,
         qualifier,
-        auth_type: ["AWS_IAM", "NONE"][usize::from(pub_)].into(),
+        auth_type,
     })
 }
 
@@ -392,6 +407,14 @@ impl<A: LambdaApi> SdkLambdaAdapter<A> {
         &self.api
     }
     pub fn execute(&self, req: &LambdaRequest) -> R<String> {
+        if let LambdaRequest::CreateFunction(cr) = req {
+            for arn in &cr.layers {
+                let p: Vec<&str> = arn.split(':').collect();
+                if !arn_parts_ok(&p, Some(&self.region)) {
+                    return Err(LambdaAdapterError::InvalidRegion(self.region.clone()));
+                }
+            }
+        }
         self.api.execute(req)
     }
 }
