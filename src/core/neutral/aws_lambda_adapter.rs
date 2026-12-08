@@ -164,6 +164,8 @@ pub struct LambdaTracingConfig {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "PascalCase")]
 pub struct CreateFunctionRequest {
+    #[serde(skip)]
+    pub region: String,
     pub function_name: String,
     pub runtime: String,
     pub handler: String,
@@ -218,21 +220,36 @@ pub enum LambdaRequest {
     PutFunctionUrl(PutFunctionUrlRequest),
 }
 
+fn validate_layer_for_region(arn: &str, region: &str) -> R<()> {
+    let p: Vec<&str> = arn.split(':').collect();
+    if arn.chars().any(char::is_whitespace) || !arn_parts_ok(&p, Some(region)) {
+        return Err(LambdaAdapterError::UnpinnedLayer(arn.into()));
+    }
+    Ok(())
+}
+
+fn layer_base(arn: &str) -> &str {
+    arn.rsplit_once(':').map_or(arn, |(base, _)| base)
+}
+
 fn collect_layers(region: &str, arch: &str, col: Option<&str>, ex: &[String]) -> R<Vec<String>> {
-    let mut layers = Vec::with_capacity(ex.len() + 1);
+    let mut layers: Vec<String> = Vec::with_capacity(ex.len() + 1);
     for arn in ex {
-        let p: Vec<&str> = arn.split(':').collect();
-        if arn.chars().any(char::is_whitespace) || !arn_parts_ok(&p, Some(region)) {
-            return Err(LambdaAdapterError::UnpinnedLayer(arn.into()));
+        validate_layer_for_region(arn, region)?;
+        if layers.iter().any(|l| layer_base(l) == layer_base(arn)) {
+            return Err(LambdaAdapterError::InvalidRequest(format!(
+                "duplicate layer '{arn}'"
+            )));
         }
-        if !layers.contains(arn) {
-            layers.push(arn.clone());
-        }
+        layers.push(arn.clone());
     }
     match col {
         Some("sidecar") => {
             let pin = pinned_otel_collector_layer(region, arch)?;
-            if !layers.contains(&pin.layer_arn) {
+            if !layers
+                .iter()
+                .any(|l| layer_base(l) == layer_base(&pin.layer_arn))
+            {
                 layers.push(pin.layer_arn);
             }
         }
@@ -276,6 +293,7 @@ pub fn build_create_function(
     }
     let mode = ["PassThrough", "Active"][usize::from(s.fn_tracing.unwrap_or(true))].into();
     Ok(CreateFunctionRequest {
+        region: region.into(),
         function_name,
         runtime: "provided.al2023".into(),
         handler: "bootstrap".into(),
@@ -408,11 +426,11 @@ impl<A: LambdaApi> SdkLambdaAdapter<A> {
     }
     pub fn execute(&self, req: &LambdaRequest) -> R<String> {
         if let LambdaRequest::CreateFunction(cr) = req {
+            if cr.region != self.region {
+                return Err(LambdaAdapterError::InvalidRegion(cr.region.clone()));
+            }
             for arn in &cr.layers {
-                let p: Vec<&str> = arn.split(':').collect();
-                if !arn_parts_ok(&p, Some(&self.region)) {
-                    return Err(LambdaAdapterError::InvalidRegion(self.region.clone()));
-                }
+                validate_layer_for_region(arn, &self.region)?;
             }
         }
         self.api.execute(req)

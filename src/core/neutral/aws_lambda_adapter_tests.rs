@@ -109,10 +109,19 @@ fn fake_adapter_fault_does_not_consume_version_and_display() {
     let ad = SdkLambdaAdapter::new(FakeLambdaApi::default(), "us-east-1").expect("ad");
     assert_eq!(ad.region(), "us-east-1");
     let cr = build_create_function(&s, "us-east-1", role, code("v1.zip"), &[]).expect("cr");
-    let eu_cr = build_create_function(&s, "eu-west-1", role, code("v1.zip"), &[]).expect("eu");
-    assert!(matches!(
+    let eu_cr =
+        build_create_function(&sample(None), "eu-west-1", role, code("v1.zip"), &[]).expect("eu");
+    assert_eq!(
         ad.execute(&Q::CreateFunction(eu_cr)),
-        Err(E::InvalidRegion(_))
+        Err(E::InvalidRegion("eu-west-1".into()))
+    );
+    let mut bad_layer = cr.clone();
+    bad_layer
+        .layers
+        .push("arn:aws:lambda:eu-west-1:123456789012:layer:x:1".into());
+    assert!(matches!(
+        ad.execute(&Q::CreateFunction(bad_layer)),
+        Err(E::UnpinnedLayer(_))
     ));
     let u = build_update_function_code("gh-rx", "arm64", code("v2.zip")).expect("u");
     let sha = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
