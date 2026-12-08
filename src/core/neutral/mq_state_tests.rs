@@ -269,6 +269,18 @@ fn rejected_enqueue_clears_stale_synced_head_and_blank_head_preserves_queued_pr(
         }),
         Err(E::MissingReceipt(10))
     );
+    // Blank Synchronize and ReconcileHead are also no-ops preserving queued PR and epoch
+    mq.apply_event(MqEvent::Synchronize {
+        pr_number: 10,
+        before_sha: None,
+        new_head_sha: "   ".into(),
+    })
+    .expect("blank-sync-noop");
+    mq.apply_event(MqEvent::ReconcileHead {
+        pr_number: 10,
+        authoritative_head_sha: "".into(),
+    })
+    .expect("blank-reconcile-noop");
     assert_eq!(mq.batch_epoch(), ep_before_blank);
     assert_eq!(mq.ordered_queue().len(), 1);
     assert_eq!(mq.ordered_queue()[0].head_sha, "s1");

@@ -1,8 +1,8 @@
 //! Validated snapshot deserialization for [`super::MergeQueueState`].
 
 use super::{
-    norm_id, validate_entry_gate, MergeQueueState, MqEntry, MqEntryError, MAX_HOTFIX_DENIALS,
-    MAX_RETIRED_SHAS_PER_PR, MAX_TRACKED_PRS,
+    norm_id, validate_entry_gate, MergeQueueState, MqEntry, MqEntryError, MAX_HOTFIX_ACTORS,
+    MAX_HOTFIX_DENIALS, MAX_RETIRED_SHAS_PER_PR, MAX_TRACKED_PRS,
 };
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -12,6 +12,7 @@ use std::fmt;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MqSnapshotError {
     InvalidNextSeq(u64),
+    InvalidBatchEpoch(u64),
     PrKeyMismatch {
         key: u64,
         entry_pr: u64,
@@ -31,6 +32,10 @@ pub enum MqSnapshotError {
         entry_head: String,
         expected: String,
     },
+    HotfixActorsExceeded {
+        count: usize,
+        max: usize,
+    },
     HotfixDenialsExceeded {
         count: usize,
         max: usize,
@@ -49,7 +54,12 @@ pub enum MqSnapshotError {
 impl fmt::Display for MqSnapshotError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::InvalidNextSeq(seq) => write!(f, "snapshot next_seq must be >= 1, got {seq}"),
+            Self::InvalidNextSeq(seq) => {
+                write!(f, "snapshot next_seq must be in 1..u64::MAX, got {seq}")
+            }
+            Self::InvalidBatchEpoch(ep) => {
+                write!(f, "snapshot batch_epoch must be < u64::MAX, got {ep}")
+            }
             Self::PrKeyMismatch { key, entry_pr } => {
                 write!(
                     f,
@@ -70,8 +80,11 @@ impl fmt::Display for MqSnapshotError {
                 expected,
             } => write!(
                 f,
-                "snapshot PR #{pr} queued head '{entry_head}' conflicts with '{expected}'"
+                "snapshot PR #{pr} head '{entry_head}' conflicts with '{expected}'"
             ),
+            Self::HotfixActorsExceeded { count, max } => {
+                write!(f, "snapshot hotfix_actors {count} exceeds cap {max}")
+            }
             Self::HotfixDenialsExceeded { count, max } => {
                 write!(f, "snapshot hotfix_denials {count} exceeds cap {max}")
             }
@@ -108,9 +121,13 @@ impl TryFrom<RawMergeQueueState> for MergeQueueState {
     type Error = MqSnapshotError;
 
     fn try_from(raw: RawMergeQueueState) -> Result<Self, Self::Error> {
-        if raw.next_seq == 0 {
+        if raw.next_seq == 0 || raw.next_seq == u64::MAX {
             return Err(MqSnapshotError::InvalidNextSeq(raw.next_seq));
         }
+        if raw.batch_epoch == u64::MAX {
+            return Err(MqSnapshotError::InvalidBatchEpoch(raw.batch_epoch));
+        }
+        let hotfix_actors = normalize_actors(raw.hotfix_actors)?;
         let hotfix_denials = normalize_denials(raw.hotfix_denials)?;
         let retired_shas = normalize_retired(raw.retired_shas)?;
         check_tracked_pr_cap(
@@ -127,13 +144,7 @@ impl TryFrom<RawMergeQueueState> for MergeQueueState {
             &raw.synced_head,
             &retired_shas,
         )?;
-        validate_non_retired_heads(&latest_head, &raw.synced_head, &retired_shas)?;
-        let hotfix_actors = raw
-            .hotfix_actors
-            .into_iter()
-            .map(|s| norm_id(&s))
-            .filter(|s| !s.is_empty())
-            .collect();
+        validate_head_maps(&latest_head, &raw.synced_head, &retired_shas)?;
         Ok(Self {
             repo: raw.repo,
             base_sha: raw.base_sha,
@@ -147,6 +158,20 @@ impl TryFrom<RawMergeQueueState> for MergeQueueState {
             next_seq: raw.next_seq,
         })
     }
+}
+
+fn normalize_actors(raw: Vec<String>) -> Result<BTreeSet<String>, MqSnapshotError> {
+    if raw.len() > MAX_HOTFIX_ACTORS {
+        return Err(MqSnapshotError::HotfixActorsExceeded {
+            count: raw.len(),
+            max: MAX_HOTFIX_ACTORS,
+        });
+    }
+    Ok(raw
+        .into_iter()
+        .map(|s| norm_id(&s))
+        .filter(|s| !s.is_empty())
+        .collect())
 }
 
 fn normalize_denials(raw: Vec<(u64, String)>) -> Result<Vec<(u64, String)>, MqSnapshotError> {
@@ -293,23 +318,51 @@ fn validate_entry_head(
     Ok(())
 }
 
-fn validate_non_retired_heads(
+fn validate_head_maps(
     latest_head: &BTreeMap<u64, String>,
     synced_head: &BTreeMap<u64, String>,
     retired_shas: &BTreeMap<u64, Vec<String>>,
 ) -> Result<(), MqSnapshotError> {
-    for (map, label) in [(latest_head, "latest_head"), (synced_head, "synced_head")] {
-        for (&pr, sha) in map {
-            if retired_shas
+    validate_head_map(latest_head, "latest_head", retired_shas)?;
+    validate_head_map(synced_head, "synced_head", retired_shas)?;
+    for (&pr, synced) in synced_head {
+        if latest_head.get(&pr) != Some(synced) {
+            let expected = latest_head
                 .get(&pr)
-                .is_some_and(|list| list.iter().any(|s| s == sha))
-            {
-                return Err(MqSnapshotError::EntryHeadStale {
-                    pr,
-                    entry_head: sha.clone(),
-                    expected: format!("non-retired {label}"),
-                });
-            }
+                .cloned()
+                .unwrap_or_else(|| "matching latest_head".into());
+            return Err(MqSnapshotError::EntryHeadStale {
+                pr,
+                entry_head: synced.clone(),
+                expected,
+            });
+        }
+    }
+    Ok(())
+}
+
+fn validate_head_map(
+    map: &BTreeMap<u64, String>,
+    label: &str,
+    retired_shas: &BTreeMap<u64, Vec<String>>,
+) -> Result<(), MqSnapshotError> {
+    for (&pr, sha) in map {
+        if sha.trim().is_empty() {
+            return Err(MqSnapshotError::EntryHeadStale {
+                pr,
+                entry_head: sha.clone(),
+                expected: format!("non-blank {label}"),
+            });
+        }
+        if retired_shas
+            .get(&pr)
+            .is_some_and(|list| list.iter().any(|s| s == sha))
+        {
+            return Err(MqSnapshotError::EntryHeadStale {
+                pr,
+                entry_head: sha.clone(),
+                expected: format!("non-retired {label}"),
+            });
         }
     }
     Ok(())

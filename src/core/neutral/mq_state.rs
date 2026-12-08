@@ -13,6 +13,9 @@ pub use snapshot::MqSnapshotError;
 use types::norm_id;
 pub use types::{validate_entry_gate, MqEntry, MqEntryError, MqEvent, MqPriority, QuorumReceipt};
 
+/// Maximum authorized hotfix actors retained in queue state.
+pub const MAX_HOTFIX_ACTORS: usize = 64;
+
 /// Maximum retained unauthorized-hotfix audit records (FIFO eviction).
 pub const MAX_HOTFIX_DENIALS: usize = 256;
 
@@ -55,6 +58,7 @@ impl MergeQueueState {
                 .iter()
                 .map(|s| norm_id(s))
                 .filter(|s| !s.is_empty())
+                .take(MAX_HOTFIX_ACTORS)
                 .collect(),
             hotfix_denials: Vec::new(),
             batch_epoch: 0,
@@ -75,9 +79,13 @@ impl MergeQueueState {
     }
 
     /// Remove a PR from the queue and prune all per-PR tracking metadata.
+    ///
+    /// No tombstone is retained so closed/merged PRs do not consume the `MAX_TRACKED_PRS`
+    /// cap; callers must not enqueue closed PRs (live open-state verification is enforced
+    /// against GitHub when building/pushing batches).
     pub fn prune_pr(&mut self, pr_number: u64) {
         if self.entries.remove(&pr_number).is_some() {
-            self.batch_epoch += 1;
+            self.bump_epoch();
         }
         self.latest_head.remove(&pr_number);
         self.synced_head.remove(&pr_number);
@@ -85,7 +93,19 @@ impl MergeQueueState {
         self.hotfix_denials.retain(|(pr, _)| *pr != pr_number);
     }
 
+    fn bump_epoch(&mut self) {
+        self.batch_epoch = self.batch_epoch.saturating_add(1);
+    }
+
     /// Fold one webhook or reconciler event into queue state.
+    ///
+    /// Preconditions (FJ-SERVERLESS-001 §2.1):
+    /// - Webhook events arrive in per-PR order with exact replays dropped by the puller's
+    ///   seen-delivery journal; `ReconcileHead` is invoked only from an authoritative GitHub
+    ///   API read-back ordered after missed/out-of-order webhooks.
+    /// - `MAX_RETIRED_SHAS_PER_PR` (64) is a bounded FIFO freshness window per open PR.
+    /// - N22 hotfix authorization runs only after `validate_entry_gate` passes, and a new
+    ///   commit head resets priority to `Normal` unless re-authorized for the new head.
     pub fn apply_event(&mut self, event: MqEvent) -> Result<(), MqEntryError> {
         match event {
             MqEvent::Enqueue {
@@ -166,7 +186,7 @@ impl MergeQueueState {
             return;
         }
         if self.entries.remove(&pr).is_some() {
-            self.batch_epoch += 1;
+            self.bump_epoch();
         }
         if self.check_pr_capacity(pr).is_ok() {
             self.record_head_advance(pr, head_sha);
@@ -180,17 +200,17 @@ impl MergeQueueState {
             Some(prev) if same_head => {
                 entry.enqueued_seq = prev.enqueued_seq;
                 if prev.priority != entry.priority {
-                    self.batch_epoch += 1;
+                    self.bump_epoch();
                 }
             }
             Some(_) => {
                 entry.enqueued_seq = self.alloc_seq();
-                self.batch_epoch += 1;
+                self.bump_epoch();
             }
             None => {
                 entry.enqueued_seq = self.alloc_seq();
                 if entry.priority == MqPriority::Hotfix {
-                    self.batch_epoch += 1;
+                    self.bump_epoch();
                 }
             }
         }
@@ -282,7 +302,7 @@ impl MergeQueueState {
 
     fn alloc_seq(&mut self) -> u64 {
         let seq = self.next_seq;
-        self.next_seq += 1;
+        self.next_seq = self.next_seq.saturating_add(1);
         seq
     }
 
@@ -338,20 +358,20 @@ impl MergeQueueState {
             .is_some_and(|e| e.head_sha != new_head_sha)
         {
             self.entries.remove(&pr_number);
-            self.batch_epoch += 1;
+            self.bump_epoch();
         }
     }
 
     fn apply_eject(&mut self, pr_number: u64) {
         if self.entries.remove(&pr_number).is_some() {
-            self.batch_epoch += 1;
+            self.bump_epoch();
         }
     }
 
     fn apply_base_pushed(&mut self, new_base_sha: String) {
         if self.base_sha != new_base_sha {
             self.base_sha = new_base_sha;
-            self.batch_epoch += 1;
+            self.bump_epoch();
         }
     }
 

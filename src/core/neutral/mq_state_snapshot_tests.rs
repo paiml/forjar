@@ -1,4 +1,4 @@
-use super::{MqEntryError as E, MqPriority as P, MqSnapshotError, *};
+use super::{MqEntryError as E, MqPriority as P, *};
 
 fn good_entry(pr: u64, sha: &str) -> MqEntry {
     MqEntry {
@@ -16,8 +16,31 @@ fn good_entry(pr: u64, sha: &str) -> MqEntry {
     }
 }
 
+fn assert_snapshot_err(val: serde_json::Value, expected_substr: &str) {
+    let err = serde_json::from_value::<MergeQueueState>(val)
+        .expect_err("expected snapshot rejection")
+        .to_string();
+    assert!(
+        err.contains(expected_substr),
+        "expected '{expected_substr}' in '{err}'"
+    );
+}
+
 #[test]
 fn snapshot_deserialization_validates_every_fail_closed_invariant() {
+    // 1. Empty snapshot tests InvalidNextSeq (0 and u64::MAX) and InvalidBatchEpoch (u64::MAX)
+    let empty_val =
+        serde_json::to_value(MergeQueueState::new("paiml/forjar", "base0", &[])).expect("empty");
+    let mut zero_next = empty_val.clone();
+    zero_next["next_seq"] = serde_json::json!(0);
+    assert_snapshot_err(zero_next, "next_seq must be in 1..u64::MAX, got 0");
+    let mut max_next = empty_val.clone();
+    max_next["next_seq"] = serde_json::json!(u64::MAX);
+    assert_snapshot_err(max_next, "next_seq must be in 1..u64::MAX");
+    let mut max_epoch = empty_val;
+    max_epoch["batch_epoch"] = serde_json::json!(u64::MAX);
+    assert_snapshot_err(max_epoch, "batch_epoch must be < u64::MAX");
+
     let mut mq = MergeQueueState::new("paiml/forjar", "base0", &["arbiter-cop"]);
     mq.apply_event(MqEvent::Enqueue {
         entry: good_entry(1, "s1"),
@@ -31,7 +54,7 @@ fn snapshot_deserialization_validates_every_fail_closed_invariant() {
     .expect("e2");
     let mut val: serde_json::Value = serde_json::to_value(&mq).expect("to_value");
 
-    // 1. Mixed-case hotfix_actors and hotfix_denials are normalized and deduped on load
+    // 2. Mixed-case hotfix_actors and hotfix_denials are normalized and deduped on load
     val["hotfix_actors"] = serde_json::json!(["NoahGift", "  Arbiter-Cop ", ""]);
     val["hotfix_denials"] = serde_json::json!([[1, "Rogue-Bot"], [1, "rogue-bot "]]);
     let mut loaded: MergeQueueState = serde_json::from_value(val.clone()).expect("norm-ok");
@@ -45,125 +68,89 @@ fn snapshot_deserialization_validates_every_fail_closed_invariant() {
     assert_eq!(loaded.ordered_queue()[0].pr_number, 3);
     assert_eq!(loaded.ordered_queue()[0].priority, P::Hotfix);
 
-    // 2. next_seq == 0 rejected (InvalidNextSeq)
-    let mut zero_next = val.clone();
-    zero_next["next_seq"] = serde_json::json!(0);
-    assert!(serde_json::from_value::<MergeQueueState>(zero_next).is_err());
-
-    // 3. Invalid entry (missing receipt) rejected (InvalidEntry)
+    // 3. InvalidEntry (missing receipt)
     let mut bad_receipt = val.clone();
     bad_receipt["entries"]["1"]["receipt"] = serde_json::Value::Null;
-    assert!(serde_json::from_value::<MergeQueueState>(bad_receipt).is_err());
+    assert_snapshot_err(bad_receipt, "entry failed gate");
 
-    // 4. enqueued_seq == 0 and enqueued_seq >= next_seq rejected (InvalidEnqueuedSeq)
+    // 4. InvalidEnqueuedSeq (0 and >= next_seq)
     let mut seq_zero = val.clone();
     seq_zero["entries"]["1"]["enqueued_seq"] = serde_json::json!(0);
-    assert!(serde_json::from_value::<MergeQueueState>(seq_zero).is_err());
+    assert_snapshot_err(seq_zero, "enqueued_seq 0 outside");
     let mut seq_oob = val.clone();
     seq_oob["next_seq"] = serde_json::json!(2);
-    assert!(serde_json::from_value::<MergeQueueState>(seq_oob).is_err());
+    assert_snapshot_err(seq_oob, "enqueued_seq 2 outside 1..2");
 
-    // 5. Duplicate enqueued_seq across distinct entries rejected (DuplicateEnqueuedSeq)
+    // 5. DuplicateEnqueuedSeq
     let mut dup_seq = val.clone();
     dup_seq["entries"]["2"]["enqueued_seq"] = serde_json::json!(1);
-    assert!(serde_json::from_value::<MergeQueueState>(dup_seq).is_err());
+    assert_snapshot_err(dup_seq, "reuses enqueued_seq 1");
 
-    // 6. Mismatched map key vs entry.pr_number rejected (PrKeyMismatch)
+    // 6. PrKeyMismatch
     let mut bad_key = val.clone();
     let e1 = bad_key["entries"]["1"].clone();
     bad_key["entries"] = serde_json::json!({ "99": e1 });
-    assert!(serde_json::from_value::<MergeQueueState>(bad_key).is_err());
+    assert_snapshot_err(bad_key, "entries key 99 != entry.pr_number 1");
 
-    // 7. Queued entry head in retired_shas rejected (EntryHeadStale)
+    // 7. EntryHeadStale: queued entry in retired_shas, conflicting latest_head, conflicting synced_head
     let mut bad_retired = val.clone();
     bad_retired["retired_shas"] = serde_json::json!({ "1": ["s1"] });
-    assert!(serde_json::from_value::<MergeQueueState>(bad_retired).is_err());
-
-    // 8. Queued entry head conflicting with latest_head rejected (EntryHeadStale)
+    assert_snapshot_err(bad_retired, "conflicts with 'non-retired head'");
     let mut bad_latest = val.clone();
     bad_latest["latest_head"]["1"] = serde_json::json!("s1-newer");
-    assert!(serde_json::from_value::<MergeQueueState>(bad_latest).is_err());
-
-    // 9. Queued entry head conflicting with synced_head rejected (EntryHeadStale)
+    assert_snapshot_err(bad_latest, "conflicts with 's1-newer'");
     let mut bad_synced = val.clone();
     bad_synced["synced_head"] = serde_json::json!({ "1": "s1-other" });
-    assert!(serde_json::from_value::<MergeQueueState>(bad_synced).is_err());
+    assert_snapshot_err(bad_synced, "conflicts with 's1-other'");
 
-    // 9b. Unqueued PR with latest_head or synced_head in retired_shas rejected (EntryHeadStale)
-    let mut bad_unqueued_latest = val.clone();
-    bad_unqueued_latest["latest_head"]["55"] = serde_json::json!("s55-old");
-    bad_unqueued_latest["retired_shas"] = serde_json::json!({ "55": ["s55-old"] });
-    assert!(serde_json::from_value::<MergeQueueState>(bad_unqueued_latest).is_err());
-    let mut bad_unqueued_synced = val.clone();
-    bad_unqueued_synced["synced_head"] = serde_json::json!({ "55": "s55-old" });
-    bad_unqueued_synced["retired_shas"] = serde_json::json!({ "55": ["s55-old"] });
-    assert!(serde_json::from_value::<MergeQueueState>(bad_unqueued_synced).is_err());
+    // 8. Unqueued head map checks: retired, blank, and synced_head != latest_head
+    let mut unqueued_ret_latest = val.clone();
+    unqueued_ret_latest["latest_head"]["55"] = serde_json::json!("s55-old");
+    unqueued_ret_latest["retired_shas"] = serde_json::json!({ "55": ["s55-old"] });
+    assert_snapshot_err(unqueued_ret_latest, "non-retired latest_head");
+    let mut unqueued_ret_synced = val.clone();
+    unqueued_ret_synced["synced_head"] = serde_json::json!({ "55": "s55-old" });
+    unqueued_ret_synced["retired_shas"] = serde_json::json!({ "55": ["s55-old"] });
+    assert_snapshot_err(unqueued_ret_synced, "non-retired synced_head");
+    let mut blank_synced = val.clone();
+    blank_synced["synced_head"] = serde_json::json!({ "55": "  " });
+    assert_snapshot_err(blank_synced, "non-blank synced_head");
+    let mut blank_latest = val.clone();
+    blank_latest["latest_head"]["55"] = serde_json::json!("");
+    assert_snapshot_err(blank_latest, "non-blank latest_head");
+    let mut mismatch_synced = val.clone();
+    mismatch_synced["latest_head"]["55"] = serde_json::json!("s55-a");
+    mismatch_synced["synced_head"] = serde_json::json!({ "55": "s55-b" });
+    assert_snapshot_err(mismatch_synced, "conflicts with 's55-a'");
 
-    // 10. hotfix_denials exceeding MAX_HOTFIX_DENIALS rejected (HotfixDenialsExceeded)
+    // 9. Collection caps: HotfixActorsExceeded, HotfixDenialsExceeded, RetiredShasExceeded, TrackedPrsExceeded
+    let mut bad_actors = val.clone();
+    bad_actors["hotfix_actors"] = serde_json::json!((0..=MAX_HOTFIX_ACTORS)
+        .map(|i| format!("a{i}"))
+        .collect::<Vec<_>>());
+    assert_snapshot_err(bad_actors, "hotfix_actors");
     let mut bad_denials = val.clone();
-    let over_denials: Vec<(u64, String)> = (0..=MAX_HOTFIX_DENIALS)
-        .map(|i| (1, format!("bot-{i}")))
-        .collect();
-    bad_denials["hotfix_denials"] = serde_json::json!(over_denials);
-    assert!(serde_json::from_value::<MergeQueueState>(bad_denials).is_err());
-
-    // 11. retired_shas per PR exceeding MAX_RETIRED_SHAS_PER_PR rejected (RetiredShasExceeded)
+    bad_denials["hotfix_denials"] = serde_json::json!((0..=MAX_HOTFIX_DENIALS)
+        .map(|i| (1u64, format!("bot-{i}")))
+        .collect::<Vec<_>>());
+    assert_snapshot_err(bad_denials, "hotfix_denials");
     let mut bad_ret_cap = val.clone();
-    let over_ret: Vec<String> = (0..=MAX_RETIRED_SHAS_PER_PR)
-        .map(|i| format!("old-{i}"))
-        .collect();
-    bad_ret_cap["retired_shas"] = serde_json::json!({ "99": over_ret });
-    assert!(serde_json::from_value::<MergeQueueState>(bad_ret_cap).is_err());
-
-    // 12. Tracked PR count exceeding MAX_TRACKED_PRS rejected (TrackedPrsExceeded)
+    bad_ret_cap["retired_shas"] = serde_json::json!({
+        "99": (0..=MAX_RETIRED_SHAS_PER_PR).map(|i| format!("old-{i}")).collect::<Vec<_>>()
+    });
+    assert_snapshot_err(bad_ret_cap, "retired_shas");
     let mut bad_pr_cap = val;
     let mut many_latest = serde_json::Map::new();
     for i in 1..=(MAX_TRACKED_PRS + 1) {
         many_latest.insert(i.to_string(), serde_json::json!(format!("s{i}")));
     }
     bad_pr_cap["latest_head"] = serde_json::Value::Object(many_latest);
-    assert!(serde_json::from_value::<MergeQueueState>(bad_pr_cap).is_err());
-
-    // Display coverage for every MqSnapshotError variant
-    let errs = [
-        MqSnapshotError::InvalidNextSeq(0),
-        MqSnapshotError::PrKeyMismatch {
-            key: 99,
-            entry_pr: 1,
-        },
-        MqSnapshotError::InvalidEntry(E::MissingReceipt(1)),
-        MqSnapshotError::InvalidEnqueuedSeq {
-            pr: 1,
-            seq: 5,
-            next_seq: 2,
-        },
-        MqSnapshotError::DuplicateEnqueuedSeq { pr: 2, seq: 1 },
-        MqSnapshotError::EntryHeadStale {
-            pr: 1,
-            entry_head: "a".into(),
-            expected: "b".into(),
-        },
-        MqSnapshotError::HotfixDenialsExceeded {
-            count: MAX_HOTFIX_DENIALS + 1,
-            max: MAX_HOTFIX_DENIALS,
-        },
-        MqSnapshotError::RetiredShasExceeded {
-            pr: 1,
-            count: MAX_RETIRED_SHAS_PER_PR + 1,
-            max: MAX_RETIRED_SHAS_PER_PR,
-        },
-        MqSnapshotError::TrackedPrsExceeded {
-            count: MAX_TRACKED_PRS + 1,
-            max: MAX_TRACKED_PRS,
-        },
-    ];
-    assert!(errs.iter().all(|e| !e.to_string().is_empty()));
+    assert_snapshot_err(bad_pr_cap, "tracked PR count");
 }
 
 #[test]
 fn hotfix_denials_retired_shas_and_fail_closed_pr_cap_are_bounded() {
     let mut mq = MergeQueueState::new("paiml/forjar", "base0", &["arbiter-cop"]);
-    // Bound hotfix_denials at MAX_HOTFIX_DENIALS (FIFO drop oldest)
     for i in 0..(MAX_HOTFIX_DENIALS + 10) {
         mq.apply_event(MqEvent::Enqueue {
             entry: good_entry(1, "s1"),
@@ -174,7 +161,6 @@ fn hotfix_denials_retired_shas_and_fail_closed_pr_cap_are_bounded() {
     assert_eq!(mq.hotfix_denials().len(), MAX_HOTFIX_DENIALS);
     assert_eq!(mq.hotfix_denials()[0], (1, "attacker-10".into()));
 
-    // Bound retired_shas per PR at MAX_RETIRED_SHAS_PER_PR (bounded 64-head FIFO window)
     for i in 0..(MAX_RETIRED_SHAS_PER_PR + 5) {
         mq.apply_event(MqEvent::Synchronize {
             pr_number: 2,
@@ -189,7 +175,6 @@ fn hotfix_denials_retired_shas_and_fail_closed_pr_cap_are_bounded() {
         MAX_RETIRED_SHAS_PER_PR
     );
 
-    // PrClosed removes queued entry, denials, and retired history for that PR
     let ep_before = mq.batch_epoch();
     mq.apply_event(MqEvent::PrClosed { pr_number: 1 })
         .expect("close-1");
@@ -250,6 +235,20 @@ fn hotfix_denials_retired_shas_and_fail_closed_pr_cap_are_bounded() {
         }),
         expected_full
     );
+    // Gate-rejected Enqueue for untracked overflow PR at capacity must NOT add 1025th PR
+    let mut bad_over = good_entry(overflow_pr, "sha-over-bad");
+    bad_over.receipt = None;
+    assert_eq!(
+        full.apply_event(MqEvent::Enqueue {
+            entry: bad_over,
+            requested_hotfix_by: None,
+        }),
+        Err(E::MissingReceipt(overflow_pr))
+    );
+    let full_val = serde_json::to_value(&full).expect("val-full");
+    assert!(full_val["latest_head"]
+        .get(overflow_pr.to_string())
+        .is_none());
     // Open inactive PR #1 kept its retired SHA guard and hotfix denial intact
     assert!(matches!(
         full.apply_event(MqEvent::Enqueue {
