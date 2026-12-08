@@ -1,4 +1,4 @@
-//! FJ-SERVERLESS-001 W14: ASL renderer, `SfnApi`, pointer-last apply, and fake adapter.
+//! FJ-SERVERLESS-001 W14: ASL renderer, `SfnApi`, pointer-last apply, and fake.
 
 use super::workflow_model::{
     validate_workflow_model, ModelStep, ModelStepKind as K, WorkflowModel, WorkflowModelError,
@@ -15,6 +15,7 @@ use std::fmt;
 pub enum SfnError {
     InvalidWorkflow(String),
     NotFound(String),
+    ImmutableTypeChange { existing: String, desired: String },
     ApiError(String),
     CheckFailed(String),
     Serialization(String),
@@ -24,6 +25,9 @@ impl fmt::Display for SfnError {
         match self {
             Self::InvalidWorkflow(m) => write!(f, "invalid workflow: {m}"),
             Self::NotFound(id) => write!(f, "sfn resource '{id}' not found"),
+            Self::ImmutableTypeChange { existing, desired } => {
+                write!(f, "cannot change machine_type from {existing} to {desired}")
+            }
             Self::ApiError(m) => write!(f, "sfn api error: {m}"),
             Self::CheckFailed(m) => write!(f, "pre-promotion check failed: {m}"),
             Self::Serialization(m) => write!(f, "asl serialization error: {m}"),
@@ -87,67 +91,137 @@ fn obj(pairs: &[(&str, Value)]) -> Obj {
         .collect()
 }
 
+fn machine_type_for(wf_class: &str) -> SfnResult<&'static str> {
+    match wf_class {
+        "durable" => Ok("STANDARD"),
+        "short" => Ok("EXPRESS"),
+        other => Err(SfnError::InvalidWorkflow(format!(
+            "unknown wf_class '{other}'"
+        ))),
+    }
+}
+
 /// Render a validated [`WorkflowModel`] into canonical AWS Step Functions ASL JSON.
 pub fn render_asl(workflow: &WorkflowModel) -> SfnResult<Value> {
     validate_workflow_model(workflow)?;
+    let mtype = machine_type_for(&workflow.wf_class)?;
     let mut states = Obj::new();
     for (name, step) in &workflow.steps {
-        states.insert(name.clone(), render_step(name, step)?);
+        states.insert(
+            name.clone(),
+            render_step(name, step, &workflow.steps, mtype, false)?,
+        );
     }
-    let comment = format!("forjar: {}", workflow.name);
     to_val(&obj(&[
-        ("Comment", json!(comment)),
+        ("Comment", json!(format!("forjar: {}", workflow.name))),
         ("StartAt", json!(workflow.start)),
         ("States", to_val(&states)?),
         ("TimeoutSeconds", json!(workflow.wf_timeout_s)),
     ]))
 }
 
-fn render_step(name: &str, step: &ModelStep) -> SfnResult<Value> {
+fn render_step(
+    name: &str,
+    step: &ModelStep,
+    all: &BTreeMap<String, ModelStep>,
+    mtype: &str,
+    in_branch: bool,
+) -> SfnResult<Value> {
     let kind = K::parse(&step.kind)
         .ok_or_else(|| SfnError::InvalidWorkflow(format!("unsupported kind '{}'", step.kind)))?;
     let mut s = match kind {
-        K::Task | K::Callback => task_obj(name, step, kind == K::Callback),
-        K::Wait => obj(&[
-            ("Type", json!("Wait")),
-            ("Seconds", json!(step.timeout_s.unwrap_or(1))),
-        ]),
-        K::Choice => {
-            let f = |b: &String| json!({"Next": b, "StringEquals": b, "Variable": "$.branch"});
-            let ch: Vec<Value> = step.branches.iter().map(f).collect();
-            let mut c = obj(&[("Type", json!("Choice")), ("Choices", Value::Array(ch))]);
-            if let Some(d) = &step.next {
-                c.insert("Default".into(), json!(d));
-            }
-            return to_val(&c);
-        }
-        K::Parallel => {
-            let f =
-                |b: &String| json!({"StartAt": b, "States": {b: {"End": true, "Type": "Pass"}}});
-            let br: Vec<Value> = step.branches.iter().map(f).collect();
-            let mut p = obj(&[("Type", json!("Parallel")), ("Branches", Value::Array(br))]);
-            attach_policy(step, &mut p);
-            p
-        }
+        K::Task | K::Callback => task_obj(name, step, kind == K::Callback, mtype)?,
+        K::Wait => wait_obj(name, step)?,
+        K::Choice => return choice_obj(step),
+        K::Parallel => parallel_obj(name, step, all, mtype)?,
         K::Pass => obj(&[("Type", json!("Pass"))]),
     };
-    let (k, v) = step
-        .next
-        .as_deref()
-        .map_or(("End", json!(true)), |n| ("Next", json!(n)));
+    let (k, v) = if in_branch {
+        ("End", json!(true))
+    } else {
+        step.next
+            .as_deref()
+            .map_or(("End", json!(true)), |n| ("Next", json!(n)))
+    };
     s.insert(k.into(), v);
     to_val(&s)
 }
 
-fn task_obj(name: &str, step: &ModelStep, cb: bool) -> Obj {
-    let suf = if cb { ".waitForTaskToken" } else { "" };
-    let res = format!("arn:aws:states:::forjar:{name}{suf}");
-    let mut s = obj(&[("Type", json!("Task")), ("Resource", json!(res))]);
+fn wait_obj(name: &str, step: &ModelStep) -> SfnResult<Obj> {
+    let secs = step
+        .timeout_s
+        .filter(|&v| v > 0)
+        .ok_or_else(|| SfnError::InvalidWorkflow(format!("wait '{name}' missing timeout_s")))?;
+    Ok(obj(&[("Type", json!("Wait")), ("Seconds", json!(secs))]))
+}
+
+fn choice_obj(step: &ModelStep) -> SfnResult<Value> {
+    let ch: Vec<Value> = step
+        .branches
+        .iter()
+        .map(|b| json!({"Next": b, "StringEquals": b, "Variable": "$.branch"}))
+        .collect();
+    let mut c = obj(&[("Type", json!("Choice")), ("Choices", Value::Array(ch))]);
+    if let Some(d) = &step.next {
+        c.insert("Default".into(), json!(d));
+    }
+    to_val(&c)
+}
+
+fn parallel_obj(
+    parent: &str,
+    step: &ModelStep,
+    all: &BTreeMap<String, ModelStep>,
+    mtype: &str,
+) -> SfnResult<Obj> {
+    let mut branches = Vec::with_capacity(step.branches.len());
+    for b in &step.branches {
+        let target = all
+            .get(b)
+            .ok_or_else(|| SfnError::InvalidWorkflow(format!("missing branch '{b}'")))?;
+        let scoped = format!("{parent}::{b}");
+        let body = render_step(b, target, all, mtype, true)?;
+        let mut st = Obj::new();
+        st.insert(scoped.clone(), body);
+        branches.push(to_val(&obj(&[
+            ("StartAt", json!(scoped)),
+            ("States", to_val(&st)?),
+        ]))?);
+    }
+    let mut p = obj(&[
+        ("Type", json!("Parallel")),
+        ("Branches", Value::Array(branches)),
+    ]);
+    attach_policy(step, &mut p);
+    Ok(p)
+}
+
+fn task_obj(name: &str, step: &ModelStep, cb: bool, mtype: &str) -> SfnResult<Obj> {
+    if cb && mtype != "STANDARD" {
+        return Err(SfnError::InvalidWorkflow(format!(
+            "callback '{name}' requires durable/STANDARD"
+        )));
+    }
+    let res = if cb {
+        "arn:aws:states:::lambda:invoke.waitForTaskToken"
+    } else {
+        "arn:aws:states:::lambda:invoke"
+    };
+    let params = if cb {
+        json!({"FunctionName": name, "Payload": {"TaskToken.$": "$$.Task.Token", "input.$": "$"}})
+    } else {
+        json!({"FunctionName": name, "Payload.$": "$"})
+    };
+    let mut s = obj(&[
+        ("Type", json!("Task")),
+        ("Resource", json!(res)),
+        ("Parameters", params),
+    ]);
     if let Some(t) = step.timeout_s {
         s.insert("TimeoutSeconds".into(), json!(t));
     }
     attach_policy(step, &mut s);
-    s
+    Ok(s)
 }
 
 fn attach_policy(step: &ModelStep, s: &mut Obj) {
@@ -163,12 +237,12 @@ fn attach_policy(step: &ModelStep, s: &mut Obj) {
     }
 }
 
-/// AWS Step Functions API seam (fake-backed in tests, SDK adapter in live mode).
+/// AWS Step Functions API seam (fake-backed in tests).
 pub trait SfnApi {
     fn describe_state_machine(&self, name: &str) -> SfnResult<Option<SfnStateMachine>>;
     fn create_state_machine(&self, sm: &SfnStateMachine) -> SfnResult<SfnStateMachine>;
     fn update_state_machine(&self, sm: &SfnStateMachine) -> SfnResult<SfnStateMachine>;
-    fn publish_version(&self, arn: &str, hash: &str) -> SfnResult<SfnVersion>;
+    fn publish_version(&self, arn: &str, hash: &str) -> SfnResult<(SfnVersion, bool)>;
     fn get_alias(&self, arn: &str, alias: &str) -> SfnResult<Option<SfnAlias>>;
     fn upsert_alias(&self, arn: &str, alias: &str, ver: &SfnVersion) -> SfnResult<SfnAlias>;
 }
@@ -207,20 +281,27 @@ impl SfnApi for FakeSfnApi {
         let Some(sm) = st.machines.values_mut().find(|m| m.arn == spec.arn) else {
             return Err(SfnError::NotFound(spec.arn.clone()));
         };
+        if sm.machine_type != spec.machine_type {
+            return Err(SfnError::ImmutableTypeChange {
+                existing: sm.machine_type.clone(),
+                desired: spec.machine_type.clone(),
+            });
+        }
         *sm = spec.clone();
         self.writes.set(self.writes.get() + 1);
         Ok(sm.clone())
     }
-    fn publish_version(&self, arn: &str, hash: &str) -> SfnResult<SfnVersion> {
+    fn publish_version(&self, arn: &str, hash: &str) -> SfnResult<(SfnVersion, bool)> {
         if self.fail_on_publish.get() {
             return Err(SfnError::ApiError("injected publish failure".into()));
         }
         let mut st = self.store.borrow_mut();
         let list = st.versions.entry(arn.into()).or_default();
         if let Some(prev) = list.last().filter(|v| v.definition_hash == hash) {
-            return Ok(prev.clone());
+            return Ok((prev.clone(), false));
         }
-        let version = (list.len() as u32) + 1;
+        let version =
+            u32::try_from(list.len() + 1).map_err(|e| SfnError::ApiError(e.to_string()))?;
         let ver = SfnVersion {
             state_machine_arn: arn.into(),
             version,
@@ -229,11 +310,15 @@ impl SfnApi for FakeSfnApi {
         };
         list.push(ver.clone());
         self.writes.set(self.writes.get() + 1);
-        Ok(ver)
+        Ok((ver, true))
     }
     fn get_alias(&self, arn: &str, alias: &str) -> SfnResult<Option<SfnAlias>> {
-        let st = self.store.borrow();
-        Ok(st.aliases.get(&(arn.into(), alias.into())).cloned())
+        Ok(self
+            .store
+            .borrow()
+            .aliases
+            .get(&(arn.into(), alias.into()))
+            .cloned())
     }
     fn upsert_alias(&self, arn: &str, alias: &str, ver: &SfnVersion) -> SfnResult<SfnAlias> {
         let out = SfnAlias {
@@ -243,22 +328,29 @@ impl SfnApi for FakeSfnApi {
             version_arn: ver.version_arn.clone(),
             definition_hash: ver.definition_hash.clone(),
         };
-        let mut st = self.store.borrow_mut();
-        st.aliases.insert((arn.into(), alias.into()), out.clone());
+        self.store
+            .borrow_mut()
+            .aliases
+            .insert((arn.into(), alias.into()), out.clone());
         self.writes.set(self.writes.get() + 1);
         Ok(out)
     }
 }
 
-fn mk_result(action: PlanAction, arn: String, al: SfnAlias, writes: usize) -> SfnApplyResult {
-    SfnApplyResult {
-        action,
-        state_machine_arn: arn,
-        version: al.version,
-        alias_arn: al.alias_arn,
-        definition_hash: al.definition_hash,
-        writes,
-    }
+fn build_desired(name: &str, role: &str, wf: &WorkflowModel) -> SfnResult<SfnStateMachine> {
+    let mtype = machine_type_for(&wf.wf_class)?;
+    let def = serde_json::to_string(&render_asl(wf)?)
+        .map_err(|e| SfnError::Serialization(e.to_string()))?;
+    let key = format!("{mtype}\n{role}\n{def}");
+    let hash = blake3::hash(key.as_bytes()).to_hex().to_string();
+    Ok(SfnStateMachine {
+        name: name.into(),
+        arn: String::new(),
+        role_arn: role.into(),
+        machine_type: mtype.into(),
+        definition: def,
+        definition_hash: hash,
+    })
 }
 
 /// Apply a Step Functions workflow with publish -> check -> pointer-last alias promotion.
@@ -276,73 +368,44 @@ pub fn apply_sfn_pointer_last(
     {
         return Err(SfnError::InvalidWorkflow("empty name/role/alias".into()));
     }
-    let def = serde_json::to_string(&render_asl(workflow)?)
-        .map_err(|e| SfnError::Serialization(e.to_string()))?;
-    let hash = blake3::hash(def.as_bytes()).to_hex().to_string();
+    let mut desired = build_desired(name, role_arn, workflow)?;
     let existing = api.describe_state_machine(name)?;
     if let Some(sm) = &existing {
-        let hit = api
+        let alias_ok = api
             .get_alias(&sm.arn, alias_name)?
-            .filter(|a| a.definition_hash == hash);
-        if let Some(al) = hit {
-            return Ok(mk_result(PlanAction::NoOp, sm.arn.clone(), al, 0));
+            .filter(|a| a.definition_hash == desired.definition_hash);
+        if sm.definition_hash == desired.definition_hash {
+            if let Some(al) = alias_ok {
+                return Ok(SfnApplyResult {
+                    action: PlanAction::NoOp,
+                    state_machine_arn: sm.arn.clone(),
+                    version: al.version,
+                    alias_arn: al.alias_arn,
+                    definition_hash: al.definition_hash,
+                    writes: 0,
+                });
+            }
         }
+        desired.arn = sm.arn.clone();
     }
-    let dur = workflow.wf_class == "durable";
-    let arn = existing.as_ref().map(|p| p.arn.clone()).unwrap_or_default();
-    let desired = SfnStateMachine {
-        name: name.into(),
-        arn,
-        role_arn: role_arn.into(),
-        machine_type: if dur { "STANDARD" } else { "EXPRESS" }.into(),
-        definition: def,
-        definition_hash: hash.clone(),
-    };
     let (sm, action) = match existing {
         Some(_) => (api.update_state_machine(&desired)?, PlanAction::Update),
         None => (api.create_state_machine(&desired)?, PlanAction::Create),
     };
-    let ver = api.publish_version(&sm.arn, &hash)?;
+    let (ver, published) = api.publish_version(&sm.arn, &desired.definition_hash)?;
     check(&ver)?;
     let al = api.upsert_alias(&sm.arn, alias_name, &ver)?;
-    Ok(mk_result(action, sm.arn, al, 3))
+    let writes = 2 + usize::from(published);
+    Ok(SfnApplyResult {
+        action,
+        state_machine_arn: sm.arn,
+        version: al.version,
+        alias_arn: al.alias_arn,
+        definition_hash: al.definition_hash,
+        writes,
+    })
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    fn wf(t: u32) -> WorkflowModel {
-        let raw = format!(
-            r#"{{"name":"router","wf_class":"durable","start":"dispatch","wf_timeout_s":300,"steps":{{"dispatch":{{"kind":"task","next":"route","catch":"dlq","retry_max":3,"timeout_s":{t}}},"route":{{"kind":"choice","next":"done","branches":["fanout","delay"]}},"fanout":{{"kind":"parallel","next":"done","branches":["done"]}},"delay":{{"kind":"wait","next":"done","timeout_s":5}},"dlq":{{"kind":"pass"}},"done":{{"kind":"pass"}}}}}}"#
-        );
-        serde_json::from_str(&raw).unwrap()
-    }
-    #[test]
-    fn golden_deterministic_asl_json() {
-        let got = serde_json::to_string(&render_asl(&wf(30)).unwrap()).unwrap();
-        let expected = r#"{"Comment":"forjar: router","StartAt":"dispatch","States":{"delay":{"Next":"done","Seconds":5,"Type":"Wait"},"dispatch":{"Catch":[{"ErrorEquals":["States.ALL"],"Next":"dlq"}],"Next":"route","Resource":"arn:aws:states:::forjar:dispatch","Retry":[{"BackoffRate":2.0,"ErrorEquals":["States.ALL"],"IntervalSeconds":2,"MaxAttempts":3}],"TimeoutSeconds":30,"Type":"Task"},"dlq":{"End":true,"Type":"Pass"},"done":{"End":true,"Type":"Pass"},"fanout":{"Branches":[{"StartAt":"done","States":{"done":{"End":true,"Type":"Pass"}}}],"Next":"done","Type":"Parallel"},"route":{"Choices":[{"Next":"fanout","StringEquals":"fanout","Variable":"$.branch"},{"Next":"delay","StringEquals":"delay","Variable":"$.branch"}],"Default":"done","Type":"Choice"}},"TimeoutSeconds":300}"#;
-        assert_eq!(got, expected);
-    }
-    #[test]
-    fn pointer_last_idempotency_check_and_fault_injection() {
-        let (api, role) = (FakeSfnApi::default(), "arn:aws:iam::0:role/sfn");
-        let go = |t, ok: bool| {
-            let chk = |_: &SfnVersion| {
-                ok.then_some(())
-                    .ok_or_else(|| SfnError::CheckFailed("bad".into()))
-            };
-            apply_sfn_pointer_last(&api, "router", role, "live", &wf(t), chk)
-        };
-        let r1 = go(30, true).unwrap();
-        assert!(r1.action == PlanAction::Create && r1.version == 1 && api.writes.get() == 3);
-        let r2 = go(30, true).unwrap();
-        assert!(r2.action == PlanAction::NoOp && r2.writes == 0 && api.writes.get() == 3);
-        let arn = &r1.state_machine_arn;
-        let v = || api.get_alias(arn, "live").unwrap().unwrap().version;
-        assert!(matches!(go(45, false), Err(SfnError::CheckFailed(_))) && v() == 1);
-        let r3 = go(45, true).unwrap();
-        assert_eq!((r3.action, r3.version, v()), (PlanAction::Update, 2, 2));
-        api.fail_on_publish.set(true);
-        assert!(matches!(go(60, true), Err(SfnError::ApiError(_))) && v() == 2);
-    }
-}
+#[path = "aws_sfn_tests.rs"]
+mod tests;
