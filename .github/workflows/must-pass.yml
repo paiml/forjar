@@ -37,6 +37,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ inputs.pr || github.sha }}
+  cancel-in-progress: false
+
 jobs:
   build:
     name: build
@@ -50,11 +54,12 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
       - name: run gate build (1/1)
+        timeout-minutes: 6
         env:
           GATE_PR: ${{ inputs.pr }}
-          GATE_HEAD: ${{ inputs.head }}
-          GATE_POOL: ${{ inputs.pool }}
-          GATE_SCOPE: ${{ inputs.scope }}
+          GATE_HEAD: ${{ inputs.head || github.sha }}
+          GATE_POOL: ${{ inputs.pool || 'spot' }}
+          GATE_SCOPE: ${{ inputs.scope || 'full' }}
           GATE_BASE: ${{ github.sha }}
         run: |
           mkdir -p "${RUNNER_TEMP}/verdict"
@@ -79,11 +84,12 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
       - name: run gate test (1/1)
+        timeout-minutes: 8
         env:
           GATE_PR: ${{ inputs.pr }}
-          GATE_HEAD: ${{ inputs.head }}
-          GATE_POOL: ${{ inputs.pool }}
-          GATE_SCOPE: ${{ inputs.scope }}
+          GATE_HEAD: ${{ inputs.head || github.sha }}
+          GATE_POOL: ${{ inputs.pool || 'spot' }}
+          GATE_SCOPE: ${{ inputs.scope || 'full' }}
           GATE_BASE: ${{ github.sha }}
         run: |
           mkdir -p "${RUNNER_TEMP}/verdict"
@@ -108,11 +114,12 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
       - name: run gate lint (1/1)
+        timeout-minutes: 8
         env:
           GATE_PR: ${{ inputs.pr }}
-          GATE_HEAD: ${{ inputs.head }}
-          GATE_POOL: ${{ inputs.pool }}
-          GATE_SCOPE: ${{ inputs.scope }}
+          GATE_HEAD: ${{ inputs.head || github.sha }}
+          GATE_POOL: ${{ inputs.pool || 'spot' }}
+          GATE_SCOPE: ${{ inputs.scope || 'full' }}
           GATE_BASE: ${{ github.sha }}
         run: |
           mkdir -p "${RUNNER_TEMP}/verdict"
@@ -137,11 +144,12 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
       - name: run gate file-health (1/1)
+        timeout-minutes: 5
         env:
           GATE_PR: ${{ inputs.pr }}
-          GATE_HEAD: ${{ inputs.head }}
-          GATE_POOL: ${{ inputs.pool }}
-          GATE_SCOPE: ${{ inputs.scope }}
+          GATE_HEAD: ${{ inputs.head || github.sha }}
+          GATE_POOL: ${{ inputs.pool || 'spot' }}
+          GATE_SCOPE: ${{ inputs.scope || 'full' }}
           GATE_BASE: ${{ github.sha }}
         run: |
           mkdir -p "${RUNNER_TEMP}/verdict"
@@ -166,10 +174,11 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
       - name: run edit shadow
+        timeout-minutes: 9
         env:
           GATE_PR: ${{ inputs.pr }}
-          GATE_HEAD: ${{ inputs.head }}
-          GATE_POOL: ${{ inputs.pool }}
+          GATE_HEAD: ${{ inputs.head || github.sha }}
+          GATE_POOL: ${{ inputs.pool || 'spot' }}
           GATE_BASE: ${{ github.sha }}
         run: |
           mkdir -p "${RUNNER_TEMP}/verdict"
