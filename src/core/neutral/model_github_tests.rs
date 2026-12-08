@@ -112,6 +112,14 @@ fn model_github_prs_events_checks_and_error_paths() {
         Err(E::RefNotFound(_))
     ));
     assert!(matches!(
+        gh.create_commit("paiml/forjar", "nope", "x"),
+        Err(E::CommitNotFound(_))
+    ));
+    assert!(matches!(
+        gh.open_pr("paiml/forjar", "x", &c1, "nope", None),
+        Err(E::RefNotFound(_))
+    ));
+    assert!(matches!(
         gh.open_pr("paiml/forjar", "x", "bad", "main", None),
         Err(E::CommitNotFound(_))
     ));
@@ -127,6 +135,29 @@ fn model_github_prs_events_checks_and_error_paths() {
         gh.fast_forward_ref("tok", "paiml/forjar", "main", "stale", &c1),
         Err(E::CasMismatch { .. })
     ));
+    assert!(matches!(
+        gh.fast_forward_ref("tok", "paiml/forjar", "main", "0000", "missing"),
+        Err(E::CommitNotFound(_))
+    ));
+    let cyc = BTreeMap::from([
+        (
+            "a".into(),
+            ModelCommit {
+                sha: "a".into(),
+                parent: Some("b".into()),
+                message: String::new(),
+            },
+        ),
+        (
+            "b".into(),
+            ModelCommit {
+                sha: "b".into(),
+                parent: Some("a".into()),
+                message: String::new(),
+            },
+        ),
+    ]);
+    assert!(is_descendant(&cyc, "a", "a") && !is_descendant(&cyc, "root", "a"));
     let errs = [
         E::Unauthorized("a".into()),
         E::RepoNotFound("b".into()),
