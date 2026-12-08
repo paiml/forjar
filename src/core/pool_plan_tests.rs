@@ -493,3 +493,37 @@ fn nothing_reason_names_the_cap_that_blocked_a_launch() {
     };
     assert!(reason(&tick).ends_with("by max_launch_per_tick"));
 }
+
+/// The hard TTL (12 h) caps a longer `max_age_secs`; a smaller one still applies (#894).
+#[test]
+fn hard_ttl_caps_a_longer_max_age() {
+    let s = Snapshot {
+        queue: vec![],
+        seats: vec![seat("s1", "a", SeatState::Idle, 43_200, 0)],
+    };
+    let long = Caps {
+        max_age_secs: 86_400,
+        ..C
+    };
+    let p = plan(&s, &long).unwrap();
+    assert!(
+        p.contains(&Action::Retire {
+            seat: "s1".into(),
+            reason: "age 43200s >= max 43200s".into()
+        }),
+        "got {p:?}"
+    );
+    let short = Caps {
+        max_age_secs: 1_000,
+        ..C
+    };
+    let young = Snapshot {
+        queue: vec![],
+        seats: vec![seat("s2", "a", SeatState::Idle, 1_000, 0)],
+    };
+    let p = plan(&young, &short).unwrap();
+    assert!(p.contains(&Action::Retire {
+        seat: "s2".into(),
+        reason: "age 1000s >= max 1000s".into()
+    }));
+}

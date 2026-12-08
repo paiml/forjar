@@ -2,7 +2,7 @@
 //! label set, seats, caps) to the actions the pool would take. No I/O, no clock
 //! read, nothing is executed; the caller decides what to do with the plan.
 
-use super::pool_reconcile::SCALE_UP_AGE_SECS;
+use super::pool_reconcile::{HARD_TTL_SECS, SCALE_UP_AGE_SECS};
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -105,11 +105,17 @@ fn validate(s: &Snapshot) -> Result<(), PlanError> {
     Ok(())
 }
 
+/// `max_age_secs` clamped to the hard TTL: no caps value keeps a seat past 12 h.
+fn effective_max_age(c: &Caps) -> u64 {
+    c.max_age_secs.min(HARD_TTL_SECS)
+}
+
 /// Decide what to do with one seat: retire, drain, or leave it.
 fn seat_action(seat: &Seat, queued: u32, c: &Caps) -> Option<Action> {
     let id = seat.id.clone();
-    if seat.age_secs >= c.max_age_secs {
-        let reason = format!("age {}s >= max {}s", seat.age_secs, c.max_age_secs);
+    let max_age = effective_max_age(c);
+    if seat.age_secs >= max_age {
+        let reason = format!("age {}s >= max {}s", seat.age_secs, max_age);
         return Some(match seat.state {
             SeatState::Idle => Action::Retire { seat: id, reason },
             SeatState::Busy => Action::Drain { seat: id, reason },
@@ -127,7 +133,7 @@ fn seat_action(seat: &Seat, queued: u32, c: &Caps) -> Option<Action> {
 /// is at the hard TTL (`max_age_secs`): a tick that retires every seat must not also launch.
 fn pool_at_ttl(s: &Snapshot, c: &Caps) -> bool {
     s.seats.iter().all(|x| x.state == SeatState::Idle)
-        && s.seats.iter().any(|x| x.age_secs >= c.max_age_secs)
+        && s.seats.iter().any(|x| x.age_secs >= effective_max_age(c))
 }
 
 /// Count idle seats of one label set that are not being retired this tick.
