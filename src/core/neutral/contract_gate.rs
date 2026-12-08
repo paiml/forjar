@@ -1,7 +1,7 @@
 //! FJ-SERVERLESS-001 W22c: contract stage-binding check and mutants gate (§9).
 
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 /// Contract identifier (e.g. `C-01`..`C-25`).
@@ -84,24 +84,46 @@ pub struct MutantReport {
 
 /// Typed failure taxonomy for the W22c contract and mutants gate.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum ContractGateError {
-    UnboundContract(String),
-    MissingStageFalsifier(EnforcementStage),
-    SurvivingMutant { contract: String, mutant: String },
+    EmptyContractRegistry,
+    EmptyMutantReport,
     DuplicateContract(String),
-    EmptyRegistry,
+    UnboundContract(String),
+    EmptyFalsifier(String),
+    UnmatchedFalsifier(String, String),
+    MissingStageFalsifier(EnforcementStage),
+    MutantFailed {
+        contract: String,
+        mutant: String,
+        outcome: MutantOutcome,
+    },
+    NoKilledMutants,
+    UnknownMutantContract(String),
 }
 
 impl fmt::Display for ContractGateError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::UnboundContract(id) => write!(f, "contract '{id}' has no stage binding"),
-            Self::MissingStageFalsifier(s) => write!(f, "stage {s} has no falsifier fixture"),
-            Self::SurvivingMutant { contract, mutant } => {
-                write!(f, "surviving mutant '{mutant}' in contract '{contract}'")
-            }
+            Self::EmptyContractRegistry => f.write_str("contract registry is empty"),
+            Self::EmptyMutantReport => f.write_str("mutant report is empty"),
             Self::DuplicateContract(id) => write!(f, "duplicate contract id '{id}'"),
-            Self::EmptyRegistry => f.write_str("contract or mutant registry is empty"),
+            Self::UnboundContract(id) => write!(f, "contract '{id}' has no stage binding"),
+            Self::EmptyFalsifier(id) => write!(f, "contract '{id}' has blank falsifier"),
+            Self::UnmatchedFalsifier(c, x) => write!(f, "contract '{c}' falsifier '{x}' unmatched"),
+            Self::MissingStageFalsifier(s) => write!(f, "stage {s} has no valid falsifier"),
+            Self::MutantFailed {
+                contract,
+                mutant,
+                outcome,
+            } => {
+                write!(
+                    f,
+                    "mutant '{mutant}' ({outcome:?}) failed in contract '{contract}'"
+                )
+            }
+            Self::NoKilledMutants => f.write_str("mutants gate requires >= 1 killed mutant"),
+            Self::UnknownMutantContract(id) => write!(f, "unknown mutant contract '{id}'"),
         }
     }
 }
@@ -121,7 +143,6 @@ pub struct GateSummary {
 pub struct MutantGateSummary {
     pub total: usize,
     pub killed: usize,
-    pub timeout: usize,
     pub unviable: usize,
 }
 
@@ -135,86 +156,138 @@ pub struct FullGateReport {
 /// Canonical FJ-SERVERLESS-001 §9 contract-to-stage matrix (C-01..C-25) and 7 stage falsifiers.
 pub fn default_serverless_registry() -> (Vec<ContractBinding>, Vec<StageFalsifier>) {
     use EnforcementStage::{
-        Author as A, Build as B, Canary as C, PostApply as Po, Render as R, Runtime as Ru,
+        Author as A, Build as B, Canary as C, PostApply as Po, PreApply as Pr, Render as R,
+        Runtime as Ru,
     };
-    let groups: &[(&[EnforcementStage], &str)] = &[
-        (&[B, Ru], "C-01:skip-sig,C-04:drop-dedup,C-05:span-replay,C-15:span-replay,C-18:skip-head"),
-        (&[B, C], "C-02:sig-off,C-06:drop-dedup,C-07:sig-off,C-11:canary-7-of-8,C-16:failing-pr,C-19:r01,C-20:r02,C-21:r03,C-22:r04,C-23:r05,C-24:r06"),
-        (&[C, Ru], "C-03:span-replay,C-08:span-replay"),
-        (&[B, C, Ru], "C-10:off-by-one,C-12:canary-7-of-8,C-14:ff-untested,C-17:skip-head"),
-        (&[B, Po], "C-09:oob-wildcard-policy"),
-        (&[R, C], "C-13:dropped-catch"),
-        (&[A, B, Ru], "C-25:missing-ticket-trailer"),
+    let specs: &[(&str, &[EnforcementStage], &str)] = &[
+        ("C-01", &[B, Ru], "skip-signature-compare"),
+        ("C-02", &[B, C], "signature-check-off"),
+        ("C-03", &[C, Ru], "violating-span-replay"),
+        ("C-04", &[B, Ru], "drop-dedup"),
+        ("C-05", &[B, Ru], "violating-span-replay"),
+        ("C-06", &[B, C], "drop-dedup"),
+        ("C-07", &[B, C], "signature-check-off"),
+        ("C-08", &[C, Ru], "violating-span-replay"),
+        ("C-09", &[B, Po], "oob-wildcard-policy"),
+        ("C-10", &[B, C, Ru], "off-by-one-cap"),
+        ("C-11", &[B, C], "canary-7-of-8"),
+        ("C-12", &[B, C, Ru], "canary-7-of-8"),
+        ("C-13", &[R, C], "dropped-catch"),
+        ("C-14", &[B, C, Ru], "ff-untested-commit"),
+        ("C-15", &[B, Ru], "violating-span-replay"),
+        ("C-16", &[B, C], "seeded-failing-pr-batch"),
+        ("C-17", &[B, C, Ru], "skip-head-check"),
+        ("C-18", &[B, Ru], "skip-head-check"),
+        ("C-19", &[B, C], "r01-chunk-key-missing-sha"),
+        ("C-20", &[B, C], "r02-ack-below-3x-p99"),
+        ("C-21", &[B, C], "r03-gpu-order-missing"),
+        ("C-22", &[B, C], "r04-cpu-slots-over-cap"),
+        ("C-23", &[B, C], "r05-assemble-reencode"),
+        ("C-24", &[B, C], "r06-lease-overlap"),
+        ("C-25", &[A, B, Ru], "missing-ticket-trailer"),
     ];
-    let mut contracts: Vec<ContractBinding> = groups
+    let stage_rows: [(EnforcementStage, &str, &str); 7] = [
+        (A, "bad-yaml-per-shape,disagreeing-cargo-lambda-metadata,missing-ticket-trailer", "forjar validate --shapes"),
+        (R, "wildcard-iam-action,privileged-pod,tag-image,dropped-catch", "forjar plan --rendered --provider local --shapes"),
+        (B, "skip-signature-compare,drop-dedup,off-by-one-cap,ff-untested-commit,skip-head-check,r01-chunk-key-missing-sha,r02-ack-below-3x-p99,r03-gpu-order-missing,r04-cpu-slots-over-cap,r05-assemble-reencode,r06-lease-overlap", "make contracts"),
+        (Pr, "plan-removes-dlq,plan-removes-required-check", "forjar apply --dry-run"),
+        (Po, "oob-wildcard-policy,app-removed-from-bypass", "forjar drift --shapes"),
+        (C, "signature-check-off,seeded-failing-pr-batch,canary-7-of-8", "forjar canary --provider local"),
+        (Ru, "violating-span-replay", "forjar watch-contracts --from spans.jsonl"),
+    ];
+    let contracts = specs
         .iter()
-        .flat_map(|&(stages, csv)| {
-            csv.split(',').map(move |item| {
-                let (id, f) = item.split_once(':').unwrap_or((item, ""));
-                ContractBinding {
-                    id: id.into(),
-                    stages: stages.to_vec(),
-                    falsifiers: vec![f.into()],
-                }
-            })
+        .map(|&(id, stages, f)| ContractBinding {
+            id: id.into(),
+            stages: stages.to_vec(),
+            falsifiers: vec![f.into()],
         })
         .collect();
-    contracts.sort_by(|a, b| a.id.cmp(&b.id));
-
-    let rows = [
-        "bad-yaml-per-shape,disagreeing-cargo-lambda-metadata|forjar validate --shapes",
-        "wildcard-iam-action,privileged-pod,tag-image,dropped-catch|forjar plan --rendered --provider local --shapes",
-        "skip-signature-compare,drop-dedup,off-by-one-cap,ff-untested-commit,skip-head-check|make contracts",
-        "plan-removes-dlq,plan-removes-required-check|forjar apply --dry-run",
-        "oob-wildcard-policy,app-removed-from-bypass|forjar drift --shapes",
-        "signature-check-off,seeded-failing-pr-batch,canary-7-of-8|forjar canary --provider local",
-        "violating-span-replay|forjar watch-contracts --from spans.jsonl",
-    ];
-    let stages = EnforcementStage::ALL
+    let stages = stage_rows
         .into_iter()
-        .zip(rows)
-        .map(|(stage, row)| {
-            let (fix, cmd) = row.split_once('|').unwrap_or((row, ""));
-            StageFalsifier {
-                stage,
-                fixtures: fix.split(',').map(str::to_owned).collect(),
-                local_command: cmd.into(),
-            }
+        .map(|(stage, fix, cmd)| StageFalsifier {
+            stage,
+            fixtures: fix.split(',').map(str::to_owned).collect(),
+            local_command: cmd.into(),
         })
         .collect();
     (contracts, stages)
 }
 
-/// Verify non-empty registry, unique IDs, >=1 stage per contract, and >=1 falsifier per stage 1..=7.
+fn build_stage_fixture_map(
+    stages: &[StageFalsifier],
+) -> (
+    BTreeMap<EnforcementStage, BTreeSet<&str>>,
+    BTreeSet<EnforcementStage>,
+) {
+    let (mut map, mut covered) = (BTreeMap::<_, BTreeSet<&str>>::new(), BTreeSet::new());
+    for s in stages {
+        let valid: BTreeSet<&str> = s
+            .fixtures
+            .iter()
+            .map(String::as_str)
+            .filter(|f| !f.trim().is_empty())
+            .collect();
+        if !valid.is_empty() && !s.local_command.trim().is_empty() {
+            covered.insert(s.stage);
+            map.entry(s.stage).or_default().extend(valid);
+        }
+    }
+    (map, covered)
+}
+
+fn validate_contract(
+    c: &ContractBinding,
+    stage_map: &BTreeMap<EnforcementStage, BTreeSet<&str>>,
+    seen: &mut BTreeSet<String>,
+    errors: &mut Vec<ContractGateError>,
+) -> usize {
+    if !seen.insert(c.id.clone()) {
+        errors.push(ContractGateError::DuplicateContract(c.id.clone()));
+    }
+    let unique: BTreeSet<_> = c.stages.iter().copied().collect();
+    if c.id.trim().is_empty() || unique.is_empty() {
+        errors.push(ContractGateError::UnboundContract(c.id.clone()));
+    }
+    if c.falsifiers.is_empty() || c.falsifiers.iter().any(|f| f.trim().is_empty()) {
+        errors.push(ContractGateError::EmptyFalsifier(c.id.clone()));
+    } else if !unique.is_empty() {
+        for f in &c.falsifiers {
+            if !unique.iter().any(|st| {
+                stage_map
+                    .get(st)
+                    .is_some_and(|set| set.contains(f.as_str()))
+            }) {
+                errors.push(ContractGateError::UnmatchedFalsifier(
+                    c.id.clone(),
+                    f.clone(),
+                ));
+            }
+        }
+    }
+    unique.len()
+}
+
+/// Verify non-empty registry, unique IDs, stage coverage, and contract-to-stage falsifier binding.
 pub fn check_stage_bindings(
     contracts: &[ContractBinding],
     stages: &[StageFalsifier],
 ) -> Result<GateSummary, Vec<ContractGateError>> {
     let mut errors = Vec::new();
     if contracts.is_empty() {
-        errors.push(ContractGateError::EmptyRegistry);
+        errors.push(ContractGateError::EmptyContractRegistry);
     }
-    let (mut seen, mut stage_bindings) = (BTreeSet::new(), 0usize);
-    for c in contracts {
-        if !seen.insert(c.id.as_str()) {
-            errors.push(ContractGateError::DuplicateContract(c.id.clone()));
-        }
-        if c.stages.is_empty() {
-            errors.push(ContractGateError::UnboundContract(c.id.clone()));
-        }
-        stage_bindings += c.stages.len();
-    }
-    let covered: BTreeSet<_> = stages
-        .iter()
-        .filter(|s| !s.fixtures.is_empty())
-        .map(|s| s.stage)
-        .collect();
+    let (stage_map, covered) = build_stage_fixture_map(stages);
     errors.extend(
         EnforcementStage::ALL
             .into_iter()
             .filter(|s| !covered.contains(s))
             .map(ContractGateError::MissingStageFalsifier),
     );
+    let (mut seen, mut stage_bindings) = (BTreeSet::new(), 0usize);
+    for c in contracts {
+        stage_bindings += validate_contract(c, &stage_map, &mut seen, &mut errors);
+    }
     if !errors.is_empty() {
         return Err(errors);
     }
@@ -225,24 +298,29 @@ pub fn check_stage_bindings(
     })
 }
 
-/// Verify mutation-testing reports are non-empty and contain zero surviving mutants.
+/// Verify mutation reports are non-empty, kill >= 1 mutant, and have zero survived/timed-out mutants.
 pub fn check_mutants_gate(
     reports: &[MutantReport],
 ) -> Result<MutantGateSummary, Vec<ContractGateError>> {
     if reports.is_empty() {
-        return Err(vec![ContractGateError::EmptyRegistry]);
+        return Err(vec![ContractGateError::EmptyMutantReport]);
     }
-    let (mut errors, mut killed, mut timeout, mut unviable) = (Vec::new(), 0, 0, 0);
+    let (mut errors, mut killed, mut unviable) = (Vec::new(), 0, 0);
     for r in reports {
         match r.outcome {
             MutantOutcome::Killed => killed += 1,
-            MutantOutcome::Timeout => timeout += 1,
             MutantOutcome::Unviable => unviable += 1,
-            MutantOutcome::Survived => errors.push(ContractGateError::SurvivingMutant {
-                contract: r.contract_id.clone(),
-                mutant: r.mutant_name.clone(),
-            }),
+            outcome @ (MutantOutcome::Survived | MutantOutcome::Timeout) => {
+                errors.push(ContractGateError::MutantFailed {
+                    contract: r.contract_id.clone(),
+                    mutant: r.mutant_name.clone(),
+                    outcome,
+                });
+            }
         }
+    }
+    if errors.is_empty() && killed == 0 {
+        errors.push(ContractGateError::NoKilledMutants);
     }
     if !errors.is_empty() {
         return Err(errors);
@@ -250,27 +328,33 @@ pub fn check_mutants_gate(
     Ok(MutantGateSummary {
         total: reports.len(),
         killed,
-        timeout,
         unviable,
     })
 }
 
-/// Evaluate both the stage-binding check and the mutants gate together.
+/// Evaluate stage bindings, mutant outcomes, and mutant-to-contract linkage together.
 pub fn evaluate_contract_gate(
     contracts: &[ContractBinding],
     stages: &[StageFalsifier],
     mutants: &[MutantReport],
 ) -> Result<FullGateReport, Vec<ContractGateError>> {
-    match (
-        check_stage_bindings(contracts, stages),
-        check_mutants_gate(mutants),
-    ) {
-        (Ok(bindings), Ok(mutants)) => Ok(FullGateReport { bindings, mutants }),
-        (Err(mut e1), Err(e2)) => {
-            e1.extend(e2);
-            Err(e1)
-        }
-        (Err(e), Ok(_)) | (Ok(_), Err(e)) => Err(e),
+    let known: BTreeSet<&str> = contracts.iter().map(|c| c.id.as_str()).collect();
+    let mut errors = Vec::new();
+    let bindings = check_stage_bindings(contracts, stages)
+        .map_err(|e| errors.extend(e))
+        .ok();
+    let mutant_sum = check_mutants_gate(mutants)
+        .map_err(|e| errors.extend(e))
+        .ok();
+    errors.extend(
+        mutants
+            .iter()
+            .filter(|m| !known.contains(m.contract_id.as_str()))
+            .map(|m| ContractGateError::UnknownMutantContract(m.contract_id.clone())),
+    );
+    match (bindings, mutant_sum, errors.is_empty()) {
+        (Some(bindings), Some(mutants), true) => Ok(FullGateReport { bindings, mutants }),
+        _ => Err(errors),
     }
 }
 
@@ -290,56 +374,118 @@ mod tests {
     fn canonical_registry_and_full_gate_pass() {
         let (c, s) = default_serverless_registry();
         let sum = check_stage_bindings(&c, &s).expect("canonical");
-        assert_eq!((sum.contract_count, sum.covered_stages), (25, 7));
+        assert_eq!(
+            (sum.contract_count, sum.stage_bindings, sum.covered_stages),
+            (25, 55, 7)
+        );
+        assert_eq!((c[0].id.as_str(), c[24].id.as_str()), ("C-01", "C-25"));
         let ok = [
             rep("C-01", "skip_sig", M::Killed),
-            rep("C-04", "drop_dedup", M::Timeout),
             rep("C-10", "off_by_one", M::Unviable),
         ];
-        let full = evaluate_contract_gate(&c, &s, &ok).expect("full gate");
-        assert_eq!((full.mutants.total, full.mutants.killed), (3, 1));
+        let full = evaluate_contract_gate(&c, &s, &ok).expect("full");
+        assert_eq!(
+            (
+                full.mutants.total,
+                full.mutants.killed,
+                full.mutants.unviable
+            ),
+            (2, 1, 1)
+        );
     }
 
     #[test]
-    fn unbound_duplicate_and_missing_stage_fail() {
-        let (base_c, base_s) = default_serverless_registry();
-        let mut c = base_c.clone();
-        c[0].stages.clear();
-        let e1 = check_stage_bindings(&c, &base_s).expect_err("unbound");
-        assert_eq!(e1, [E::UnboundContract("C-01".into())]);
-        assert!(e1[0].to_string().contains("C-01"));
-        let mut dup = base_c.clone();
+    fn stage_binding_and_falsifier_errors() {
+        let (bc, bs) = default_serverless_registry();
+        let (mut ub, mut dup, mut bf, mut mis) = (bc.clone(), bc.clone(), bc.clone(), bc.clone());
+        ub[0].stages.clear();
         dup.push(dup[0].clone());
-        let e2 = check_stage_bindings(&dup, &base_s).expect_err("dup");
-        assert_eq!(e2, [E::DuplicateContract("C-01".into())]);
-        let mut s = base_s.clone();
-        s.retain(|x| x.stage != S::Canary);
-        let e3 = check_stage_bindings(&base_c, &s).expect_err("missing");
-        assert_eq!(e3, [E::MissingStageFalsifier(S::Canary)]);
-        assert!(e3[0].to_string().contains("6:canary"));
-        let mut s_empty = base_s;
-        s_empty[0].fixtures.clear();
-        let e4 = check_stage_bindings(&base_c, &s_empty).expect_err("empty");
-        assert_eq!(e4, [E::MissingStageFalsifier(S::Author)]);
+        bf[0].falsifiers = vec!["".into()];
+        mis[0].falsifiers = vec!["nonexistent".into()];
+        assert_eq!(
+            check_stage_bindings(&ub, &bs),
+            Err(vec![E::UnboundContract("C-01".into())])
+        );
+        assert_eq!(
+            check_stage_bindings(&dup, &bs),
+            Err(vec![E::DuplicateContract("C-01".into())])
+        );
+        assert_eq!(
+            check_stage_bindings(&bf, &bs),
+            Err(vec![E::EmptyFalsifier("C-01".into())])
+        );
+        assert_eq!(
+            check_stage_bindings(&mis, &bs),
+            Err(vec![E::UnmatchedFalsifier(
+                "C-01".into(),
+                "nonexistent".into()
+            )])
+        );
+        let mut nc = bs;
+        nc[3].local_command.clear();
+        assert_eq!(
+            check_stage_bindings(&bc, &nc),
+            Err(vec![E::MissingStageFalsifier(S::PreApply)])
+        );
     }
 
     #[test]
-    fn surviving_mutant_empty_inputs_and_serde() {
-        let mut r = vec![rep("C-01", "skip_sig", M::Killed)];
-        assert_eq!(check_mutants_gate(&r).expect("ok").killed, 1);
-        r.push(rep("C-14", "ff_untested", M::Survived));
-        let e = check_mutants_gate(&r).expect_err("surviving");
-        assert!(matches!(&e[0], E::SurvivingMutant { contract, .. } if contract == "C-14"));
-        assert!(e[0].to_string().contains("ff_untested"));
-        let (_, s) = default_serverless_registry();
-        assert_eq!(check_stage_bindings(&[], &s), Err(vec![E::EmptyRegistry]));
-        assert_eq!(check_mutants_gate(&[]), Err(vec![E::EmptyRegistry]));
-        let both = evaluate_contract_gate(&[], &s, &[]).expect_err("both");
-        assert_eq!(both.len(), 2);
-        for stage in S::ALL {
-            let j = serde_json::to_string(&stage).expect("ser");
-            assert_eq!(serde_json::from_str::<S>(&j).expect("de"), stage);
-            assert!(stage.to_string().starts_with(&(stage as u8).to_string()));
+    fn mutants_gate_arms_and_display() {
+        let (c, s) = default_serverless_registry();
+        assert_eq!(check_mutants_gate(&[]), Err(vec![E::EmptyMutantReport]));
+        assert_eq!(
+            check_mutants_gate(&[rep("C-01", "u", M::Unviable)]),
+            Err(vec![E::NoKilledMutants])
+        );
+        let bad = [rep("C-14", "ff", M::Survived), rep("C-04", "t", M::Timeout)];
+        assert_eq!(check_mutants_gate(&bad).expect_err("bad").len(), 2);
+        let ok = [rep("C-01", "skip_sig", M::Killed)];
+        assert_eq!(
+            evaluate_contract_gate(&[], &s, &ok).expect_err("eo").len(),
+            2
+        );
+        assert_eq!(
+            evaluate_contract_gate(&c, &s, &[]),
+            Err(vec![E::EmptyMutantReport])
+        );
+        assert_eq!(
+            evaluate_contract_gate(&[], &s, &[]).expect_err("ee").len(),
+            2
+        );
+        assert_eq!(
+            evaluate_contract_gate(&c, &s, &[rep("C-99", "m", M::Killed)]),
+            Err(vec![E::UnknownMutantContract("C-99".into())])
+        );
+        let errs = [
+            E::EmptyContractRegistry,
+            E::EmptyMutantReport,
+            E::DuplicateContract("C-01".into()),
+            E::UnboundContract("C-01".into()),
+            E::EmptyFalsifier("C-01".into()),
+            E::UnmatchedFalsifier("C-01".into(), "x".into()),
+            E::MissingStageFalsifier(S::Canary),
+            E::MutantFailed {
+                contract: "C-01".into(),
+                mutant: "m".into(),
+                outcome: M::Survived,
+            },
+            E::NoKilledMutants,
+            E::UnknownMutantContract("C-99".into()),
+        ];
+        assert!(errs.iter().all(|e| !e.to_string().is_empty()));
+        let names = [
+            "1:author",
+            "2:render",
+            "3:build",
+            "4:pre_apply",
+            "5:post_apply",
+            "6:canary",
+            "7:runtime",
+        ];
+        for (st, exp) in S::ALL.into_iter().zip(names) {
+            assert_eq!(st.to_string(), exp);
+            let j = serde_json::to_string(&st).expect("ser");
+            assert_eq!(serde_json::from_str::<S>(&j).expect("de"), st);
         }
     }
 }
