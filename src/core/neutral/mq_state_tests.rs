@@ -103,6 +103,7 @@ fn synchronize_reenqueue_stale_sha_and_noop_epochs() {
     // Same-SHA Synchronize and BasePushed are no-ops on batch_epoch
     mq.apply_event(MqEvent::Synchronize {
         pr_number: 20,
+        before_sha: None,
         new_head_sha: "s20-a".into(),
     })
     .expect("sync-noop");
@@ -143,13 +144,15 @@ fn synchronize_reenqueue_stale_sha_and_noop_epochs() {
     // Synchronize followed by delayed Enqueue with stale SHA is rejected (C-18)
     mq.apply_event(MqEvent::Synchronize {
         pr_number: 20,
+        before_sha: Some("s20-b".into()),
         new_head_sha: "s20-c".into(),
     })
     .expect("sync-c");
     assert_eq!(mq.batch_epoch(), 3);
-    // Redelivered older Synchronize(s20-a) is ignored and does not wedge s20-c
+    // Redelivered older Synchronize(s20-a) without matching before_sha is ignored
     mq.apply_event(MqEvent::Synchronize {
         pr_number: 20,
+        before_sha: None,
         new_head_sha: "s20-a".into(),
     })
     .expect("sync-old-ignored");
@@ -167,6 +170,7 @@ fn synchronize_reenqueue_stale_sha_and_noop_epochs() {
     // Synchronize before first Enqueue rejects delayed older SHA
     mq.apply_event(MqEvent::Synchronize {
         pr_number: 77,
+        before_sha: None,
         new_head_sha: "s77-b".into(),
     })
     .expect("sync-77");
@@ -200,6 +204,7 @@ fn synchronize_reenqueue_stale_sha_and_noop_epochs() {
     // Regression: synced_head cleared on insert_entry so current head stays re-enqueueable after Eject
     mq.apply_event(MqEvent::Synchronize {
         pr_number: 88,
+        before_sha: None,
         new_head_sha: "a".into(),
     })
     .expect("sync-88-a");
@@ -227,6 +232,21 @@ fn synchronize_reenqueue_stale_sha_and_noop_epochs() {
         requested_hotfix_by: None,
     })
     .expect("e88-b-reenqueue");
+
+    // Force-push revert b -> a with matching before_sha un-retires a and evicts b
+    let ep_before_revert = mq.batch_epoch();
+    mq.apply_event(MqEvent::Synchronize {
+        pr_number: 88,
+        before_sha: Some("b".into()),
+        new_head_sha: "a".into(),
+    })
+    .expect("sync-88-revert");
+    assert_eq!(mq.batch_epoch(), ep_before_revert + 1);
+    mq.apply_event(MqEvent::Enqueue {
+        entry: good_entry(88, "a"),
+        requested_hotfix_by: None,
+    })
+    .expect("e88-a-after-revert");
 
     let json = serde_json::to_string(&mq).expect("ser");
     let back: MergeQueueState = serde_json::from_str(&json).expect("de");

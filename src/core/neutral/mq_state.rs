@@ -178,6 +178,7 @@ pub enum MqEvent {
     },
     Synchronize {
         pr_number: u64,
+        before_sha: Option<String>,
         new_head_sha: String,
     },
     Eject {
@@ -243,9 +244,10 @@ impl MergeQueueState {
             } => self.apply_enqueue(entry, requested_hotfix_by),
             MqEvent::Synchronize {
                 pr_number,
+                before_sha,
                 new_head_sha,
             } => {
-                self.apply_synchronize(pr_number, new_head_sha);
+                self.apply_synchronize(pr_number, before_sha.as_deref(), new_head_sha);
                 Ok(())
             }
             MqEvent::Eject { pr_number } => {
@@ -362,13 +364,25 @@ impl MergeQueueState {
         seq
     }
 
-    fn apply_synchronize(&mut self, pr_number: u64, new_head_sha: String) {
-        if self
+    fn apply_synchronize(
+        &mut self,
+        pr_number: u64,
+        before_sha: Option<&str>,
+        new_head_sha: String,
+    ) {
+        let is_retired = self
             .retired_shas
             .get(&pr_number)
-            .is_some_and(|set| set.contains(&new_head_sha))
-        {
+            .is_some_and(|set| set.contains(&new_head_sha));
+        let matches_before = before_sha.is_some()
+            && self.latest_head.get(&pr_number).map(String::as_str) == before_sha;
+        if is_retired && !matches_before {
             return;
+        }
+        if is_retired && matches_before {
+            if let Some(set) = self.retired_shas.get_mut(&pr_number) {
+                set.remove(&new_head_sha);
+            }
         }
         if let Some(prev_head) = self.latest_head.get(&pr_number) {
             if prev_head != &new_head_sha {
