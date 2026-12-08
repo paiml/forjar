@@ -63,7 +63,9 @@ fn seeded_violations_c14_to_c18_trip_repo_scoped_andon() {
 fn repo_without_evidence_is_not_measured_and_cannot_merge() {
     let mut mon = MqContractMonitor::new(AGE);
     let unknown = mon.status("never-seen", 5_000);
-    assert!(matches!(unknown, MqRepoStatus::NotMeasured(ref d) if d.contains("no queue snapshot")));
+    assert!(
+        matches!(unknown, MqRepoStatus::NotMeasured(ref d) if d.contains("no clean queue snapshot"))
+    );
     assert!(!mon.merge_allowed("never-seen", 5_000));
     // Spans without a snapshot are still no reconciliation evidence.
     mon.observe(&MqSpanEvent::MergePushed {
@@ -105,17 +107,70 @@ fn collector_down_blocks_until_logged_clear_and_fresh_snapshot() {
         matches!(mon.status("r", 200), MqRepoStatus::NotMeasured(ref d) if d.contains("otel exporter 503"))
     );
     assert!(mon.violations("r").is_empty());
-    mon.clear_andon("r", "noahgift", "collector restarted")
+    mon.clear_andon("r", "noahgift", "collector restarted", 250)
         .expect("clear collector outage");
     assert_eq!(
         mon.clear_log()[0].cleared_collector_down.as_deref(),
         Some("otel exporter 503")
     );
     assert!(mon.clear_log()[0].cleared_violations.is_empty());
-    // The clear itself is not evidence; the snapshot is.
-    assert!(!mon.merge_allowed("r", 5_000));
-    mon.observe(&snapshot("r", 5_000));
-    assert!(mon.merge_allowed("r", 5_000));
+    // The clear itself is not evidence; the snapshot is. Every time below is inside the
+    // freshness window of the pre- and mid-outage snapshots, so only the rule can block.
+    for now in [100, 200, 250, 1_100] {
+        assert!(!mon.merge_allowed("r", now), "merge allowed at {now}");
+    }
+    // Dated exactly at the clear: not after it.
+    mon.observe(&snapshot("r", 250));
+    assert!(!mon.merge_allowed("r", 250));
+    mon.observe(&snapshot("r", 300));
+    assert_eq!(mon.clear_log()[0].cleared_at_unix_ms, 250);
+    assert!(mon.merge_allowed("r", 300));
+}
+
+#[test]
+fn violating_snapshot_is_not_freshness_evidence() {
+    let mut mon = MqContractMonitor::new(AGE);
+    let enq = MqSpanEvent::PrEnqueued {
+        repo: "r".into(),
+        pr_number: 1,
+        priority_hotfix: false,
+        enqueued_seq: 1,
+        at_unix_ms: 10,
+    };
+    assert!(mon.observe(&enq).is_none());
+    // Lost PR #1: this snapshot trips C-17 and must not count as a clean measurement.
+    assert_eq!(
+        mon.observe(&snapshot("r", 100)).expect("lost").contract_id,
+        "C-17"
+    );
+    mon.clear_andon("r", "noahgift", "re-enqueued #1", 100)
+        .expect("clear");
+    for now in [100, 500, 1_100] {
+        assert!(!mon.merge_allowed("r", now), "merge allowed at {now}");
+    }
+    assert!(matches!(mon.status("r", 100), MqRepoStatus::NotMeasured(_)));
+}
+
+#[test]
+fn clear_requires_a_clean_snapshot_taken_after_the_clear() {
+    let mut mon = MqContractMonitor::new(AGE);
+    mon.observe(&MqSpanEvent::MergePushed {
+        repo: "r".into(),
+        pr_number: 1,
+        tested_sha: "a".into(),
+        pushed_sha: "b".into(),
+    });
+    // Clean snapshot observed while halted, before the clear.
+    assert!(mon.observe(&snapshot("r", 100)).is_none());
+    assert_eq!(mon.status("r", 100), MqRepoStatus::Halted);
+    mon.clear_andon("r", "noahgift", "reverted bad push", 150)
+        .expect("clear");
+    assert!(!mon.merge_allowed("r", 150));
+    // A late-delivered snapshot dated before the clear is not post-clear evidence either.
+    mon.observe(&snapshot("r", 120));
+    assert!(!mon.merge_allowed("r", 150));
+    mon.observe(&snapshot("r", 160));
+    assert!(mon.merge_allowed("r", 160));
 }
 
 #[test]
@@ -272,20 +327,23 @@ fn c14_c18_blank_or_moved_sha_trips_and_clear_preserves_evidence() {
     let open = mon.violations("r").to_vec();
     assert_eq!(open.len(), 3);
     assert_eq!(
-        mon.clear_andon("r", "", "fixed"),
+        mon.clear_andon("r", "", "fixed", 20),
         Err(AndonClearError::EmptyActor)
     );
     assert_eq!(
-        mon.clear_andon("r", "noahgift", "   "),
+        mon.clear_andon("r", "noahgift", "   ", 20),
         Err(AndonClearError::EmptyReason)
     );
     assert_eq!(
-        mon.clear_andon("other", "noahgift", "fixed"),
+        mon.clear_andon("other", "noahgift", "fixed", 20),
         Err(AndonClearError::NotHalted("other".into()))
     );
-    mon.clear_andon("r", " noahgift ", " reverted bad push ")
+    mon.clear_andon("r", " noahgift ", " reverted bad push ", 20)
         .expect("clear");
-    assert_eq!(mon.status("r", 10), MqRepoStatus::Healthy);
+    // The pre-clear snapshot at 10 no longer counts; a post-clear one does.
+    assert!(matches!(mon.status("r", 20), MqRepoStatus::NotMeasured(_)));
+    mon.observe(&snapshot("r", 30));
+    assert_eq!(mon.status("r", 30), MqRepoStatus::Healthy);
     let rec = &mon.clear_log()[0];
     assert_eq!(
         (rec.cleared_by.as_str(), rec.reason.as_str()),

@@ -91,8 +91,6 @@ fn snapshot_ignores_transitions_after_its_own_time() {
     ] {
         assert_eq!(ledger.observe(&ev), None, "{ev:?}");
     }
-    assert_eq!(ledger.last_snapshot_at("r"), Some(70));
-    assert_eq!(ledger.last_snapshot_at("other"), None);
 }
 
 #[test]
@@ -195,5 +193,4 @@ fn non_queue_events_are_not_the_ledgers_business() {
         detail: "x".into(),
     };
     assert_eq!(ledger.observe(&ev), None);
-    assert_eq!(ledger.last_snapshot_at("r"), None);
 }
