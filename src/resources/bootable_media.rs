@@ -22,7 +22,7 @@ pub fn validate_media_device_path(path: &str) -> Result<(), String> {
             "media_device {path}: must be a /dev/disk/by-id/usb-* path"
         ));
     };
-    if !name.starts_with("usb-") || name.contains('/') {
+    if !name.strip_prefix("usb-").is_some_and(is_device_id) {
         return Err(format!(
             "media_device {path}: must be a /dev/disk/by-id/usb-* path"
         ));
@@ -33,6 +33,16 @@ pub fn validate_media_device_path(path: &str) -> Result<(), String> {
         ));
     }
     Ok(())
+}
+
+/// What follows `usb-` must name a device: at least one ASCII letter or digit,
+/// and only ASCII characters udev leaves unescaped (no `/`, space or glob).
+/// Escaped or non-ASCII names are refused rather than guessed at.
+fn is_device_id(id: &str) -> bool {
+    id.bytes().any(|b| b.is_ascii_alphanumeric())
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"#+-.:=@_".contains(&b))
 }
 
 /// A by-id partition link ends in `-partN`.
@@ -95,6 +105,36 @@ mod tests {
     fn refuses_non_usb_by_id() {
         assert!(validate_media_device_path("/dev/disk/by-id/nvme-Samsung_980").is_err());
         assert!(validate_media_device_path("/dev/disk/by-id/usb-x/../../sda").is_err());
+    }
+
+    fn refused(suffixes: &[&str]) {
+        for s in suffixes {
+            let path = format!("/dev/disk/by-id/{s}");
+            assert!(validate_media_device_path(&path).is_err(), "{path:?}");
+        }
+    }
+
+    #[test]
+    fn refuses_usb_prefix_without_a_device_name() {
+        refused(&["usb-", "usb-.", "usb-..", "usb--", "usb-_", "usb-:"]);
+    }
+
+    #[test]
+    fn refuses_characters_udev_never_leaves_in_a_link_name() {
+        refused(&["usb-*", "usb-SanDisk*", "usb-SanDisk_?", "usb-[a]"]);
+        refused(&["usb-a b", "usb-a ", "usb-a\n", "usb-a\0", "usb-a;reboot"]);
+        refused(&["usb-$X", "usb-a\\b"]);
+    }
+
+    #[test]
+    fn refuses_bare_partition_suffix_and_trailing_slash() {
+        refused(&["usb-part1", "usb--part1", "usb-/", "usb-SanDisk_1234-0:0/"]);
+    }
+
+    #[test]
+    fn accepts_name_with_empty_vendor() {
+        let p = "/dev/disk/by-id/usb-_USB_DISK_2.0_0708-0:0";
+        assert!(validate_media_device_path(p).is_ok());
     }
 
     #[test]
