@@ -2,6 +2,20 @@
 //! bounded flake retry, and bounded speculative batching (`speculation_depth` in `1..=4`, N19),
 //! verified with injected head-moved events across `Formed`, `Testing`, `ReadyToPush`,
 //! post-`RetryFlake` `Testing`, and non-front speculative batches.
+//!
+//! Call-order and model preconditions:
+//! - Callers must read authoritative PR head SHAs immediately before [`SpeculativeTrain::schedule_batch`]
+//!   and before pushing (unscheduled PR webhooks are ignored by [`SpeculativeTrain::on_head_moved`]).
+//! - After the train's own fast-forward push succeeds, the driver must call
+//!   [`SpeculativeTrain::complete_batch`] BEFORE replaying the resulting `push`
+//!   ([`SpeculativeTrain::on_base_moved`]) or `pull_request.closed` ([`SpeculativeTrain::on_pr_closed`])
+//!   webhooks; reversed order conservatively invalidates the active train and makes `complete_batch`
+//!   return [`SpeculationError::NotPushable`].
+//! - [`SpeculativeTrain::on_base_moved`] treats `new_base_sha == front.parent_sha` as a `NoOp`,
+//!   which applies only to exact fast-forward landings whose SHA equals the speculative child's
+//!   `parent_sha` (squash or merge commits with a different SHA intentionally invalidate the train).
+//! - [`SpeculationError::PrAlreadyCompleted`] is enforced within the `MAX_RETAINED_BATCHES` (256)
+//!   FIFO history window; beyond eviction, callers rely on live GitHub open-PR checks.
 
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -138,6 +152,9 @@ pub struct SpeculativeTrain {
     next_id: u64,
     batches: Vec<SpeculativeBatch>,
     live_heads: BTreeMap<u64, String>,
+    /// PRs whose tracked head moved via `on_head_moved` and must stay pinned in `live_heads`
+    /// across invalidation and history eviction until merged or retired via `on_pr_closed`.
+    head_moved_prs: BTreeSet<u64>,
 }
 
 impl SpeculativeTrain {
@@ -151,6 +168,7 @@ impl SpeculativeTrain {
             next_id: 1,
             batches: Vec::new(),
             live_heads: BTreeMap::new(),
+            head_moved_prs: BTreeSet::new(),
         })
     }
 
@@ -159,9 +177,9 @@ impl SpeculativeTrain {
     }
 
     /// Schedule a new speculative batch on top of `parent_sha`.
-    /// Rejects empty batches, blank SHAs, duplicate/already-active/completed PRs,
-    /// stale heads (C-18), `live_heads` cap overflow, batch ID exhaustion, and depth cap
-    /// before mutating any state.
+    /// Rejects empty batches, blank SHAs, duplicate/active PRs, retained completed PRs
+    /// (within `MAX_RETAINED_BATCHES`), stale heads (C-18), `live_heads` cap overflow,
+    /// batch ID exhaustion, and depth cap before mutating any state.
     pub fn schedule_batch(
         &mut self,
         parent_sha: impl Into<String>,
@@ -216,29 +234,31 @@ impl SpeculativeTrain {
             let Some(idx) = self.batches.iter().position(|b| !Self::is_active(b)) else {
                 break;
             };
-            let evicted = self.batches.remove(idx);
-            // Only clear live_heads for completed (merged) batches; invalidated open PRs
-            // keep their recorded live head so C-18 stale-SHA rejection survives history eviction.
-            if evicted.completed {
-                for (pr, _) in evicted.prs {
-                    if !self.pr_in_any_batch(pr) {
-                        self.live_heads.remove(&pr);
-                    }
-                }
+            self.batches.remove(idx);
+        }
+    }
+
+    fn release_unmoved_live_heads(&mut self, prs: &[u64]) {
+        for &pr in prs {
+            if !self.head_moved_prs.contains(&pr) && !self.pr_in_active_batch(pr) {
+                self.live_heads.remove(&pr);
             }
         }
     }
 
-    fn pr_in_any_batch(&self, pr_number: u64) -> bool {
+    fn pr_in_active_batch(&self, pr_number: u64) -> bool {
         self.batches
             .iter()
-            .any(|b| b.prs.iter().any(|(pr, _)| *pr == pr_number))
+            .any(|b| Self::is_active(b) && b.prs.iter().any(|(pr, _)| *pr == pr_number))
     }
 
     /// Handle a closed/merged PR event: removes `pr_number` from `live_heads` and invalidates
     /// any active batch containing `pr_number` plus all downstream speculative batches.
+    ///
+    /// For a train merge, call [`Self::complete_batch`] before feeding the resulting close webhook.
     pub fn on_pr_closed(&mut self, pr_number: u64) -> TrainAction {
         self.live_heads.remove(&pr_number);
+        self.head_moved_prs.remove(&pr_number);
         let first_hit = self
             .batches
             .iter()
@@ -324,18 +344,21 @@ impl SpeculativeTrain {
 
     fn invalidate_from(&mut self, start_idx: usize) -> Vec<u64> {
         let mut ids = Vec::new();
+        let mut affected_prs = Vec::new();
         for b in &mut self.batches[start_idx..] {
             if Self::is_active(b) {
                 b.invalidated = true;
                 ids.push(b.batch_id);
+                affected_prs.extend(b.prs.iter().map(|(pr, _)| *pr));
             }
         }
+        self.release_unmoved_live_heads(&affected_prs);
         ids
     }
 
     /// Handle a head-moved event for `pr_number` (C-18): ignores unscheduled PRs (so unrelated
-    /// repo webhooks cannot fill `live_heads`), updates the tracked head SHA, and invalidates
-    /// any active batch containing `pr_number` plus every downstream speculative batch.
+    /// repo webhooks cannot fill `live_heads`), updates and pins the tracked head SHA, and
+    /// invalidates any active batch containing `pr_number` plus every downstream speculative batch.
     pub fn on_head_moved(
         &mut self,
         pr_number: u64,
@@ -352,6 +375,7 @@ impl SpeculativeTrain {
             return TrainAction::NoOp;
         }
         *live = new_sha;
+        self.head_moved_prs.insert(pr_number);
         let first_hit = self
             .batches
             .iter()
@@ -365,8 +389,9 @@ impl SpeculativeTrain {
     }
 
     /// Handle a base-branch push: compares ONLY the front active batch's `parent_sha` against
-    /// `new_base_sha` (speculative children descend from their predecessor, not base). If the
-    /// front batch is stale, cascades invalidation across the entire active train.
+    /// `new_base_sha`. Returns `NoOp` for an exact fast-forward whose SHA matches `parent_sha`
+    /// (after `complete_batch` promotes the child); external pushes or non-fast-forward SHAs
+    /// cascade invalidation across the active train and release unmoved PR `live_heads` entries.
     pub fn on_base_moved(&mut self, new_base_sha: &str) -> TrainAction {
         if new_base_sha.trim().is_empty() {
             return TrainAction::NoOp;
@@ -383,8 +408,8 @@ impl SpeculativeTrain {
     }
 
     /// Handle a red check on `batch_id`: rejects invalidated or completed batches; retries up to
-    /// `max_flake_retries` (returning to `Testing`), then escalates to bisect and cascades
-    /// invalidation across all speculative children.
+    /// `max_flake_retries` (returning to `Testing`), then escalates to bisect, cascades
+    /// invalidation across speculative children, and releases unmoved PR `live_heads` entries.
     pub fn on_batch_red(&mut self, batch_id: u64) -> Result<TrainAction, SpeculationError> {
         let idx = self
             .batches
@@ -413,7 +438,7 @@ impl SpeculativeTrain {
     }
 
     /// Return `true` iff `batch_id` is the FIRST active batch, in `ReadyToPush` phase,
-    /// and every PR still matches `live_heads` (C-18).
+    /// and every PR still matches `live_heads` (defensive C-18 check).
     pub fn can_push(&self, batch_id: u64) -> Result<bool, SpeculationError> {
         let b = self
             .batches
@@ -436,13 +461,22 @@ impl SpeculativeTrain {
             .all(|(pr, sha)| self.live_heads.get(pr).is_some_and(|live| live == sha)))
     }
 
-    /// Mark the front `ReadyToPush` batch as completed, freeing its speculation slot.
+    /// Mark the front `ReadyToPush` batch as completed, freeing its speculation slot and
+    /// immediately releasing its merged PRs from `live_heads`.
+    ///
+    /// Call before replaying the resulting `push` or `pull_request.closed` webhooks.
     pub fn complete_batch(&mut self, batch_id: u64) -> Result<(), SpeculationError> {
         if !self.can_push(batch_id)? {
             return Err(SpeculationError::NotPushable(batch_id));
         }
+        let mut merged_prs = Vec::new();
         if let Some(b) = self.batches.iter_mut().find(|b| b.batch_id == batch_id) {
             b.completed = true;
+            merged_prs.extend(b.prs.iter().map(|(pr, _)| *pr));
+        }
+        for pr in merged_prs {
+            self.live_heads.remove(&pr);
+            self.head_moved_prs.remove(&pr);
         }
         Ok(())
     }

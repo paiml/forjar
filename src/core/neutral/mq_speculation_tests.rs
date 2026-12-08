@@ -40,6 +40,8 @@ fn c18_head_moved_at_every_phase_cascades_and_rejects_stale_reschedule() {
             train.set_phase(b1, BatchPhase::Testing),
             Err(SpeculationError::BatchInvalidated(b1))
         );
+        // PR 10 moved -> pinned in live_heads; PR 20 did not move -> released immediately
+        assert_eq!(train.live_heads_len(), 1);
         assert_eq!(
             train.schedule_batch("base0", vec![(10, "s10".into())]),
             Err(SpeculationError::StaleHead {
@@ -52,7 +54,7 @@ fn c18_head_moved_at_every_phase_cascades_and_rejects_stale_reschedule() {
 }
 
 #[test]
-fn depth_four_cap_mid_chain_invalidation_and_post_complete_base_move() {
+fn depth_four_cap_post_complete_base_move_and_reversed_event_order() {
     let mut train = SpeculativeTrain::new(4, 1).expect("d4");
     let b1 = train
         .schedule_batch("base0", vec![(1, "s1".into())])
@@ -70,13 +72,14 @@ fn depth_four_cap_mid_chain_invalidation_and_post_complete_base_move() {
         train.schedule_batch("b4-sha", vec![(5, "s5".into())]),
         Err(SpeculationError::DepthCapReached { cap: 4 })
     );
-    // Matching base_sha on front batch is NoOp (does NOT invalidate children)
     assert_eq!(train.on_base_moved("base0"), TrainAction::NoOp);
     train.set_phase(b1, BatchPhase::ReadyToPush).expect("r1");
     assert!(train.can_push(b1).expect("b1-ok"));
 
-    // Completing b1 advances front to b2 (parent_sha == "b1-sha"); base push arriving at "b1-sha" is NoOp
+    // Completing b1 releases PR #1 from live_heads immediately and advances front to b2;
+    // exact fast-forward base push arriving at "b1-sha" is NoOp
     train.complete_batch(b1).expect("complete-b1");
+    assert_eq!(train.live_heads_len(), 3);
     assert_eq!(train.on_base_moved("b1-sha"), TrainAction::NoOp);
     train.set_phase(b2, BatchPhase::ReadyToPush).expect("r2");
     assert!(train.can_push(b2).expect("b2-still-pushable"));
@@ -89,8 +92,6 @@ fn depth_four_cap_mid_chain_invalidation_and_post_complete_base_move() {
         }
     );
     assert!(train.can_push(b2).expect("b2-still-ok"));
-
-    // Late red check or set_phase on completed b1 is rejected and does not touch b2
     assert_eq!(
         train.on_batch_red(b1),
         Err(SpeculationError::BatchCompleted(b1))
@@ -100,7 +101,7 @@ fn depth_four_cap_mid_chain_invalidation_and_post_complete_base_move() {
         Err(SpeculationError::BatchCompleted(b1))
     );
 
-    // External base move invalidates front b2 + its new speculative child b5
+    // External (or non-fast-forward) base move invalidates front b2 + child b5
     let b5 = train
         .schedule_batch("b2-sha", vec![(5, "s5".into())])
         .expect("b5");
@@ -110,10 +111,52 @@ fn depth_four_cap_mid_chain_invalidation_and_post_complete_base_move() {
             batch_ids: vec![b2, b5]
         }
     );
+
+    // Reversed event order: if push or close webhook arrives BEFORE complete_batch,
+    // the front ReadyToPush batch + children are invalidated and complete_batch rejects
+    let mut rev_base = SpeculativeTrain::new(2, 0).expect("rb");
+    let rb1 = rev_base
+        .schedule_batch("base0", vec![(1, "s1".into())])
+        .expect("rb1");
+    let rb2 = rev_base
+        .schedule_batch("rb1-sha", vec![(2, "s2".into())])
+        .expect("rb2");
+    rev_base.set_phase(rb1, BatchPhase::ReadyToPush).expect("r");
+    assert_eq!(
+        rev_base.on_base_moved("rb1-sha"),
+        TrainAction::InvalidatedBatches {
+            batch_ids: vec![rb1, rb2],
+        }
+    );
+    assert_eq!(
+        rev_base.complete_batch(rb1),
+        Err(SpeculationError::NotPushable(rb1))
+    );
+
+    let mut rev_close = SpeculativeTrain::new(2, 0).expect("rc");
+    let rc1 = rev_close
+        .schedule_batch("base0", vec![(1, "s1".into())])
+        .expect("rc1");
+    let rc2 = rev_close
+        .schedule_batch("rc1-sha", vec![(2, "s2".into())])
+        .expect("rc2");
+    rev_close
+        .set_phase(rc1, BatchPhase::ReadyToPush)
+        .expect("r");
+    assert_eq!(
+        rev_close.on_pr_closed(1),
+        TrainAction::InvalidatedBatches {
+            batch_ids: vec![rc1, rc2],
+        }
+    );
+    assert_eq!(
+        rev_close.complete_batch(rc1),
+        Err(SpeculationError::NotPushable(rc1))
+    );
 }
 
 #[test]
-fn flake_retry_escalation_and_error_display_diagnostics() {
+fn flake_retry_escalation_and_exact_error_display_messages() {
     assert_eq!(
         SpeculativeTrain::new(0, 1).unwrap_err(),
         SpeculationError::InvalidDepth(0)
@@ -141,7 +184,6 @@ fn flake_retry_escalation_and_error_display_diagnostics() {
     let b2 = train
         .schedule_batch("b1", vec![(2, "s2".into())])
         .expect("b2");
-    // RetryFlake resets ReadyToPush back to Testing so can_push becomes false
     train.set_phase(b1, BatchPhase::ReadyToPush).expect("r1");
     assert!(train.can_push(b1).expect("can"));
     assert_eq!(
@@ -152,7 +194,6 @@ fn flake_retry_escalation_and_error_display_diagnostics() {
         })
     );
     assert!(!train.can_push(b1).expect("reset-to-testing"));
-    // Second red escalates and cascades to b2
     assert_eq!(
         train.on_batch_red(b1),
         Ok(TrainAction::EscalateToBisect {
@@ -160,7 +201,9 @@ fn flake_retry_escalation_and_error_display_diagnostics() {
             invalidated_ids: vec![b1, b2]
         })
     );
-    // > depth_cap sequential completions succeed via complete_batch
+    // Escalation releases unmoved PRs from live_heads immediately
+    assert_eq!(train.live_heads_len(), 0);
+
     for i in 10..14u64 {
         let id = train
             .schedule_batch("b0", vec![(i, format!("s{i}"))])
@@ -168,28 +211,47 @@ fn flake_retry_escalation_and_error_display_diagnostics() {
         train.set_phase(id, BatchPhase::ReadyToPush).expect("rdy");
         train.complete_batch(id).expect("complete");
     }
+    assert_eq!(train.live_heads_len(), 0);
     assert_eq!(
         train.can_push(999),
         Err(SpeculationError::BatchNotFound(999))
     );
 
     let cases: [(SpeculationError, &str); 13] = [
-        (SpeculationError::InvalidDepth(0), "speculation_depth 0"),
+        (
+            SpeculationError::InvalidDepth(0),
+            "speculation_depth 0 must be in 1..=4",
+        ),
         (
             SpeculationError::DepthCapReached { cap: 2 },
-            "depth cap (2)",
+            "speculation depth cap (2) reached",
         ),
-        (SpeculationError::EmptyBatch, "empty speculative batch"),
-        (SpeculationError::BlankSha, "must be non-blank"),
-        (SpeculationError::DuplicatePr(7), "PR #7"),
-        (SpeculationError::PrAlreadyCompleted(8), "PR #8"),
+        (
+            SpeculationError::EmptyBatch,
+            "cannot schedule empty speculative batch",
+        ),
+        (
+            SpeculationError::BlankSha,
+            "parent_sha and PR head SHAs must be non-blank",
+        ),
+        (
+            SpeculationError::DuplicatePr(7),
+            "duplicate or already-active PR #7",
+        ),
+        (
+            SpeculationError::PrAlreadyCompleted(8),
+            "PR #8 already completed in a retained batch",
+        ),
         (
             SpeculationError::LiveHeadsCapReached {
                 cap: MAX_LIVE_HEADS,
             },
-            "live_heads capacity (1024)",
+            "live_heads capacity (1024) reached; retire closed PRs",
         ),
-        (SpeculationError::BatchIdExhausted, "batch_id sequence"),
+        (
+            SpeculationError::BatchIdExhausted,
+            "speculative batch_id sequence exhausted",
+        ),
         (
             SpeculationError::StaleHead {
                 pr: 9,
@@ -198,22 +260,30 @@ fn flake_retry_escalation_and_error_display_diagnostics() {
             },
             "PR #9 stale head 'old' != live 'new' (C-18)",
         ),
-        (SpeculationError::BatchNotFound(11), "batch #11 not found"),
-        (SpeculationError::BatchInvalidated(12), "batch #12"),
-        (SpeculationError::BatchCompleted(13), "batch #13"),
-        (SpeculationError::NotPushable(14), "batch #14"),
+        (
+            SpeculationError::BatchNotFound(11),
+            "speculative batch #11 not found",
+        ),
+        (
+            SpeculationError::BatchInvalidated(12),
+            "speculative batch #12 was invalidated (C-18)",
+        ),
+        (
+            SpeculationError::BatchCompleted(13),
+            "speculative batch #13 already completed",
+        ),
+        (
+            SpeculationError::NotPushable(14),
+            "speculative batch #14 is not the front ReadyToPush batch",
+        ),
     ];
     for (err, expected) in cases {
-        let msg = err.to_string();
-        assert!(
-            msg.contains(expected),
-            "expected '{expected}' in Display output '{msg}'"
-        );
+        assert_eq!(err.to_string(), expected);
     }
 }
 
 #[test]
-fn unscheduled_webhooks_ignored_on_pr_closed_and_bounds_enforced() {
+fn unscheduled_webhooks_base_move_capacity_and_can_push_live_head_guard() {
     let mut train = SpeculativeTrain::new(2, 0).expect("zero-retries");
     assert_eq!(train.on_base_moved("base0"), TrainAction::NoOp);
     assert_eq!(
@@ -225,7 +295,6 @@ fn unscheduled_webhooks_ignored_on_pr_closed_and_bounds_enforced() {
         Err(SpeculationError::BlankSha)
     );
 
-    // Unscheduled PR webhooks are ignored and NEVER populate live_heads (prevents DoS)
     for unrelated in 10_000..12_000u64 {
         assert_eq!(
             train.on_head_moved(unrelated, format!("sha-{unrelated}")),
@@ -236,86 +305,58 @@ fn unscheduled_webhooks_ignored_on_pr_closed_and_bounds_enforced() {
     assert_eq!(train.on_head_moved(1, "   "), TrainAction::NoOp);
     assert_eq!(train.on_base_moved("   "), TrainAction::NoOp);
 
-    // Active PR closed cascades invalidation and removes only the closed PR from live_heads
-    let b1 = train
-        .schedule_batch("base0", vec![(1, "s1".into()), (2, "s2".into())])
-        .expect("b1");
-    let b2 = train
-        .schedule_batch("b1", vec![(3, "s3".into())])
-        .expect("b2");
-    assert_eq!(
-        train.complete_batch(b1),
-        Err(SpeculationError::NotPushable(b1))
-    );
-    train.set_phase(b2, BatchPhase::ReadyToPush).expect("r2");
-    assert_eq!(
-        train.complete_batch(b2),
-        Err(SpeculationError::NotPushable(b2))
-    );
-    assert_eq!(
-        train.on_pr_closed(1),
-        TrainAction::InvalidatedBatches {
-            batch_ids: vec![b1, b2],
+    // Base-move and bisect invalidations > MAX_LIVE_HEADS NEVER leak live_heads capacity
+    for i in 1..=((MAX_LIVE_HEADS as u64) + 100) {
+        let id = train
+            .schedule_batch(format!("base-{i}"), vec![(i, format!("s{i}"))])
+            .expect("sched-no-leak");
+        if i % 2 == 0 {
+            assert_eq!(
+                train.on_base_moved(&format!("ext-{i}")),
+                TrainAction::InvalidatedBatches {
+                    batch_ids: vec![id],
+                }
+            );
+        } else {
+            assert_eq!(
+                train.on_batch_red(id),
+                Ok(TrainAction::EscalateToBisect {
+                    batch_id: id,
+                    invalidated_ids: vec![id],
+                })
+            );
         }
-    );
-    assert_eq!(train.live_heads_len(), 2); // PR #2 and PR #3 retained; PR #1 retired
-    assert_eq!(train.on_pr_closed(1), TrainAction::NoOp);
-
-    // Zero flake retries escalates immediately; late ops on missing/invalidated fail cleanly
-    let b3 = train
-        .schedule_batch("base0", vec![(4, "s4".into())])
-        .expect("b3");
-    let b4 = train
-        .schedule_batch("b3", vec![(5, "s5".into())])
-        .expect("b4");
-    assert_eq!(
-        train.on_batch_red(b3),
-        Ok(TrainAction::EscalateToBisect {
-            batch_id: b3,
-            invalidated_ids: vec![b3, b4],
-        })
-    );
-    assert_eq!(
-        train.on_batch_red(b3),
-        Err(SpeculationError::BatchInvalidated(b3))
-    );
-    assert_eq!(
-        train.complete_batch(b3),
-        Err(SpeculationError::NotPushable(b3))
-    );
-    for missing in [999u64] {
-        assert_eq!(
-            train.complete_batch(missing),
-            Err(SpeculationError::BatchNotFound(missing))
-        );
-        assert_eq!(
-            train.set_phase(missing, BatchPhase::Testing),
-            Err(SpeculationError::BatchNotFound(missing))
-        );
-        assert_eq!(
-            train.on_batch_red(missing),
-            Err(SpeculationError::BatchNotFound(missing))
-        );
     }
+    assert_eq!(train.live_heads_len(), 0);
 
-    // Rescheduling a completed PR is rejected
-    let mut completed_chk = SpeculativeTrain::new(2, 0).expect("chk");
-    let c1 = completed_chk
-        .schedule_batch("base0", vec![(42, "s42".into())])
-        .expect("c1");
-    completed_chk
-        .set_phase(c1, BatchPhase::ReadyToPush)
-        .expect("c1-rdy");
-    completed_chk.complete_batch(c1).expect("c1-done");
+    let missing = 999_999u64;
     assert_eq!(
-        completed_chk.schedule_batch("c1", vec![(42, "s42".into())]),
-        Err(SpeculationError::PrAlreadyCompleted(42))
+        train.complete_batch(missing),
+        Err(SpeculationError::BatchNotFound(missing))
     );
+    assert_eq!(
+        train.set_phase(missing, BatchPhase::Testing),
+        Err(SpeculationError::BatchNotFound(missing))
+    );
+    assert_eq!(
+        train.on_batch_red(missing),
+        Err(SpeculationError::BatchNotFound(missing))
+    );
+
+    // Defensive C-18 check in can_push fails closed if live_heads diverges from active batch
+    let mut def = SpeculativeTrain::new(1, 0).expect("def");
+    let d1 = def
+        .schedule_batch("base0", vec![(7, "s7".into())])
+        .expect("d1");
+    def.set_phase(d1, BatchPhase::ReadyToPush).expect("rdy");
+    assert!(def.can_push(d1).expect("match"));
+    def.live_heads.insert(7, "s7-diverged".into());
+    assert!(!def.can_push(d1).expect("diverged-must-block"));
 }
 
 #[test]
-fn non_front_post_retry_history_eviction_and_live_heads_cap_enforced() {
-    // Head-moved on non-front Formed/Testing batches leaves front pushable
+fn retention_window_eviction_live_heads_cap_and_batch_id_exhaustion() {
+    // Non-front Formed/Testing and post-RetryFlake head-moved cascade
     for non_front_phase in [BatchPhase::Formed, BatchPhase::Testing] {
         let mut nf = SpeculativeTrain::new(3, 1).expect("nf");
         let f1 = nf.schedule_batch("b0", vec![(1, "s1".into())]).expect("f1");
@@ -331,8 +372,6 @@ fn non_front_post_retry_history_eviction_and_live_heads_cap_enforced() {
         );
         assert!(nf.can_push(f1).expect("f1-ok"));
     }
-
-    // Head-moved during post-RetryFlake Testing phase cascades
     let mut rf = SpeculativeTrain::new(2, 1).expect("rf");
     let r1 = rf.schedule_batch("b0", vec![(1, "s1".into())]).expect("r1");
     let r2 = rf.schedule_batch("r1", vec![(2, "s2".into())]).expect("r2");
@@ -351,7 +390,8 @@ fn non_front_post_retry_history_eviction_and_live_heads_cap_enforced() {
         }
     );
 
-    // History eviction clears completed PR live_heads while preserving open invalidated PR heads
+    // History eviction: head-moved PR #1 stays pinned after eviction; completed PR #2 is rejected
+    // while within MAX_RETAINED_BATCHES and becomes schedulable again after FIFO eviction
     let mut hist = SpeculativeTrain::new(1, 0).expect("hist");
     let inv = hist
         .schedule_batch("base", vec![(1, "s1-old".into())])
@@ -362,7 +402,16 @@ fn non_front_post_retry_history_eviction_and_live_heads_cap_enforced() {
             batch_ids: vec![inv],
         }
     );
-    for i in 2..=((MAX_RETAINED_BATCHES as u64) + 6) {
+    let c2 = hist
+        .schedule_batch("base", vec![(2, "s2".into())])
+        .expect("c2");
+    hist.set_phase(c2, BatchPhase::ReadyToPush).expect("r2");
+    hist.complete_batch(c2).expect("done2");
+    assert_eq!(
+        hist.schedule_batch("base", vec![(2, "s2".into())]),
+        Err(SpeculationError::PrAlreadyCompleted(2))
+    );
+    for i in 3..=((MAX_RETAINED_BATCHES as u64) + 6) {
         let id = hist
             .schedule_batch("base", vec![(i, format!("s{i}"))])
             .expect("sched-hist");
@@ -373,6 +422,8 @@ fn non_front_post_retry_history_eviction_and_live_heads_cap_enforced() {
         hist.can_push(inv),
         Err(SpeculationError::BatchNotFound(inv))
     );
+    // PR #1's head-moved entry survived eviction; completed batches freed live_heads immediately
+    assert_eq!(hist.live_heads_len(), 1);
     assert_eq!(
         hist.schedule_batch("base", vec![(1, "s1-old".into())]),
         Err(SpeculationError::StaleHead {
@@ -381,20 +432,17 @@ fn non_front_post_retry_history_eviction_and_live_heads_cap_enforced() {
             live: "s1-new".into(),
         })
     );
-    assert_eq!(hist.live_heads_len(), MAX_RETAINED_BATCHES + 1);
+    // PR #2 was evicted past MAX_RETAINED_BATCHES so its window expired
+    assert!(hist.schedule_batch("base", vec![(2, "s2".into())]).is_ok());
 
-    // MAX_LIVE_HEADS fail-closed cap + recovery via on_pr_closed, and BatchIdExhausted check
+    // MAX_LIVE_HEADS fail-closed cap when 1024 PRs have pinned head-moves + BatchIdExhausted
     let mut bounded = SpeculativeTrain::new(1, 0).expect("bounded");
-    let batch_prs: Vec<(u64, String)> = (1..=(MAX_LIVE_HEADS as u64))
-        .map(|i| (i, format!("sha-{i}")))
-        .collect();
-    let full_id = bounded.schedule_batch("base", batch_prs).expect("full");
-    assert_eq!(
-        bounded.on_head_moved(1, "sha-1-v2"),
-        TrainAction::InvalidatedBatches {
-            batch_ids: vec![full_id],
-        }
-    );
+    for i in 1..=(MAX_LIVE_HEADS as u64) {
+        bounded
+            .schedule_batch("base", vec![(i, format!("sha-{i}"))])
+            .expect("sched");
+        bounded.on_head_moved(i, format!("sha-{i}-v2"));
+    }
     let over_pr = (MAX_LIVE_HEADS as u64) + 1;
     assert_eq!(
         bounded.schedule_batch("base", vec![(over_pr, "s".into())]),
