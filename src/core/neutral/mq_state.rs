@@ -96,17 +96,11 @@ impl MergeQueueState {
                 pr_number,
                 before_sha,
                 new_head_sha,
-            } => {
-                self.apply_synchronize(pr_number, before_sha.as_deref(), new_head_sha);
-                Ok(())
-            }
+            } => self.apply_synchronize(pr_number, before_sha.as_deref(), new_head_sha),
             MqEvent::ReconcileHead {
                 pr_number,
                 authoritative_head_sha,
-            } => {
-                self.apply_reconcile_head(pr_number, authoritative_head_sha);
-                Ok(())
-            }
+            } => self.apply_reconcile_head(pr_number, authoritative_head_sha),
             MqEvent::Eject { pr_number } => {
                 self.apply_eject(pr_number);
                 Ok(())
@@ -133,12 +127,7 @@ impl MergeQueueState {
             self.handle_rejected_enqueue(pr, &entry.head_sha);
             return Err(err);
         }
-        if !self.entries.contains_key(&pr) && self.entries.len() >= MAX_TRACKED_PRS {
-            return Err(MqEntryError::QueueFull {
-                pr,
-                max: MAX_TRACKED_PRS,
-            });
-        }
+        self.check_pr_capacity(pr)?;
         let prev = self.entries.get(&pr).cloned();
         let same_head = prev.as_ref().is_some_and(|p| p.head_sha == entry.head_sha);
         let existing_priority = same_head
@@ -173,11 +162,15 @@ impl MergeQueueState {
     }
 
     fn handle_rejected_enqueue(&mut self, pr: u64, head_sha: &str) {
+        if head_sha.trim().is_empty() {
+            return;
+        }
         if self.entries.remove(&pr).is_some() {
             self.batch_epoch += 1;
         }
-        if !head_sha.trim().is_empty() {
+        if self.check_pr_capacity(pr).is_ok() {
             self.record_head_advance(pr, head_sha);
+            self.synced_head.remove(&pr);
         }
     }
 
@@ -250,17 +243,13 @@ impl MergeQueueState {
         list.push(sha);
     }
 
-    fn record_head_advance(&mut self, pr: u64, new_head: &str) -> bool {
-        if !self.ensure_pr_capacity(pr) {
-            return false;
-        }
+    fn record_head_advance(&mut self, pr: u64, new_head: &str) {
         if let Some(prev_latest) = self.latest_head.get(&pr).cloned() {
             if prev_latest != new_head {
                 self.retire_sha(pr, prev_latest);
             }
         }
         self.latest_head.insert(pr, new_head.to_owned());
-        true
     }
 
     fn tracked_pr_count(&self) -> usize {
@@ -278,24 +267,17 @@ impl MergeQueueState {
             || self.retired_shas.contains_key(&pr)
     }
 
-    fn ensure_pr_capacity(&mut self, pr: u64) -> bool {
-        if self.is_tracked(pr) {
-            return true;
+    /// Fail closed rather than silently evicting open PRs and dropping their C-18
+    /// `retired_shas` / `synced_head` / hotfix-denial records. Callers free closed
+    /// or merged PRs explicitly via [`MqEvent::PrClosed`] / [`Self::prune_pr`].
+    fn check_pr_capacity(&self, pr: u64) -> Result<(), MqEntryError> {
+        if self.is_tracked(pr) || self.tracked_pr_count() < MAX_TRACKED_PRS {
+            return Ok(());
         }
-        while self.tracked_pr_count() >= MAX_TRACKED_PRS {
-            let victim = self
-                .latest_head
-                .keys()
-                .chain(self.synced_head.keys())
-                .chain(self.retired_shas.keys())
-                .copied()
-                .find(|k| !self.entries.contains_key(k));
-            match victim {
-                Some(v) => self.prune_pr(v),
-                None => return false,
-            }
-        }
-        true
+        Err(MqEntryError::QueueFull {
+            pr,
+            max: MAX_TRACKED_PRS,
+        })
     }
 
     fn alloc_seq(&mut self) -> u64 {
@@ -309,28 +291,36 @@ impl MergeQueueState {
         pr_number: u64,
         before_sha: Option<&str>,
         new_head_sha: String,
-    ) {
+    ) -> Result<(), MqEntryError> {
         if new_head_sha.trim().is_empty() {
-            return;
+            return Ok(());
         }
         let retired = self.is_retired(pr_number, &new_head_sha);
         let matches_before = before_sha.is_some()
             && self.latest_head.get(&pr_number).map(String::as_str) == before_sha;
         if retired && !matches_before {
-            return;
+            return Ok(());
         }
+        self.check_pr_capacity(pr_number)?;
         if retired {
             self.unretire_sha(pr_number, &new_head_sha);
         }
         self.update_synced_head(pr_number, new_head_sha);
+        Ok(())
     }
 
-    fn apply_reconcile_head(&mut self, pr_number: u64, authoritative_head_sha: String) {
+    fn apply_reconcile_head(
+        &mut self,
+        pr_number: u64,
+        authoritative_head_sha: String,
+    ) -> Result<(), MqEntryError> {
         if authoritative_head_sha.trim().is_empty() {
-            return;
+            return Ok(());
         }
+        self.check_pr_capacity(pr_number)?;
         self.unretire_sha(pr_number, &authoritative_head_sha);
         self.update_synced_head(pr_number, authoritative_head_sha);
+        Ok(())
     }
 
     fn unretire_sha(&mut self, pr_number: u64, sha: &str) {
@@ -340,9 +330,7 @@ impl MergeQueueState {
     }
 
     fn update_synced_head(&mut self, pr_number: u64, new_head_sha: String) {
-        if !self.record_head_advance(pr_number, &new_head_sha) {
-            return;
-        }
+        self.record_head_advance(pr_number, &new_head_sha);
         self.synced_head.insert(pr_number, new_head_sha.clone());
         if self
             .entries
@@ -380,6 +368,9 @@ impl MergeQueueState {
     }
 }
 
+#[cfg(test)]
+#[path = "mq_state_snapshot_tests.rs"]
+mod snapshot_tests;
 #[cfg(test)]
 #[path = "mq_state_tests.rs"]
 mod tests;

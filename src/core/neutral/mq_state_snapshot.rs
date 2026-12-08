@@ -127,6 +127,7 @@ impl TryFrom<RawMergeQueueState> for MergeQueueState {
             &raw.synced_head,
             &retired_shas,
         )?;
+        validate_non_retired_heads(&latest_head, &raw.synced_head, &retired_shas)?;
         let hotfix_actors = raw
             .hotfix_actors
             .into_iter()
@@ -287,6 +288,28 @@ fn validate_entry_head(
                 entry_head: entry.head_sha.clone(),
                 expected: synced.clone(),
             });
+        }
+    }
+    Ok(())
+}
+
+fn validate_non_retired_heads(
+    latest_head: &BTreeMap<u64, String>,
+    synced_head: &BTreeMap<u64, String>,
+    retired_shas: &BTreeMap<u64, Vec<String>>,
+) -> Result<(), MqSnapshotError> {
+    for (map, label) in [(latest_head, "latest_head"), (synced_head, "synced_head")] {
+        for (&pr, sha) in map {
+            if retired_shas
+                .get(&pr)
+                .is_some_and(|list| list.iter().any(|s| s == sha))
+            {
+                return Err(MqSnapshotError::EntryHeadStale {
+                    pr,
+                    entry_head: sha.clone(),
+                    expected: format!("non-retired {label}"),
+                });
+            }
         }
     }
     Ok(())

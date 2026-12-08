@@ -243,129 +243,80 @@ fn synchronize_reenqueue_stale_sha_and_reconcile_recovery() {
 }
 
 #[test]
-fn snapshot_deserialization_validates_gates_normalizes_actors_and_checks_invariants() {
+fn rejected_enqueue_clears_stale_synced_head_and_blank_head_preserves_queued_pr() {
     let mut mq = MergeQueueState::new("paiml/forjar", "base0", &["arbiter-cop"]);
     mq.apply_event(MqEvent::Enqueue {
-        entry: good_entry(1, "s1"),
+        entry: good_entry(10, "s1"),
         requested_hotfix_by: None,
     })
-    .expect("e1");
-    let mut val: serde_json::Value = serde_json::to_value(&mq).expect("to_value");
+    .expect("e10-s1");
+    // Same-SHA Synchronize populates synced_head[10] = "s1" while entry stays queued
+    mq.apply_event(MqEvent::Synchronize {
+        pr_number: 10,
+        before_sha: None,
+        new_head_sha: "s1".into(),
+    })
+    .expect("sync-same");
 
-    // Mixed-case hotfix_actors in stored snapshot are normalized on deserialize
-    val["hotfix_actors"] = serde_json::json!(["NoahGift", "  Arbiter-Cop "]);
-    let mut loaded: MergeQueueState = serde_json::from_value(val.clone()).expect("norm-ok");
-    loaded
-        .apply_event(MqEvent::Enqueue {
-            entry: good_entry(2, "s2"),
-            requested_hotfix_by: Some("noahgift".into()),
-        })
-        .expect("hotfix-after-load");
-    assert_eq!(loaded.ordered_queue()[0].pr_number, 2);
-    assert_eq!(loaded.ordered_queue()[0].priority, P::Hotfix);
-
-    // Invalid entry (missing receipt) in snapshot is rejected fail-closed
-    let mut bad_receipt = val.clone();
-    bad_receipt["entries"]["1"]["receipt"] = serde_json::Value::Null;
-    assert!(serde_json::from_value::<MergeQueueState>(bad_receipt).is_err());
-
-    // Tampered next_seq <= entry.enqueued_seq is rejected
-    let mut bad_seq = val.clone();
-    bad_seq["next_seq"] = serde_json::json!(1);
-    assert!(serde_json::from_value::<MergeQueueState>(bad_seq).is_err());
-
-    // Mismatched entries map key vs entry.pr_number is rejected
-    let mut bad_key = val.clone();
-    let e1 = bad_key["entries"]["1"].clone();
-    bad_key["entries"] = serde_json::json!({ "99": e1 });
-    assert!(serde_json::from_value::<MergeQueueState>(bad_key).is_err());
-
-    // Queued entry whose head is in retired_shas is rejected
-    let mut bad_retired = val.clone();
-    bad_retired["retired_shas"] = serde_json::json!({ "1": ["s1"] });
-    assert!(serde_json::from_value::<MergeQueueState>(bad_retired).is_err());
-
-    // Excess hotfix_denials beyond MAX_HOTFIX_DENIALS is rejected
-    let mut bad_denials = val;
-    let over: Vec<(u64, String)> = (0..=MAX_HOTFIX_DENIALS)
-        .map(|i| (1, format!("bot-{i}")))
-        .collect();
-    bad_denials["hotfix_denials"] = serde_json::json!(over);
-    assert!(serde_json::from_value::<MergeQueueState>(bad_denials).is_err());
-}
-
-#[test]
-fn hotfix_denials_retired_shas_and_pr_closed_pruning_are_bounded() {
-    let mut mq = MergeQueueState::new("paiml/forjar", "base0", &["arbiter-cop"]);
-    // Bound hotfix_denials at MAX_HOTFIX_DENIALS (FIFO drop oldest)
-    for i in 0..(MAX_HOTFIX_DENIALS + 10) {
+    // Malformed rejected Enqueue with blank head_sha must NOT evict queued PR or bump epoch
+    let ep_before_blank = mq.batch_epoch();
+    let mut blank = good_entry(10, "   ");
+    blank.receipt = None;
+    assert_eq!(
         mq.apply_event(MqEvent::Enqueue {
-            entry: good_entry(1, "s1"),
-            requested_hotfix_by: Some(format!("attacker-{i}")),
-        })
-        .expect("enqueue");
-    }
-    assert_eq!(mq.hotfix_denials().len(), MAX_HOTFIX_DENIALS);
-    assert_eq!(mq.hotfix_denials()[0], (1, "attacker-10".into()));
-
-    // Bound retired_shas per PR at MAX_RETIRED_SHAS_PER_PR
-    for i in 0..(MAX_RETIRED_SHAS_PER_PR + 5) {
-        mq.apply_event(MqEvent::Synchronize {
-            pr_number: 2,
-            before_sha: None,
-            new_head_sha: format!("sha-{i}"),
-        })
-        .expect("sync");
-    }
-    let val = serde_json::to_value(&mq).expect("val");
-    assert_eq!(
-        val["retired_shas"]["2"].as_array().expect("arr").len(),
-        MAX_RETIRED_SHAS_PER_PR
-    );
-
-    // PrClosed removes queued entry, denials, and retired history for that PR
-    let ep_before = mq.batch_epoch();
-    mq.apply_event(MqEvent::PrClosed { pr_number: 1 })
-        .expect("close-1");
-    assert_eq!(mq.batch_epoch(), ep_before + 1);
-    assert!(mq.ordered_queue().is_empty());
-    assert!(mq.hotfix_denials().is_empty());
-    mq.apply_event(MqEvent::PrClosed { pr_number: 2 })
-        .expect("close-2");
-    let after = serde_json::to_value(&mq).expect("after");
-    assert!(after["retired_shas"].get("2").is_none());
-    assert!(after["latest_head"].get("2").is_none());
-
-    // Queue capacity cap rejects new active PRs at MAX_TRACKED_PRS and stays serializable
-    let mut full = MergeQueueState::new("paiml/forjar", "base0", &[]);
-    for i in 1..=(MAX_TRACKED_PRS as u64) {
-        full.apply_event(MqEvent::Enqueue {
-            entry: good_entry(i, &format!("sha-{i}")),
-            requested_hotfix_by: None,
-        })
-        .expect("fill");
-    }
-    let overflow_pr = (MAX_TRACKED_PRS as u64) + 1;
-    assert_eq!(
-        full.apply_event(MqEvent::Enqueue {
-            entry: good_entry(overflow_pr, "sha-over"),
+            entry: blank,
             requested_hotfix_by: None,
         }),
-        Err(E::QueueFull {
-            pr: overflow_pr,
-            max: MAX_TRACKED_PRS,
-        })
+        Err(E::MissingReceipt(10))
     );
-    // Synchronize for an untracked PR when queue is full must not break snapshot cap
-    full.apply_event(MqEvent::Synchronize {
-        pr_number: overflow_pr,
-        before_sha: None,
-        new_head_sha: "sha-over".into(),
+    assert_eq!(mq.batch_epoch(), ep_before_blank);
+    assert_eq!(mq.ordered_queue().len(), 1);
+    assert_eq!(mq.ordered_queue()[0].head_sha, "s1");
+
+    // Rejected Enqueue for the SAME queued head evicts the queued entry fail-closed
+    let mut same_head_waived = good_entry(10, "s1");
+    same_head_waived.receipt.as_mut().expect("r").waived = true;
+    assert_eq!(
+        mq.apply_event(MqEvent::Enqueue {
+            entry: same_head_waived,
+            requested_hotfix_by: None,
+        }),
+        Err(E::WaivedReceipt(10))
+    );
+    assert_eq!(mq.batch_epoch(), ep_before_blank + 1);
+    assert!(mq.ordered_queue().is_empty());
+    // Re-enqueue valid s1 and then test rejected Enqueue for a new non-blank head s2
+    mq.apply_event(MqEvent::Enqueue {
+        entry: good_entry(10, "s1"),
+        requested_hotfix_by: None,
     })
-    .expect("sync-at-cap");
-    let rt: MergeQueueState =
-        serde_json::from_str(&serde_json::to_string(&full).expect("ser")).expect("de-at-cap");
-    assert_eq!(rt.ordered_queue().len(), MAX_TRACKED_PRS);
+    .expect("requeue-s1");
+    mq.apply_event(MqEvent::Synchronize {
+        pr_number: 10,
+        before_sha: None,
+        new_head_sha: "s1".into(),
+    })
+    .expect("sync-same-2");
+
+    // Rejected Enqueue for a new non-blank head evicts s1, retires s1, and clears old synced_head
+    let ep_before_s2 = mq.batch_epoch();
+    let mut bad_s2 = good_entry(10, "s2");
+    bad_s2.receipt = None;
+    assert_eq!(
+        mq.apply_event(MqEvent::Enqueue {
+            entry: bad_s2,
+            requested_hotfix_by: None,
+        }),
+        Err(E::MissingReceipt(10))
+    );
+    assert_eq!(mq.batch_epoch(), ep_before_s2 + 1);
+    // Valid Enqueue for s2 must succeed (not wedged by old synced_head = "s1")
+    mq.apply_event(MqEvent::Enqueue {
+        entry: good_entry(10, "s2"),
+        requested_hotfix_by: None,
+    })
+    .expect("e10-s2-unwedged");
+    assert_eq!(mq.ordered_queue()[0].head_sha, "s2");
 }
 
 #[test]
