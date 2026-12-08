@@ -3,6 +3,7 @@
 pub mod aws_iam_role;
 pub mod aws_lambda_adapter;
 pub mod aws_log_queue;
+pub mod aws_sfn;
 pub mod canary_andon;
 pub mod contract;
 pub mod contracts_c01_c05;
