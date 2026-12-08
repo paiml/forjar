@@ -7,6 +7,8 @@
 #[path = "local_queue_types.rs"]
 mod types;
 
+pub mod sqs_front;
+
 pub use types::{
     DeadLetterMetadata, NackOutcome, QueueConfig, QueueError, QueueSnapshot, QueueStats,
     ReceivedMessage, ReplayOutcome, SendOutcome, SendRequest, DEFAULT_DEDUP_WINDOW_S,
@@ -59,6 +61,11 @@ impl LocalQueueBroker {
     /// Return registered queue names in deterministic lexical order.
     pub fn queue_names(&self) -> Vec<&str> {
         self.queues.keys().map(String::as_str).collect()
+    }
+
+    /// Return the configuration for a registered queue.
+    pub fn queue_config(&self, queue: &str) -> Result<&QueueConfig, QueueError> {
+        Ok(&self.require_queue(queue)?.config)
     }
 
     fn next_message_id(&mut self) -> String {
@@ -198,6 +205,26 @@ impl LocalQueueBroker {
         let q = self.require_queue_mut(queue)?;
         let pos = find_in_flight(&q.messages, receipt_handle)?;
         q.messages.remove(pos);
+        Ok(())
+    }
+
+    /// Update the visibility timeout of an active in-flight message lease.
+    pub fn change_visibility(
+        &mut self,
+        q: &str,
+        h: &str,
+        timeout_s: u64,
+        now_s: u64,
+    ) -> Result<(), QueueError> {
+        self.sweep_expired(q, now_s)?;
+        let st = self.require_queue_mut(q)?;
+        let pos = find_in_flight(&st.messages, h)?;
+        let msg = &mut st.messages[pos];
+        msg.visible_at_s = now_s.saturating_add(timeout_s);
+        msg.in_flight = (timeout_s > 0).then(|| InFlight {
+            receipt_handle: h.into(),
+            visible_at_s: msg.visible_at_s,
+        });
         Ok(())
     }
 
