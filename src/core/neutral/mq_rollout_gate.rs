@@ -1,5 +1,9 @@
 //! FJ-SERVERLESS-001 M10: staged merge-queue rollout gate (sandbox -> 1 real repo -> 8 repos),
-//! stopping immediately on red C-14 or C-17 and comparing measured throughput against §8.2.
+//! stopping immediately on red C-14 or C-17 and comparing measured per-repo throughput against
+//! the §8.2 model (`parallel_prefix_merges_per_hour`).
+//!
+//! Note: `api_call_reduction_pct` is reported for rollout observability; an unmeasured baseline
+//! (`baseline_api_calls_per_hour == 0`) holds the rollout (UNMEASURED is FAILING).
 
 use crate::core::shacl::shapes_n18_n23::{parallel_prefix_merges_per_hour, RepoCiMetrics};
 use serde::{Deserialize, Serialize};
@@ -33,7 +37,8 @@ impl RolloutStage {
     }
 }
 
-/// Measured rollout window metrics compared against the §8.2 throughput model.
+/// Measured rollout window metrics (per-repo minimum across active repos in the stage)
+/// compared against the §8.2 throughput model.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RolloutObservation {
     pub stage: RolloutStage,
@@ -50,6 +55,7 @@ pub struct RolloutObservation {
 
 /// Rollout gate decision produced by [`evaluate_rollout_gate`].
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum RolloutDecision {
     Advance {
         next_stage: RolloutStage,
@@ -100,56 +106,49 @@ impl fmt::Display for RolloutDecision {
     }
 }
 
-/// Evaluate whether the merge-queue rollout may advance, hold, or halt.
-///
-/// Rules:
-/// - Any C-14 or C-17 violation immediately returns [`RolloutDecision::Halt`].
-/// - Invalid/non-finite throughput ratio or model, insufficient active repos, or
-///   measured throughput below `predicted * min_throughput_ratio` returns [`RolloutDecision::Hold`].
-/// - Otherwise advances (`Sandbox -> SingleRepo -> FleetEight`) or returns `Complete`.
-pub fn evaluate_rollout_gate(
-    obs: &RolloutObservation,
-    min_throughput_ratio: f64,
-) -> RolloutDecision {
-    let mut halt_reasons = Vec::new();
+fn collect_halt_reasons(obs: &RolloutObservation) -> Vec<String> {
+    let mut reasons = Vec::new();
     if obs.c14_violations > 0 {
-        halt_reasons.push(format!("C-14 red ({} violations)", obs.c14_violations));
+        reasons.push(format!("C-14 red ({} violations)", obs.c14_violations));
     }
     if obs.c17_violations > 0 {
-        halt_reasons.push(format!("C-17 red ({} violations)", obs.c17_violations));
+        reasons.push(format!("C-17 red ({} violations)", obs.c17_violations));
     }
-    if !halt_reasons.is_empty() {
-        return RolloutDecision::Halt {
-            reasons: halt_reasons,
-        };
-    }
+    reasons
+}
 
-    let predicted =
-        parallel_prefix_merges_per_hour(&obs.repo_metrics, obs.batch_size, obs.speculation_depth);
-    let mut hold_reasons = Vec::new();
+fn collect_hold_reasons(
+    obs: &RolloutObservation,
+    predicted: f64,
+    min_throughput_ratio: f64,
+) -> Vec<String> {
+    let mut reasons = Vec::new();
     if !min_throughput_ratio.is_finite()
         || min_throughput_ratio <= 0.0
         || min_throughput_ratio > 1.0
     {
-        hold_reasons.push(format!(
-            "invalid min_throughput_ratio {min_throughput_ratio} (must be in (0, 1])"
+        reasons.push(format!(
+            "config: invalid min_throughput_ratio {min_throughput_ratio} (must be in (0, 1])"
         ));
     }
     if !obs.measured_merges_per_hour.is_finite() || obs.measured_merges_per_hour < 0.0 {
-        hold_reasons.push("non-finite or negative measured_merges_per_hour".into());
+        reasons.push("non-finite or negative measured_merges_per_hour".into());
     }
-    if predicted <= 0.0 {
-        hold_reasons.push("throughput model predicted <= 0 merges/h".into());
+    if !predicted.is_finite() || predicted <= 0.0 {
+        reasons.push("throughput model predicted non-finite or <= 0 merges/h".into());
+    }
+    if obs.baseline_api_calls_per_hour == 0 {
+        reasons.push("unmeasured baseline_api_calls_per_hour (0)".into());
     }
     if obs.repos_active < obs.stage.min_repos() {
-        hold_reasons.push(format!(
+        reasons.push(format!(
             "active repos {} < stage minimum {}",
             obs.repos_active,
             obs.stage.min_repos()
         ));
     }
-    if hold_reasons.is_empty() && obs.measured_merges_per_hour < predicted * min_throughput_ratio {
-        hold_reasons.push(format!(
+    if reasons.is_empty() && obs.measured_merges_per_hour < predicted * min_throughput_ratio {
+        reasons.push(format!(
             "measured {:.2}/h < {:.2}/h ({:.0}% of §8.2 model {:.2}/h)",
             obs.measured_merges_per_hour,
             predicted * min_throughput_ratio,
@@ -157,27 +156,52 @@ pub fn evaluate_rollout_gate(
             predicted
         ));
     }
-    if !hold_reasons.is_empty() {
+    reasons
+}
+
+fn api_call_reduction_pct(obs: &RolloutObservation) -> f64 {
+    (1.0 - (obs.api_calls_per_hour as f64 / obs.baseline_api_calls_per_hour as f64)) * 100.0
+}
+
+/// Evaluate whether the merge-queue rollout may advance, hold, or halt.
+///
+/// Rules:
+/// - Any C-14 or C-17 violation immediately returns [`RolloutDecision::Halt`].
+/// - Non-finite or `<= 0` model prediction, invalid `min_throughput_ratio`, unmeasured API
+///   baseline (`0`), insufficient active repos, or measured throughput below
+///   `predicted * min_throughput_ratio` returns [`RolloutDecision::Hold`].
+/// - Otherwise advances (`Sandbox -> SingleRepo -> FleetEight`) or returns `Complete`.
+pub fn evaluate_rollout_gate(
+    obs: &RolloutObservation,
+    min_throughput_ratio: f64,
+) -> RolloutDecision {
+    let halt = collect_halt_reasons(obs);
+    if !halt.is_empty() {
+        return RolloutDecision::Halt { reasons: halt };
+    }
+    let predicted =
+        parallel_prefix_merges_per_hour(&obs.repo_metrics, obs.batch_size, obs.speculation_depth);
+    let hold = collect_hold_reasons(obs, predicted, min_throughput_ratio);
+    if !hold.is_empty() {
         return RolloutDecision::Hold {
-            reasons: hold_reasons,
-            predicted_merges_per_hour: predicted,
+            reasons: hold,
+            predicted_merges_per_hour: if predicted.is_finite() {
+                predicted
+            } else {
+                0.0
+            },
         };
     }
-
-    let api_call_reduction_pct = if obs.baseline_api_calls_per_hour == 0 {
-        0.0
-    } else {
-        (1.0 - (obs.api_calls_per_hour as f64 / obs.baseline_api_calls_per_hour as f64)) * 100.0
-    };
+    let reduction = api_call_reduction_pct(obs);
     match obs.stage.next() {
         Some(next_stage) => RolloutDecision::Advance {
             next_stage,
             predicted_merges_per_hour: predicted,
-            api_call_reduction_pct,
+            api_call_reduction_pct: reduction,
         },
         None => RolloutDecision::Complete {
             predicted_merges_per_hour: predicted,
-            api_call_reduction_pct,
+            api_call_reduction_pct: reduction,
         },
     }
 }
@@ -208,8 +232,11 @@ mod tests {
     }
 
     #[test]
-    fn progresses_sandbox_to_single_to_fleet_eight_and_computes_api_reduction() {
-        let d1 = evaluate_rollout_gate(&good_obs(RolloutStage::Sandbox, 1), 0.8);
+    fn progresses_stages_accepts_exact_threshold_and_formats_display() {
+        let mut exact = good_obs(RolloutStage::Sandbox, 1);
+        let pred = parallel_prefix_merges_per_hour(&exact.repo_metrics, 4, 2);
+        exact.measured_merges_per_hour = pred;
+        let d1 = evaluate_rollout_gate(&exact, 1.0);
         assert!(matches!(
             d1,
             RolloutDecision::Advance {
@@ -218,6 +245,9 @@ mod tests {
                 ..
             } if (api_call_reduction_pct - 80.0).abs() < 1e-6
         ));
+        assert!(d1.to_string().contains("ADVANCE to SingleRepo"));
+        assert!(d1.to_string().contains("api_reduction=80.0%"));
+
         let d2 = evaluate_rollout_gate(&good_obs(RolloutStage::SingleRepo, 1), 0.8);
         assert!(matches!(
             d2,
@@ -228,40 +258,65 @@ mod tests {
         ));
         let d3 = evaluate_rollout_gate(&good_obs(RolloutStage::FleetEight, 8), 0.8);
         assert!(matches!(d3, RolloutDecision::Complete { .. }));
-        assert!(!d1.to_string().is_empty());
-        assert!(!d3.to_string().is_empty());
+        assert!(d3.to_string().starts_with("COMPLETE fleet rollout"));
     }
 
     #[test]
-    fn halts_on_red_c14_or_c17_and_holds_on_low_throughput_or_repo_count() {
-        let mut red_c14 = good_obs(RolloutStage::Sandbox, 1);
-        red_c14.c14_violations = 1;
-        let h1 = evaluate_rollout_gate(&red_c14, 0.8);
-        assert!(matches!(h1, RolloutDecision::Halt { ref reasons } if reasons[0].contains("C-14")));
-        assert!(h1.to_string().starts_with("HALT:"));
+    fn halts_on_red_c14_c17_and_holds_on_all_boundary_and_unmeasured_cases() {
+        let mut both_red = good_obs(RolloutStage::Sandbox, 1);
+        both_red.c14_violations = 1;
+        both_red.c17_violations = 2;
+        let h = evaluate_rollout_gate(&both_red, 0.8);
+        assert!(matches!(h, RolloutDecision::Halt { ref reasons } if reasons.len() == 2));
+        assert!(h.to_string().contains("C-14 red"));
+        assert!(h.to_string().contains("C-17 red"));
 
-        let mut red_c17 = good_obs(RolloutStage::SingleRepo, 1);
-        red_c17.c17_violations = 2;
+        // Invalid ratios: NaN, 0.0, 1.5, Inf
+        for bad_ratio in [f64::NAN, 0.0, 1.5, f64::INFINITY] {
+            assert!(matches!(
+                evaluate_rollout_gate(&good_obs(RolloutStage::Sandbox, 1), bad_ratio),
+                RolloutDecision::Hold { ref reasons, .. } if reasons[0].starts_with("config:")
+            ));
+        }
+
+        // Non-finite / negative measured throughput, zero baseline, NaN model, zero batch, low repos
+        let mut neg = good_obs(RolloutStage::Sandbox, 1);
+        neg.measured_merges_per_hour = -1.0;
         assert!(matches!(
-            evaluate_rollout_gate(&red_c17, 0.8),
-            RolloutDecision::Halt { ref reasons } if reasons[0].contains("C-17")
+            evaluate_rollout_gate(&neg, 0.8),
+            RolloutDecision::Hold { .. }
+        ));
+
+        let mut inf_m = good_obs(RolloutStage::Sandbox, 1);
+        inf_m.measured_merges_per_hour = f64::INFINITY;
+        assert!(matches!(
+            evaluate_rollout_gate(&inf_m, 0.8),
+            RolloutDecision::Hold { .. }
+        ));
+
+        let mut zero_base = good_obs(RolloutStage::Sandbox, 1);
+        zero_base.baseline_api_calls_per_hour = 0;
+        assert!(matches!(
+            evaluate_rollout_gate(&zero_base, 0.8),
+            RolloutDecision::Hold { ref reasons, .. } if reasons[0].contains("unmeasured")
+        ));
+
+        let mut nan_model = good_obs(RolloutStage::Sandbox, 1);
+        nan_model.repo_metrics.pr_failure_rate = f64::NAN;
+        assert!(matches!(
+            evaluate_rollout_gate(&nan_model, 0.8),
+            RolloutDecision::Hold { .. }
         ));
 
         let mut slow = good_obs(RolloutStage::SingleRepo, 1);
         slow.measured_merges_per_hour = 1.0;
-        let hold1 = evaluate_rollout_gate(&slow, 0.8);
-        assert!(matches!(hold1, RolloutDecision::Hold { .. }));
-        assert!(hold1.to_string().starts_with("HOLD"));
+        let hold_slow = evaluate_rollout_gate(&slow, 0.8);
+        assert!(hold_slow.to_string().contains("80% of §8.2 model"));
 
         let few_repos = good_obs(RolloutStage::FleetEight, 5);
         assert!(matches!(
             evaluate_rollout_gate(&few_repos, 0.8),
             RolloutDecision::Hold { ref reasons, .. } if reasons[0].contains("active repos 5 < stage minimum 8")
-        ));
-
-        assert!(matches!(
-            evaluate_rollout_gate(&good_obs(RolloutStage::Sandbox, 1), f64::NAN),
-            RolloutDecision::Hold { .. }
         ));
     }
 }
