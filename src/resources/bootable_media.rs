@@ -4,6 +4,8 @@
 //! disk or USB transport, with no mounted partition. Anything else is refused
 //! before a byte is written.
 
+use crate::core::error::ForjarError;
+
 /// Facts read from the host about the target disk (supplied by the caller).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MediaDiskFacts {
@@ -16,23 +18,22 @@ pub struct MediaDiskFacts {
 }
 
 /// Validate the shape of a `media_device` path.
-pub fn validate_media_device_path(path: &str) -> Result<(), String> {
+pub fn validate_media_device_path(path: &str) -> Result<(), ForjarError> {
     let Some(name) = path.strip_prefix("/dev/disk/by-id/") else {
-        return Err(format!(
-            "media_device {path}: must be a /dev/disk/by-id/usb-* path"
-        ));
+        return Err(refuse(path, "must be a /dev/disk/by-id/usb-* path"));
     };
     if !name.strip_prefix("usb-").is_some_and(is_device_id) {
-        return Err(format!(
-            "media_device {path}: must be a /dev/disk/by-id/usb-* path"
-        ));
+        return Err(refuse(path, "must be a /dev/disk/by-id/usb-* path"));
     }
     if is_partition_name(name) {
-        return Err(format!(
-            "media_device {path}: names a partition; use the whole disk"
-        ));
+        return Err(refuse(path, "names a partition; use the whole disk"));
     }
     Ok(())
+}
+
+/// A refused target is a validation error.
+fn refuse(path: &str, why: &str) -> ForjarError {
+    ForjarError::validation(format!("media_device {path}: {why}"))
 }
 
 /// What follows `usb-` must name a device: at least one ASCII letter or digit,
@@ -54,17 +55,14 @@ fn is_partition_name(name: &str) -> bool {
 }
 
 /// Validate the path and the disk facts together.
-pub fn validate_media_target(path: &str, facts: &MediaDiskFacts) -> Result<(), String> {
+pub fn validate_media_target(path: &str, facts: &MediaDiskFacts) -> Result<(), ForjarError> {
     validate_media_device_path(path)?;
     if !facts.removable && !facts.usb_transport {
-        return Err(format!(
-            "media_device {path}: disk is neither removable nor on a USB transport"
-        ));
+        let why = "disk is neither removable nor on a USB transport";
+        return Err(refuse(path, why));
     }
     if facts.has_mounted_partition {
-        return Err(format!(
-            "media_device {path}: a partition is mounted; unmount it first"
-        ));
+        return Err(refuse(path, "a partition is mounted; unmount it first"));
     }
     Ok(())
 }
@@ -72,6 +70,7 @@ pub fn validate_media_target(path: &str, facts: &MediaDiskFacts) -> Result<(), S
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::core::error::ErrorClass;
 
     const GOOD: &str = "/dev/disk/by-id/usb-SanDisk_Ultra_1234-0:0";
 
@@ -98,7 +97,8 @@ mod tests {
     fn refuses_partition_path() {
         let e = validate_media_device_path("/dev/disk/by-id/usb-SanDisk_Ultra_1234-0:0-part1")
             .unwrap_err();
-        assert!(e.contains("partition"));
+        assert_eq!(e.class(), ErrorClass::Validation);
+        assert!(e.to_string().contains("partition"));
     }
 
     #[test]
@@ -152,6 +152,7 @@ mod tests {
         let mut f = facts();
         f.has_mounted_partition = true;
         let e = validate_media_target(GOOD, &f).unwrap_err();
-        assert!(e.contains("mounted"));
+        assert_eq!(e.class(), ErrorClass::Validation);
+        assert!(e.to_string().contains("mounted"));
     }
 }
