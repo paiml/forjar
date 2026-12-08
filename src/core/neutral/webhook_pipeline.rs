@@ -248,13 +248,12 @@ fn hdr<'a>(
     let mut matches = headers
         .iter()
         .filter(|(k, _)| k.eq_ignore_ascii_case(name))
-        .map(|(_, v)| v.trim())
-        .filter(|v| !v.is_empty());
+        .map(|(_, v)| v.trim());
     let first = matches.next();
     if matches.next().is_some() {
         return Err(invalid(format!("duplicate header '{name}'")));
     }
-    Ok(first)
+    Ok(first.filter(|v| !v.is_empty()))
 }
 
 fn parse_repo_and_pr(body: &[u8]) -> Result<(String, Option<u64>), WebhookPipelineError> {
