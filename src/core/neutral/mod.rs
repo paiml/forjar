@@ -2,6 +2,7 @@
 
 pub mod aws_iam_role;
 pub mod aws_log_queue;
+pub mod aws_sfn;
 pub mod contract;
 pub mod event_fixtures;
 pub mod local_queue;
