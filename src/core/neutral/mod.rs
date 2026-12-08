@@ -14,6 +14,7 @@ pub mod local_queue;
 pub mod local_runtime;
 pub mod local_workflow;
 pub mod model_github;
+pub mod mq_batch_builder;
 pub mod mq_bisect;
 pub mod mq_rollout_gate;
 pub mod redelivery;
