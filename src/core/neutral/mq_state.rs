@@ -236,6 +236,10 @@ impl MergeQueueState {
     }
 
     /// Fold one webhook event into queue state (enforcing N22 hotfix actor & N23/C-25 entry gate).
+    ///
+    /// Precondition: events arrive in per-PR order and exact replays are already dropped by the
+    /// puller's seen-delivery journal (FJ-SERVERLESS-001 §2.1, "Replay"; C-02/C-04). The fold
+    /// carries no delivery id, so it cannot tell a replayed `Synchronize` from a repeated push.
     pub fn apply_event(&mut self, event: MqEvent) -> Result<(), MqEntryError> {
         match event {
             MqEvent::Enqueue {
