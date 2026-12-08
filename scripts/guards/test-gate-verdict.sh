@@ -171,6 +171,7 @@ cat > "$W/bin/gh" <<'STUB'
 echo "$*" >> "${GH_LOG:-/dev/null}"
 case "$*" in
   *"--method POST"*statuses*)
+    [ "${STUB_STATUS_FAIL:-0}" = 1 ] && exit 1
     for a in "$@"; do case $a in state=*) echo "${a#state=}" ;; esac; done ;;
   *"run rerun"*) [ "${STUB_RERUN_FAIL:-0}" = 1 ] && exit 1; exit 0 ;;
   *"run view"*) [ "${STUB_LOGVIEW_FAIL:-0}" = 1 ] && exit 1; exit 0 ;;
@@ -237,9 +238,9 @@ else
   red=$((red + 1)); printf 'FAIL  git-fixture-headless-commit-changed-paths-readable: got "%s"\n' "$GOT_PATHS"
 fi
 
-# post_case NAME STATE RESULTS LOG CHANGED RUNS_VERDICT RUNS WANT_RC WANT_POST
+# post_case NAME STATE RESULTS LOG CHANGED RUNS_VERDICT RUNS WANT_RC WANT_POST [WANT_RERUNS]
 # runs TSVs: RUNS_VERDICT = name, run conclusion, counted checks; RUNS = name, id, suite, status, conclusion, attempt
-# WANT_POST is the status state posted on the head commit, or - for none
+# WANT_POST is the status state posted on the head commit, or - for none; WANT_RERUNS defaults to 0
 post_case() {
   n=$((n + 1))
   c="$W/case-$n"; mkdir -p "$c"
@@ -255,43 +256,78 @@ post_case() {
     sh "$POST_SH" > "$c/stdout" 2>&1; rc=$?
   posted=$(sed -n 's/.*statuses.* -f state=\([a-z]*\) .*/\1/p' "$c/gh.log" | head -n 1)
   [ -n "$posted" ] || posted=-
-  if [ "$rc" -eq "$8" ] && [ "$posted" = "$9" ]; then
-    printf 'PASS  %s (exit %s, posted %s)\n' "$1" "$rc" "$posted"
+  reruns=$(awk '/run rerun/{c++} END{print c+0}' "$c/gh.log")
+  want_reruns=${10:-0}
+  if [ "$rc" -eq "$8" ] && [ "$posted" = "$9" ] && [ "$reruns" -eq "$want_reruns" ]; then
+    printf 'PASS  %s (exit %s, posted %s, reruns %s)\n' "$1" "$rc" "$posted" "$reruns"
   else
     red=$((red + 1))
-    printf 'FAIL  %s: want exit %s posted %s, got exit %s posted %s\n' "$1" "$8" "$9" "$rc" "$posted"
+    printf 'FAIL  %s: want exit %s posted %s reruns %s, got exit %s posted %s reruns %s\n' \
+      "$1" "$8" "$9" "$want_reruns" "$rc" "$posted" "$reruns"
   fi
 }
 ALL_OK="authorize=success
 no-pull-request-target=success"
 DEF_FAIL="authorize=success
 no-pull-request-target=failure"
-post_case post-unmeasured-posts-error-exit-1 UNMEASURED "" "" "" "" "" 1 error
+post_case post-unmeasured-posts-error-exit-0 UNMEASURED "" "" "" "" "" 0 error
 post_case post-pass-posts-success-exit-0 DECIDE "$ALL_OK" "" "src/lib.rs" "CI	success	1
 PR Gate	success	1" "CI	1	1	completed	success	1
 PR Gate	2	2	completed	success	1" 0 success
-post_case post-defect-posts-failure-exit-1 DECIDE "$DEF_FAIL" "src/lib.rs:12: boom" "src/lib.rs" "CI	success	1
+post_case post-defect-posts-failure-exit-0 DECIDE "$DEF_FAIL" "src/lib.rs:12: boom" "src/lib.rs" "CI	success	1
 PR Gate	failure	1" "CI	1	1	completed	success	1
-PR Gate	2	2	completed	failure	1" 1 failure
+PR Gate	2	2	completed	failure	1" 0 failure
 post_case post-wait-posts-nothing WAIT "" "" "" "" "" 0 -
 post_case post-infra-rerun-once-posts-error-exit-0 DECIDE "$DEF_FAIL" "runner lost: connection reset" "src/lib.rs" "CI	success	1
 PR Gate	failure	1" "CI	1	1	completed	success	1
-PR Gate	2	2	completed	failure	1" 0 error
-# defect 3: a failure with an empty changed set (head already in the base) is UNMEASURED, not INFRA: no rerun, posted error, exit 1
-post_case post-empty-diff-failure-is-UNMEASURED-exit-1 DECIDE "$DEF_FAIL" "runner lost: connection reset" "" "CI	success	1
+PR Gate	2	2	completed	failure	1" 0 error 1
+# mutation: $6 == 1 -> $6 >= 1 must fail this case (2nd-attempt INFRA posts error, 0 reruns, exit 0)
+post_case post-infra-second-attempt-posts-error-exit-0 DECIDE "$DEF_FAIL" "runner lost: connection reset" "src/lib.rs" "CI	success	1
 PR Gate	failure	1" "CI	1	1	completed	success	1
-PR Gate	2	2	completed	failure	1" 1 error
+PR Gate	2	2	completed	failure	2" 0 error 0
+# defect 3: a failure with an empty changed set (head already in the base) is UNMEASURED, not INFRA: 0 reruns, posted error, exit 0
+post_case post-empty-diff-failure-is-UNMEASURED-exit-0 DECIDE "$DEF_FAIL" "runner lost: connection reset" "" "CI	success	1
+PR Gate	failure	1" "CI	1	1	completed	success	1
+PR Gate	2	2	completed	failure	1" 0 error 0
 # an empty changed set with every check green is still PASS: the empty-diff rule never turns a pass into a block
 post_case post-empty-diff-pass-stays-PASS DECIDE "$ALL_OK" "" "" "CI	success	1
 PR Gate	success	1" "CI	1	1	completed	success	1
-PR Gate	2	2	completed	success	1" 0 success
+PR Gate	2	2	completed	success	1" 0 success 0
 
 # a refused rerun of an INFRA run whose status is already queued is WAIT for that run, not a failure: exit 0, posted error
 export STUB_RERUN_FAIL=1 STUB_RUN_STATUS=queued
 post_case post-refused-rerun-queued-WAITs-exit-0 DECIDE "$DEF_FAIL" "runner lost: connection reset" "src/lib.rs" "CI	success	1
 PR Gate	failure	1" "CI	1	1	completed	success	1
-PR Gate	2	2	completed	failure	1" 0 error
+PR Gate	2	2	completed	failure	1" 0 error 1
+# rerun API failure on a non-running run must still exit 1
+export STUB_RUN_STATUS=completed
+post_case post-infra-rerun-api-fails-exit-1 DECIDE "$DEF_FAIL" "runner lost: connection reset" "src/lib.rs" "CI	success	1
+PR Gate	failure	1" "CI	1	1	completed	success	1
+PR Gate	2	2	completed	failure	1" 1 error 1
 unset STUB_RERUN_FAIL STUB_RUN_STATUS
+# status-post confirmation failures must still exit 1 (fail closed on API error)
+export STUB_STATUS_FAIL=1
+post_case post-unmeasured-status-not-confirmed-exit-1 UNMEASURED "" "" "" "" "" 1 error 0
+post_case post-decide-status-not-confirmed-exit-1 DECIDE "$ALL_OK" "" "src/lib.rs" "CI	success	1
+PR Gate	success	1" "CI	1	1	completed	success	1
+PR Gate	2	2	completed	success	1" 1 success 0
+unset STUB_STATUS_FAIL
+
+# strict verdict enum: an empty or unknown verdict from gate-verdict.sh exits 1 and posts nothing
+# mutation: `*) ... exit 1` -> `exit 0` (or restoring ${verdict:-INFRA}) must fail these cases
+SV="$W/strict-verdict"; mkdir -p "$SV"
+cp "$POST_SH" "$SV/gate-verdict-post.sh"
+printf '#!/bin/sh\nprintf "%%s" "$STUB_VERDICT"\n' > "$SV/gate-verdict.sh"
+for v in "" MAYBE WAIT "PASS PASS"; do
+  n=$((n + 1)); c="$W/strict-$n"; mkdir -p "$c"; echo DECIDE > "$c/state"; : > "$c/gh.log"
+  STUB_VERDICT="$v" RUNNER_TEMP="$c" REPO=paiml/forjar SHA=deadbeef PR_NUMBER=1 GH_LOG="$c/gh.log" \
+    GITHUB_STEP_SUMMARY="$c/summary" GITHUB_OUTPUT="$c/output" sh "$SV/gate-verdict-post.sh" > "$c/out" 2>&1; rc=$?
+  if [ "$rc" -eq 1 ] && ! grep -q 'statuses' "$c/gh.log"; then
+    printf 'PASS  post-strict-verdict-rejects-%s (exit 1, posted -)\n' "${v:-empty}"
+  else
+    red=$((red + 1)); printf 'FAIL  post-strict-verdict-rejects-%s: exit %s\n' "${v:-empty}" "$rc"
+  fi
+done
 
 # collect (gate-verdict-collect.sh) in a git checkout: a head with no PR, diffed against the default branch
 COLLECT_SH=$(cd "$(dirname "$SCRIPT")" && pwd)/gate-verdict-collect.sh
@@ -338,17 +374,17 @@ collect_case collect-failed-log-read-UNMEASURED UNMEASURED main "$RUNS_CI_FAILED
 collect_case collect-success-run-log-not-read-DECIDE DECIDE main "$RUNS_OK" "$CHECKS_OK"
 unset STUB_LOGVIEW_FAIL
 
-# end to end: a failed base read leaves UNMEASURED in the state file, and the verdict step posts error and exits 1
+# end to end: a failed base read leaves UNMEASURED in the state file, and the verdict step posts error on SHA and exits 0 (no main pollution)
 n=$((n + 1))
 c="$W/e2e"; mkdir -p "$c"; printf '%s\n' "$RUNS_OK" > "$c/runs.in"; printf '%s\n' "$CHECKS_OK" > "$c/checks.in"; : > "$c/gh.log"
 (cd "$G" && RUNNER_TEMP="$c" REPO=paiml/forjar SHA="$HEAD_SHA" BASE_REF="" STUB_PULLS_FAIL=1 STUB_DEFAULT=main \
   STUB_RUNS_TSV="$c/runs.in" STUB_CHECKS_TSV="$c/checks.in" sh "$COLLECT_SH" > "$c/collect.out" 2>&1)
 RUNNER_TEMP="$c" REPO=paiml/forjar SHA="$HEAD_SHA" PR_NUMBER=1 GH_LOG="$c/gh.log" \
   GITHUB_STEP_SUMMARY="$c/summary" GITHUB_OUTPUT="$c/output" sh "$POST_SH" > "$c/post.out" 2>&1; rc=$?
-if [ "$rc" -eq 1 ] && grep -q 'statuses.* -f state=error ' "$c/gh.log"; then
-  printf 'PASS  e2e-base-read-failed-posts-error-exit-1 (state %s)\n' "$(cat "$c/state")"
+if [ "$rc" -eq 0 ] && grep -q 'statuses.* -f state=error ' "$c/gh.log"; then
+  printf 'PASS  e2e-base-read-failed-posts-error-exit-0 (state %s)\n' "$(cat "$c/state")"
 else
-  red=$((red + 1)); printf 'FAIL  e2e-base-read-failed-posts-error-exit-1: exit %s, state "%s"\n' "$rc" "$(cat "$c/state" 2>/dev/null)"
+  red=$((red + 1)); printf 'FAIL  e2e-base-read-failed-posts-error-exit-0: exit %s, state "%s"\n' "$rc" "$(cat "$c/state" 2>/dev/null)"
 fi
 
 # the workflow file runs the helpers; the verdict step and its POST text live in the post script
