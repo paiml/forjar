@@ -156,6 +156,44 @@ fn same_slug_app_with_different_id_is_rejected() {
 }
 
 #[test]
+fn same_id_app_with_different_slug_is_rejected() {
+    let (spec, mut obs) = fixture();
+    let wrong_slug = BypassActor {
+        kind: BypassActorKind::App,
+        actor_id: 9001,
+        slug: "rogue-merge-app".into(),
+    };
+    obs.bypass_actors = [wrong_slug.clone()].into_iter().collect();
+    assert_eq!(
+        detect_branch_protection_drift(&spec, &obs),
+        vec![
+            D::UnauthorizedBypassActor {
+                repo: "paiml/forjar".into(),
+                actor: wrong_slug,
+            },
+            D::MissingMergeAppBypass {
+                repo: "paiml/forjar".into(),
+                app_slug: "forjar-merge-app".into(),
+            },
+        ]
+    );
+}
+
+#[test]
+fn observed_only_excess_permission_is_reported_against_canonical_spec() {
+    let (spec, mut obs) = fixture();
+    obs.observed_permissions
+        .insert("administration:write".into());
+    assert_eq!(
+        detect_branch_protection_drift(&spec, &obs),
+        vec![D::OverprivilegedMergeApp {
+            repo: "paiml/forjar".into(),
+            excess: vec!["administration:write".into()],
+        }]
+    );
+}
+
+#[test]
 fn zero_app_id_is_invalid_identity_and_never_matches_bypass() {
     let (mut spec, mut obs) = fixture();
     spec.merge_app.app_id = 0;
