@@ -1,0 +1,196 @@
+use super::*;
+
+fn build_model() -> ModelGitHub {
+    let mut gh = ModelGitHub::new("tok-merge").expect("gh");
+    gh.init_repo("paiml/forjar", "main", "base0").expect("init");
+    let c1 = gh.create_commit("paiml/forjar", "base0", "p1").expect("c1");
+    let c2 = gh.create_commit("paiml/forjar", "base0", "p2").expect("c2");
+    let c3 = gh.create_commit("paiml/forjar", "base0", "p3").expect("c3");
+    let c4 = gh.create_commit("paiml/forjar", "base0", "p4").expect("c4");
+    let p1 = gh
+        .open_pr("paiml/forjar", "P1", &c1, "main", Some("PMAT-1579"))
+        .expect("p1");
+    let p2 = gh
+        .open_pr("paiml/forjar", "P2", &c2, "main", Some("PMAT-1579"))
+        .expect("p2");
+    let p3 = gh
+        .open_pr("paiml/forjar", "P3", &c3, "main", Some("PMAT-1579"))
+        .expect("p3");
+    let p4 = gh
+        .open_pr("paiml/forjar", "P4 blank", &c4, "main", Some("   "))
+        .expect("p4");
+    // P5: open with valid ticket but no merge-queue label (must be excluded)
+    let _p5 = gh
+        .open_pr(
+            "paiml/forjar",
+            "P5 unqueued",
+            &c4,
+            "main",
+            Some("PMAT-1579"),
+        )
+        .expect("p5");
+    gh.add_label("paiml/forjar", p2, QUEUE_LABEL, "dev")
+        .expect("l2");
+    gh.add_label("paiml/forjar", p1, QUEUE_LABEL, "dev")
+        .expect("l1");
+    gh.add_label("paiml/forjar", p1, HOTFIX_LABEL, " Rogue-Bot ")
+        .expect("h1");
+    gh.add_label("paiml/forjar", p3, QUEUE_LABEL, "Arbiter-Cop")
+        .expect("l3");
+    gh.add_label("paiml/forjar", p3, HOTFIX_LABEL, " Arbiter-Cop ")
+        .expect("h3");
+    gh.add_label("paiml/forjar", p4, QUEUE_LABEL, "dev")
+        .expect("l4");
+    gh
+}
+
+#[test]
+fn deleted_corrupt_bad_digest_and_resealed_forgeries_rebuild_identically() {
+    let gh = build_model();
+    let actors = &[" ARBITER-COP ", "noahgift", "   "];
+    let expected = rebuild_from_model_github(&gh, "paiml/forjar", "main", actors).expect("rb");
+    let order: Vec<(u64, bool)> = expected
+        .entries
+        .iter()
+        .map(|e| (e.pr_number, e.hotfix))
+        .collect();
+    assert_eq!(order, vec![(3, true), (2, false), (1, false)]);
+    assert!(!expected.entries.iter().any(|e| e.pr_number == 4));
+    assert_eq!(expected.hotfix_denials, vec![(1, "rogue-bot".into())]);
+
+    let sealed = JournalEnvelope::seal(expected.clone()).expect("seal");
+    let raw_good = serde_json::to_string(&sealed).expect("ser");
+    let (loaded, src) =
+        load_or_rebuild_journal(Some(&raw_good), &gh, "paiml/forjar", "main", actors).expect("ok");
+    assert_eq!((src, loaded), (RebuildSource::Journal, expected.clone()));
+
+    for (raw, want) in [(None, "missing"), (Some("{bad json"), "corrupt")] {
+        let (q, s) = load_or_rebuild_journal(raw, &gh, "paiml/forjar", "main", actors).expect("rb");
+        assert_eq!(q, expected);
+        assert!(
+            matches!(s, RebuildSource::RebuiltFromGitHub { ref reason } if reason.contains(want))
+        );
+    }
+    let mut bad_sig = sealed;
+    bad_sig.blake3_hex = "0000".into();
+    let raw_bad_sig = serde_json::to_string(&bad_sig).expect("ser");
+    let (q, s) = load_or_rebuild_journal(Some(&raw_bad_sig), &gh, "paiml/forjar", "main", actors)
+        .expect("sig");
+    assert_eq!(q, expected);
+    assert!(
+        matches!(s, RebuildSource::RebuiltFromGitHub { ref reason } if reason.contains("digest"))
+    );
+
+    // Edited + resealed N22 forgery rejected
+    let mut forged_q = expected.clone();
+    forged_q.entries[2].hotfix = true;
+    let raw_forged =
+        serde_json::to_string(&JournalEnvelope::seal(forged_q).expect("sf")).expect("s");
+    let (q_f, s_f) =
+        load_or_rebuild_journal(Some(&raw_forged), &gh, "paiml/forjar", "main", actors).expect("f");
+    assert_eq!(q_f, expected);
+    assert!(
+        matches!(s_f, RebuildSource::RebuiltFromGitHub { ref reason } if reason.contains("diverge"))
+    );
+
+    // Allow-list removal invalidates journal and records arbiter-cop denial
+    let (q_rev, s_rev) =
+        load_or_rebuild_journal(Some(&raw_good), &gh, "paiml/forjar", "main", &["noahgift"])
+            .expect("rev");
+    assert!(
+        matches!(s_rev, RebuildSource::RebuiltFromGitHub { ref reason } if reason.contains("diverge"))
+    );
+    assert!(q_rev.hotfix_denials.contains(&(3, "arbiter-cop".into())));
+}
+
+#[test]
+fn base_move_unlabel_relabel_blank_actor_and_error_diagnostics() {
+    let mut gh = build_model();
+    let actors = &["arbiter-cop", "  "];
+    let base_q = rebuild_from_model_github(&gh, "paiml/forjar", "main", actors).expect("rb");
+    let raw = serde_json::to_string(&JournalEnvelope::seal(base_q).expect("s")).expect("j");
+    let (_, s0) =
+        load_or_rebuild_journal(Some(&raw), &gh, "paiml/forjar", "main", actors).expect("ok");
+    assert_eq!(s0, RebuildSource::Journal);
+    let b1 = gh
+        .create_commit("paiml/forjar", "base0", "land")
+        .expect("b1");
+    gh.fast_forward_ref("tok-merge", "paiml/forjar", "main", "base0", &b1)
+        .expect("ff");
+    let (q1, s1) =
+        load_or_rebuild_journal(Some(&raw), &gh, "paiml/forjar", "main", actors).expect("mv");
+    assert_eq!(q1.base_sha, b1);
+    assert!(
+        matches!(s1, RebuildSource::RebuiltFromGitHub { ref reason } if reason.contains("base_sha"))
+    );
+
+    // Unlabel -> relabel moves PR #2 to back; removing absent label emits no event
+    let ev_before = gh.events().len();
+    gh.remove_label("paiml/forjar", 2, "nonexistent", "dev")
+        .expect("noop");
+    assert_eq!(gh.events().len(), ev_before);
+    gh.remove_label("paiml/forjar", 2, QUEUE_LABEL, "dev")
+        .expect("unlabel");
+    gh.add_label("paiml/forjar", 2, QUEUE_LABEL, "dev")
+        .expect("relabel");
+    // Blank hotfix actor cannot match blank entry in hotfix_actors allowlist
+    gh.remove_label("paiml/forjar", 3, HOTFIX_LABEL, "arbiter-cop")
+        .expect("unhotfix");
+    gh.add_label("paiml/forjar", 3, HOTFIX_LABEL, "   ")
+        .expect("blank-hotfix");
+    let after_blank =
+        rebuild_from_model_github(&gh, "paiml/forjar", "main", actors).expect("after-blank");
+    assert!(
+        !after_blank
+            .entries
+            .iter()
+            .find(|e| e.pr_number == 3)
+            .expect("p3")
+            .hotfix
+    );
+    assert!(after_blank
+        .hotfix_denials
+        .contains(&(3, "<unknown>".into())));
+
+    // Re-add hotfix by rogue-2 -> denied with normalized actor
+    gh.remove_label("paiml/forjar", 3, HOTFIX_LABEL, "arbiter-cop")
+        .expect("unhotfix2");
+    gh.add_label("paiml/forjar", 3, HOTFIX_LABEL, "Rogue-2")
+        .expect("rehotfix");
+    let after = rebuild_from_model_github(&gh, "paiml/forjar", "main", actors).expect("after");
+    assert!(after.hotfix_denials.contains(&(3, "rogue-2".into())));
+    assert_eq!(
+        after
+            .entries
+            .iter()
+            .map(|e| e.pr_number)
+            .collect::<Vec<_>>(),
+        vec![1, 3, 2]
+    );
+
+    // Closing a PR removes it from list_open_prs and rebuilt queue
+    gh.close_pr("paiml/forjar", 2).expect("close-p2");
+    assert!(matches!(
+        gh.remove_label("paiml/forjar", 2, QUEUE_LABEL, "dev"),
+        Err(ModelGitHubError::PrNotOpen { pr: 2, .. })
+    ));
+    let after_close =
+        rebuild_from_model_github(&gh, "paiml/forjar", "main", actors).expect("after-close");
+    assert_eq!(
+        after_close
+            .entries
+            .iter()
+            .map(|e| e.pr_number)
+            .collect::<Vec<_>>(),
+        vec![1, 3]
+    );
+
+    assert!(matches!(
+        rebuild_from_model_github(&gh, "paiml/missing", "main", actors),
+        Err(RebuildError::GitHub(ModelGitHubError::RepoNotFound(_)))
+    ));
+    let gh_err = RebuildError::GitHub(ModelGitHubError::RepoNotFound("paiml/missing".into()));
+    assert!(gh_err.to_string().contains("paiml/missing"));
+    let ser_err = RebuildError::Serialize("corrupt payload".into());
+    assert!(ser_err.to_string().contains("corrupt payload"));
+}

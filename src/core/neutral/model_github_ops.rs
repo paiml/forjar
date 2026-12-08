@@ -202,4 +202,40 @@ impl ModelGitHub {
         );
         Ok(())
     }
+
+    /// Remove a label from an open PR; emits `pull_request.unlabeled` only when the label existed.
+    pub fn remove_label(
+        &mut self,
+        repo: &str,
+        pr: u64,
+        label: &str,
+        actor: &str,
+    ) -> ModelResult<()> {
+        let st = self
+            .repos
+            .get_mut(repo)
+            .ok_or_else(|| ModelGitHubError::RepoNotFound(repo.into()))?;
+        if open_pr_mut(st, pr)?.labels.remove(label) {
+            self.emit(
+                repo,
+                "pull_request.unlabeled",
+                actor,
+                format!("#{pr}:{label}"),
+            );
+        }
+        Ok(())
+    }
+
+    /// List open PRs in `repo` in deterministic PR-number order.
+    pub fn list_open_prs(&self, repo: &str) -> ModelResult<Vec<&ModelPr>> {
+        let st = self
+            .repos
+            .get(repo)
+            .ok_or_else(|| ModelGitHubError::RepoNotFound(repo.into()))?;
+        Ok(st
+            .prs
+            .values()
+            .filter(|p| p.state == PrState::Open)
+            .collect())
+    }
 }
