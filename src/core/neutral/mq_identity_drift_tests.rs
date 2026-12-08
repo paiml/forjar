@@ -113,22 +113,20 @@ fn unauthorized_org_admin_repo_role_and_deploy_key_bypass_actors_are_detected() 
         ]
     );
 
-    // Serde round-trip for the snake_case representations
-    assert_eq!(
-        serde_json::to_string(&BypassActorKind::OrganizationAdmin).unwrap(),
-        "\"organization_admin\""
-    );
-    assert_eq!(
-        serde_json::to_string(&BypassActorKind::RepositoryRole).unwrap(),
-        "\"repository_role\""
-    );
-    assert_eq!(
-        serde_json::to_string(&BypassActorKind::DeployKey).unwrap(),
-        "\"deploy_key\""
-    );
-    let roundtrip: BypassActor =
-        serde_json::from_str(&serde_json::to_string(&deploy_key).unwrap()).unwrap();
-    assert_eq!(roundtrip, deploy_key);
+    // Serde round-trip (serialize + deserialize) for all three new BypassActorKind variants
+    for (actor, expected_kind_json) in [
+        (&org_admin, "\"organization_admin\""),
+        (&repo_role, "\"repository_role\""),
+        (&deploy_key, "\"deploy_key\""),
+    ] {
+        assert_eq!(
+            serde_json::to_string(&actor.kind).unwrap(),
+            expected_kind_json
+        );
+        let roundtrip: BypassActor =
+            serde_json::from_str(&serde_json::to_string(actor).unwrap()).unwrap();
+        assert_eq!(&roundtrip, actor);
+    }
 }
 
 #[test]
