@@ -196,6 +196,38 @@ fn synchronize_reenqueue_stale_sha_and_noop_epochs() {
     mq.apply_event(MqEvent::Eject { pr_number: 999 })
         .expect("eject-noop");
     assert_eq!(mq.batch_epoch(), 5);
+
+    // Regression: synced_head cleared on insert_entry so current head stays re-enqueueable after Eject
+    mq.apply_event(MqEvent::Synchronize {
+        pr_number: 88,
+        new_head_sha: "a".into(),
+    })
+    .expect("sync-88-a");
+    mq.apply_event(MqEvent::Enqueue {
+        entry: good_entry(88, "a"),
+        requested_hotfix_by: None,
+    })
+    .expect("e88-a");
+    mq.apply_event(MqEvent::Enqueue {
+        entry: good_entry(88, "b"),
+        requested_hotfix_by: None,
+    })
+    .expect("e88-b");
+    mq.apply_event(MqEvent::Eject { pr_number: 88 })
+        .expect("eject-88");
+    assert!(matches!(
+        mq.apply_event(MqEvent::Enqueue {
+            entry: good_entry(88, "a"),
+            requested_hotfix_by: None,
+        }),
+        Err(E::StaleHeadSha { pr: 88, .. })
+    ));
+    mq.apply_event(MqEvent::Enqueue {
+        entry: good_entry(88, "b"),
+        requested_hotfix_by: None,
+    })
+    .expect("e88-b-reenqueue");
+
     let json = serde_json::to_string(&mq).expect("ser");
     let back: MergeQueueState = serde_json::from_str(&json).expect("de");
     assert_eq!(back, mq);

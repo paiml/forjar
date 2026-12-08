@@ -315,10 +315,6 @@ impl MergeQueueState {
                     self.batch_epoch += 1;
                 }
             } else {
-                self.retired_shas
-                    .entry(pr)
-                    .or_default()
-                    .insert(prev.head_sha);
                 entry.enqueued_seq = self.alloc_seq();
                 self.batch_epoch += 1;
             }
@@ -337,6 +333,7 @@ impl MergeQueueState {
             }
         }
         self.latest_head.insert(pr, entry.head_sha.clone());
+        self.synced_head.remove(&pr);
         self.entries.insert(pr, entry);
     }
 
