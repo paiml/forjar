@@ -88,7 +88,21 @@ fn builders_wire_snapshot_and_validation_guards() {
     let six: Vec<String> = (1..=6)
         .map(|i| format!("arn:aws:lambda:us-east-1:123456789012:layer:l{i}:1"))
         .collect();
+    assert!(build_create_function(&off, "us-east-1", role, code("v1.zip"), &six[..5]).is_ok());
+    assert!(build_create_function(&s, "us-east-1", role, code("v1.zip"), &six[..5]).is_err());
     assert!(build_create_function(&off, "us-east-1", role, code("v1.zip"), &six).is_err());
+    let dup = [1, 2].map(|v| format!("arn:aws:lambda:us-east-1:123456789012:layer:x:{v}"));
+    assert!(matches!(
+        build_create_function(&off, "us-east-1", role, code("v1.zip"), &dup),
+        Err(E::InvalidRequest(_))
+    ));
+    let other_adot = [
+        "arn:aws:lambda:us-east-1:901920570463:layer:aws-otel-collector-amd64-ver-0-90-0:1".into(),
+    ];
+    assert!(matches!(
+        build_create_function(&s, "us-east-1", role, code("v1.zip"), &other_adot),
+        Err(E::InvalidRequest(_))
+    ));
     for bad_v in ["$LATEST", "0", "01", "+1", "abc"] {
         assert!(build_upsert_alias("gh-rx", "live", bad_v).is_err());
     }

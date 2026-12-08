@@ -246,10 +246,15 @@ fn collect_layers(region: &str, arch: &str, col: Option<&str>, ex: &[String]) ->
     match col {
         Some("sidecar") => {
             let pin = pinned_otel_collector_layer(region, arch)?;
-            if !layers
+            if layers
                 .iter()
-                .any(|l| layer_base(l) == layer_base(&pin.layer_arn))
+                .any(|l| l.contains(":layer:aws-otel-collector-") && l != &pin.layer_arn)
             {
+                return Err(LambdaAdapterError::InvalidRequest(
+                    "conflicting OTel collector layer".into(),
+                ));
+            }
+            if !layers.contains(&pin.layer_arn) {
                 layers.push(pin.layer_arn);
             }
         }
