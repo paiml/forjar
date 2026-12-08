@@ -1,10 +1,7 @@
 //! FJ-SERVERLESS-001 M05: merge-train workflow in provider-neutral form (`form` -> `test` ->
-//! `green` fast-forward) executed against [`ModelGitHub`] with up-front App-token validation,
-//! two-parent merge commits, pre-merge C-18 head re-verification, C-14 postcondition check,
-//! and deterministic trace comparison.
-//!
-//! Any non-`Success` check conclusion (`Failure` or `Pending`) is conservatively treated as
-//! red (`BisectRequired`) so no untested or partial batch can fast-forward.
+//! `green` fast-forward, `checks_pending`, or `bisect_required`) executed against
+//! [`ModelGitHub`] with up-front App-token validation, two-parent merge commits, pre-merge
+//! C-18 head verification, C-14 postcondition check, and deterministic trace comparison.
 
 use crate::core::neutral::model_github::{CheckConclusion, ModelGitHub, ModelGitHubError, PrState};
 use crate::core::neutral::model_github_ops::CasUpdate;
@@ -19,7 +16,15 @@ pub enum TrainStep {
     Form,
     Test,
     GreenFastForward,
+    ChecksPending,
     BisectRequired,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CheckAggregate {
+    AllGreen,
+    Pending,
+    Failed,
 }
 
 /// Parameters for one [`run_train_cycle`] invocation.
@@ -40,7 +45,7 @@ pub struct TrainTraceEntry {
     pub detail: String,
 }
 
-/// Result of running one train cycle (`form` -> `test` -> `green` or `bisect`).
+/// Result of running one train cycle (`form` -> `test` -> `green`, `checks_pending`, or `bisect`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TrainRunResult {
     pub repo: String,
@@ -144,8 +149,11 @@ pub fn check_c14(tested: &str, landed: &str) -> Result<(), TrainError> {
     Ok(())
 }
 
-/// Re-verify before landing that every PR in `formed_heads` is still `Open`, targets
+/// Pre-merge C-18 check verifying that every PR in `formed_heads` is still `Open`, targets
 /// `spec.base_ref`, and has not moved away from the `head_sha` merged into the tested commit.
+///
+/// Note: this is a read-then-merge pre-check (single-threaded against `ModelGitHub`, not a
+/// server-side atomic PR-head CAS).
 pub fn verify_pre_merge_state(
     gh: &ModelGitHub,
     spec: &TrainSpec<'_>,
@@ -174,21 +182,50 @@ pub fn verify_pre_merge_state(
     Ok(())
 }
 
-/// Run one deterministic merge-train cycle (`form` -> `test` -> `green` or `bisect`).
+/// Run one deterministic merge-train cycle (`form` -> `test` -> `green`, `checks_pending`, or
+/// `bisect_required`).
 ///
 /// Validates the App token up front before creating commits or invoking `run_checks`.
-/// `run_checks` is called once with `(tested_sha, check_name)` per required check.
-/// Only when every required check concludes `Success` does the workflow re-verify open/head
+/// `run_checks` receives `(&mut ModelGitHub, tested_sha, check_name)` per required check.
+/// Only when every required check concludes `Success` does the workflow re-check open/head
 /// state (`verify_pre_merge_state`), delegate fast-forward + PR merge to
-/// `ModelGitHub::fast_forward_merging_prs`, and assert the non-rolling-back `check_c14`
-/// postcondition (which surfaces `C14Violation { tested, landed }` if `base_ref` diverges).
+/// `ModelGitHub::fast_forward_merging_prs`, and assert the post-landing `check_c14` alarm
+/// (no rollback; returns `C14Violation { tested, landed }` carrying both SHAs on divergence).
 pub fn run_train_cycle<F>(
     gh: &mut ModelGitHub,
     spec: &TrainSpec<'_>,
-    mut run_checks: F,
+    run_checks: F,
 ) -> Result<TrainRunResult, TrainError>
 where
-    F: FnMut(&str, &str) -> CheckConclusion,
+    F: FnMut(&mut ModelGitHub, &str, &str) -> CheckConclusion,
+{
+    execute_train_cycle(gh, spec, run_checks, land_via_model_github)
+}
+
+fn land_via_model_github(
+    gh: &mut ModelGitHub,
+    spec: &TrainSpec<'_>,
+    base_sha: &str,
+    tip: &str,
+) -> Result<String, TrainError> {
+    let cas = CasUpdate {
+        reference: spec.base_ref,
+        expected_parent: base_sha,
+        new_sha: tip,
+    };
+    gh.fast_forward_merging_prs(spec.token, spec.repo, &cas, spec.batch_prs)?;
+    Ok(gh.get_ref(spec.repo, spec.base_ref)?.to_owned())
+}
+
+fn execute_train_cycle<F, L>(
+    gh: &mut ModelGitHub,
+    spec: &TrainSpec<'_>,
+    mut run_checks: F,
+    mut land: L,
+) -> Result<TrainRunResult, TrainError>
+where
+    F: FnMut(&mut ModelGitHub, &str, &str) -> CheckConclusion,
+    L: FnMut(&mut ModelGitHub, &TrainSpec<'_>, &str, &str) -> Result<String, TrainError>,
 {
     gh.require_token(spec.token)?;
     validate_train_inputs(gh, spec)?;
@@ -200,30 +237,35 @@ where
         detail: format!("formed batch {:?} on {base_sha}", spec.batch_prs),
     }];
 
-    let all_green = run_required_checks(gh, spec, &tip, &mut trace, &mut run_checks)?;
-    let merged_sha = if all_green {
-        verify_pre_merge_state(gh, spec, &formed_heads)?;
-        let cas = CasUpdate {
-            reference: spec.base_ref,
-            expected_parent: &base_sha,
-            new_sha: &tip,
-        };
-        gh.fast_forward_merging_prs(spec.token, spec.repo, &cas, spec.batch_prs)?;
-        let landed = gh.get_ref(spec.repo, spec.base_ref)?.to_owned();
-        check_c14(&tip, &landed)?;
-        trace.push(TrainTraceEntry {
-            step: TrainStep::GreenFastForward,
-            sha: landed.clone(),
-            detail: format!("fast-forwarded {} -> {landed}", spec.base_ref),
-        });
-        Some(landed)
-    } else {
-        trace.push(TrainTraceEntry {
-            step: TrainStep::BisectRequired,
-            sha: tip.clone(),
-            detail: "batch red; handing off to M06 bisector".into(),
-        });
-        None
+    let aggregate = run_required_checks(gh, spec, &tip, &mut trace, &mut run_checks)?;
+    let merged_sha = match aggregate {
+        CheckAggregate::AllGreen => {
+            verify_pre_merge_state(gh, spec, &formed_heads)?;
+            let landed = land(gh, spec, &base_sha, &tip)?;
+            check_c14(&tip, &landed)?;
+            trace.push(TrainTraceEntry {
+                step: TrainStep::GreenFastForward,
+                sha: landed.clone(),
+                detail: format!("fast-forwarded {} -> {landed}", spec.base_ref),
+            });
+            Some(landed)
+        }
+        CheckAggregate::Pending => {
+            trace.push(TrainTraceEntry {
+                step: TrainStep::ChecksPending,
+                sha: tip.clone(),
+                detail: "required checks still pending; waiting to re-poll".into(),
+            });
+            None
+        }
+        CheckAggregate::Failed => {
+            trace.push(TrainTraceEntry {
+                step: TrainStep::BisectRequired,
+                sha: tip.clone(),
+                detail: "batch red; handing off to M06 bisector".into(),
+            });
+            None
+        }
     };
 
     Ok(TrainRunResult {
@@ -258,24 +300,33 @@ fn run_required_checks<F>(
     tip: &str,
     trace: &mut Vec<TrainTraceEntry>,
     run_checks: &mut F,
-) -> Result<bool, TrainError>
+) -> Result<CheckAggregate, TrainError>
 where
-    F: FnMut(&str, &str) -> CheckConclusion,
+    F: FnMut(&mut ModelGitHub, &str, &str) -> CheckConclusion,
 {
-    let mut all_green = true;
+    let mut any_failed = false;
+    let mut any_pending = false;
     for &chk in spec.required_checks {
-        let conclusion = run_checks(tip, chk);
+        let conclusion = run_checks(gh, tip, chk);
         gh.set_check(spec.repo, tip, chk, conclusion)?;
         trace.push(TrainTraceEntry {
             step: TrainStep::Test,
             sha: tip.to_owned(),
             detail: format!("{chk}={conclusion:?}"),
         });
-        if conclusion != CheckConclusion::Success {
-            all_green = false;
+        match conclusion {
+            CheckConclusion::Failure => any_failed = true,
+            CheckConclusion::Pending => any_pending = true,
+            CheckConclusion::Success => {}
         }
     }
-    Ok(all_green)
+    if any_failed {
+        Ok(CheckAggregate::Failed)
+    } else if any_pending {
+        Ok(CheckAggregate::Pending)
+    } else {
+        Ok(CheckAggregate::AllGreen)
+    }
 }
 
 fn validate_unique_checks(checks: &[&str]) -> Result<(), TrainError> {

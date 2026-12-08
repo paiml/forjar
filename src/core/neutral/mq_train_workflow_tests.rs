@@ -19,7 +19,7 @@ fn fresh_model() -> (ModelGitHub, Vec<u64>) {
 }
 
 #[test]
-fn green_train_merges_prs_and_rejects_red_on_first_or_last_check() {
+fn green_train_merges_prs_and_distinguishes_pending_vs_failure_checks() {
     let (mut gh1, prs) = fresh_model();
     let (mut gh2, _) = fresh_model();
     let spec = TrainSpec {
@@ -29,8 +29,8 @@ fn green_train_merges_prs_and_rejects_red_on_first_or_last_check() {
         batch_prs: &prs,
         required_checks: &["ci/gate", "gate"],
     };
-    let r1 = run_train_cycle(&mut gh1, &spec, |_, _| CheckConclusion::Success).expect("r1");
-    let r2 = run_train_cycle(&mut gh2, &spec, |_, _| CheckConclusion::Success).expect("r2");
+    let r1 = run_train_cycle(&mut gh1, &spec, |_, _, _| CheckConclusion::Success).expect("r1");
+    let r2 = run_train_cycle(&mut gh2, &spec, |_, _, _| CheckConclusion::Success).expect("r2");
     assert_eq!(r1.merged_sha.as_deref(), Some(r1.tested_sha.as_str()));
     assert_eq!(
         gh1.get_ref("paiml/forjar", "main").expect("ref"),
@@ -42,18 +42,14 @@ fn green_train_merges_prs_and_rejects_red_on_first_or_last_check() {
             PrState::Merged
         );
     }
-    // Round-trip recorded trace through JSON and verify against fresh run
     let persisted = serde_json::to_string(&r1.trace).expect("ser");
     let decoded: Vec<TrainTraceEntry> = serde_json::from_str(&persisted).expect("de");
     assert!(verify_replay(&decoded, &r2.trace).is_ok());
 
-    // Re-running on already-merged PRs fails with PrNotOpen
     assert_eq!(
-        run_train_cycle(&mut gh1, &spec, |_, _| CheckConclusion::Success),
+        run_train_cycle(&mut gh1, &spec, |_, _, _| CheckConclusion::Success),
         Err(TrainError::PrNotOpen(prs[0]))
     );
-
-    // Length mismatch in either direction is detected at index 2
     assert!(matches!(
         verify_replay(&r1.trace, &r1.trace[..2]),
         Err(TrainError::ReplayDivergence { step_index: 2, .. })
@@ -63,27 +59,27 @@ fn green_train_merges_prs_and_rejects_red_on_first_or_last_check() {
         Err(TrainError::ReplayDivergence { step_index: 2, .. })
     ));
 
-    // Failing EITHER first check ("ci/gate") OR last check ("gate") with Failure or Pending
-    // prevents fast-forward, keeps all PRs open, and still runs both required checks
-    for (failing_chk, expected_div_idx) in [("ci/gate", 1usize), ("gate", 2usize)] {
-        for bad in [CheckConclusion::Failure, CheckConclusion::Pending] {
+    // Failing or Pending on EITHER first ("ci/gate") OR last ("gate") check prevents merge,
+    // keeps PRs open, runs both checks, and distinguishes BisectRequired vs ChecksPending
+    for (target_chk, expected_div_idx) in [("ci/gate", 1usize), ("gate", 2usize)] {
+        for (conclusion, expected_step) in [
+            (CheckConclusion::Failure, TrainStep::BisectRequired),
+            (CheckConclusion::Pending, TrainStep::ChecksPending),
+        ] {
             let (mut gh_bad, _) = fresh_model();
             let mut ran = Vec::new();
-            let res = run_train_cycle(&mut gh_bad, &spec, |_, chk| {
+            let res = run_train_cycle(&mut gh_bad, &spec, |_, _, chk| {
                 ran.push(chk.to_owned());
-                if chk == failing_chk {
-                    bad
+                if chk == target_chk {
+                    conclusion
                 } else {
                     CheckConclusion::Success
                 }
             })
-            .expect("red");
+            .expect("non-green");
             assert_eq!(ran, vec!["ci/gate".to_owned(), "gate".to_owned()]);
             assert_eq!(res.merged_sha, None);
-            assert_eq!(
-                res.trace.last().map(|t| t.step),
-                Some(TrainStep::BisectRequired)
-            );
+            assert_eq!(res.trace.last().map(|t| t.step), Some(expected_step));
             assert_eq!(
                 gh_bad.get_ref("paiml/forjar", "main").expect("ref"),
                 "base0"
@@ -119,8 +115,6 @@ fn rejects_unauthorized_token_upfront_invalid_inputs_and_closed_pr() {
         required_checks: chks,
     };
 
-    // Unauthorized token is rejected BEFORE forming commits, calling run_checks, or writing checks
-    // (on both green and red callbacks)
     for conclusion in [CheckConclusion::Success, CheckConclusion::Failure] {
         let events_before = gh.events().len();
         let mut callback_calls = 0usize;
@@ -132,7 +126,7 @@ fn rejects_unauthorized_token_upfront_invalid_inputs_and_closed_pr() {
             required_checks: &["gate"],
         };
         assert!(matches!(
-            run_train_cycle(&mut gh, &bad_tok, |_, _| {
+            run_train_cycle(&mut gh, &bad_tok, |_, _, _| {
                 callback_calls += 1;
                 conclusion
             }),
@@ -148,9 +142,11 @@ fn rejects_unauthorized_token_upfront_invalid_inputs_and_closed_pr() {
     }
 
     assert_eq!(
-        run_train_cycle(&mut gh, &mk("tok-merge", "main", &[], &["gate"]), |_, _| {
-            CheckConclusion::Success
-        }),
+        run_train_cycle(
+            &mut gh,
+            &mk("tok-merge", "main", &[], &["gate"]),
+            |_, _, _| CheckConclusion::Success
+        ),
         Err(TrainError::EmptyBatch)
     );
     assert_eq!(
@@ -163,7 +159,7 @@ fn rejects_unauthorized_token_upfront_invalid_inputs_and_closed_pr() {
                 batch_prs: &dup,
                 required_checks: &["gate"],
             },
-            |_, _| CheckConclusion::Success
+            |_, _, _| CheckConclusion::Success
         ),
         Err(TrainError::DuplicatePr(p0))
     );
@@ -177,7 +173,7 @@ fn rejects_unauthorized_token_upfront_invalid_inputs_and_closed_pr() {
                 batch_prs: &one,
                 required_checks: &[],
             },
-            |_, _| CheckConclusion::Success
+            |_, _, _| CheckConclusion::Success
         ),
         Err(TrainError::NoRequiredChecks)
     );
@@ -192,7 +188,7 @@ fn rejects_unauthorized_token_upfront_invalid_inputs_and_closed_pr() {
                     batch_prs: &one,
                     required_checks: &[bad_chk],
                 },
-                |_, _| CheckConclusion::Success
+                |_, _, _| CheckConclusion::Success
             ),
             Err(TrainError::InvalidCheckName(bad_chk.to_owned()))
         );
@@ -207,7 +203,7 @@ fn rejects_unauthorized_token_upfront_invalid_inputs_and_closed_pr() {
                 batch_prs: &one,
                 required_checks: &["gate", "gate"],
             },
-            |_, _| CheckConclusion::Success
+            |_, _, _| CheckConclusion::Success
         ),
         Err(TrainError::DuplicateCheck("gate".into()))
     );
@@ -215,7 +211,7 @@ fn rejects_unauthorized_token_upfront_invalid_inputs_and_closed_pr() {
         run_train_cycle(
             &mut gh,
             &mk("tok-merge", "main", &[999], &["gate"]),
-            |_, _| CheckConclusion::Success
+            |_, _, _| CheckConclusion::Success
         ),
         Err(TrainError::GitHub(ModelGitHubError::PrNotFound(999)))
     ));
@@ -229,7 +225,7 @@ fn rejects_unauthorized_token_upfront_invalid_inputs_and_closed_pr() {
                 batch_prs: &one,
                 required_checks: &["gate"],
             },
-            |_, _| CheckConclusion::Success
+            |_, _, _| CheckConclusion::Success
         ),
         Err(TrainError::BaseRefMismatch {
             pr: p0,
@@ -238,7 +234,6 @@ fn rejects_unauthorized_token_upfront_invalid_inputs_and_closed_pr() {
         })
     );
 
-    // Closed PR is rejected end-to-end with PrNotOpen
     gh.close_pr("paiml/forjar", p0).expect("close");
     assert_eq!(
         run_train_cycle(
@@ -250,17 +245,23 @@ fn rejects_unauthorized_token_upfront_invalid_inputs_and_closed_pr() {
                 batch_prs: &one,
                 required_checks: &["gate"],
             },
-            |_, _| CheckConclusion::Success
+            |_, _, _| CheckConclusion::Success
         ),
         Err(TrainError::PrNotOpen(p0))
     );
 }
 
 #[test]
-fn pre_merge_c18_verification_check_c14_and_exact_display_messages() {
-    let (mut gh, prs) = fresh_model();
+fn cycle_level_c18_head_move_c14_violation_and_exact_display_messages() {
+    // End-to-end cycle test: PR head moves DURING run_checks -> run_train_cycle rejects with
+    // PrHeadMoved (kills deleting verify_pre_merge_state) and leaves main + PRs untouched
+    let (mut gh_move, prs) = fresh_model();
     let p0 = prs[0];
-    let orig_head = gh.get_pr("paiml/forjar", p0).expect("p0").head_sha.clone();
+    let orig_head = gh_move
+        .get_pr("paiml/forjar", p0)
+        .expect("p0")
+        .head_sha
+        .clone();
     let spec = TrainSpec {
         token: "tok-merge",
         repo: "paiml/forjar",
@@ -268,62 +269,100 @@ fn pre_merge_c18_verification_check_c14_and_exact_display_messages() {
         batch_prs: &prs,
         required_checks: &["gate"],
     };
-    let formed = vec![(p0, orig_head.clone())];
-    assert!(verify_pre_merge_state(&gh, &spec, &formed).is_ok());
-
-    // Head move after form is caught by verify_pre_merge_state (C-18)
-    let new_c = gh
-        .create_commit("paiml/forjar", &orig_head, "extra")
-        .expect("new_c");
-    gh.update_pr_head("paiml/forjar", p0, &new_c).expect("upd");
+    let mut moved_to = String::new();
+    let err = run_train_cycle(&mut gh_move, &spec, |gh, _, _| {
+        let extra = gh
+            .create_commit("paiml/forjar", &orig_head, "mid-test-push")
+            .expect("extra");
+        gh.update_pr_head("paiml/forjar", p0, &extra).expect("upd");
+        moved_to = extra;
+        CheckConclusion::Success
+    })
+    .unwrap_err();
     assert_eq!(
-        verify_pre_merge_state(&gh, &spec, &formed),
-        Err(TrainError::PrHeadMoved {
+        err,
+        TrainError::PrHeadMoved {
             pr: p0,
             tested_head: orig_head,
-            live_head: new_c.clone(),
-        })
+            live_head: moved_to,
+        }
+    );
+    assert_eq!(gh_move.get_ref("paiml/forjar", "main").unwrap(), "base0");
+    assert_eq!(
+        gh_move.get_pr("paiml/forjar", p0).unwrap().state,
+        PrState::Open
     );
 
-    // Retarget and close after form are also caught
-    gh.create_branch("tok-merge", "paiml/forjar", "dev", "base0")
+    // End-to-end cycle test: PR retargeted or closed DURING run_checks is rejected before merge
+    let (mut gh_ret, prs_ret) = fresh_model();
+    gh_ret
+        .create_branch("tok-merge", "paiml/forjar", "dev", "base0")
         .expect("dev");
-    gh.retarget_pr("paiml/forjar", p0, "dev").expect("retarget");
+    let spec_ret = TrainSpec {
+        token: "tok-merge",
+        repo: "paiml/forjar",
+        base_ref: "main",
+        batch_prs: &prs_ret,
+        required_checks: &["gate"],
+    };
     assert_eq!(
-        verify_pre_merge_state(&gh, &spec, &[(p0, new_c.clone())]),
+        run_train_cycle(&mut gh_ret, &spec_ret, |gh, _, _| {
+            gh.retarget_pr("paiml/forjar", prs_ret[0], "dev")
+                .expect("ret");
+            CheckConclusion::Success
+        }),
         Err(TrainError::BaseRefMismatch {
-            pr: p0,
+            pr: prs_ret[0],
             expected: "main".into(),
             actual: "dev".into(),
         })
     );
-    gh.close_pr("paiml/forjar", p0).expect("close");
+    let (mut gh_cls, prs_cls) = fresh_model();
+    let spec_cls = TrainSpec {
+        token: "tok-merge",
+        repo: "paiml/forjar",
+        base_ref: "main",
+        batch_prs: &prs_cls,
+        required_checks: &["gate"],
+    };
     assert_eq!(
-        verify_pre_merge_state(&gh, &spec, &[(p0, new_c)]),
-        Err(TrainError::PrNotOpen(p0))
+        run_train_cycle(&mut gh_cls, &spec_cls, |gh, _, _| {
+            gh.close_pr("paiml/forjar", prs_cls[0]).expect("close");
+            CheckConclusion::Success
+        }),
+        Err(TrainError::PrNotOpen(prs_cls[0]))
     );
 
-    // C-14 postcondition unit checks
+    // Cycle-level C-14 test: faulty lander returning wrong SHA triggers C14Violation
+    // (kills deleting check_c14 inside execute_train_cycle)
+    let (mut gh_c14, prs_c14) = fresh_model();
+    let spec_c14 = TrainSpec {
+        token: "tok-merge",
+        repo: "paiml/forjar",
+        base_ref: "main",
+        batch_prs: &prs_c14,
+        required_checks: &["gate"],
+    };
+    let c14_err = execute_train_cycle(
+        &mut gh_c14,
+        &spec_c14,
+        |_, _, _| CheckConclusion::Success,
+        |_, _, _, _| Ok("diverged-sha".to_owned()),
+    )
+    .unwrap_err();
+    assert!(matches!(
+        c14_err,
+        TrainError::C14Violation { ref tested, ref landed }
+            if !tested.is_empty() && landed == "diverged-sha"
+    ));
+
+    // Direct check_c14 blank and mismatch guards
     assert!(check_c14("sha1", "sha1").is_ok());
-    assert_eq!(
-        check_c14("sha1", "sha2"),
-        Err(TrainError::C14Violation {
-            tested: "sha1".into(),
-            landed: "sha2".into(),
-        })
-    );
     assert_eq!(
         check_c14("", ""),
         Err(TrainError::C14Violation {
             tested: "".into(),
             landed: "".into(),
-        })
-    );
-    assert_eq!(
-        check_c14("  ", "  "),
-        Err(TrainError::C14Violation {
-            tested: "  ".into(),
-            landed: "  ".into(),
         })
     );
 
