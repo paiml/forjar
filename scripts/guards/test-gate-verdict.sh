@@ -256,7 +256,7 @@ post_case() {
     sh "$POST_SH" > "$c/stdout" 2>&1; rc=$?
   posted=$(sed -n 's/.*statuses.* -f state=\([a-z]*\) .*/\1/p' "$c/gh.log" | head -n 1)
   [ -n "$posted" ] || posted=-
-  reruns=$(grep -c 'run rerun' "$c/gh.log" 2>/dev/null || true)
+  reruns=$(awk '/run rerun/{c++} END{print c+0}' "$c/gh.log")
   want_reruns=${10:-0}
   if [ "$rc" -eq "$8" ] && [ "$posted" = "$9" ] && [ "$reruns" -eq "$want_reruns" ]; then
     printf 'PASS  %s (exit %s, posted %s, reruns %s)\n' "$1" "$rc" "$posted" "$reruns"
@@ -312,6 +312,22 @@ post_case post-decide-status-not-confirmed-exit-1 DECIDE "$ALL_OK" "" "src/lib.r
 PR Gate	success	1" "CI	1	1	completed	success	1
 PR Gate	2	2	completed	success	1" 1 success 0
 unset STUB_STATUS_FAIL
+
+# strict verdict enum: an empty or unknown verdict from gate-verdict.sh exits 1 and posts nothing
+# mutation: `*) ... exit 1` -> `exit 0` (or restoring ${verdict:-INFRA}) must fail these cases
+SV="$W/strict-verdict"; mkdir -p "$SV"
+cp "$POST_SH" "$SV/gate-verdict-post.sh"
+printf '#!/bin/sh\nprintf "%%s" "$STUB_VERDICT"\n' > "$SV/gate-verdict.sh"
+for v in "" MAYBE WAIT "PASS PASS"; do
+  n=$((n + 1)); c="$W/strict-$n"; mkdir -p "$c"; echo DECIDE > "$c/state"; : > "$c/gh.log"
+  STUB_VERDICT="$v" RUNNER_TEMP="$c" REPO=paiml/forjar SHA=deadbeef PR_NUMBER=1 GH_LOG="$c/gh.log" \
+    GITHUB_STEP_SUMMARY="$c/summary" GITHUB_OUTPUT="$c/output" sh "$SV/gate-verdict-post.sh" > "$c/out" 2>&1; rc=$?
+  if [ "$rc" -eq 1 ] && ! grep -q 'statuses' "$c/gh.log"; then
+    printf 'PASS  post-strict-verdict-rejects-%s (exit 1, posted -)\n' "${v:-empty}"
+  else
+    red=$((red + 1)); printf 'FAIL  post-strict-verdict-rejects-%s: exit %s\n' "${v:-empty}" "$rc"
+  fi
+done
 
 # collect (gate-verdict-collect.sh) in a git checkout: a head with no PR, diffed against the default branch
 COLLECT_SH=$(cd "$(dirname "$SCRIPT")" && pwd)/gate-verdict-collect.sh
