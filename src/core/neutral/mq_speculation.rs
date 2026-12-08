@@ -6,14 +6,17 @@
 //! Call-order and model preconditions:
 //! - Callers must read authoritative PR head SHAs immediately before [`SpeculativeTrain::schedule_batch`]
 //!   and before pushing (unscheduled PR webhooks are ignored by [`SpeculativeTrain::on_head_moved`]).
-//! - After the train's own fast-forward push succeeds, the driver must call
+//! - After the train's own push succeeds, the driver must call
 //!   [`SpeculativeTrain::complete_batch`] BEFORE replaying the resulting `push`
 //!   ([`SpeculativeTrain::on_base_moved`]) or `pull_request.closed` ([`SpeculativeTrain::on_pr_closed`])
-//!   webhooks; reversed order conservatively invalidates the active train and makes `complete_batch`
-//!   return [`SpeculationError::NotPushable`].
-//! - [`SpeculativeTrain::on_base_moved`] treats `new_base_sha == front.parent_sha` as a `NoOp`,
-//!   which applies only to exact fast-forward landings whose SHA equals the speculative child's
-//!   `parent_sha` (squash or merge commits with a different SHA intentionally invalidate the train).
+//!   webhooks, and before the next batch completes; reversed or delayed base webhooks conservatively
+//!   invalidate the active train (and make an uncompleted `complete_batch` return
+//!   [`SpeculationError::NotPushable`]).
+//! - [`SpeculativeTrain::on_base_moved`] checks only `new_base_sha == front.parent_sha` (no git
+//!   ancestry or fast-forward check is performed here); any differing SHA invalidates the active train.
+//! - If an out-of-order older `on_head_moved` webhook pins a stale SHA and causes `schedule_batch`
+//!   to return [`SpeculationError::StaleHead`], callers resync by invoking
+//!   `on_head_moved(pr, authoritative_sha)` from a live GitHub API read.
 //! - [`SpeculationError::PrAlreadyCompleted`] is enforced within the `MAX_RETAINED_BATCHES` (256)
 //!   FIFO history window; beyond eviction, callers rely on live GitHub open-PR checks.
 
@@ -389,9 +392,9 @@ impl SpeculativeTrain {
     }
 
     /// Handle a base-branch push: compares ONLY the front active batch's `parent_sha` against
-    /// `new_base_sha`. Returns `NoOp` for an exact fast-forward whose SHA matches `parent_sha`
-    /// (after `complete_batch` promotes the child); external pushes or non-fast-forward SHAs
-    /// cascade invalidation across the active train and release unmoved PR `live_heads` entries.
+    /// `new_base_sha` (no ancestry check). Returns `NoOp` when equal; any differing SHA
+    /// (including external pushes or delayed older push replays) cascades invalidation across
+    /// the active train and releases unmoved PR `live_heads` entries.
     pub fn on_base_moved(&mut self, new_base_sha: &str) -> TrainAction {
         if new_base_sha.trim().is_empty() {
             return TrainAction::NoOp;

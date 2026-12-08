@@ -40,6 +40,11 @@ fn c18_head_moved_at_every_phase_cascades_and_rejects_stale_reschedule() {
             train.set_phase(b1, BatchPhase::Testing),
             Err(SpeculationError::BatchInvalidated(b1))
         );
+        // Late red check on C-18-invalidated batch (even with retry budget left) MUST reject
+        assert_eq!(
+            train.on_batch_red(b1),
+            Err(SpeculationError::BatchInvalidated(b1))
+        );
         // PR 10 moved -> pinned in live_heads; PR 20 did not move -> released immediately
         assert_eq!(train.live_heads_len(), 1);
         assert_eq!(
@@ -50,6 +55,19 @@ fn c18_head_moved_at_every_phase_cascades_and_rejects_stale_reschedule() {
                 live: "s10-v2".into(),
             })
         );
+        // Second head move on pinned inactive PR #10 returns NoOp and advances the pinned SHA
+        assert_eq!(train.on_head_moved(10, "s10-v3"), TrainAction::NoOp);
+        assert_eq!(
+            train.schedule_batch("base0", vec![(10, "s10-v2".into())]),
+            Err(SpeculationError::StaleHead {
+                pr: 10,
+                submitted: "s10-v2".into(),
+                live: "s10-v3".into(),
+            })
+        );
+        assert!(train
+            .schedule_batch("base0", vec![(10, "s10-v3".into())])
+            .is_ok());
     }
 }
 
@@ -101,12 +119,13 @@ fn depth_four_cap_post_complete_base_move_and_reversed_event_order() {
         Err(SpeculationError::BatchCompleted(b1))
     );
 
-    // External (or non-fast-forward) base move invalidates front b2 + child b5
+    // External or delayed base push (e.g. stale replay of "base0" after b1 completed)
+    // invalidates front b2 + child b5 fail-closed
     let b5 = train
         .schedule_batch("b2-sha", vec![(5, "s5".into())])
         .expect("b5");
     assert_eq!(
-        train.on_base_moved("external-sha"),
+        train.on_base_moved("base0"),
         TrainAction::InvalidatedBatches {
             batch_ids: vec![b2, b5]
         }
