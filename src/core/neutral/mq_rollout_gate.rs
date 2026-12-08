@@ -117,16 +117,17 @@ fn collect_halt_reasons(obs: &RolloutObservation) -> Vec<String> {
     reasons
 }
 
+fn invalid_ratio(r: f64) -> bool {
+    !r.is_finite() || r <= 0.0 || r > 1.0
+}
+
 fn collect_hold_reasons(
     obs: &RolloutObservation,
     predicted: f64,
     min_throughput_ratio: f64,
 ) -> Vec<String> {
     let mut reasons = Vec::new();
-    if !min_throughput_ratio.is_finite()
-        || min_throughput_ratio <= 0.0
-        || min_throughput_ratio > 1.0
-    {
+    if invalid_ratio(min_throughput_ratio) {
         reasons.push(format!(
             "config: invalid min_throughput_ratio {min_throughput_ratio} (must be in (0, 1])"
         ));
@@ -279,19 +280,27 @@ mod tests {
             ));
         }
 
-        // Non-finite / negative measured throughput, zero baseline, NaN model, zero batch, low repos
+        // Non-finite / negative / zero measured throughput, zero baseline, NaN & zero model, low repos
         let mut neg = good_obs(RolloutStage::Sandbox, 1);
         neg.measured_merges_per_hour = -1.0;
         assert!(matches!(
             evaluate_rollout_gate(&neg, 0.8),
-            RolloutDecision::Hold { .. }
+            RolloutDecision::Hold { ref reasons, .. } if reasons[0].contains("non-finite or negative")
+        ));
+
+        let mut zero_m = good_obs(RolloutStage::Sandbox, 1);
+        zero_m.measured_merges_per_hour = 0.0;
+        assert!(matches!(
+            evaluate_rollout_gate(&zero_m, 0.8),
+            RolloutDecision::Hold { ref reasons, .. }
+                if reasons.len() == 1 && reasons[0].contains("of §8.2 model")
         ));
 
         let mut inf_m = good_obs(RolloutStage::Sandbox, 1);
         inf_m.measured_merges_per_hour = f64::INFINITY;
         assert!(matches!(
             evaluate_rollout_gate(&inf_m, 0.8),
-            RolloutDecision::Hold { .. }
+            RolloutDecision::Hold { ref reasons, .. } if reasons[0].contains("non-finite or negative")
         ));
 
         let mut zero_base = good_obs(RolloutStage::Sandbox, 1);
@@ -305,12 +314,24 @@ mod tests {
         nan_model.repo_metrics.pr_failure_rate = f64::NAN;
         assert!(matches!(
             evaluate_rollout_gate(&nan_model, 0.8),
-            RolloutDecision::Hold { .. }
+            RolloutDecision::Hold { ref reasons, predicted_merges_per_hour }
+                if predicted_merges_per_hour == 0.0
+                    && reasons.iter().any(|r| r.contains("throughput model"))
+        ));
+
+        let mut zero_batch = good_obs(RolloutStage::Sandbox, 1);
+        zero_batch.batch_size = 0;
+        assert!(matches!(
+            evaluate_rollout_gate(&zero_batch, 0.8),
+            RolloutDecision::Hold { ref reasons, predicted_merges_per_hour }
+                if predicted_merges_per_hour == 0.0
+                    && reasons.iter().any(|r| r.contains("throughput model"))
         ));
 
         let mut slow = good_obs(RolloutStage::SingleRepo, 1);
         slow.measured_merges_per_hour = 1.0;
         let hold_slow = evaluate_rollout_gate(&slow, 0.8);
+        assert!(matches!(hold_slow, RolloutDecision::Hold { .. }));
         assert!(hold_slow.to_string().contains("80% of §8.2 model"));
 
         let few_repos = good_obs(RolloutStage::FleetEight, 5);
