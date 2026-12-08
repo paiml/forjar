@@ -31,13 +31,27 @@ fn priority_fifo_out_of_pr_order_and_batch_truncation() {
     })
     .expect("e10");
     assert_eq!(mq.hotfix_denials(), &[(10, "rogue-bot".into())]);
-    // Redelivery of rogue hotfix does not duplicate denial or change seq
+    // Redelivery of rogue hotfix (different casing) does not duplicate denial or change seq
     mq.apply_event(MqEvent::Enqueue {
         entry: good_entry(10, "s10"),
-        requested_hotfix_by: Some("rogue-bot".into()),
+        requested_hotfix_by: Some("Rogue-Bot".into()),
     })
     .expect("e10-redeliver");
     assert_eq!(mq.hotfix_denials().len(), 1);
+    // Same-head Normal -> Hotfix upgrade bumps batch_epoch
+    let ep_before_upgrade = mq.batch_epoch();
+    mq.apply_event(MqEvent::Enqueue {
+        entry: good_entry(20, "s20"),
+        requested_hotfix_by: Some("arbiter-cop".into()),
+    })
+    .expect("e20-upgrade");
+    assert_eq!(mq.batch_epoch(), ep_before_upgrade + 1);
+    // Re-enqueue PR 30 as Normal after PR 10 to verify FIFO
+    mq.apply_event(MqEvent::Enqueue {
+        entry: good_entry(30, "s30"),
+        requested_hotfix_by: None,
+    })
+    .expect("e30");
     let epoch_before_hotfix = mq.batch_epoch();
     // Case-insensitive listed actor gets Hotfix and bumps batch_epoch to preempt
     mq.apply_event(MqEvent::Enqueue {
@@ -59,11 +73,16 @@ fn priority_fifo_out_of_pr_order_and_batch_truncation() {
         .collect();
     assert_eq!(
         order,
-        vec![(15, P::Hotfix), (20, P::Normal), (10, P::Normal)]
+        vec![
+            (20, P::Hotfix),
+            (15, P::Hotfix),
+            (10, P::Normal),
+            (30, P::Normal),
+        ]
     );
     assert_eq!(mq.form_batch(0).len(), 0);
     assert_eq!(mq.form_batch(1).len(), 1);
-    assert_eq!(mq.form_batch(2)[1].pr_number, 20);
+    assert_eq!(mq.form_batch(2)[1].pr_number, 15);
 }
 
 #[test]
@@ -128,20 +147,55 @@ fn synchronize_reenqueue_stale_sha_and_noop_epochs() {
     })
     .expect("sync-c");
     assert_eq!(mq.batch_epoch(), 3);
-    assert!(matches!(
+    // Redelivered older Synchronize(s20-a) is ignored and does not wedge s20-c
+    mq.apply_event(MqEvent::Synchronize {
+        pr_number: 20,
+        new_head_sha: "s20-a".into(),
+    })
+    .expect("sync-old-ignored");
+    assert_eq!(
         mq.apply_event(MqEvent::Enqueue {
             entry: good_entry(20, "s20-b"),
             requested_hotfix_by: None,
         }),
-        Err(E::StaleHeadSha { pr: 20, .. })
+        Err(E::StaleHeadSha {
+            pr: 20,
+            submitted: "s20-b".into(),
+            latest: "s20-c".into(),
+        })
+    );
+    // Synchronize before first Enqueue rejects delayed older SHA
+    mq.apply_event(MqEvent::Synchronize {
+        pr_number: 77,
+        new_head_sha: "s77-b".into(),
+    })
+    .expect("sync-77");
+    assert!(matches!(
+        mq.apply_event(MqEvent::Enqueue {
+            entry: good_entry(77, "s77-a"),
+            requested_hotfix_by: None,
+        }),
+        Err(E::StaleHeadSha { pr: 77, .. })
     ));
 
-    // BasePushed and Eject bump epoch, snapshot round-trips via serde
+    // Re-enqueue 20@s20-c, then BasePushed, Eject (queued & no-op), and serde round-trip
+    mq.apply_event(MqEvent::Enqueue {
+        entry: good_entry(20, "s20-c"),
+        requested_hotfix_by: None,
+    })
+    .expect("e20-c");
     mq.apply_event(MqEvent::BasePushed {
         new_base_sha: "base1".into(),
     })
     .expect("base1");
     assert_eq!(mq.batch_epoch(), 4);
+    mq.apply_event(MqEvent::Eject { pr_number: 20 })
+        .expect("eject-20");
+    assert_eq!(mq.batch_epoch(), 5);
+    assert!(mq.ordered_queue().is_empty());
+    mq.apply_event(MqEvent::Eject { pr_number: 999 })
+        .expect("eject-noop");
+    assert_eq!(mq.batch_epoch(), 5);
     let json = serde_json::to_string(&mq).expect("ser");
     let back: MergeQueueState = serde_json::from_str(&json).expect("de");
     assert_eq!(back, mq);

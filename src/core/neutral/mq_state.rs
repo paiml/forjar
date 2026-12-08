@@ -201,6 +201,7 @@ pub struct MergeQueueState {
     batch_epoch: u64,
     entries: BTreeMap<u64, MqEntry>,
     latest_head: BTreeMap<u64, String>,
+    synced_head: BTreeMap<u64, String>,
     retired_shas: BTreeMap<u64, BTreeSet<String>>,
     next_seq: u64,
 }
@@ -219,6 +220,7 @@ impl MergeQueueState {
             batch_epoch: 0,
             entries: BTreeMap::new(),
             latest_head: BTreeMap::new(),
+            synced_head: BTreeMap::new(),
             retired_shas: BTreeMap::new(),
             next_seq: 1,
         }
@@ -263,12 +265,22 @@ impl MergeQueueState {
         requested_hotfix_by: Option<String>,
     ) -> Result<(), MqEntryError> {
         let pr = entry.pr_number;
-        if self
+        let stale_retired = self
             .retired_shas
             .get(&pr)
-            .is_some_and(|set| set.contains(&entry.head_sha))
-        {
-            let latest = self.latest_head.get(&pr).cloned().unwrap_or_default();
+            .is_some_and(|set| set.contains(&entry.head_sha));
+        let stale_before_first = !self.entries.contains_key(&pr)
+            && self
+                .synced_head
+                .get(&pr)
+                .is_some_and(|s| s != &entry.head_sha);
+        if stale_retired || stale_before_first {
+            let latest = self
+                .latest_head
+                .get(&pr)
+                .or_else(|| self.synced_head.get(&pr))
+                .cloned()
+                .unwrap_or_default();
             return Err(MqEntryError::StaleHeadSha {
                 pr,
                 submitted: entry.head_sha,
@@ -316,6 +328,14 @@ impl MergeQueueState {
                 self.batch_epoch += 1;
             }
         }
+        if let Some(prev_latest) = self.latest_head.get(&pr) {
+            if prev_latest != &entry.head_sha {
+                self.retired_shas
+                    .entry(pr)
+                    .or_default()
+                    .insert(prev_latest.clone());
+            }
+        }
         self.latest_head.insert(pr, entry.head_sha.clone());
         self.entries.insert(pr, entry);
     }
@@ -329,7 +349,7 @@ impl MergeQueueState {
         match requested_hotfix_by {
             Some(actor) if self.hotfix_actors.contains(&norm_id(&actor)) => MqPriority::Hotfix,
             Some(actor) => {
-                let record = (pr, actor);
+                let record = (pr, norm_id(&actor));
                 if !self.hotfix_denials.contains(&record) {
                     self.hotfix_denials.push(record);
                 }
@@ -346,6 +366,13 @@ impl MergeQueueState {
     }
 
     fn apply_synchronize(&mut self, pr_number: u64, new_head_sha: String) {
+        if self
+            .retired_shas
+            .get(&pr_number)
+            .is_some_and(|set| set.contains(&new_head_sha))
+        {
+            return;
+        }
         if let Some(prev_head) = self.latest_head.get(&pr_number) {
             if prev_head != &new_head_sha {
                 self.retired_shas
@@ -355,10 +382,9 @@ impl MergeQueueState {
             }
         }
         self.latest_head.insert(pr_number, new_head_sha.clone());
+        self.synced_head.insert(pr_number, new_head_sha.clone());
         if let Some(e) = self.entries.get(&pr_number) {
             if e.head_sha != new_head_sha {
-                let old = e.head_sha.clone();
-                self.retired_shas.entry(pr_number).or_default().insert(old);
                 self.entries.remove(&pr_number);
                 self.batch_epoch += 1;
             }
