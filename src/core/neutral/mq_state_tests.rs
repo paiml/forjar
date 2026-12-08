@@ -326,3 +326,26 @@ fn entry_gate_n23_c25_rejects_every_invalid_case() {
     ];
     assert!(errs.iter().all(|e| !e.to_string().is_empty()));
 }
+
+#[test]
+fn entry_gate_rejects_a_blank_head_even_when_the_receipt_matches_it() {
+    for blank in ["", "  "] {
+        let entry = MqEntry {
+            pr_number: 1,
+            head_sha: blank.into(),
+            priority: MqPriority::Normal,
+            enqueued_seq: 0,
+            pmat_ticket: Some("PMAT-1".into()),
+            receipt: Some(QuorumReceipt {
+                reviewed_sha: blank.into(),
+                lane_models: vec!["a".into(), "b".into(), "c".into()],
+                author_model: "x".into(),
+                waived: false,
+            }),
+        };
+        assert!(matches!(
+            validate_entry_gate(&entry),
+            Err(MqEntryError::StaleReceiptSha { pr: 1, .. })
+        ));
+    }
+}

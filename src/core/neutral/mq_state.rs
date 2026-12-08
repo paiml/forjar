@@ -113,7 +113,8 @@ fn norm_id(raw: &str) -> String {
 /// Validate the merge-queue subset of release gate E (N23 / C-25):
 /// valid `Pmat-Ticket` id (`PMAT-<n>` or `#<n>`), unwaived quorum receipt,
 /// `>= 3` distinct non-empty lane models, non-empty `author_model` excluded
-/// from all lanes (case- and whitespace-normalized), and `reviewed_sha == head_sha`.
+/// from all lanes (case- and whitespace-normalized), and `reviewed_sha == head_sha`
+/// with a non-empty `head_sha`.
 /// Full gate E checks (per-claim judges/refuters, evidence files, override-key scan)
 /// remain enforced at release time.
 pub fn validate_entry_gate(entry: &MqEntry) -> Result<(), MqEntryError> {
@@ -159,7 +160,8 @@ fn validate_receipt(pr: u64, head_sha: &str, r: &QuorumReceipt) -> Result<(), Mq
             model: r.author_model.trim().to_owned(),
         });
     }
-    if r.reviewed_sha != head_sha {
+    // An empty head names no commit, so an equally empty `reviewed_sha` binds nothing.
+    if head_sha.trim().is_empty() || r.reviewed_sha != head_sha {
         return Err(MqEntryError::StaleReceiptSha {
             pr,
             head: head_sha.to_owned(),
