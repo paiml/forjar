@@ -246,8 +246,10 @@ fn resolve_hotfix(
     }
 }
 
-/// Load a sealed journal snapshot iff its BLAKE3 digest is valid AND its state matches the
-/// authoritative rebuild from `ModelGitHub`. Otherwise returns the rebuilt queue with reason.
+/// Rebuild the authoritative queue from `ModelGitHub` and verify `raw_journal` as a consistency
+/// witness. Always returns the freshly rebuilt queue; returns [`RebuildSource::Journal`] iff the
+/// journal's BLAKE3 digest is valid and its payload matches the rebuild, otherwise
+/// [`RebuildSource::RebuiltFromGitHub`] with the divergence reason.
 pub fn load_or_rebuild_journal(
     raw_journal: Option<&str>,
     gh: &ModelGitHub,

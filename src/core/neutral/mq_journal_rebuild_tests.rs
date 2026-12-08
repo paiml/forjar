@@ -31,6 +31,17 @@ fn build_model() -> ModelGitHub {
         .expect("p6");
     gh.add_label("paiml/forjar", p6, QUEUE_LABEL, "dev")
         .expect("l6");
+    // P7: open targeting main with valid ticket but WITHOUT merge-queue label (must be excluded)
+    let p7 = gh
+        .open_pr(
+            "paiml/forjar",
+            "P7 unqueued",
+            &c4,
+            "main",
+            Some("PMAT-1579"),
+        )
+        .expect("p7");
+    gh.add_label("paiml/forjar", p7, "docs", "dev").expect("l7");
     // Second repo emits allow-listed hotfix on the SAME PR number BEFORE forjar's Rogue-Bot
     // event: with first-labeler-wins, deleting `ev.repo != repo` lets paiml/other's
     // arbiter-cop win hotfix_requesters[p1] and flip paiml/forjar PR #1 to hotfix=true!
@@ -80,7 +91,8 @@ fn deleted_corrupt_bad_digest_and_resealed_forgeries_rebuild_identically() {
         .map(|e| (e.pr_number, e.hotfix))
         .collect();
     assert_eq!(order, vec![(3, true), (2, false), (1, false)]);
-    // Padded pmat_ticket on PR #1 is stored trimmed; blank (P4), None (P5), and dev (P6) excluded
+    // Padded pmat_ticket on PR #1 is stored trimmed; blank (P4), None (P5), dev (P6), and
+    // unqueued main PR with valid ticket (P7) are excluded
     assert_eq!(
         expected
             .entries
@@ -93,7 +105,7 @@ fn deleted_corrupt_bad_digest_and_resealed_forgeries_rebuild_identically() {
     assert!(!expected
         .entries
         .iter()
-        .any(|e| matches!(e.pr_number, 4..=6)));
+        .any(|e| matches!(e.pr_number, 4..=7)));
     assert_eq!(expected.hotfix_denials, vec![(1, "rogue-bot".into())]);
 
     let sealed = JournalEnvelope::seal(expected.clone());
@@ -231,7 +243,7 @@ fn base_move_unlabel_relabel_blank_actor_and_error_diagnostics() {
         .iter()
         .map(|p| p.number)
         .collect();
-    assert_eq!(open_nums, vec![1, 3, 4, 5, 6]);
+    assert_eq!(open_nums, vec![1, 3, 4, 5, 6, 7]);
     assert_eq!(
         gh.list_open_prs("paiml/missing").unwrap_err(),
         ModelGitHubError::RepoNotFound("paiml/missing".into())
@@ -360,5 +372,75 @@ fn base_move_unlabel_relabel_blank_actor_and_error_diagnostics() {
     assert_eq!(
         gh_err.to_string(),
         "github model error during rebuild: repo 'paiml/missing' not found"
+    );
+}
+
+#[test]
+fn seal_digest_is_sensitive_to_every_queue_field() {
+    let gh = build_model();
+    let actors = &["arbiter-cop"];
+    let base = rebuild_from_model_github(&gh, "paiml/forjar", "main", actors).expect("rb");
+    let sealed = JournalEnvelope::seal(base.clone());
+    assert!(sealed.verify());
+
+    let mutations: [(&str, Box<dyn Fn(&mut RebuiltQueue)>); 12] = [
+        ("repo", Box::new(|q| q.repo.push('x'))),
+        ("base_ref", Box::new(|q| q.base_ref.push('x'))),
+        ("base_sha", Box::new(|q| q.base_sha.push('x'))),
+        (
+            "entries_len",
+            Box::new(|q| {
+                q.entries.pop();
+            }),
+        ),
+        ("pr_number", Box::new(|q| q.entries[0].pr_number += 1)),
+        ("head_sha", Box::new(|q| q.entries[0].head_sha.push('x'))),
+        (
+            "hotfix",
+            Box::new(|q| q.entries[0].hotfix = !q.entries[0].hotfix),
+        ),
+        ("labeled_seq", Box::new(|q| q.entries[0].labeled_seq += 1)),
+        (
+            "pmat_ticket",
+            Box::new(|q| q.entries[0].pmat_ticket.push('0')),
+        ),
+        (
+            "denials_len",
+            Box::new(|q| {
+                q.hotfix_denials.pop();
+            }),
+        ),
+        ("denial_pr", Box::new(|q| q.hotfix_denials[0].0 += 1)),
+        (
+            "denial_actor",
+            Box::new(|q| q.hotfix_denials[0].1.push('x')),
+        ),
+    ];
+    for (field, mutate) in &mutations {
+        let mut tampered = sealed.clone();
+        mutate(&mut tampered.queue);
+        assert!(
+            !tampered.verify(),
+            "mutating '{field}' without resealing must fail verify()"
+        );
+        let raw = serde_json::to_string(&tampered).expect("ser");
+        let (rebuilt, src) =
+            load_or_rebuild_journal(Some(&raw), &gh, "paiml/forjar", "main", actors).expect("rb");
+        assert_eq!(rebuilt, base);
+        assert!(
+            matches!(src, RebuildSource::RebuiltFromGitHub { ref reason } if reason.contains("digest")),
+            "mutating '{field}' must trigger digest mismatch, got {src:?}"
+        );
+    }
+    // Length-prefix collision guard: moving a byte across adjacent string boundary changes digest
+    let mut boundary_a = base.clone();
+    boundary_a.repo = "ab".into();
+    boundary_a.base_ref = "c".into();
+    let mut boundary_b = base;
+    boundary_b.repo = "a".into();
+    boundary_b.base_ref = "bc".into();
+    assert_ne!(
+        JournalEnvelope::seal(boundary_a).blake3_hex,
+        JournalEnvelope::seal(boundary_b).blake3_hex
     );
 }
