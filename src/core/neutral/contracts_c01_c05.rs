@@ -217,7 +217,7 @@ pub fn verify_c04(deliveries: &[KeyedDelivery]) -> Result<(), ContractViolation>
 fn verify_ack_configs(configs: &[AckConfig]) -> Result<(), ContractViolation> {
     for c in configs {
         let min = c.consumer_timeout_s.checked_mul(6);
-        let ok = c.consumer_timeout_s > 0 && !min.is_none_or(|m| c.ack_timeout_s < m);
+        let ok = c.consumer_timeout_s > 0 && min.is_some_and(|m| c.ack_timeout_s >= m);
         ensure(ok, ContractId::C05, || {
             format!(
                 "{}: ack {} < 6*{}",
