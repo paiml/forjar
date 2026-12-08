@@ -234,3 +234,7 @@ pub fn plan(s: &Snapshot, c: &Caps) -> Result<Vec<Action>, PlanError> {
 #[cfg(test)]
 #[path = "pool_plan_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "pool_plan_tests_review.rs"]
+mod tests_review;
