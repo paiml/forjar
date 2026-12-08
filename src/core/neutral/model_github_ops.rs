@@ -226,7 +226,7 @@ impl ModelGitHub {
         Ok(())
     }
 
-    /// List open PRs in `repo` in deterministic PR-number order.
+    /// List open PRs in `repo` in deterministic ascending PR-number order (backed by `BTreeMap`).
     pub fn list_open_prs(&self, repo: &str) -> ModelResult<Vec<&ModelPr>> {
         let st = self
             .repos

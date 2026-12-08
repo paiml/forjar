@@ -29,6 +29,25 @@ fn build_model() -> ModelGitHub {
             Some("PMAT-1579"),
         )
         .expect("p5");
+    // P6: open with merge-queue + ticket targeting non-main branch "dev" (must be excluded)
+    gh.create_branch("tok-merge", "paiml/forjar", "dev", "base0")
+        .expect("dev");
+    let p6 = gh
+        .open_pr("paiml/forjar", "P6 dev", &c4, "dev", Some("PMAT-1579"))
+        .expect("p6");
+    gh.add_label("paiml/forjar", p6, QUEUE_LABEL, "dev")
+        .expect("l6");
+    // Second repo where allow-listed arbiter-cop labels PR #1 hotfix (must NOT leak into paiml/forjar)
+    gh.init_repo("paiml/other", "main", "other0")
+        .expect("other");
+    let oc1 = gh
+        .create_commit("paiml/other", "other0", "op1")
+        .expect("oc1");
+    let op1 = gh
+        .open_pr("paiml/other", "OP1", &oc1, "main", Some("PMAT-1579"))
+        .expect("op1");
+    gh.add_label("paiml/other", op1, HOTFIX_LABEL, "arbiter-cop")
+        .expect("oh1");
     gh.add_label("paiml/forjar", p2, QUEUE_LABEL, "dev")
         .expect("l2");
     gh.add_label("paiml/forjar", p1, QUEUE_LABEL, "dev")
@@ -185,12 +204,45 @@ fn base_move_unlabel_relabel_blank_actor_and_error_diagnostics() {
         vec![1, 3]
     );
 
+    // list_open_prs ascending PR-number order and RepoNotFound on missing repo
+    let open_nums: Vec<u64> = gh
+        .list_open_prs("paiml/forjar")
+        .expect("list")
+        .iter()
+        .map(|p| p.number)
+        .collect();
+    assert_eq!(open_nums, vec![1, 3, 4, 5, 6]);
+    assert_eq!(
+        gh.list_open_prs("paiml/missing").unwrap_err(),
+        ModelGitHubError::RepoNotFound("paiml/missing".into())
+    );
+    assert_eq!(
+        gh.remove_label("paiml/missing", 1, QUEUE_LABEL, "dev")
+            .unwrap_err(),
+        ModelGitHubError::RepoNotFound("paiml/missing".into())
+    );
+
+    // Direct verification of pull_request.unlabeled cleanup in index_label_events
+    gh.remove_label("paiml/forjar", 3, HOTFIX_LABEL, "arbiter-cop")
+        .expect("unhotfix-final");
+    gh.remove_label("paiml/forjar", 3, QUEUE_LABEL, "dev")
+        .expect("unqueue-final");
+    let (q_seqs, hf_reqs) = index_label_events(&gh, "paiml/forjar");
+    assert!(!q_seqs.contains_key(&3));
+    assert!(!hf_reqs.contains_key(&3));
+
     assert!(matches!(
         rebuild_from_model_github(&gh, "paiml/missing", "main", actors),
         Err(RebuildError::GitHub(ModelGitHubError::RepoNotFound(_)))
     ));
     let gh_err = RebuildError::GitHub(ModelGitHubError::RepoNotFound("paiml/missing".into()));
-    assert!(gh_err.to_string().contains("paiml/missing"));
+    assert_eq!(
+        gh_err.to_string(),
+        "github model error during rebuild: repo 'paiml/missing' not found"
+    );
     let ser_err = RebuildError::Serialize("corrupt payload".into());
-    assert!(ser_err.to_string().contains("corrupt payload"));
+    assert_eq!(
+        ser_err.to_string(),
+        "journal serialization error: corrupt payload"
+    );
 }

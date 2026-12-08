@@ -128,6 +128,8 @@ pub fn rebuild_from_model_github(
             &allowed,
             &mut hotfix_denials,
         );
+        // PRs labeled before the event log began have no recorded labeled_seq; default to
+        // u64::MAX so they sort deterministically after logged entries (tie-broken by pr_number).
         let labeled_seq = queue_seqs.get(&pr.number).copied().unwrap_or(u64::MAX);
         entries.push(RebuiltEntry {
             pr_number: pr.number,
