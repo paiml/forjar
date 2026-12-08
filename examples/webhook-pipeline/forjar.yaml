@@ -24,7 +24,7 @@ resources:
     machine: localhost
     queue_name: webhook-events
     queue_ordered: true
-    queue_dedup: message_id
+    queue_dedup: delivery_id
     queue_dead_letter: webhook-dlq
     queue_max_deliveries: 3
   webhook-receiver:
@@ -40,3 +40,24 @@ resources:
     fn_collector: sidecar
     fn_envelope: trimmed
     fn_endpoint: {public: true, verify: github_hmac_sha256, verify_secret: fleet/github-webhook-secret, max_body_kb: 512}
+  consumer-id:
+    type: service_identity
+    provider: local
+    machine: localhost
+    identity_name: webhook-consumer
+    identity_for: function
+    identity_grants:
+      - {to: webhook-logs, verbs: [write]}
+      - {to: webhook-events, verbs: [receive, ack]}
+      - {to: webhook-dlq, verbs: [receive, ack]}
+  webhook-consumer:
+    type: function
+    provider: local
+    machine: localhost
+    fn_name: webhook-consumer
+    fn_memory_mb: 256
+    fn_timeout_s: 30
+    fn_identity: consumer-id
+    fn_log_sink: webhook-logs
+    fn_tracing: true
+    fn_collector: sidecar

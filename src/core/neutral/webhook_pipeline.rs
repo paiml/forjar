@@ -74,12 +74,22 @@ impl From<WebhookPipelineError> for ForjarError {
     }
 }
 
-/// Configuration for the webhook receiver endpoint.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Configuration for the webhook receiver endpoint (`secret` redacted in `Debug`).
+#[derive(Clone, PartialEq, Eq)]
 pub struct ReceiverConfig {
     pub secret: String,
     pub max_body_bytes: usize,
     pub queue_name: String,
+}
+
+impl fmt::Debug for ReceiverConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ReceiverConfig")
+            .field("secret", &"<redacted>")
+            .field("max_body_bytes", &self.max_body_bytes)
+            .field("queue_name", &self.queue_name)
+            .finish()
+    }
 }
 
 /// Upstream client used by the consumer to refetch full event details.
@@ -137,8 +147,8 @@ pub fn receive_webhook(
     now_ms: u64,
     queue: &mut LocalQueueBroker,
 ) -> Result<TrimmedEnvelope, WebhookPipelineError> {
-    if cfg.max_body_bytes > 0 && body.len() > cfg.max_body_bytes {
-        return Err(invalid("body too large"));
+    if cfg.max_body_bytes == 0 || body.len() > cfg.max_body_bytes {
+        return Err(invalid("body exceeds max_body_bytes or limit is zero"));
     }
     let sig =
         hdr(headers, "x-hub-signature-256").ok_or(WebhookPipelineError::UnauthorizedSignature)?;
@@ -182,8 +192,13 @@ pub fn consume_one(
     let Some(msg) = queue.receive(queue_name, 1, now_s)?.pop() else {
         return Ok(ConsumeOutcome::Idle);
     };
-    let env: TrimmedEnvelope =
-        serde_json::from_str(&msg.body).map_err(|e| invalid(e.to_string()))?;
+    let env: TrimmedEnvelope = match serde_json::from_str(&msg.body) {
+        Ok(env) => env,
+        Err(e) => {
+            queue.nack(queue_name, &msg.receipt_handle, now_s)?;
+            return Err(invalid(e.to_string()));
+        }
+    };
     let fetched = if msg.receive_count > max_receive_count {
         Err(WebhookPipelineError::RefetchFailed(
             "receive limit exceeded".into(),
@@ -238,7 +253,9 @@ fn parse_repo_and_pr(body: &[u8]) -> Result<(String, Option<u64>), WebhookPipeli
     }
     let repo = val["repository"]["full_name"]
         .as_str()
-        .unwrap_or("unknown")
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| invalid("missing repository.full_name"))?
         .into();
     let pr = val["number"]
         .as_u64()
@@ -336,5 +353,59 @@ mod tests {
         let ok = consume_one(&mut q, Q, &rf, 3_011_000, 3).expect("ok");
         assert!(matches!(ok, O::Handled(_, p) if p["ok"] == true));
         assert_eq!(q.stats(Q, 3_011).expect("empty").total, 0);
+    }
+
+    #[test]
+    fn validation_errors_malformed_nack_and_redacted_debug() {
+        let (mut q, mut c) = setup();
+        assert!(!format!("{c:?}").contains(TEST_WEBHOOK_SECRET));
+        let f = fx(TEST_WEBHOOK_SECRET);
+        c.max_body_bytes = 0;
+        assert_eq!(
+            receive_webhook(&c, &f.headers, f.body.as_bytes(), 1, &mut q)
+                .unwrap_err()
+                .http_status(),
+            400
+        );
+        c.max_body_bytes = 4;
+        assert_eq!(
+            receive_webhook(&c, &f.headers, f.body.as_bytes(), 1, &mut q)
+                .unwrap_err()
+                .http_status(),
+            400
+        );
+        c.max_body_bytes = 64 * 1024;
+        let mut no_ev = f.clone();
+        no_ev.headers.remove("x-github-event");
+        assert!(matches!(
+            receive_webhook(&c, &no_ev.headers, no_ev.body.as_bytes(), 1, &mut q),
+            Err(E::InvalidPayload(_))
+        ));
+        assert!(parse_repo_and_pr(b"[]").is_err());
+        assert!(parse_repo_and_pr(b"{}").is_err());
+        // Malformed message on queue must be nacked (not leaked in-flight)
+        q.send(
+            Q,
+            SendRequest::new("not-json")
+                .with_group("g")
+                .with_dedup("bad"),
+            1,
+        )
+        .expect("s");
+        let rf = FakeRefetchClient::default();
+        assert!(consume_one(&mut q, Q, &rf, 2_000, 0).is_err());
+        assert!(consume_one(&mut q, Q, &rf, 2_000, 3).is_err());
+        assert_eq!(q.stats(Q, 2).expect("st").in_flight, 0);
+        assert_eq!(
+            replay_dlq_one(&mut q, DLQ, Q, 3_000)
+                .expect("empty")
+                .replayed,
+            0
+        );
+        assert_eq!(E::QueueError("q".into()).http_status(), 500);
+        let rf_err = E::RefetchFailed("boom".into());
+        assert_eq!(rf_err.http_status(), 502);
+        assert!(ForjarError::from(rf_err).to_string().contains("boom"));
+        assert!(rf.refetch("paiml/forjar", "missing").is_err());
     }
 }
