@@ -23,6 +23,7 @@ pub mod mq_rollout_gate;
 pub mod mq_speculation;
 pub mod mq_state;
 pub mod mq_state_types;
+pub mod mq_train_workflow;
 pub mod redelivery;
 pub mod rollback;
 pub mod scaffold;
