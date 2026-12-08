@@ -213,13 +213,11 @@ pub struct RepoCiMetrics {
     pub pr_failure_rate: f64,
 }
 
-/// Compute §8.2 upper-bound merges/hour/repo for parallel-prefix bisect (`b >= 1`, `d >= 1`).
+/// Compute §8.2 upper-bound merges/hour/repo for parallel-prefix bisect (`T > 0`, `f in [0, 1)`).
 pub fn parallel_prefix_merges_per_hour(m: &RepoCiMetrics, batch_size: u32, depth: u32) -> f64 {
     if !m.check_wall_minutes.is_finite()
         || m.check_wall_minutes <= 0.0
         || !(0.0..1.0).contains(&m.pr_failure_rate)
-        || batch_size == 0
-        || depth == 0
     {
         return 0.0;
     }
@@ -280,12 +278,23 @@ mod tests {
         };
         let rate = parallel_prefix_merges_per_hour(&m, 8, 1);
         assert!((rate - 22.7).abs() < 0.2, "got {rate}");
-        assert_eq!(parallel_prefix_merges_per_hour(&m, 0, 1), 0.0);
-        let nan_m = RepoCiMetrics {
-            check_wall_minutes: f64::NAN,
-            ..m
-        };
-        assert_eq!(parallel_prefix_merges_per_hour(&nan_m, 8, 1), 0.0);
+        for (t, f, b, d) in [
+            (0.0, 0.05, 8, 1),
+            (-1.0, 0.05, 8, 1),
+            (f64::NAN, 0.05, 8, 1),
+            (f64::INFINITY, 0.05, 8, 1),
+            (15.0, 1.0, 8, 1),
+            (15.0, -0.1, 8, 1),
+            (15.0, 0.05, 0, 1),
+            (15.0, 0.05, 8, 0),
+        ] {
+            let bad = RepoCiMetrics {
+                repo: "r".into(),
+                check_wall_minutes: t,
+                pr_failure_rate: f,
+            };
+            assert_eq!(parallel_prefix_merges_per_hour(&bad, b, d), 0.0);
+        }
         // Contradictory multi-valued scalar fields must fail MaxCount(1)
         for &(iri, pred, extra, dt) in &[
             (N18_IRI, "checkTimeoutSeconds", "60", XSD_INTEGER),
@@ -305,7 +314,11 @@ mod tests {
     fn each_shape_n18_n23_rejects_bad_fixture() {
         let cases: &[(&str, &str, &str, &str)] = &[
             (N18_IRI, "checkTimeoutSeconds", "9999", XSD_INTEGER),
+            (N18_IRI, "checkTimeoutSeconds", "60", XSD_STRING),
             (N19_IRI, "batchMax", "32", XSD_INTEGER),
+            (N19_IRI, "batchMax", "8", XSD_STRING),
+            (N19_IRI, "speculationDepth", "5", XSD_INTEGER),
+            (N19_IRI, "speculationDepth", "2", XSD_STRING),
             (N20_IRI, "method", "squash", XSD_STRING),
             (N21_IRI, "pollIntervalSeconds", "30", XSD_INTEGER),
             (N22_IRI, "hotfixActors", "rogue-bot", XSD_STRING),
