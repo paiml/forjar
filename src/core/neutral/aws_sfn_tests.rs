@@ -9,26 +9,28 @@ fn wf(t: u32, cls: &str) -> WorkflowModel {
 
 #[test]
 fn golden_deterministic_asl_and_validation() {
-    let asl = render_asl(&wf(30, "durable")).unwrap();
-    let f = &asl["States"]["fanout"]["Branches"][0];
-    let n = &f["States"]["fanout::notify"];
-    assert_eq!(f["StartAt"], "fanout::notify");
-    assert_eq!(
-        n["Resource"],
-        "arn:aws:states:::lambda:invoke.waitForTaskToken"
-    );
-    assert_eq!(n["Parameters"]["Payload"]["TaskToken.$"], "$$.Task.Token");
-    assert_eq!(
-        asl["States"]["dispatch"]["Resource"],
-        "arn:aws:states:::lambda:invoke"
-    );
-    assert!(render_asl(&wf(30, "short")).is_err());
+    let got = serde_json::to_string(&render_asl(&wf(30, "durable")).unwrap()).unwrap();
+    let expected = r#"{"Comment":"forjar: router","StartAt":"dispatch","States":{"delay":{"Next":"done","Seconds":5,"Type":"Wait"},"dispatch":{"Catch":[{"ErrorEquals":["States.ALL"],"Next":"dlq"}],"Next":"route","OutputPath":"$.Payload","Parameters":{"FunctionName":"dispatch","Payload.$":"$"},"Resource":"arn:aws:states:::lambda:invoke","Retry":[{"BackoffRate":2.0,"ErrorEquals":["States.ALL"],"IntervalSeconds":2,"MaxAttempts":3}],"TimeoutSeconds":30,"Type":"Task"},"dlq":{"End":true,"Type":"Pass"},"done":{"End":true,"Type":"Pass"},"fanout":{"Branches":[{"StartAt":"fanout::notify","States":{"fanout::notify":{"End":true,"Parameters":{"FunctionName":"notify","Payload":{"TaskToken.$":"$$.Task.Token","input.$":"$"}},"Resource":"arn:aws:states:::lambda:invoke.waitForTaskToken","Type":"Task"}}}],"Next":"done","Type":"Parallel"},"route":{"Choices":[{"Next":"fanout","StringEquals":"fanout","Variable":"$.branch"},{"Next":"delay","StringEquals":"delay","Variable":"$.branch"}],"Default":"done","Type":"Choice"}},"TimeoutSeconds":300}"#;
+    assert_eq!(got, expected);
+    assert!(matches!(
+        render_asl(&wf(30, "short")),
+        Err(SfnError::InvalidWorkflow(m)) if m.to_lowercase().contains("durable")
+    ));
     let mut bw = wf(30, "durable");
     bw.steps.get_mut("delay").unwrap().timeout_s = None;
-    assert!(render_asl(&bw).is_err());
+    assert!(matches!(
+        render_asl(&bw),
+        Err(SfnError::InvalidWorkflow(m)) if m.contains("timeout_s")
+    ));
+    let mut bad_branch = wf(30, "durable");
+    bad_branch.steps.get_mut("notify").unwrap().catch = Some("dlq".into());
+    assert!(matches!(
+        render_asl(&bad_branch),
+        Err(SfnError::InvalidWorkflow(m)) if m.contains("branch scope")
+    ));
     let mut bs = wf(30, "durable");
     bs.start = "missing".into();
-    assert!(render_asl(&bs).is_err());
+    assert!(matches!(render_asl(&bs), Err(SfnError::InvalidWorkflow(_))));
 }
 
 #[test]
@@ -44,9 +46,10 @@ fn pointer_last_role_drift_revert_and_errors() {
                 .ok_or_else(|| SfnError::CheckFailed("bad".into()))
         })
     };
-    assert!(
-        apply_sfn_pointer_last(&api, "", r1_arn, "live", &wf(30, "durable"), |_| Ok(())).is_err()
-    );
+    assert!(matches!(
+        apply_sfn_pointer_last(&api, "", r1_arn, "live", &wf(30, "durable"), |_| Ok(())),
+        Err(SfnError::InvalidWorkflow(_))
+    ));
     let a = go(&wf(30, "durable"), r1_arn, true).unwrap();
     assert_eq!((a.action, a.version, a.writes), (PlanAction::Create, 1, 3));
     assert_eq!(
@@ -55,6 +58,14 @@ fn pointer_last_role_drift_revert_and_errors() {
     );
     let b = go(&wf(30, "durable"), r2_arn, true).unwrap();
     assert_eq!((b.action, b.version), (PlanAction::Update, 2));
+    // Out-of-band drift (definition mutated while stored hash stays stale) must trigger Update
+    let mut drifted = api.describe_state_machine("router").unwrap().unwrap();
+    drifted.definition = "{}".into();
+    api.update_state_machine(&drifted).unwrap();
+    assert_eq!(
+        go(&wf(30, "durable"), r2_arn, true).unwrap().action,
+        PlanAction::Update
+    );
     let ver = || {
         api.get_alias(&a.state_machine_arn, "live")
             .unwrap()

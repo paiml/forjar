@@ -101,12 +101,27 @@ fn machine_type_for(wf_class: &str) -> SfnResult<&'static str> {
     }
 }
 
+fn compute_hash(mtype: &str, role: &str, def: &str) -> String {
+    blake3::hash(format!("{mtype}\0{role}\0{def}").as_bytes())
+        .to_hex()
+        .to_string()
+}
+
 /// Render a validated [`WorkflowModel`] into canonical AWS Step Functions ASL JSON.
 pub fn render_asl(workflow: &WorkflowModel) -> SfnResult<Value> {
     validate_workflow_model(workflow)?;
     let mtype = machine_type_for(&workflow.wf_class)?;
+    let branch_owned: std::collections::BTreeSet<&str> = workflow
+        .steps
+        .values()
+        .filter(|s| K::parse(&s.kind) == Some(K::Parallel))
+        .flat_map(|s| s.branches.iter().map(String::as_str))
+        .collect();
     let mut states = Obj::new();
     for (name, step) in &workflow.steps {
+        if branch_owned.contains(name.as_str()) {
+            continue;
+        }
         states.insert(
             name.clone(),
             render_step(name, step, &workflow.steps, mtype, false)?,
@@ -179,6 +194,15 @@ fn parallel_obj(
         let target = all
             .get(b)
             .ok_or_else(|| SfnError::InvalidWorkflow(format!("missing branch '{b}'")))?;
+        let bad_next = target
+            .next
+            .as_deref()
+            .is_some_and(|n| Some(n) != step.next.as_deref());
+        if bad_next || target.catch.is_some() || K::parse(&target.kind) == Some(K::Choice) {
+            return Err(SfnError::InvalidWorkflow(format!(
+                "parallel branch '{b}' cannot jump outside branch scope"
+            )));
+        }
         let scoped = format!("{parent}::{b}");
         let body = render_step(b, target, all, mtype, true)?;
         let mut st = Obj::new();
@@ -217,6 +241,9 @@ fn task_obj(name: &str, step: &ModelStep, cb: bool, mtype: &str) -> SfnResult<Ob
         ("Resource", json!(res)),
         ("Parameters", params),
     ]);
+    if !cb {
+        s.insert("OutputPath".into(), json!("$.Payload"));
+    }
     if let Some(t) = step.timeout_s {
         s.insert("TimeoutSeconds".into(), json!(t));
     }
@@ -341,8 +368,7 @@ fn build_desired(name: &str, role: &str, wf: &WorkflowModel) -> SfnResult<SfnSta
     let mtype = machine_type_for(&wf.wf_class)?;
     let def = serde_json::to_string(&render_asl(wf)?)
         .map_err(|e| SfnError::Serialization(e.to_string()))?;
-    let key = format!("{mtype}\n{role}\n{def}");
-    let hash = blake3::hash(key.as_bytes()).to_hex().to_string();
+    let hash = compute_hash(mtype, role, &def);
     Ok(SfnStateMachine {
         name: name.into(),
         arn: String::new(),
@@ -371,10 +397,17 @@ pub fn apply_sfn_pointer_last(
     let mut desired = build_desired(name, role_arn, workflow)?;
     let existing = api.describe_state_machine(name)?;
     if let Some(sm) = &existing {
+        if sm.machine_type != desired.machine_type {
+            return Err(SfnError::ImmutableTypeChange {
+                existing: sm.machine_type.clone(),
+                desired: desired.machine_type.clone(),
+            });
+        }
+        let observed_hash = compute_hash(&sm.machine_type, &sm.role_arn, &sm.definition);
         let alias_ok = api
             .get_alias(&sm.arn, alias_name)?
             .filter(|a| a.definition_hash == desired.definition_hash);
-        if sm.definition_hash == desired.definition_hash {
+        if observed_hash == desired.definition_hash {
             if let Some(al) = alias_ok {
                 return Ok(SfnApplyResult {
                     action: PlanAction::NoOp,
