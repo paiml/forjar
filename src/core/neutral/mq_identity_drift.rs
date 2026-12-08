@@ -260,12 +260,12 @@ fn check_app_permissions(
 }
 
 fn is_expected_merge_app(spec: &BranchProtectionSpec, actor: &BypassActor) -> bool {
-    let slug_norm = spec.merge_app.app_slug.trim().to_ascii_lowercase();
-    !slug_norm.is_empty()
+    let slug_norm = spec.merge_app.app_slug.to_ascii_lowercase();
+    !spec.merge_app.app_slug.trim().is_empty()
         && spec.merge_app.app_id != 0
         && actor.kind == BypassActorKind::App
         && actor.actor_id == spec.merge_app.app_id
-        && actor.slug.trim().to_ascii_lowercase() == slug_norm
+        && actor.slug.to_ascii_lowercase() == slug_norm
 }
 
 fn check_bypass_actors(

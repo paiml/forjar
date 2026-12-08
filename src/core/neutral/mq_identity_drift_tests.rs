@@ -4,7 +4,7 @@ fn merge_actor() -> BypassActor {
     BypassActor {
         kind: BypassActorKind::App,
         actor_id: 9001,
-        slug: " Forjar-Merge-App ".into(),
+        slug: "Forjar-Merge-App".into(),
     }
 }
 
@@ -156,25 +156,27 @@ fn same_slug_app_with_different_id_is_rejected() {
 #[test]
 fn same_id_app_with_different_slug_is_rejected() {
     let (spec, mut obs) = fixture();
-    let wrong_slug = BypassActor {
-        kind: BypassActorKind::App,
-        actor_id: 9001,
-        slug: "rogue-merge-app".into(),
-    };
-    obs.bypass_actors = [wrong_slug.clone()].into_iter().collect();
-    assert_eq!(
-        detect_branch_protection_drift(&spec, &obs),
-        vec![
-            D::UnauthorizedBypassActor {
-                repo: "paiml/forjar".into(),
-                actor: wrong_slug,
-            },
-            D::MissingMergeAppBypass {
-                repo: "paiml/forjar".into(),
-                app_slug: "forjar-merge-app".into(),
-            },
-        ]
-    );
+    for bad_slug in ["rogue-merge-app", " Forjar-Merge-App "] {
+        let wrong_slug = BypassActor {
+            kind: BypassActorKind::App,
+            actor_id: 9001,
+            slug: bad_slug.into(),
+        };
+        obs.bypass_actors = [wrong_slug.clone()].into_iter().collect();
+        assert_eq!(
+            detect_branch_protection_drift(&spec, &obs),
+            vec![
+                D::UnauthorizedBypassActor {
+                    repo: "paiml/forjar".into(),
+                    actor: wrong_slug,
+                },
+                D::MissingMergeAppBypass {
+                    repo: "paiml/forjar".into(),
+                    app_slug: "forjar-merge-app".into(),
+                },
+            ]
+        );
+    }
 }
 
 #[test]
