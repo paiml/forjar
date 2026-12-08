@@ -1,6 +1,7 @@
 //! FJ-SERVERLESS-001 M07: head-moved invalidation (C-18), external base-move invalidation,
 //! bounded flake retry, and bounded speculative batching (`speculation_depth` in `1..=4`, N19),
-//! verified with injected head-moved events at every pipeline step.
+//! verified with injected head-moved events across `Formed`, `Testing`, `ReadyToPush`,
+//! post-`RetryFlake` `Testing`, and non-front speculative batches.
 
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -50,6 +51,10 @@ pub enum TrainAction {
     },
     InvalidatedBatches {
         batch_ids: Vec<u64>,
+    },
+    LiveHeadsCapacityExceeded {
+        pr_number: u64,
+        cap: usize,
     },
     NoOp,
 }
@@ -208,9 +213,13 @@ impl SpeculativeTrain {
                 break;
             };
             let evicted = self.batches.remove(idx);
-            for (pr, _) in evicted.prs {
-                if !self.pr_in_any_batch(pr) {
-                    self.live_heads.remove(&pr);
+            // Only clear live_heads for completed (merged) batches; invalidated open PRs
+            // keep their recorded live head so C-18 stale-SHA rejection survives history eviction.
+            if evicted.completed {
+                for (pr, _) in evicted.prs {
+                    if !self.pr_in_any_batch(pr) {
+                        self.live_heads.remove(&pr);
+                    }
                 }
             }
         }
@@ -335,7 +344,10 @@ impl SpeculativeTrain {
             return TrainAction::NoOp;
         }
         if !self.live_heads.contains_key(&pr_number) && self.live_heads.len() >= MAX_LIVE_HEADS {
-            return TrainAction::NoOp;
+            return TrainAction::LiveHeadsCapacityExceeded {
+                pr_number,
+                cap: MAX_LIVE_HEADS,
+            };
         }
         self.live_heads.insert(pr_number, new_sha);
         let first_hit = self

@@ -270,7 +270,7 @@ fn blank_shas_zero_flake_retries_not_pushable_and_pruning_are_enforced() {
     // Inactive PR can be pruned after invalidation
     assert!(train.prune_pr(1));
 
-    // Rescheduling a completed PR is rejected (PrAlreadyCompleted) while an invalidated PR succeeds
+    // Rescheduling a completed PR is rejected (PrAlreadyCompleted)
     let mut completed_chk = SpeculativeTrain::new(2, 0).expect("chk");
     let c1 = completed_chk
         .schedule_batch("base0", vec![(42, "s42".into())])
@@ -284,35 +284,120 @@ fn blank_shas_zero_flake_retries_not_pushable_and_pruning_are_enforced() {
         Err(SpeculationError::PrAlreadyCompleted(42))
     );
 
-    // History pruning bounds retained batches at MAX_RETAINED_BATCHES and clears evicted live_heads
+    // Head-moved during post-RetryFlake Testing phase and on non-front Formed/Testing batches
+    for non_front_phase in [BatchPhase::Formed, BatchPhase::Testing] {
+        let mut nf = SpeculativeTrain::new(3, 1).expect("nf");
+        let f1 = nf.schedule_batch("b0", vec![(1, "s1".into())]).expect("f1");
+        let f2 = nf.schedule_batch("f1", vec![(2, "s2".into())]).expect("f2");
+        let f3 = nf.schedule_batch("f2", vec![(3, "s3".into())]).expect("f3");
+        nf.set_phase(f1, BatchPhase::ReadyToPush).expect("r1");
+        nf.set_phase(f2, non_front_phase).expect("p2");
+        assert_eq!(
+            nf.on_head_moved(2, "s2-v2"),
+            TrainAction::InvalidatedBatches {
+                batch_ids: vec![f2, f3],
+            }
+        );
+        assert!(nf.can_push(f1).expect("f1-ok"));
+    }
+    let mut rf = SpeculativeTrain::new(2, 1).expect("rf");
+    let r1 = rf.schedule_batch("b0", vec![(1, "s1".into())]).expect("r1");
+    let r2 = rf.schedule_batch("r1", vec![(2, "s2".into())]).expect("r2");
+    rf.set_phase(r1, BatchPhase::ReadyToPush).expect("r1-rdy");
+    assert_eq!(
+        rf.on_batch_red(r1),
+        Ok(TrainAction::RetryFlake {
+            batch_id: r1,
+            attempt: 1,
+        })
+    );
+    assert_eq!(
+        rf.on_head_moved(1, "s1-after-retry"),
+        TrainAction::InvalidatedBatches {
+            batch_ids: vec![r1, r2],
+        }
+    );
+
+    // History pruning bounds retained batches, frees completed live_heads, AND preserves
+    // invalidated open PR live_heads so C-18 stale-SHA rejection survives history eviction
     let mut hist = SpeculativeTrain::new(1, 0).expect("hist");
-    for i in 1..=((MAX_RETAINED_BATCHES as u64) + 5) {
+    let inv = hist
+        .schedule_batch("base", vec![(1, "s1-old".into())])
+        .expect("inv");
+    assert_eq!(
+        hist.on_head_moved(1, "s1-new"),
+        TrainAction::InvalidatedBatches {
+            batch_ids: vec![inv],
+        }
+    );
+    for i in 2..=((MAX_RETAINED_BATCHES as u64) + 6) {
         let id = hist
             .schedule_batch("base", vec![(i, format!("s{i}"))])
             .expect("sched-hist");
         hist.set_phase(id, BatchPhase::ReadyToPush).expect("rdy");
         hist.complete_batch(id).expect("done");
     }
-    assert_eq!(hist.can_push(1), Err(SpeculationError::BatchNotFound(1)));
-    assert_eq!(hist.live_heads_len(), MAX_RETAINED_BATCHES);
+    assert_eq!(
+        hist.can_push(inv),
+        Err(SpeculationError::BatchNotFound(inv))
+    );
+    // PR #1's invalidated batch was evicted, yet its newer live head survived -> s1-old rejected
+    assert_eq!(
+        hist.schedule_batch("base", vec![(1, "s1-old".into())]),
+        Err(SpeculationError::StaleHead {
+            pr: 1,
+            submitted: "s1-old".into(),
+            live: "s1-new".into(),
+        })
+    );
+    // Completed batches' evicted PRs were cleared: retained completed (256) + open PR #1 = 257
+    assert_eq!(hist.live_heads_len(), MAX_RETAINED_BATCHES + 1);
 
-    // live_heads is strictly bounded at MAX_LIVE_HEADS across on_head_moved and schedule_batch
+    // live_heads is bounded at MAX_LIVE_HEADS: active tracked PRs STILL invalidate when full,
+    // while untracked PRs return explicit LiveHeadsCapacityExceeded (never silent NoOp)
     let mut bounded = SpeculativeTrain::new(1, 0).expect("bounded");
-    for i in 1..=((MAX_LIVE_HEADS as u64) + 10) {
+    let active_id = bounded
+        .schedule_batch("base", vec![(1, "sha-1".into())])
+        .expect("active-1");
+    bounded
+        .set_phase(active_id, BatchPhase::ReadyToPush)
+        .expect("rdy-1");
+    for i in 2..=(MAX_LIVE_HEADS as u64) {
         assert_eq!(
             bounded.on_head_moved(i, format!("sha-{i}")),
             TrainAction::NoOp
         );
     }
     assert_eq!(bounded.live_heads_len(), MAX_LIVE_HEADS);
+    // Untracked PR beyond cap signals LiveHeadsCapacityExceeded (not silent NoOp)
+    let over_pr = (MAX_LIVE_HEADS as u64) + 1;
     assert_eq!(
-        bounded.schedule_batch("base", vec![((MAX_LIVE_HEADS as u64) + 99, "s".into())]),
+        bounded.on_head_moved(over_pr, "sha-over"),
+        TrainAction::LiveHeadsCapacityExceeded {
+            pr_number: over_pr,
+            cap: MAX_LIVE_HEADS,
+        }
+    );
+    assert_eq!(
+        bounded.schedule_batch("base", vec![(over_pr, "s".into())]),
+        Err(SpeculationError::DepthCapReached { cap: 1 })
+    );
+    // Moving the head of ALREADY-TRACKED active PR #1 while map is full MUST still invalidate!
+    assert_eq!(
+        bounded.on_head_moved(1, "sha-1-v2"),
+        TrainAction::InvalidatedBatches {
+            batch_ids: vec![active_id],
+        }
+    );
+    assert!(!bounded.can_push(active_id).expect("inv-active"));
+    assert_eq!(
+        bounded.schedule_batch("base", vec![(over_pr, "s".into())]),
         Err(SpeculationError::LiveHeadsCapReached {
             cap: MAX_LIVE_HEADS,
         })
     );
-    assert!(bounded.prune_pr(1));
+    assert!(bounded.prune_pr(2));
     assert!(bounded
-        .schedule_batch("base", vec![((MAX_LIVE_HEADS as u64) + 99, "s".into())])
+        .schedule_batch("base", vec![(over_pr, "s".into())])
         .is_ok());
 }
