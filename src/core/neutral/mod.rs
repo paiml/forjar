@@ -14,6 +14,7 @@ pub mod scaffold;
 pub mod sdk_adapter;
 pub mod seam;
 pub mod trace_context;
+pub mod webhook_pipeline;
 pub mod workflow_model;
 
 use crate::core::error::ForjarError;
