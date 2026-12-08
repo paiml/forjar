@@ -1,6 +1,7 @@
 //! FJ-SERVERLESS-001 W02: neutral `Provider` trait, capabilities, expansion, and `FakeProvider`.
 
 pub mod aws_iam_role;
+pub mod aws_lambda_adapter;
 pub mod aws_log_queue;
 pub mod canary_andon;
 pub mod contract;
