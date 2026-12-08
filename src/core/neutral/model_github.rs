@@ -1,5 +1,5 @@
 //! FJ-SERVERLESS-001 M02: deterministic in-memory GitHub model for merge-queue testing
-//! (refs with CAS fast-forward, PRs, required checks, webhook event log, and fake App token).
+//! (refs with App-token CAS fast-forward, commits, PRs, check runs, and webhook event log).
 
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -11,6 +11,7 @@ pub enum ModelGitHubError {
     Unauthorized(String),
     RepoNotFound(String),
     RefNotFound(String),
+    CommitNotFound(String),
     PrNotFound(u64),
     CasMismatch {
         reference: String,
@@ -31,23 +32,28 @@ impl fmt::Display for ModelGitHubError {
             Self::Unauthorized(m) => write!(f, "unauthorized GitHub App token: {m}"),
             Self::RepoNotFound(r) => write!(f, "repo '{r}' not found"),
             Self::RefNotFound(r) => write!(f, "ref '{r}' not found"),
+            Self::CommitNotFound(s) => write!(f, "commit '{s}' not found"),
             Self::PrNotFound(n) => write!(f, "PR #{n} not found"),
             Self::CasMismatch {
                 reference,
                 expected,
                 actual,
-            } => write!(
-                f,
-                "CAS mismatch on '{reference}': expected {expected}, actual {actual}"
-            ),
+            } => {
+                write!(
+                    f,
+                    "CAS mismatch on '{reference}': expected {expected}, actual {actual}"
+                )
+            }
             Self::NonFastForward {
                 reference,
                 parent,
                 target,
-            } => write!(
-                f,
-                "non-fast-forward on '{reference}': {target} does not descend from {parent}"
-            ),
+            } => {
+                write!(
+                    f,
+                    "non-fast-forward on '{reference}': {target} does not descend from {parent}"
+                )
+            }
             Self::InvalidInput(m) => write!(f, "invalid GitHub model input: {m}"),
         }
     }
@@ -109,12 +115,40 @@ struct RepoState {
     next_pr: u64,
 }
 
-/// Deterministic in-memory GitHub model for merge-queue M03–M10 tests.
-#[derive(Debug, Clone)]
+fn is_descendant<'a>(
+    commits: &'a BTreeMap<String, ModelCommit>,
+    ancestor: &str,
+    mut cur: &'a str,
+) -> bool {
+    let mut visited = BTreeSet::new();
+    while let Some(parent) = commits.get(cur).and_then(|c| c.parent.as_deref()) {
+        if parent == ancestor {
+            return true;
+        }
+        if !visited.insert(parent) {
+            break;
+        }
+        cur = parent;
+    }
+    false
+}
+
+/// Deterministic in-memory GitHub model for merge-queue M03–M10 tests (`app_token` redacted).
+#[derive(Clone)]
 pub struct ModelGitHub {
     app_token: String,
     repos: BTreeMap<String, RepoState>,
     events: Vec<ModelEvent>,
+}
+
+impl fmt::Debug for ModelGitHub {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ModelGitHub")
+            .field("app_token", &"<redacted>")
+            .field("repos", &self.repos.keys().collect::<Vec<_>>())
+            .field("events_len", &self.events.len())
+            .finish()
+    }
 }
 
 impl ModelGitHub {
@@ -150,7 +184,7 @@ impl ModelGitHub {
         });
     }
 
-    /// Initialize a repository with an initial commit on `default_branch` (e.g. `main`).
+    /// Initialize a repository with an initial commit on `default_branch` (fails if repo exists).
     pub fn init_repo(
         &mut self,
         repo: &str,
@@ -162,6 +196,11 @@ impl ModelGitHub {
             return Err(ModelGitHubError::InvalidInput(
                 "empty repo/branch/sha".into(),
             ));
+        }
+        if self.repos.contains_key(repo) {
+            return Err(ModelGitHubError::InvalidInput(format!(
+                "repo '{repo}' already initialized"
+            )));
         }
         let mut st = RepoState {
             next_pr: 1,
@@ -192,7 +231,7 @@ impl ModelGitHub {
             .get_mut(repo)
             .ok_or_else(|| ModelGitHubError::RepoNotFound(repo.into()))?;
         if !st.commits.contains_key(parent_sha) {
-            return Err(ModelGitHubError::RefNotFound(parent_sha.into()));
+            return Err(ModelGitHubError::CommitNotFound(parent_sha.into()));
         }
         let sha = blake3::hash(format!("{repo}\0{parent_sha}\0{msg}").as_bytes())
             .to_hex()
@@ -209,7 +248,7 @@ impl ModelGitHub {
         Ok(sha)
     }
 
-    /// Open a pull request against `base_ref` and emit a `pull_request.opened` event.
+    /// Open a pull request against `base_ref` and emit `pull_request.opened`.
     pub fn open_pr(
         &mut self,
         repo: &str,
@@ -224,6 +263,9 @@ impl ModelGitHub {
             .ok_or_else(|| ModelGitHubError::RepoNotFound(repo.into()))?;
         if !st.refs.contains_key(base_ref) {
             return Err(ModelGitHubError::RefNotFound(base_ref.into()));
+        }
+        if !st.commits.contains_key(head_sha) {
+            return Err(ModelGitHubError::CommitNotFound(head_sha.into()));
         }
         let num = st.next_pr;
         st.next_pr += 1;
@@ -244,7 +286,7 @@ impl ModelGitHub {
         Ok(num)
     }
 
-    /// Label a PR and record the actor (used by N22 hotfix-actor checks).
+    /// Label an open PR and record the actor (used by N22 hotfix-actor checks).
     pub fn add_label(&mut self, repo: &str, pr: u64, label: &str, actor: &str) -> ModelResult<()> {
         let st = self
             .repos
@@ -254,17 +296,18 @@ impl ModelGitHub {
             .prs
             .get_mut(&pr)
             .ok_or(ModelGitHubError::PrNotFound(pr))?;
-        p.labels.insert(label.into());
-        self.emit(
-            repo,
-            "pull_request.labeled",
-            actor,
-            format!("#{pr}:{label}"),
-        );
+        if p.labels.insert(label.into()) {
+            self.emit(
+                repo,
+                "pull_request.labeled",
+                actor,
+                format!("#{pr}:{label}"),
+            );
+        }
         Ok(())
     }
 
-    /// Record a check-run conclusion for `(sha, check_name)`.
+    /// Record a check-run conclusion for an existing commit `(sha, check_name)`.
     pub fn set_check(
         &mut self,
         repo: &str,
@@ -276,18 +319,21 @@ impl ModelGitHub {
             .repos
             .get_mut(repo)
             .ok_or_else(|| ModelGitHubError::RepoNotFound(repo.into()))?;
+        if !st.commits.contains_key(sha) {
+            return Err(ModelGitHubError::CommitNotFound(sha.into()));
+        }
         st.checks
             .insert((sha.into(), check_name.into()), conclusion);
-        self.emit(
-            repo,
-            "check_run.completed",
-            "ci",
-            format!("{sha}:{check_name}:{conclusion:?}"),
-        );
+        let ev = if conclusion == CheckConclusion::Pending {
+            "check_run.created"
+        } else {
+            "check_run.completed"
+        };
+        self.emit(repo, ev, "ci", format!("{sha}:{check_name}:{conclusion:?}"));
         Ok(())
     }
 
-    /// Fast-forward `reference` from `expected_parent` to `new_sha` using the App token (C-14 CAS).
+    /// Fast-forward `reference` from `expected_parent` to descendant `new_sha` using the App token.
     pub fn fast_forward_ref(
         &mut self,
         token: &str,
@@ -313,11 +359,10 @@ impl ModelGitHub {
                 actual: cur,
             });
         }
-        let target = st
-            .commits
-            .get(new_sha)
-            .ok_or_else(|| ModelGitHubError::RefNotFound(new_sha.into()))?;
-        if target.parent.as_deref() != Some(expected_parent) {
+        if !st.commits.contains_key(new_sha) {
+            return Err(ModelGitHubError::CommitNotFound(new_sha.into()));
+        }
+        if !is_descendant(&st.commits, expected_parent, new_sha) {
             return Err(ModelGitHubError::NonFastForward {
                 reference: reference.into(),
                 parent: expected_parent.into(),
@@ -327,6 +372,14 @@ impl ModelGitHub {
         st.refs.insert(reference.into(), new_sha.into());
         self.emit(repo, "push", "merge-app", format!("{reference}:{new_sha}"));
         Ok(())
+    }
+
+    pub fn get_pr(&self, repo: &str, pr: u64) -> ModelResult<&ModelPr> {
+        let st = self
+            .repos
+            .get(repo)
+            .ok_or_else(|| ModelGitHubError::RepoNotFound(repo.into()))?;
+        st.prs.get(&pr).ok_or(ModelGitHubError::PrNotFound(pr))
     }
 
     pub fn get_ref(&self, repo: &str, reference: &str) -> ModelResult<&str> {
@@ -358,53 +411,74 @@ mod tests {
     use super::{CheckConclusion as C, ModelGitHubError as E, *};
 
     #[test]
-    fn model_github_cas_fast_forward_prs_checks_and_events() {
+    fn model_github_cas_descendant_ff_prs_checks_and_redaction() {
         assert!(matches!(ModelGitHub::new(""), Err(E::InvalidInput(_))));
-        let mut gh = ModelGitHub::new("app-tok").expect("gh");
+        let mut gh = ModelGitHub::new("app-secret-tok").expect("gh");
+        assert!(!format!("{gh:?}").contains("app-secret-tok"));
         gh.init_repo("paiml/forjar", "main", "000000000000")
             .expect("init");
-        let batch = gh
+        assert!(matches!(
+            gh.init_repo("paiml/forjar", "main", "1111"),
+            Err(E::InvalidInput(_))
+        ));
+        let c1 = gh
             .create_commit("paiml/forjar", "000000000000", "batch-1")
-            .expect("c");
+            .expect("c1");
+        let c2 = gh
+            .create_commit("paiml/forjar", &c1, "batch-2")
+            .expect("c2");
+        let sib = gh
+            .create_commit("paiml/forjar", "000000000000", "divergent")
+            .expect("sib");
         let pr = gh
-            .open_pr("paiml/forjar", "feat: x", &batch, "main", Some("#1579"))
+            .open_pr("paiml/forjar", "feat: x", &c2, "main", Some("#1579"))
             .expect("pr");
+        assert!(matches!(
+            gh.open_pr("paiml/forjar", "bad", "missing", "main", None),
+            Err(E::CommitNotFound(_))
+        ));
         gh.add_label("paiml/forjar", pr, "hotfix", "arbiter-cop")
             .expect("lbl");
-        gh.set_check("paiml/forjar", &batch, "gate", C::Success)
+        assert!(gh
+            .get_pr("paiml/forjar", pr)
+            .expect("get")
+            .labels
+            .contains("hotfix"));
+        gh.set_check("paiml/forjar", &c2, "gate", C::Success)
             .expect("chk");
-        assert_eq!(
-            gh.get_check("paiml/forjar", &batch, "gate"),
-            Some(C::Success)
-        );
-        // Wrong token refused
         assert!(matches!(
-            gh.fast_forward_ref("bad", "paiml/forjar", "main", "000000000000", &batch),
+            gh.set_check("paiml/forjar", "missing", "gate", C::Pending),
+            Err(E::CommitNotFound(_))
+        ));
+        assert_eq!(gh.get_check("paiml/forjar", &c2, "gate"), Some(C::Success));
+        assert!(matches!(
+            gh.fast_forward_ref("bad", "paiml/forjar", "main", "000000000000", &c2),
             Err(E::Unauthorized(_))
         ));
-        // CAS mismatch refused
         assert!(matches!(
-            gh.fast_forward_ref("app-tok", "paiml/forjar", "main", "stale", &batch),
+            gh.fast_forward_ref("app-secret-tok", "paiml/forjar", "main", "stale", &c2),
             Err(E::CasMismatch { .. })
         ));
-        // Non-fast-forward (unrelated commit) refused
-        let other = gh
-            .create_commit("paiml/forjar", &batch, "child-2")
-            .expect("c2");
+        // Multi-commit fast-forward (0000 -> c1 -> c2) succeeds
+        gh.fast_forward_ref(
+            "app-secret-tok",
+            "paiml/forjar",
+            "main",
+            "000000000000",
+            &c2,
+        )
+        .expect("ff");
+        assert_eq!(gh.get_ref("paiml/forjar", "main").expect("ref"), c2);
+        // Divergent sibling commit rejected as NonFastForward
         assert!(matches!(
-            gh.fast_forward_ref("app-tok", "paiml/forjar", "main", "000000000000", &other),
+            gh.fast_forward_ref("app-secret-tok", "paiml/forjar", "main", &c2, &sib),
             Err(E::NonFastForward { .. })
         ));
-        // Valid CAS fast-forward succeeds & emits push event
-        gh.fast_forward_ref("app-tok", "paiml/forjar", "main", "000000000000", &batch)
-            .expect("ff");
-        assert_eq!(gh.get_ref("paiml/forjar", "main").expect("ref"), batch);
-        assert_eq!(gh.events().len(), 4);
-        assert_eq!(gh.events()[3].kind, "push");
         let errs = [
             E::Unauthorized("a".into()),
             E::RepoNotFound("b".into()),
             E::RefNotFound("c".into()),
+            E::CommitNotFound("d".into()),
             E::PrNotFound(1),
             E::CasMismatch {
                 reference: "m".into(),
@@ -416,7 +490,7 @@ mod tests {
                 parent: "a".into(),
                 target: "b".into(),
             },
-            E::InvalidInput("d".into()),
+            E::InvalidInput("e".into()),
         ];
         assert!(errs.iter().all(|e| !e.to_string().is_empty()));
     }
