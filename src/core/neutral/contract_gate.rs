@@ -177,7 +177,7 @@ pub fn default_serverless_registry() -> (Vec<ContractBinding>, Vec<StageFalsifie
             let (fix, cmd) = row.split_once('|').unwrap_or((row, ""));
             StageFalsifier {
                 stage,
-                fixtures: fix.split(',').map(str::into).collect(),
+                fixtures: fix.split(',').map(str::to_owned).collect(),
                 local_command: cmd.into(),
             }
         })
