@@ -24,7 +24,7 @@ resources:
     machine: localhost
     queue_name: webhook-events
     queue_ordered: true
-    queue_dedup: delivery_id
+    queue_dedup: body_blake3
     queue_dead_letter: webhook-dlq
     queue_max_deliveries: 3
   webhook-receiver:
