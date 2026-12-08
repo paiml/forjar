@@ -113,6 +113,7 @@ struct RepoState {
     prs: BTreeMap<u64, ModelPr>,
     checks: BTreeMap<(String, String), CheckConclusion>,
     next_pr: u64,
+    next_commit: u64,
 }
 
 fn is_descendant<'a>(
@@ -120,6 +121,9 @@ fn is_descendant<'a>(
     ancestor: &str,
     mut cur: &'a str,
 ) -> bool {
+    if cur == ancestor {
+        return true;
+    }
     let mut visited = BTreeSet::new();
     while let Some(parent) = commits.get(cur).and_then(|c| c.parent.as_deref()) {
         if parent == ancestor {
@@ -233,9 +237,10 @@ impl ModelGitHub {
         if !st.commits.contains_key(parent_sha) {
             return Err(ModelGitHubError::CommitNotFound(parent_sha.into()));
         }
-        let sha = blake3::hash(format!("{repo}\0{parent_sha}\0{msg}").as_bytes())
-            .to_hex()
-            .to_string()[..12]
+        st.next_commit += 1;
+        let seq = st.next_commit;
+        let sha = blake3::hash(format!("{repo}\0{parent_sha}\0{seq}\0{msg}").as_bytes()).to_hex()
+            [..12]
             .to_string();
         st.commits.insert(
             sha.clone(),
@@ -407,91 +412,5 @@ impl ModelGitHub {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{CheckConclusion as C, ModelGitHubError as E, *};
-
-    #[test]
-    fn model_github_cas_descendant_ff_prs_checks_and_redaction() {
-        assert!(matches!(ModelGitHub::new(""), Err(E::InvalidInput(_))));
-        let mut gh = ModelGitHub::new("app-secret-tok").expect("gh");
-        assert!(!format!("{gh:?}").contains("app-secret-tok"));
-        gh.init_repo("paiml/forjar", "main", "000000000000")
-            .expect("init");
-        assert!(matches!(
-            gh.init_repo("paiml/forjar", "main", "1111"),
-            Err(E::InvalidInput(_))
-        ));
-        let c1 = gh
-            .create_commit("paiml/forjar", "000000000000", "batch-1")
-            .expect("c1");
-        let c2 = gh
-            .create_commit("paiml/forjar", &c1, "batch-2")
-            .expect("c2");
-        let sib = gh
-            .create_commit("paiml/forjar", "000000000000", "divergent")
-            .expect("sib");
-        let pr = gh
-            .open_pr("paiml/forjar", "feat: x", &c2, "main", Some("#1579"))
-            .expect("pr");
-        assert!(matches!(
-            gh.open_pr("paiml/forjar", "bad", "missing", "main", None),
-            Err(E::CommitNotFound(_))
-        ));
-        gh.add_label("paiml/forjar", pr, "hotfix", "arbiter-cop")
-            .expect("lbl");
-        assert!(gh
-            .get_pr("paiml/forjar", pr)
-            .expect("get")
-            .labels
-            .contains("hotfix"));
-        gh.set_check("paiml/forjar", &c2, "gate", C::Success)
-            .expect("chk");
-        assert!(matches!(
-            gh.set_check("paiml/forjar", "missing", "gate", C::Pending),
-            Err(E::CommitNotFound(_))
-        ));
-        assert_eq!(gh.get_check("paiml/forjar", &c2, "gate"), Some(C::Success));
-        assert!(matches!(
-            gh.fast_forward_ref("bad", "paiml/forjar", "main", "000000000000", &c2),
-            Err(E::Unauthorized(_))
-        ));
-        assert!(matches!(
-            gh.fast_forward_ref("app-secret-tok", "paiml/forjar", "main", "stale", &c2),
-            Err(E::CasMismatch { .. })
-        ));
-        // Multi-commit fast-forward (0000 -> c1 -> c2) succeeds
-        gh.fast_forward_ref(
-            "app-secret-tok",
-            "paiml/forjar",
-            "main",
-            "000000000000",
-            &c2,
-        )
-        .expect("ff");
-        assert_eq!(gh.get_ref("paiml/forjar", "main").expect("ref"), c2);
-        // Divergent sibling commit rejected as NonFastForward
-        assert!(matches!(
-            gh.fast_forward_ref("app-secret-tok", "paiml/forjar", "main", &c2, &sib),
-            Err(E::NonFastForward { .. })
-        ));
-        let errs = [
-            E::Unauthorized("a".into()),
-            E::RepoNotFound("b".into()),
-            E::RefNotFound("c".into()),
-            E::CommitNotFound("d".into()),
-            E::PrNotFound(1),
-            E::CasMismatch {
-                reference: "m".into(),
-                expected: "a".into(),
-                actual: "b".into(),
-            },
-            E::NonFastForward {
-                reference: "m".into(),
-                parent: "a".into(),
-                target: "b".into(),
-            },
-            E::InvalidInput("e".into()),
-        ];
-        assert!(errs.iter().all(|e| !e.to_string().is_empty()));
-    }
-}
+#[path = "model_github_tests.rs"]
+mod tests;
