@@ -12,6 +12,9 @@ pub const MAX_SPECULATION_DEPTH: usize = 4;
 /// Maximum completed/invalidated historical batches retained in memory (FIFO eviction).
 pub const MAX_RETAINED_BATCHES: usize = 256;
 
+/// Maximum PR entries retained in `live_heads` (fail-closed for new PRs at capacity).
+pub const MAX_LIVE_HEADS: usize = 1024;
+
 /// Pipeline phase at which a head-moved or flake event can occur.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -61,6 +64,10 @@ pub enum SpeculationError {
     EmptyBatch,
     BlankSha,
     DuplicatePr(u64),
+    PrAlreadyCompleted(u64),
+    LiveHeadsCapReached {
+        cap: usize,
+    },
     StaleHead {
         pr: u64,
         submitted: String,
@@ -85,6 +92,12 @@ impl fmt::Display for SpeculationError {
             Self::EmptyBatch => write!(f, "cannot schedule empty speculative batch"),
             Self::BlankSha => write!(f, "parent_sha and PR head SHAs must be non-blank"),
             Self::DuplicatePr(pr) => write!(f, "duplicate or already-active PR #{pr}"),
+            Self::PrAlreadyCompleted(pr) => {
+                write!(f, "PR #{pr} already completed in a retained batch")
+            }
+            Self::LiveHeadsCapReached { cap } => {
+                write!(f, "live_heads capacity ({cap}) reached; prune inactive PRs")
+            }
             Self::StaleHead {
                 pr,
                 submitted,
@@ -162,6 +175,15 @@ impl SpeculativeTrain {
             });
         }
         self.validate_schedule_prs(&prs)?;
+        let new_live_count = prs
+            .iter()
+            .filter(|(pr, _)| !self.live_heads.contains_key(pr))
+            .count();
+        if self.live_heads.len().saturating_add(new_live_count) > MAX_LIVE_HEADS {
+            return Err(SpeculationError::LiveHeadsCapReached {
+                cap: MAX_LIVE_HEADS,
+            });
+        }
         for (pr, sha) in &prs {
             self.live_heads.entry(*pr).or_insert_with(|| sha.clone());
         }
@@ -185,8 +207,19 @@ impl SpeculativeTrain {
             let Some(idx) = self.batches.iter().position(|b| !Self::is_active(b)) else {
                 break;
             };
-            self.batches.remove(idx);
+            let evicted = self.batches.remove(idx);
+            for (pr, _) in evicted.prs {
+                if !self.pr_in_any_batch(pr) {
+                    self.live_heads.remove(&pr);
+                }
+            }
         }
+    }
+
+    fn pr_in_any_batch(&self, pr_number: u64) -> bool {
+        self.batches
+            .iter()
+            .any(|b| b.prs.iter().any(|(pr, _)| *pr == pr_number))
     }
 
     /// Prune cached `live_heads` entry for a closed/merged PR that is no longer in an active batch.
@@ -201,6 +234,11 @@ impl SpeculativeTrain {
         self.live_heads.remove(&pr_number).is_some()
     }
 
+    /// Number of PR heads currently tracked in `live_heads`.
+    pub fn live_heads_len(&self) -> usize {
+        self.live_heads.len()
+    }
+
     fn validate_schedule_prs(&self, prs: &[(u64, String)]) -> Result<(), SpeculationError> {
         let active_prs: BTreeSet<u64> = self
             .batches
@@ -208,22 +246,43 @@ impl SpeculativeTrain {
             .filter(|b| Self::is_active(b))
             .flat_map(|b| b.prs.iter().map(|(pr, _)| *pr))
             .collect();
+        let completed_prs: BTreeSet<u64> = self
+            .batches
+            .iter()
+            .filter(|b| b.completed)
+            .flat_map(|b| b.prs.iter().map(|(pr, _)| *pr))
+            .collect();
         let mut seen = BTreeSet::new();
         for (pr, sha) in prs {
-            if sha.trim().is_empty() {
-                return Err(SpeculationError::BlankSha);
-            }
-            if !seen.insert(*pr) || active_prs.contains(pr) {
-                return Err(SpeculationError::DuplicatePr(*pr));
-            }
-            if let Some(live) = self.live_heads.get(pr) {
-                if live != sha {
-                    return Err(SpeculationError::StaleHead {
-                        pr: *pr,
-                        submitted: sha.clone(),
-                        live: live.clone(),
-                    });
-                }
+            self.validate_one_pr(*pr, sha, &mut seen, &active_prs, &completed_prs)?;
+        }
+        Ok(())
+    }
+
+    fn validate_one_pr(
+        &self,
+        pr: u64,
+        sha: &str,
+        seen: &mut BTreeSet<u64>,
+        active_prs: &BTreeSet<u64>,
+        completed_prs: &BTreeSet<u64>,
+    ) -> Result<(), SpeculationError> {
+        if sha.trim().is_empty() {
+            return Err(SpeculationError::BlankSha);
+        }
+        if !seen.insert(pr) || active_prs.contains(&pr) {
+            return Err(SpeculationError::DuplicatePr(pr));
+        }
+        if completed_prs.contains(&pr) {
+            return Err(SpeculationError::PrAlreadyCompleted(pr));
+        }
+        if let Some(live) = self.live_heads.get(&pr) {
+            if live != sha {
+                return Err(SpeculationError::StaleHead {
+                    pr,
+                    submitted: sha.to_owned(),
+                    live: live.clone(),
+                });
             }
         }
         Ok(())
@@ -273,6 +332,9 @@ impl SpeculativeTrain {
             .get(&pr_number)
             .is_some_and(|s| s == &new_sha)
         {
+            return TrainAction::NoOp;
+        }
+        if !self.live_heads.contains_key(&pr_number) && self.live_heads.len() >= MAX_LIVE_HEADS {
             return TrainAction::NoOp;
         }
         self.live_heads.insert(pr_number, new_sha);

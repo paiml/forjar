@@ -174,6 +174,10 @@ fn flake_retry_resets_phase_escalates_and_validates_errors() {
         SpeculationError::EmptyBatch,
         SpeculationError::BlankSha,
         SpeculationError::DuplicatePr(1),
+        SpeculationError::PrAlreadyCompleted(1),
+        SpeculationError::LiveHeadsCapReached {
+            cap: MAX_LIVE_HEADS,
+        },
         SpeculationError::StaleHead {
             pr: 1,
             submitted: "a".into(),
@@ -266,7 +270,21 @@ fn blank_shas_zero_flake_retries_not_pushable_and_pruning_are_enforced() {
     // Inactive PR can be pruned after invalidation
     assert!(train.prune_pr(1));
 
-    // History pruning bounds retained batches at MAX_RETAINED_BATCHES
+    // Rescheduling a completed PR is rejected (PrAlreadyCompleted) while an invalidated PR succeeds
+    let mut completed_chk = SpeculativeTrain::new(2, 0).expect("chk");
+    let c1 = completed_chk
+        .schedule_batch("base0", vec![(42, "s42".into())])
+        .expect("c1");
+    completed_chk
+        .set_phase(c1, BatchPhase::ReadyToPush)
+        .expect("c1-rdy");
+    completed_chk.complete_batch(c1).expect("c1-done");
+    assert_eq!(
+        completed_chk.schedule_batch("c1", vec![(42, "s42".into())]),
+        Err(SpeculationError::PrAlreadyCompleted(42))
+    );
+
+    // History pruning bounds retained batches at MAX_RETAINED_BATCHES and clears evicted live_heads
     let mut hist = SpeculativeTrain::new(1, 0).expect("hist");
     for i in 1..=((MAX_RETAINED_BATCHES as u64) + 5) {
         let id = hist
@@ -276,4 +294,25 @@ fn blank_shas_zero_flake_retries_not_pushable_and_pruning_are_enforced() {
         hist.complete_batch(id).expect("done");
     }
     assert_eq!(hist.can_push(1), Err(SpeculationError::BatchNotFound(1)));
+    assert_eq!(hist.live_heads_len(), MAX_RETAINED_BATCHES);
+
+    // live_heads is strictly bounded at MAX_LIVE_HEADS across on_head_moved and schedule_batch
+    let mut bounded = SpeculativeTrain::new(1, 0).expect("bounded");
+    for i in 1..=((MAX_LIVE_HEADS as u64) + 10) {
+        assert_eq!(
+            bounded.on_head_moved(i, format!("sha-{i}")),
+            TrainAction::NoOp
+        );
+    }
+    assert_eq!(bounded.live_heads_len(), MAX_LIVE_HEADS);
+    assert_eq!(
+        bounded.schedule_batch("base", vec![((MAX_LIVE_HEADS as u64) + 99, "s".into())]),
+        Err(SpeculationError::LiveHeadsCapReached {
+            cap: MAX_LIVE_HEADS,
+        })
+    );
+    assert!(bounded.prune_pr(1));
+    assert!(bounded
+        .schedule_batch("base", vec![((MAX_LIVE_HEADS as u64) + 99, "s".into())])
+        .is_ok());
 }
