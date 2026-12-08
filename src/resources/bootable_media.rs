@@ -88,9 +88,21 @@ mod tests {
         assert!(validate_media_target(GOOD, &facts()).is_ok());
     }
 
+    const SHAPE: &str = "must be a /dev/disk/by-id/usb-* path";
+    const PARTITION: &str = "names a partition";
+
+    fn assert_refusal(case: &str, result: Result<(), ForjarError>, why: &str) {
+        let Err(e) = result else {
+            panic!("{case:?} was accepted");
+        };
+        assert_eq!(e.class(), ErrorClass::Validation, "{case:?}: {e}");
+        assert!(e.to_string().contains(why), "{case:?}: {e}");
+    }
+
     #[test]
     fn refuses_dev_sdx() {
-        assert!(validate_media_device_path("/dev/sdb").is_err());
+        let r = validate_media_device_path("/dev/sdb");
+        assert_refusal("/dev/sdb", r, SHAPE);
     }
 
     #[test]
@@ -103,32 +115,38 @@ mod tests {
 
     #[test]
     fn refuses_non_usb_by_id() {
-        assert!(validate_media_device_path("/dev/disk/by-id/nvme-Samsung_980").is_err());
-        assert!(validate_media_device_path("/dev/disk/by-id/usb-x/../../sda").is_err());
+        refused(SHAPE, &["nvme-Samsung_980", "usb-x/../../sda"]);
     }
 
-    fn refused(suffixes: &[&str]) {
+    fn refused(why: &str, suffixes: &[&str]) {
         for s in suffixes {
             let path = format!("/dev/disk/by-id/{s}");
-            assert!(validate_media_device_path(&path).is_err(), "{path:?}");
+            assert_refusal(&path, validate_media_device_path(&path), why);
         }
     }
 
     #[test]
     fn refuses_usb_prefix_without_a_device_name() {
-        refused(&["usb-", "usb-.", "usb-..", "usb--", "usb-_", "usb-:"]);
+        refused(
+            SHAPE,
+            &["usb-", "usb-.", "usb-..", "usb--", "usb-_", "usb-:"],
+        );
     }
 
     #[test]
     fn refuses_characters_udev_never_leaves_in_a_link_name() {
-        refused(&["usb-*", "usb-SanDisk*", "usb-SanDisk_?", "usb-[a]"]);
-        refused(&["usb-a b", "usb-a ", "usb-a\n", "usb-a\0", "usb-a;reboot"]);
-        refused(&["usb-$X", "usb-a\\b"]);
+        refused(
+            SHAPE,
+            &["usb-*", "usb-SanDisk*", "usb-SanDisk_?", "usb-[a]"],
+        );
+        refused(SHAPE, &["usb-a b", "usb-a ", "usb-a\n", "usb-a\0"]);
+        refused(SHAPE, &["usb-a;reboot", "usb-$X", "usb-a\\b"]);
     }
 
     #[test]
     fn refuses_bare_partition_suffix_and_trailing_slash() {
-        refused(&["usb-part1", "usb--part1", "usb-/", "usb-SanDisk_1234-0:0/"]);
+        refused(PARTITION, &["usb-part1", "usb--part1"]);
+        refused(SHAPE, &["usb-/", "usb-SanDisk_1234-0:0/"]);
     }
 
     #[test]
@@ -142,7 +160,8 @@ mod tests {
         let mut f = facts();
         f.removable = false;
         f.usb_transport = false;
-        assert!(validate_media_target(GOOD, &f).is_err());
+        let r = validate_media_target(GOOD, &f);
+        assert_refusal(GOOD, r, "neither removable nor on a USB transport");
         f.usb_transport = true;
         assert!(validate_media_target(GOOD, &f).is_ok());
     }
