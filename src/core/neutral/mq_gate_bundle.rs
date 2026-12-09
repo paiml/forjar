@@ -63,7 +63,14 @@ fn push_if_err(out: &mut Vec<MqContractViolation>, res: Result<(), MqContractVio
 
 fn collect_contract_violations(bundle: &MqEvidenceBundle<'_>) -> Vec<MqContractViolation> {
     let mut violations = Vec::new();
-    push_if_err(&mut violations, check_c14_tested_sha(bundle.merge_spans));
+    if bundle.merge_spans.is_empty() {
+        violations.push(MqContractViolation {
+            id: MqContractId::C14,
+            detail: "no merge spans recorded".into(),
+        });
+    } else {
+        push_if_err(&mut violations, check_c14_tested_sha(bundle.merge_spans));
+    }
     if bundle.merge_order.is_empty() {
         violations.push(MqContractViolation {
             id: MqContractId::C15,
@@ -78,7 +85,7 @@ fn collect_contract_violations(bundle: &MqEvidenceBundle<'_>) -> Vec<MqContractV
     for rec in bundle.bisect_records {
         push_if_err(&mut violations, check_c16_bisect_isolation(rec));
     }
-    if bundle.queued_prs.is_empty() && bundle.pr_outcomes.is_empty() {
+    if bundle.queued_prs.is_empty() {
         violations.push(MqContractViolation {
             id: MqContractId::C17,
             detail: "no queued PRs recorded".into(),
@@ -89,10 +96,17 @@ fn collect_contract_violations(bundle: &MqEvidenceBundle<'_>) -> Vec<MqContractV
             check_c17_conservation(bundle.queued_prs, bundle.pr_outcomes),
         );
     }
-    push_if_err(
-        &mut violations,
-        check_c18_head_freshness(bundle.freshness_spans),
-    );
+    if bundle.freshness_spans.is_empty() {
+        violations.push(MqContractViolation {
+            id: MqContractId::C18,
+            detail: "no batch freshness spans recorded".into(),
+        });
+    } else {
+        push_if_err(
+            &mut violations,
+            check_c18_head_freshness(bundle.freshness_spans),
+        );
+    }
     if bundle.admitted_entries.is_empty() {
         violations.push(MqContractViolation {
             id: MqContractId::C25,

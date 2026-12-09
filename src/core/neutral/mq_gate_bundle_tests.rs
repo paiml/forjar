@@ -193,20 +193,26 @@ fn manifest_and_each_contract_failure_force_halt_without_short_circuiting() {
         RolloutDecision::Halt { ref reasons } if reasons.iter().any(|r| r.contains("manifest:"))
     ));
 
-    // Each contract C-14..C-18 and C-25 independently halts
+    // Each contract C-14..C-18 and C-25 (including every empty required slice) independently halts
+    let mut f14_empty = Fixture::valid(RolloutStage::Sandbox, 1);
+    f14_empty.spans.clear();
     let mut f14 = Fixture::valid(RolloutStage::Sandbox, 1);
     f14.spans[0].tested_sha = "wrong".into();
     let mut f15_empty = Fixture::valid(RolloutStage::Sandbox, 1);
     f15_empty.order.clear();
     let mut f15_order = Fixture::valid(RolloutStage::Sandbox, 1);
-    f15_order.order[1].enqueued_seq = 1;
+    f15_order.order[1].enqueued_seq = 0;
     let mut f16 = Fixture::valid(RolloutStage::Sandbox, 1);
     f16.bisects[0].ejected_culprit = Some(10);
     let mut f17_empty = Fixture::valid(RolloutStage::Sandbox, 1);
     f17_empty.queued.clear();
     f17_empty.outcomes.clear();
+    let mut f17_empty_q = Fixture::valid(RolloutStage::Sandbox, 1);
+    f17_empty_q.queued.clear();
     let mut f17_drop = Fixture::valid(RolloutStage::Sandbox, 1);
     f17_drop.outcomes.pop();
+    let mut f18_empty = Fixture::valid(RolloutStage::Sandbox, 1);
+    f18_empty.freshness.clear();
     let mut f18 = Fixture::valid(RolloutStage::Sandbox, 1);
     f18.freshness[0].pr_heads[0].2 = "moved".into();
     let mut f25_empty = Fixture::valid(RolloutStage::Sandbox, 1);
@@ -215,12 +221,15 @@ fn manifest_and_each_contract_failure_force_halt_without_short_circuiting() {
     f25_bad.entries[0].pmat_ticket = None;
 
     for (fx, expected_id) in [
+        (f14_empty, MqContractId::C14),
         (f14, MqContractId::C14),
         (f15_empty, MqContractId::C15),
         (f15_order, MqContractId::C15),
         (f16, MqContractId::C16),
         (f17_empty, MqContractId::C17),
+        (f17_empty_q, MqContractId::C17),
         (f17_drop, MqContractId::C17),
+        (f18_empty, MqContractId::C18),
         (f18, MqContractId::C18),
         (f25_empty, MqContractId::C25),
         (f25_bad, MqContractId::C25),
@@ -235,10 +244,11 @@ fn manifest_and_each_contract_failure_force_halt_without_short_circuiting() {
         assert!(matches!(v.rollout_decision, RolloutDecision::Halt { .. }));
     }
 
-    // Multi-fault accumulation: manifest + C-14 + C-17 all reported together
+    // Multi-fault accumulation: manifest + C-14 + C-17 + raw rollout Halt reasons all combined
     let mut multi = Fixture::valid(RolloutStage::Sandbox, 1);
-    multi.spans[0].all_required_checks_green = false;
+    multi.spans[0].tested_sha = "mismatch".into();
     multi.outcomes.pop();
+    multi.rollout.c14_violations = 1;
     let v_multi = evaluate_mq_gate_bundle(&multi.bundle(&bad_yaml));
     assert!(v_multi.manifest_error.is_some());
     assert!(v_multi
@@ -251,7 +261,11 @@ fn manifest_and_each_contract_failure_force_halt_without_short_circuiting() {
         .any(|c| c.id == MqContractId::C17));
     assert!(matches!(
         v_multi.rollout_decision,
-        RolloutDecision::Halt { ref reasons } if reasons.len() >= 3
+        RolloutDecision::Halt { ref reasons }
+            if reasons.iter().any(|r| r.contains("manifest:"))
+                && reasons.iter().any(|r| r.contains("C-14"))
+                && reasons.iter().any(|r| r.contains("C-17"))
+                && reasons.iter().any(|r| r.contains("C-14 red (1 violations)"))
     ));
 }
 
