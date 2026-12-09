@@ -18,6 +18,7 @@ pub mod model_github;
 pub mod model_github_ops;
 pub mod mq_batch_builder;
 pub mod mq_bisect;
+pub mod mq_gate_bundle;
 pub mod mq_identity_drift;
 pub mod mq_journal_rebuild;
 pub mod mq_manifest;
