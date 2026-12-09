@@ -41,6 +41,7 @@ const VERBS: &[(&str, &str, &str)] = &[
 
 /// Canonical AWS `iam_role` state rendered from `ServiceIdentitySpec`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct IamRoleState {
     pub role_name: String,
     pub trust_policy: serde_json::Value,
@@ -399,6 +400,24 @@ mod tests {
                 ]
             })
         );
+    }
+
+    #[test]
+    fn iam_role_state_round_trips_and_rejects_unknown_fields() {
+        let p = AwsIamRoleProvider::fake();
+        let res = mk(
+            "rt",
+            "type: service_identity\nidentity_name: rt-role\nidentity_for: function\nidentity_grants: [{to: q, verbs: [send]}]",
+        );
+        let st = dec(&p.render(&res).expect("render"));
+        let mut v = serde_json::to_value(&st).expect("to_value");
+        assert_eq!(
+            serde_json::from_value::<IamRoleState>(v.clone()).expect("rt"),
+            st
+        );
+        v["extra_key"] = serde_json::json!(1);
+        let err = serde_json::from_value::<IamRoleState>(v).expect_err("unknown field");
+        assert!(err.to_string().contains("extra_key"), "{err}");
     }
 
     #[test]
