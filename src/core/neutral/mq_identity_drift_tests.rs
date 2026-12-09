@@ -423,21 +423,30 @@ fn blank_target_empty_checks_and_blank_or_padded_check_names_fail_closed() {
     );
     assert!(empty_drift[0].to_string().contains("non-empty"));
 
-    // Blank and whitespace-padded required check names fail closed even when mirrored on observed
+    // Blank and whitespace-padded required check names fail closed on mirrored, spec-only, and obs-only
     for bad in ["", "  ", " ci/test "] {
+        // Mirrored on both sides: reported once (deduplicated)
         let (mut spec, mut obs) = fixture();
         spec.required_checks.insert(bad.into());
         obs.required_checks.insert(bad.into());
+        let expected = vec![D::InvalidRequiredCheck {
+            repo: "paiml/forjar".into(),
+            check: bad.into(),
+        }];
         let bad_drift = detect_branch_protection_drift(&spec, &obs);
-        assert_eq!(
-            bad_drift,
-            vec![D::InvalidRequiredCheck {
-                repo: "paiml/forjar".into(),
-                check: bad.into(),
-            }]
-        );
+        assert_eq!(bad_drift, expected);
         assert!(bad_drift[0]
             .to_string()
             .contains("invalid required check name"));
+
+        // Observed-only blank/padded check name fails closed with InvalidRequiredCheck
+        let (spec_ok, mut obs_bad) = fixture();
+        obs_bad.required_checks.insert(bad.into());
+        assert_eq!(detect_branch_protection_drift(&spec_ok, &obs_bad), expected);
+
+        // Spec-only blank/padded check name fails closed with InvalidRequiredCheck (not MissingRequiredCheck)
+        let (mut spec_bad, obs_ok) = fixture();
+        spec_bad.required_checks.insert(bad.into());
+        assert_eq!(detect_branch_protection_drift(&spec_bad, &obs_ok), expected);
     }
 }
