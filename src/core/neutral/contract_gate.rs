@@ -50,6 +50,7 @@ impl fmt::Display for EnforcementStage {
 
 /// Binding of a contract ID to its enforcement stages and falsifier fixtures.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ContractBinding {
     pub id: ContractId,
     pub stages: Vec<EnforcementStage>,
@@ -58,6 +59,7 @@ pub struct ContractBinding {
 
 /// Falsifier fixtures and local verification command for an enforcement stage.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct StageFalsifier {
     pub stage: EnforcementStage,
     pub fixtures: Vec<String>,
@@ -76,6 +78,7 @@ pub enum MutantOutcome {
 
 /// One mutant evaluation linked to a contract ID.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct MutantReport {
     pub contract_id: ContractId,
     pub mutant_name: String,
@@ -136,6 +139,7 @@ impl std::error::Error for ContractGateError {}
 
 /// Summary emitted when stage-binding validation passes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct GateSummary {
     pub contract_count: usize,
     pub stage_bindings: usize,
@@ -144,6 +148,7 @@ pub struct GateSummary {
 
 /// Summary emitted when the mutants gate passes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct MutantGateSummary {
     pub total: usize,
     pub killed: usize,
@@ -152,6 +157,7 @@ pub struct MutantGateSummary {
 
 /// Combined passing report for both stage bindings and mutation testing.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct FullGateReport {
     pub bindings: GateSummary,
     pub mutants: MutantGateSummary,
@@ -377,3 +383,7 @@ pub fn evaluate_contract_gate(
 #[cfg(test)]
 #[path = "contract_gate_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "contract_gate_strict_tests.rs"]
+mod strict_tests;
