@@ -44,6 +44,7 @@ pub type SfnResult<T> = Result<T, SfnError>;
 
 /// AWS Step Functions state machine metadata.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SfnStateMachine {
     pub name: String,
     pub arn: String,
@@ -54,6 +55,7 @@ pub struct SfnStateMachine {
 }
 /// Immutable published Step Functions state machine version.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SfnVersion {
     pub state_machine_arn: String,
     pub version: u32,
@@ -62,6 +64,7 @@ pub struct SfnVersion {
 }
 /// Mutable Step Functions alias pointing to a published version.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SfnAlias {
     pub name: String,
     pub alias_arn: String,
@@ -71,6 +74,7 @@ pub struct SfnAlias {
 }
 /// Outcome of a pointer-last Step Functions apply.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SfnApplyResult {
     pub action: PlanAction,
     pub state_machine_arn: String,
