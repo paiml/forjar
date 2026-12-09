@@ -26,6 +26,7 @@ pub use canary::{run_mq_canary_suite, CanaryScenarioResult};
 
 /// Evidence that a red batch was a flake: the re-run of that same batch commit and its verdict.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct FlakeConfirmation {
     pub red_batch_sha: String,
     pub rerun_sha: String,
@@ -102,6 +103,7 @@ pub enum MqSpanEvent {
 
 /// Recorded contract violation that tripped a repo-scoped merge-queue andon.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct MqViolation {
     pub contract_id: String,
     pub repo: String,
@@ -135,6 +137,7 @@ pub enum MqRepoStatus {
 /// Audit entry recorded when a human clears a repo-scoped andon (§15 item 4),
 /// preserving the cleared violations and collector outage so evidence is never discarded.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct AndonClearRecord {
     pub repo: String,
     pub cleared_by: String,
