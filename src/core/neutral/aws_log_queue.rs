@@ -13,6 +13,7 @@ use std::collections::BTreeMap;
 
 /// Rendered AWS CloudWatch Logs group (deterministic canonical JSON).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct AwsLogGroup {
     pub log_group_name: String,
     pub retention_in_days: u32,
@@ -22,6 +23,7 @@ pub struct AwsLogGroup {
 
 /// Rendered AWS SQS dead-letter redrive policy.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SqsRedrivePolicy {
     pub dead_letter_target: String,
     pub max_receive_count: u32,
@@ -29,6 +31,7 @@ pub struct SqsRedrivePolicy {
 
 /// Rendered AWS SQS queue (deterministic canonical JSON).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct AwsSqsQueue {
     pub queue_name: String,
     pub fifo_queue: bool,
@@ -360,3 +363,7 @@ impl<L: LogsApi, S: SqsApi> Provider for AwsLogQueueProvider<L, S> {
 #[cfg(test)]
 #[path = "aws_log_queue_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "aws_log_queue_strict_tests.rs"]
+mod strict_tests;
