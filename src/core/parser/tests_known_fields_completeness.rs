@@ -207,6 +207,8 @@ fn resource_fields_has_no_stale_entries() {
         "identity_grants",
         "log_name",
         "log_retention_days",
+        // Real `Resource` field that skips serialising when unset, so `real` never sees it.
+        "contract",
     ];
 
     let stale: Vec<&&str> = RESOURCE_FIELDS
