@@ -1,5 +1,6 @@
 //! CLI arguments for `forjar pool`.
 
+use crate::core::pool_reconcile::HARD_TTL_SECS;
 use clap::Subcommand;
 
 /// Cloud host pool subcommands (#894).
@@ -17,7 +18,7 @@ pub enum PoolCmd {
         #[arg(long)]
         max_launch_per_tick: u32,
         /// Seat max age in seconds; values above the 12 h hard TTL are clamped to it
-        #[arg(long, default_value_t = 12 * 3600)]
+        #[arg(long, default_value_t = HARD_TTL_SECS)]
         max_age_secs: u64,
         /// Retire an idle seat after this many seconds with an empty queue
         #[arg(long, default_value_t = 600)]

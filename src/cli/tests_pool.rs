@@ -180,7 +180,7 @@ fn clap_defaults_are_the_hard_ttl_and_ten_minutes() {
         "--max-launch-per-tick",
         "1",
     ]);
-    assert_eq!(max_age_secs, 12 * 3600);
+    assert_eq!(max_age_secs, crate::core::pool_reconcile::HARD_TTL_SECS);
     assert_eq!(idle_retire_secs, 600);
 }
 
@@ -287,4 +287,46 @@ fn stdout_write_failure_is_reported_not_panicked() {
         err.to_string().contains("failed to write pool plan"),
         "{err}"
     );
+}
+
+/// Two busy seats of another label set use up 2 of `max_seats`; three label sets
+/// each have 10 queued jobs. With (max_seats, per_labels, per_tick) = (7, 3, 4) the
+/// plan is a=3, b=1. Every other assignment of those three numbers to the three
+/// fields gives a different plan, so a swap of ANY two flags is caught.
+const SHARED_POOL: &str = r#"{"queue":[
+  {"labels":"a","queued":10,"oldest_age_secs":400},
+  {"labels":"b","queued":10,"oldest_age_secs":400},
+  {"labels":"c","queued":10,"oldest_age_secs":400}],
+ "seats":[
+  {"id":"z1","labels":"z","state":"busy","age_secs":1,"idle_secs":0},
+  {"id":"z2","labels":"z","state":"busy","age_secs":1,"idle_secs":0}]}"#;
+
+fn plan_for(max_seats: &str, per_labels: &str, per_tick: &str) -> Vec<(String, u64)> {
+    let flags = [
+        "--max-seats",
+        max_seats,
+        "--max-seats-per-labels",
+        per_labels,
+        "--max-launch-per-tick",
+        per_tick,
+    ];
+    let (res, out) = dispatch(&flags, SHARED_POOL);
+    res.expect("plan succeeds");
+    launches(&out)
+}
+
+#[test]
+fn any_swap_of_the_three_cap_flags_changes_the_plan() {
+    let want: Vec<(String, u64)> = vec![("a".into(), 3), ("b".into(), 1)];
+    assert_eq!(plan_for("7", "3", "4"), want);
+    // The five other assignments of {7, 3, 4} to (max_seats, per_labels, per_tick).
+    for (m, p, t) in [
+        ("7", "4", "3"),
+        ("3", "7", "4"),
+        ("3", "4", "7"),
+        ("4", "3", "7"),
+        ("4", "7", "3"),
+    ] {
+        assert_ne!(plan_for(m, p, t), want, "({m},{p},{t}) must differ");
+    }
 }
