@@ -8,6 +8,7 @@ use std::{fmt, fs, io};
 
 /// Result of running a single contract check against a canary candidate.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct CanaryCheck {
     pub contract_id: String,
     pub passed: bool,
@@ -23,6 +24,7 @@ pub enum CanaryVerdict {
 
 /// Runtime telemetry span inspected by [`watch_spans`] for contract violations.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct RuntimeSpan {
     pub trace_id: String,
     pub resource_id: String,
@@ -33,6 +35,7 @@ pub struct RuntimeSpan {
 
 /// Threshold policy enforced on observed [`RuntimeSpan`] records.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SpanPolicy {
     pub max_duration_ms: u64,
     pub max_dlq_depth: u64,
@@ -41,6 +44,7 @@ pub struct SpanPolicy {
 
 /// One andon tripwire event triggered by a violating runtime span.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct AndonTrip {
     pub resource_id: String,
     pub trace_id: String,
@@ -301,5 +305,48 @@ mod tests {
         verify(E::NoChecks, C::Validation, "at least one contract check");
         verify(E::Parse("eof".into()), C::Validation, "andon parse error");
         verify(E::Io("denied".into()), C::Other, "andon I/O error");
+    }
+
+    #[test]
+    fn canary_andon_structs_deny_unknown_fields() {
+        fn assert_strict<
+            T: serde::Serialize + serde::de::DeserializeOwned + PartialEq + std::fmt::Debug,
+        >(
+            item: &T,
+            extra_key: &str,
+        ) {
+            let val = serde_json::to_value(item).expect("serialize");
+            assert_eq!(
+                serde_json::from_value::<T>(val.clone()).expect("roundtrip"),
+                *item
+            );
+            let mut bad = val;
+            bad[extra_key] = serde_json::json!(true);
+            assert!(serde_json::from_value::<T>(bad)
+                .unwrap_err()
+                .to_string()
+                .contains(extra_key));
+        }
+
+        let chk = CanaryCheck {
+            contract_id: "C-14".into(),
+            passed: true,
+            detail: "ok".into(),
+        };
+        let sp = span("fn-a", "t-1", 50, None, 0);
+        let pol = SpanPolicy {
+            max_duration_ms: 200,
+            max_dlq_depth: 0,
+            allow_errors: false,
+        };
+        let trip = AndonTrip {
+            resource_id: "fn-a".into(),
+            trace_id: "t-1".into(),
+            reason: "err".into(),
+        };
+        assert_strict(&chk, "extra_check");
+        assert_strict(&sp, "extra_span");
+        assert_strict(&pol, "extra_policy");
+        assert_strict(&trip, "extra_trip");
     }
 }
