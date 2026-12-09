@@ -215,8 +215,8 @@ fn lambda_wire_structs_round_trip_and_reject_unknown_fields() {
     for nested in ["/Code", "/TracingConfig", "/Environment"] {
         assert_strict(&create, nested, "extra_nested");
     }
-    let skipped = serde_json::json!({"Region": "us-east-1"});
-    assert!(serde_json::from_value::<LambdaCode>(skipped).is_err());
+    // the skipped field is rejected as unknown on the struct that declares it
+    assert_strict(&create, "", "Region");
     let layer = pinned_otel_collector_layer("us-east-1", "arm64").unwrap();
     assert_strict(&layer, "", "extra_layer");
     let update = build_update_function_code("f", "arm64", code).unwrap();
