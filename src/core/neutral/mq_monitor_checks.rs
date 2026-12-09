@@ -1,8 +1,12 @@
-//! Stateless span checks for C-14, C-16 and C-18. Each fails closed: a blank SHA or a missing
-//! piece of evidence is a violation, never a pass.
+//! Stateless span checks for C-14, C-16 and C-18. Each fails closed: a blank or
+//! whitespace-padded SHA or a missing piece of evidence is a violation, never a pass.
 
 use super::{violation, FlakeConfirmation, MqViolation, PrefixVerdict};
 use std::collections::BTreeSet;
+
+fn is_invalid_sha(sha: &str) -> bool {
+    sha.trim().is_empty() || sha.trim() != sha
+}
 
 pub(super) fn check_c14(
     repo: &str,
@@ -10,7 +14,7 @@ pub(super) fn check_c14(
     tested_sha: &str,
     pushed_sha: &str,
 ) -> Option<MqViolation> {
-    if tested_sha.trim().is_empty() || tested_sha != pushed_sha {
+    if is_invalid_sha(tested_sha) || tested_sha != pushed_sha {
         return Some(violation(
             "C-14",
             repo,
@@ -26,7 +30,7 @@ pub(super) fn check_c18(
     tested_head_sha: &str,
     live_head_sha: &str,
 ) -> Option<MqViolation> {
-    if tested_head_sha.trim().is_empty() || tested_head_sha != live_head_sha {
+    if is_invalid_sha(tested_head_sha) || tested_head_sha != live_head_sha {
         return Some(violation(
             "C-18",
             repo,
@@ -56,6 +60,11 @@ pub(super) fn check_c16(
 ) -> Option<String> {
     if batch_sha.trim().is_empty() {
         return Some(format!("bisect of {batch_prs:?} names no red batch commit"));
+    }
+    if batch_sha.trim() != batch_sha {
+        return Some(format!(
+            "bisect of {batch_prs:?} names whitespace-padded red batch commit '{batch_sha}'"
+        ));
     }
     if batch_prs.is_empty() {
         return Some("bisect completed on empty batch".into());
