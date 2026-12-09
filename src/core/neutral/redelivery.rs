@@ -8,7 +8,13 @@ use std::collections::BTreeSet;
 use std::fmt;
 
 /// One recorded GitHub webhook delivery entry.
+///
+/// This is forjar's normalized record, not the GitHub REST wire shape (the field
+/// names `status_code` and `delivered_at_s` are forjar's). No adapter from GitHub
+/// JSON exists in this crate yet; one must map wire fields into it explicitly
+/// before real GitHub payloads are parsed, because strict parsing rejects them.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct WebhookDelivery {
     pub id: String,
     pub guid: String,
@@ -128,8 +134,14 @@ impl GitHubDeliveriesApi for FakeGitHubDeliveriesApi {
     }
 }
 
-/// Idempotency state persisted across redelivery reconciliation ticks.
+/// Idempotency state carried across redelivery reconciliation ticks.
+///
+/// Callers hold it in memory today: nothing in this crate serializes it to disk,
+/// so `deny_unknown_fields` only affects in-process round trips. If persistence
+/// is added, a field addition needs a versioned migration, since older readers
+/// will reject the new key.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ReconcileState {
     pub seen_guids: BTreeSet<String>,
     pub redelivered_ids: BTreeSet<String>,
@@ -137,6 +149,7 @@ pub struct ReconcileState {
 
 /// Summary counters for one reconciliation tick.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ReconcileReport {
     pub inspected: usize,
     pub succeeded: usize,
@@ -319,5 +332,37 @@ mod tests {
         assert!(hook_err.to_string().contains("hook_id"));
         let fj_hook = ForjarError::from(hook_err);
         assert_eq!(fj_hook.class(), ErrorClass::Validation);
+    }
+
+    #[test]
+    fn redelivery_structs_deny_unknown_fields() {
+        fn assert_strict<
+            T: serde::Serialize + serde::de::DeserializeOwned + PartialEq + std::fmt::Debug,
+        >(
+            item: &T,
+            extra_key: &str,
+        ) {
+            let val = serde_json::to_value(item).expect("serialize");
+            assert_eq!(
+                serde_json::from_value::<T>(val.clone()).expect("roundtrip"),
+                *item
+            );
+            let mut bad = val;
+            bad[extra_key] = serde_json::json!(true);
+            assert!(serde_json::from_value::<T>(bad)
+                .unwrap_err()
+                .to_string()
+                .contains(extra_key));
+        }
+
+        let mut state = ReconcileState::default();
+        state.seen_guids.insert("g-1".into());
+        let report = ReconcileReport {
+            inspected: 2,
+            ..Default::default()
+        };
+        assert_strict(&delivery("d-1", "g-1", 500, 10), "extra_delivery");
+        assert_strict(&state, "extra_state");
+        assert_strict(&report, "extra_report");
     }
 }
