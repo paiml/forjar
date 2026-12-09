@@ -177,3 +177,60 @@ fn fake_adapter_fault_does_not_consume_version_and_display() {
     ];
     assert!(errs.iter().all(|e| !e.to_string().is_empty()));
 }
+
+fn assert_strict<T: Serialize + serde::de::DeserializeOwned + PartialEq + fmt::Debug>(
+    item: &T,
+    ptr: &str,
+    extra_key: &str,
+) {
+    let val = serde_json::to_value(item).expect("serialize");
+    assert_eq!(serde_json::from_value::<T>(val.clone()).expect("rt"), *item);
+    let mut bad = val;
+    let obj = if ptr.is_empty() {
+        &mut bad
+    } else {
+        bad.pointer_mut(ptr).expect("nested object")
+    };
+    obj[extra_key] = json!(true);
+    let err = serde_json::from_value::<T>(bad).unwrap_err();
+    assert!(err.to_string().contains(extra_key), "{err}");
+}
+
+#[test]
+fn lambda_wire_structs_round_trip_and_reject_unknown_fields() {
+    let code = LambdaCode {
+        s3_bucket: "b".into(),
+        s3_key: "k".into(),
+    };
+    let mut create = build_create_function(
+        &sample(Some("sidecar")),
+        "us-east-1",
+        "arn:aws:iam::000000000000:role/r",
+        code.clone(),
+        &[],
+    )
+    .unwrap();
+    create.region = String::new(); // `region` is #[serde(skip)]: it does not round-trip
+    assert_strict(&create, "", "extra_create");
+    for nested in ["/Code", "/TracingConfig", "/Environment"] {
+        assert_strict(&create, nested, "extra_nested");
+    }
+    let skipped = serde_json::json!({"Region": "us-east-1"});
+    assert!(serde_json::from_value::<LambdaCode>(skipped).is_err());
+    let layer = pinned_otel_collector_layer("us-east-1", "arm64").unwrap();
+    assert_strict(&layer, "", "extra_layer");
+    let update = build_update_function_code("f", "arm64", code).unwrap();
+    assert_strict(&update, "", "extra_update");
+    let sha = "A".repeat(43) + "=";
+    assert_strict(&build_publish_version("f", &sha).unwrap(), "", "extra_pub");
+    assert_strict(
+        &build_upsert_alias("f", "live", "1").unwrap(),
+        "",
+        "extra_alias",
+    );
+    assert_strict(
+        &build_put_function_url(&sample(None)).unwrap(),
+        "",
+        "extra_url",
+    );
+}
