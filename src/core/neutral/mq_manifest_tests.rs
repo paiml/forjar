@@ -319,3 +319,46 @@ fn malformed_entries_unknown_types_and_unprefixed_unknown_keys_fail_closed() {
         );
     }
 }
+
+#[test]
+fn rejects_blank_padded_resource_ids_self_and_duplicate_depends_on() {
+    for bad_id in ["\"\"", "\"   \"", "\" extra\"", "\"extra \""] {
+        let yaml = format!("{VALID_MANIFEST}  {bad_id}:\n    type: log_sink\n    log_name: x\n");
+        let err = parse_and_validate_default_mq_manifest(&yaml).unwrap_err();
+        let raw = bad_id.trim_matches('"');
+        assert_eq!(
+            err,
+            MqManifestError::InvalidResourceEntry {
+                detail: format!(
+                    "resource key '{raw}' must be non-empty without leading or trailing whitespace"
+                ),
+            }
+        );
+    }
+
+    for self_dep in ["depends_on: [mq-train]", "depends_on: [\" mq-train \"]"] {
+        let yaml = VALID_MANIFEST.replace("depends_on: [mq-logs, mq-events]", self_dep);
+        let err = parse_and_validate_default_mq_manifest(&yaml).unwrap_err();
+        assert_eq!(
+            err,
+            MqManifestError::InvalidResourceEntry {
+                detail: "resource 'mq-train' `depends_on` cannot reference itself".into(),
+            }
+        );
+    }
+
+    for dup_dep in [
+        "depends_on: [mq-logs, mq-logs]",
+        "depends_on: [mq-logs, \" mq-logs \"]",
+    ] {
+        let yaml = VALID_MANIFEST.replace("depends_on: [mq-logs, mq-events]", dup_dep);
+        let err = parse_and_validate_default_mq_manifest(&yaml).unwrap_err();
+        assert_eq!(
+            err,
+            MqManifestError::InvalidResourceEntry {
+                detail: "resource 'mq-train' `depends_on` contains duplicate target 'mq-logs'"
+                    .into(),
+            }
+        );
+    }
+}
