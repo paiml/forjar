@@ -1,5 +1,9 @@
 use super::*;
 
+fn sched(t: &mut SpeculativeTrain, b: &str, pr: u64, sha: &str) -> Result<u64, SpeculationError> {
+    t.schedule_batch(b, vec![(pr, sha.into())])
+}
+
 #[test]
 fn c18_head_moved_at_every_phase_cascades_and_rejects_stale_reschedule() {
     for phase in [
@@ -8,14 +12,10 @@ fn c18_head_moved_at_every_phase_cascades_and_rejects_stale_reschedule() {
         BatchPhase::ReadyToPush,
     ] {
         let mut train = SpeculativeTrain::new(2, 1).expect("train");
-        let b1 = train
-            .schedule_batch("base0", vec![(10, "s10".into())])
-            .expect("b1");
-        let b2 = train
-            .schedule_batch("b1-sha", vec![(20, "s20".into())])
-            .expect("b2");
+        let b1 = sched(&mut train, "base0", 10, "s10").expect("b1");
+        let b2 = sched(&mut train, "b1-sha", 20, "s20").expect("b2");
         assert_eq!(
-            train.schedule_batch("b2-sha", vec![(30, "s30".into())]),
+            sched(&mut train, "b2-sha", 30, "s30"),
             Err(SpeculationError::DepthCapReached { cap: 2 })
         );
         assert!(!train.can_push(b1).expect("formed"));
@@ -481,4 +481,19 @@ fn retention_window_eviction_live_heads_cap_and_batch_id_exhaustion() {
         Err(SpeculationError::BatchIdExhausted)
     );
     assert_eq!(exhausted.live_heads_len(), 0);
+
+    // Whitespace-padded SHAs fail closed across schedule_batch, on_head_moved, and on_base_moved
+    let mut t = SpeculativeTrain::new(2, 0).expect("t");
+    let b1 = sched(&mut t, "base", 1, "s1").expect("b1");
+    t.set_phase(b1, BatchPhase::ReadyToPush).expect("rdy");
+    for bad in [" base ", "base ", " base"] {
+        assert_eq!(sched(&mut t, bad, 2, "s2"), Err(SpeculationError::BlankSha));
+        assert_eq!(
+            sched(&mut t, "base", 2, bad),
+            Err(SpeculationError::BlankSha)
+        );
+        assert_eq!(t.on_head_moved(1, bad), TrainAction::NoOp);
+        assert_eq!(t.on_base_moved(bad), TrainAction::NoOp);
+        assert_eq!(t.can_push(b1), Ok(true));
+    }
 }
