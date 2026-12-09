@@ -44,6 +44,7 @@ pub enum BatchPhase {
 
 /// One speculative batch slot in the merge train.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SpeculativeBatch {
     pub batch_id: u64,
     pub parent_sha: String,
@@ -492,3 +493,7 @@ impl SpeculativeTrain {
 #[cfg(test)]
 #[path = "mq_speculation_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "mq_speculation_serde_tests.rs"]
+mod serde_tests;
