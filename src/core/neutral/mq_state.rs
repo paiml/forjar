@@ -117,14 +117,16 @@ impl MergeQueueState {
     /// - Any non-monotonic `Synchronize` (blank `new_head_sha` -> [`MqEntryError::EmptyHeadSha`],
     ///   which also marks any tracked open PR `reconcile_required` and ejects its queued entry;
     ///   mismatched `before_sha` including exact redeliveries `A->B` when `current_head == B`;
-    ///   unknown `before_sha` on a tracked PR; or any cycle/revert revisiting a SHA in the PR's
-    ///   bounded [`MAX_SEEN_HEADS_PER_PR`] (64) LRU history) fails closed with
-    ///   [`MqEntryError::ReconcileRequired`]. Exact redeliveries eject the PR and require
-    ///   `ReconcileHead` so a reordered revert `A->B` is never confused with a duplicate; callers
-    ///   wanting idempotent redelivery must deduplicate deliveries before calling `apply_event`.
-    ///   Divergent and blocked-state `Synchronize` events also record their SHAs in `seen_heads`
-    ///   (bounded to the 64 most recently recorded SHAs per PR; replay protection covers those 64
-    ///   SHAs, and if a rejected SHA later becomes the real head one `ReconcileHead` confirms it).
+    ///   unknown/absent `before_sha` on a tracked PR when `new_head_sha != current_head` — a
+    ///   same-head `Synchronize` with absent or matching `before_sha` is an idempotent no-op; or
+    ///   any cycle/revert revisiting a SHA in the PR's bounded [`MAX_SEEN_HEADS_PER_PR`] (64) LRU
+    ///   history) fails closed with [`MqEntryError::ReconcileRequired`]. Exact redeliveries eject
+    ///   the PR and require `ReconcileHead` so a reordered revert `A->B` is never confused with a
+    ///   duplicate; callers wanting idempotent redelivery must deduplicate deliveries before
+    ///   calling `apply_event`. Divergent and blocked-state `Synchronize` events also record their
+    ///   SHAs in `seen_heads` (bounded to the 64 most recently recorded SHAs per PR; replay
+    ///   protection covers those 64 SHAs, and if a rejected SHA later becomes the real head one
+    ///   `ReconcileHead` confirms it).
     /// - [`MqEvent::ReconcileHead`] pins an open PR from a fresh GitHub API read-back, clearing
     ///   `reconcile_required`; fails closed with [`MqEntryError::EmptyHeadSha`] on blank SHAs
     ///   and [`MqEntryError::PrClosed`] on tombstoned PRs.

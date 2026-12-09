@@ -471,8 +471,13 @@ fn capacity_cap_fifo_bounds_seen_heads_lru_and_sequence_exhaustion() {
     }
     assert_eq!(push_mq.seen_heads[&7].len(), MAX_SEEN_HEADS_PER_PR);
     assert_eq!(
-        sync(&mut push_mq, 7, Some("x-62"), "h-10"),
-        Err(MqEntryError::ReconcileRequired(7))
+        push_mq.current_head.get(&7).map(String::as_str),
+        Some("x-62")
+    );
+    assert_rec(sync(&mut push_mq, 7, Some("x-62"), "h-10"), 7);
+    assert_eq!(
+        push_mq.current_head.get(&7).map(String::as_str),
+        Some("x-62")
     );
     for i in 0..70 {
         assert_rec(
