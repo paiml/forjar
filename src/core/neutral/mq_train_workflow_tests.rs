@@ -444,3 +444,50 @@ fn cycle_level_c18_base_cas_c14_and_exact_display_messages() {
         assert_eq!(err.to_string(), expected);
     }
 }
+
+#[test]
+fn train_trace_and_run_result_deny_unknown_fields() {
+    let entry = TrainTraceEntry {
+        step: TrainStep::Form,
+        sha: "sha1".into(),
+        detail: "formed".into(),
+    };
+    let e_val = serde_json::to_value(&entry).expect("entry-val");
+    assert_eq!(
+        serde_json::from_value::<TrainTraceEntry>(e_val.clone()).expect("valid entry roundtrip"),
+        entry
+    );
+    let mut e_bad = e_val;
+    e_bad["extra_trace_key"] = serde_json::json!(1);
+    assert!(serde_json::from_value::<TrainTraceEntry>(e_bad)
+        .unwrap_err()
+        .to_string()
+        .contains("extra_trace_key"));
+
+    let run = TrainRunResult {
+        repo: "paiml/forjar".into(),
+        base_ref: "main".into(),
+        batch_prs: vec![1],
+        tested_sha: "sha1".into(),
+        merged_sha: Some("sha1".into()),
+        trace: vec![entry],
+    };
+    let r_val = serde_json::to_value(&run).expect("run-val");
+    assert_eq!(
+        serde_json::from_value::<TrainRunResult>(r_val.clone()).expect("valid run roundtrip"),
+        run
+    );
+    let mut top_bad = r_val.clone();
+    top_bad["extra_run_key"] = serde_json::json!(true);
+    assert!(serde_json::from_value::<TrainRunResult>(top_bad)
+        .unwrap_err()
+        .to_string()
+        .contains("extra_run_key"));
+
+    let mut nested_bad = r_val;
+    nested_bad["trace"][0]["extra_nested_key"] = serde_json::json!("x");
+    assert!(serde_json::from_value::<TrainRunResult>(nested_bad)
+        .unwrap_err()
+        .to_string()
+        .contains("extra_nested_key"));
+}
