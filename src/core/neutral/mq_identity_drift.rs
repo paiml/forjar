@@ -24,6 +24,7 @@ const ALLOWED_MERGE_PERMISSIONS: &[&str] = &[
 
 /// Dedicated GitHub App identity with merge-only permissions (§13.1 decision 6).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct MergeAppIdentity {
     pub app_id: u64,
     pub app_slug: String,
@@ -70,6 +71,7 @@ pub enum BypassActorKind {
 
 /// Typed branch-protection bypass actor (`kind` + numeric `actor_id` + `slug`).
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct BypassActor {
     pub kind: BypassActorKind,
     pub actor_id: u64,
@@ -78,6 +80,7 @@ pub struct BypassActor {
 
 /// Desired branch-protection posture for a repository managed by the merge queue.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct BranchProtectionSpec {
     pub repo: String,
     pub branch: String,
@@ -92,6 +95,7 @@ pub struct BranchProtectionSpec {
 
 /// Observed branch-protection posture read back from the GitHub API.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ObservedBranchProtection {
     pub repo: String,
     pub branch: String,

@@ -450,3 +450,31 @@ fn blank_target_empty_checks_and_blank_or_padded_check_names_fail_closed() {
         assert_eq!(detect_branch_protection_drift(&spec_bad, &obs_ok), expected);
     }
 }
+
+#[test]
+fn identity_and_branch_protection_structs_deny_unknown_fields() {
+    fn assert_strict<
+        T: serde::Serialize + serde::de::DeserializeOwned + PartialEq + std::fmt::Debug,
+    >(
+        item: &T,
+        extra_key: &str,
+    ) {
+        let val = serde_json::to_value(item).expect("serialize");
+        assert_eq!(
+            serde_json::from_value::<T>(val.clone()).expect("roundtrip"),
+            *item
+        );
+        let mut bad = val;
+        bad[extra_key] = serde_json::json!(true);
+        assert!(serde_json::from_value::<T>(bad)
+            .unwrap_err()
+            .to_string()
+            .contains(extra_key));
+    }
+
+    let (spec, obs) = fixture();
+    assert_strict(&spec.merge_app, "extra_app");
+    assert_strict(&merge_actor(), "extra_actor");
+    assert_strict(&spec, "extra_spec");
+    assert_strict(&obs, "extra_obs");
+}
