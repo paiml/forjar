@@ -337,3 +337,66 @@ fn c17_c18_and_c25_pass_valid_traces_and_reject_violations() {
         );
     }
 }
+
+#[test]
+fn c14_c15_and_c18_reject_blank_repo_padded_shas_and_duplicate_pr_heads() {
+    // C-14: blank repo and whitespace-padded SHAs (even when identical)
+    let e_c14_repo = check_c14_tested_sha(&[MergeSpan {
+        repo: "   ".into(),
+        tested_sha: "abc".into(),
+        new_base_sha: "abc".into(),
+        all_required_checks_green: true,
+    }])
+    .unwrap_err();
+    assert_eq!(e_c14_repo.id, MqContractId::C14);
+    assert!(e_c14_repo.detail.contains("blank repo"));
+
+    let e_c14_pad = check_c14_tested_sha(&[MergeSpan {
+        repo: "paiml/forjar".into(),
+        tested_sha: " abc ".into(),
+        new_base_sha: " abc ".into(),
+        all_required_checks_green: true,
+    }])
+    .unwrap_err();
+    assert_eq!(e_c14_pad.id, MqContractId::C14);
+    assert!(e_c14_pad.detail.contains("whitespace-padded SHA"));
+
+    // C-15: blank repo
+    let e_c15_repo = check_c15_fifo_within_priority(&[MergeOrderRecord {
+        repo: " ".into(),
+        pr_number: 1,
+        priority: MqPriority::Normal,
+        enqueued_seq: 1,
+    }])
+    .unwrap_err();
+    assert_eq!(e_c15_repo.id, MqContractId::C15);
+    assert!(e_c15_repo.detail.contains("blank repo"));
+
+    // C-18: padded base SHA, padded PR head SHA (both equal), and duplicate PR in pr_heads
+    let e_c18_base = check_c18_head_freshness(&[BatchFreshnessSpan {
+        base_parent_sha: " b0 ".into(),
+        observed_base_at_merge: " b0 ".into(),
+        pr_heads: vec![(1, "h1".into(), "h1".into())],
+    }])
+    .unwrap_err();
+    assert_eq!(e_c18_base.id, MqContractId::C18);
+    assert!(e_c18_base.detail.contains("whitespace-padded base SHA"));
+
+    let e_c18_pr = check_c18_head_freshness(&[BatchFreshnessSpan {
+        base_parent_sha: "b0".into(),
+        observed_base_at_merge: "b0".into(),
+        pr_heads: vec![(1, " h1 ".into(), " h1 ".into())],
+    }])
+    .unwrap_err();
+    assert_eq!(e_c18_pr.id, MqContractId::C18);
+    assert!(e_c18_pr.detail.contains("whitespace-padded head SHA"));
+
+    let e_c18_dup = check_c18_head_freshness(&[BatchFreshnessSpan {
+        base_parent_sha: "b0".into(),
+        observed_base_at_merge: "b0".into(),
+        pr_heads: vec![(1, "h1".into(), "h1".into()), (1, "h1".into(), "h1".into())],
+    }])
+    .unwrap_err();
+    assert_eq!(e_c18_dup.id, MqContractId::C18);
+    assert!(e_c18_dup.detail.contains("duplicate PR #1"));
+}
