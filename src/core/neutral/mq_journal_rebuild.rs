@@ -18,6 +18,7 @@ pub const HOTFIX_LABEL: &str = "hotfix";
 
 /// Rebuilt queue entry ordered by `(hotfix desc, labeled_seq asc, pr_number asc)`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct RebuiltEntry {
     pub pr_number: u64,
     pub head_sha: String,
@@ -28,6 +29,7 @@ pub struct RebuiltEntry {
 
 /// Canonical queue state that can be snapshotted to a journal or rebuilt from GitHub.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct RebuiltQueue {
     pub repo: String,
     pub base_ref: String,
@@ -64,6 +66,7 @@ fn queue_digest_hex(q: &RebuiltQueue) -> String {
 
 /// Integrity-checked journal envelope stored on disk or object store.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct JournalEnvelope {
     pub blake3_hex: String,
     pub queue: RebuiltQueue,

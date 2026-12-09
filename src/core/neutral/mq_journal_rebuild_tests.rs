@@ -430,3 +430,48 @@ fn seal_digest_is_sensitive_to_every_queue_field() {
         JournalEnvelope::seal(boundary_b).blake3_hex
     );
 }
+
+#[test]
+fn unknown_fields_at_envelope_queue_and_entry_levels_force_github_rebuild() {
+    let actors = &["arbiter-cop"];
+    let gh = build_model();
+    let base = rebuild_from_model_github(&gh, "paiml/forjar", "main", actors).expect("rb");
+    let sealed = JournalEnvelope::seal(base.clone());
+    let snap = serde_json::to_value(&sealed).expect("to-value");
+
+    // Envelope-level unknown field
+    let mut env_bad = snap.clone();
+    env_bad["bogus_env"] = serde_json::json!(1);
+
+    // Queue-level unknown field
+    let mut queue_bad = snap.clone();
+    queue_bad["queue"]["bogus_queue"] = serde_json::json!(true);
+
+    // Entry-level unknown field
+    let mut entry_bad = snap;
+    entry_bad["queue"]["entries"][0]["bogus_entry"] = serde_json::json!("x");
+
+    for (val, field) in [
+        (env_bad, "bogus_env"),
+        (queue_bad, "bogus_queue"),
+        (entry_bad, "bogus_entry"),
+    ] {
+        let raw = serde_json::to_string(&val).expect("ser");
+        assert!(
+            serde_json::from_str::<JournalEnvelope>(&raw)
+                .unwrap_err()
+                .to_string()
+                .contains(field),
+            "serde must reject unknown field '{field}'"
+        );
+        let (rebuilt, src) =
+            load_or_rebuild_journal(Some(&raw), &gh, "paiml/forjar", "main", actors).expect("load");
+        assert_eq!(rebuilt, base);
+        assert_eq!(
+            src,
+            RebuildSource::RebuiltFromGitHub {
+                reason: "journal corrupt JSON".into(),
+            }
+        );
+    }
+}
