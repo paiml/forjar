@@ -1,10 +1,13 @@
 //! FJ-SERVERLESS-001 M01: `merge_queue` neutral declaration schema (`mq_*` keys, §2.1)
 //! and SHACL-equivalent shape validators N18 through N23 (§3.3).
 
-use crate::core::neutral::mq_state_types::norm_id;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::fmt;
+
+fn norm_actor(raw: &str) -> String {
+    raw.trim().to_ascii_lowercase()
+}
 
 /// Default operator-authorized hotfix actors per FJ-SERVERLESS-001 §3.3 N22.
 pub const DEFAULT_HOTFIX_ACTORS: &[&str] = &["arbiter-cop", "noahgift"];
@@ -302,14 +305,14 @@ fn check_n22(spec: &MergeQueueSpec, ctx: &MqWiringContext<'_>, out: &mut Vec<MqS
     let allowed: BTreeSet<String> = ctx
         .allowed_hotfix_actors
         .iter()
-        .map(|a| norm_id(a))
+        .map(|a| norm_actor(a))
         .filter(|a| !a.is_empty())
         .collect();
     if spec.mq_hotfix_actors.is_empty()
         || spec
             .mq_hotfix_actors
             .iter()
-            .any(|a| !allowed.contains(&norm_id(a)))
+            .any(|a| !allowed.contains(&norm_actor(a)))
     {
         push(
             out,

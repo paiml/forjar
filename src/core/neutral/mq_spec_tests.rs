@@ -114,9 +114,11 @@ fn n18_and_n19_reject_every_bad_fixture_and_format_display() {
 
     let mut bad_bi_spec = valid_spec();
     bad_bi_spec.mq_bisect = Some("linear".into());
-    let v = &validate_merge_queue_shapes(&bad_bi_spec, &ctx)[0];
+    let vs = validate_merge_queue_shapes(&bad_bi_spec, &ctx);
+    assert_eq!(vs.len(), 1);
+    assert_eq!((vs[0].shape, vs[0].field), (MqShapeId::N19, "mq_bisect"));
     assert_eq!(
-        v.to_string(),
+        vs[0].to_string(),
         "N19_MqBatchCapped (mq_bisect): bisect must be 'parallel_prefix' or 'binary'"
     );
 }
