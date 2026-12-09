@@ -138,6 +138,22 @@ fn priority_ordering_display_and_event_serde_roundtrip() {
         .contains("submitted head old != latest new"));
     let full = E::QueueFull { pr: 8, max: 1024 };
     assert!(full.to_string().contains("capacity (1024)"));
+    assert_eq!(
+        E::TooManyHotfixActors { count: 65, max: 64 }.to_string(),
+        "hotfix actor list has 65 entries (max 64)"
+    );
+    assert_eq!(
+        E::SequenceExhausted.to_string(),
+        "merge queue sequence counter exhausted"
+    );
+    assert_eq!(
+        E::PrClosed(9).to_string(),
+        "PR #9 is closed; explicit ReopenPr required if reopened"
+    );
+    assert_eq!(
+        E::ReconcileRequired(10).to_string(),
+        "PR #10 head lineage diverged; authoritative ReconcileHead required"
+    );
 
     let events = vec![
         MqEvent::Enqueue {
@@ -152,6 +168,10 @@ fn priority_ordering_display_and_event_serde_roundtrip() {
         MqEvent::ReconcileHead {
             pr_number: 1,
             authoritative_head_sha: "s1".into(),
+        },
+        MqEvent::ReopenPr {
+            pr_number: 1,
+            authoritative_head_sha: "s2".into(),
         },
         MqEvent::Eject { pr_number: 1 },
         MqEvent::PrClosed { pr_number: 1 },
