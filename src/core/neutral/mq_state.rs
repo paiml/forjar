@@ -1,12 +1,15 @@
-//! FJ-SERVERLESS-001 M03 (slice 2): merge-queue state fold from webhook and reconciler events,
-//! priority-then-FIFO ordering (C-15 / C-17), C-18 head freshness & lineage verification,
-//! N22 hotfix-actor authorization, and N23/C-25 entry-gate enforcement.
+//! FJ-SERVERLESS-001 M03: merge-queue state fold, priority/FIFO ordering (C-15/C-17),
+//! C-18 freshness/lineage, N22 hotfix auth, N23/C-25 entry gates, and snapshot deserialization.
 
 use crate::core::neutral::mq_state_types::{
     norm_id, validate_entry_gate, MqEntry, MqEntryError, MqEvent, MqPriority,
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
+
+#[path = "mq_state_snapshot.rs"]
+mod mq_state_snapshot;
+pub use mq_state_snapshot::MqSnapshotError;
 
 /// Maximum authorized hotfix actors retained in queue state.
 pub const MAX_HOTFIX_ACTORS: usize = 64;
@@ -24,7 +27,8 @@ pub const MAX_CLOSED_TOMBSTONES: usize = 1024;
 pub const MAX_SEEN_HEADS_PER_PR: usize = 64;
 
 /// Event-sourced per-repository merge queue state (§8.1).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "mq_state_snapshot::RawMergeQueueState")]
 pub struct MergeQueueState {
     repo: String,
     base_sha: String,
