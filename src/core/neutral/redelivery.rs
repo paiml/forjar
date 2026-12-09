@@ -9,9 +9,10 @@ use std::fmt;
 
 /// One recorded GitHub webhook delivery entry.
 ///
-/// This is forjar's normalized record, not the GitHub REST wire shape: an adapter
-/// behind [`GitHubDeliveriesApi`] maps the wire fields into it, so strict parsing
-/// here never sees raw GitHub JSON.
+/// This is forjar's normalized record, not the GitHub REST wire shape (the field
+/// names `status_code` and `delivered_at_s` are forjar's). No adapter from GitHub
+/// JSON exists in this crate yet; one must map wire fields into it explicitly
+/// before real GitHub payloads are parsed, because strict parsing rejects them.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WebhookDelivery {
@@ -133,7 +134,12 @@ impl GitHubDeliveriesApi for FakeGitHubDeliveriesApi {
     }
 }
 
-/// Idempotency state persisted across redelivery reconciliation ticks.
+/// Idempotency state carried across redelivery reconciliation ticks.
+///
+/// Callers hold it in memory today: nothing in this crate serializes it to disk,
+/// so `deny_unknown_fields` only affects in-process round trips. If persistence
+/// is added, a field addition needs a versioned migration, since older readers
+/// will reject the new key.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ReconcileState {
