@@ -30,7 +30,7 @@ pub struct MergeQueueState {
     batch_epoch: u64,
     entries: BTreeMap<u64, MqEntry>,
     current_head: BTreeMap<u64, String>,
-    last_sync_before: BTreeMap<u64, String>,
+    prev_head: BTreeMap<u64, String>,
     reconcile_required: BTreeSet<u64>,
     closed_prs: Vec<u64>,
     next_seq: u64,
@@ -64,7 +64,7 @@ impl MergeQueueState {
             batch_epoch: 0,
             entries: BTreeMap::new(),
             current_head: BTreeMap::new(),
-            last_sync_before: BTreeMap::new(),
+            prev_head: BTreeMap::new(),
             reconcile_required: BTreeSet::new(),
             closed_prs: Vec::new(),
             next_seq: 1,
@@ -89,7 +89,9 @@ impl MergeQueueState {
         self.batch_epoch
     }
 
-    /// Bounded FIFO audit log of unauthorized hotfix requests `(pr_number, normalized_actor)`.
+    /// Bounded FIFO audit log of unauthorized hotfix requests `(pr_number, actor_or_blank_sentinel)`,
+    /// where non-blank actors are normalized (trimmed ASCII lowercase) and blank actors are recorded
+    /// under the sentinel `"<blank>"`.
     pub fn hotfix_denials(&self) -> &[(u64, String)] {
         &self.hotfix_denials
     }
@@ -108,10 +110,11 @@ impl MergeQueueState {
     /// Fold one webhook or reconciler event into queue state.
     ///
     /// Upstream caller responsibilities (FJ-SERVERLESS-001 §2.1):
-    /// - Exact delivery-ID replay deduplication (`X-GitHub-Delivery`) is owned by the upstream
-    ///   webhook puller; this pure fold intentionally accepts any `Synchronize` whose `before_sha`
-    ///   matches `current_head` (including a replayed `A -> B` after a legitimate `A -> B -> A`
-    ///   revert) and relies on upstream delivery dedup to prevent replays after reverts.
+    /// - Any non-monotonic `Synchronize` (mismatched `before_sha`, unknown `before_sha` on a tracked
+    ///   PR, or ping-pong revert targeting `prev_head` — including a stale `A -> B` replayed after
+    ///   `ReconcileHead` resolves an `A -> B -> A` revert) fails closed with
+    ///   [`MqEntryError::ReconcileRequired`]; upstream `X-GitHub-Delivery` deduplication avoids
+    ///   unnecessary reconciliations on duplicate deliveries.
     /// - [`MqEvent::ReconcileHead`] is only emitted from an authoritative, fresh GitHub API
     ///   read-back (never a replayed webhook), clearing `reconcile_required` and `closed_prs`.
     /// - `closed_prs` is a bounded FIFO window of [`MAX_CLOSED_TOMBSTONES`] (1024) closed PRs;
@@ -154,7 +157,7 @@ impl MergeQueueState {
             self.bump_epoch();
         }
         self.current_head.remove(&pr_number);
-        self.last_sync_before.remove(&pr_number);
+        self.prev_head.remove(&pr_number);
         self.reconcile_required.remove(&pr_number);
         self.record_closed(pr_number);
     }
@@ -308,12 +311,8 @@ impl MergeQueueState {
         Err(MqEntryError::ReconcileRequired(pr_number))
     }
 
-    fn is_same_head_replay(&self, pr_number: u64, cur: &str, before: Option<&str>) -> bool {
-        match before {
-            None => true,
-            Some(b) if b == cur => true,
-            Some(b) => self.last_sync_before.get(&pr_number).map(String::as_str) == Some(b),
-        }
+    fn is_divergent_sync(&self, pr: u64, cur: &str, before: Option<&str>, new_head: &str) -> bool {
+        before != Some(cur) || self.prev_head.get(&pr).map(String::as_str) == Some(new_head)
     }
 
     fn apply_synchronize(
@@ -331,24 +330,17 @@ impl MergeQueueState {
         let cur = self.current_head.get(&pr_number).map(String::as_str);
         let non_blank_before = before_sha.filter(|b| !b.trim().is_empty());
         if let Some(c) = cur {
-            if c == new_head_sha {
-                return if self.is_same_head_replay(pr_number, c, non_blank_before) {
-                    Ok(())
-                } else {
-                    self.mark_reconcile_required(pr_number)
-                };
+            if c == new_head_sha && non_blank_before.is_none_or(|b| b == c) {
+                return Ok(());
             }
-            if non_blank_before != Some(c) {
+            if self.is_divergent_sync(pr_number, c, non_blank_before, &new_head_sha) {
                 return self.mark_reconcile_required(pr_number);
             }
         }
         self.check_pr_capacity(pr_number)?;
-        match non_blank_before {
-            Some(b) => {
-                self.last_sync_before.insert(pr_number, b.to_owned());
-            }
-            None => {
-                self.last_sync_before.remove(&pr_number);
+        if cur.is_none() {
+            if let Some(b) = non_blank_before.filter(|&b| b != new_head_sha) {
+                self.prev_head.insert(pr_number, b.to_owned());
             }
         }
         self.advance_current_head(pr_number, new_head_sha);
@@ -368,13 +360,16 @@ impl MergeQueueState {
         self.check_pr_capacity(pr_number)?;
         self.closed_prs.retain(|&p| p != pr_number);
         self.reconcile_required.remove(&pr_number);
-        self.last_sync_before.remove(&pr_number);
         self.advance_current_head(pr_number, authoritative_head_sha);
         Ok(())
     }
 
     fn advance_current_head(&mut self, pr_number: u64, new_head_sha: String) {
-        self.current_head.insert(pr_number, new_head_sha.clone());
+        if let Some(old) = self.current_head.insert(pr_number, new_head_sha.clone()) {
+            if old != new_head_sha {
+                self.prev_head.insert(pr_number, old);
+            }
+        }
         if self
             .entries
             .get(&pr_number)

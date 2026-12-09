@@ -203,24 +203,27 @@ fn c18_lineage_loss_reordered_revert_unknown_before_and_reconcile() {
     assert_eq!(mq.ordered_queue()[0].receipt, expected_receipt);
     assert!(mq.hotfix_denials().is_empty());
 
-    // Exact replay of last applied (s5-orig -> s5-new), equal before, and None before are no-ops
-    sync(&mut mq, 5, Some("s5-orig"), "s5-new").expect("idemp-replay");
+    // Equal before or absent before at current_head are idempotent no-ops
     sync(&mut mq, 5, Some("s5-new"), "s5-new").expect("idemp-eq");
     sync(&mut mq, 5, None, "s5-new").expect("idemp-none");
     assert_eq!(mq.ordered_queue().len(), 1);
     assert_eq!(mq.batch_epoch(), ep_before_bad);
 
-    // Reversed force-push revert: at head s5-new (A), B->A arrives BEFORE A->B!
-    // Because before="s5-mid" != last_sync_before("s5-orig"), MUST fail closed with
-    // ReconcileRequired so the delayed A->B CANNOT later advance state to superseded B!
+    // Reversed force-push revert through previous head: starting at s5-new (after s5-orig->s5-new),
+    // s5-orig->s5-new arriving ahead of s5-new->s5-orig MUST fail closed with ReconcileRequired
+    // so the delayed s5-new->s5-orig CANNOT advance state to superseded s5-orig!
     assert_eq!(
-        sync(&mut mq, 5, Some("s5-mid"), "s5-new"),
+        sync(&mut mq, 5, Some("s5-orig"), "s5-new"),
         Err(MqEntryError::ReconcileRequired(5))
     );
     assert!(mq.ordered_queue().is_empty());
     assert_eq!(mq.batch_epoch(), ep_before_bad + 1);
     assert_eq!(
-        sync(&mut mq, 5, Some("s5-new"), "s5-mid"),
+        sync(&mut mq, 5, Some("s5-new"), "s5-orig"),
+        Err(MqEntryError::ReconcileRequired(5))
+    );
+    assert_eq!(
+        enq(&mut mq, 5, "s5-orig", None),
         Err(MqEntryError::ReconcileRequired(5))
     );
     mq.apply_event(MqEvent::ReconcileHead {
@@ -282,10 +285,30 @@ fn c18_lineage_loss_reordered_revert_unknown_before_and_reconcile() {
         enq(&mut mq, 5, "s5-live-c", None).expect("re-enq");
     }
 
-    // Explicit in-order force-push revert (before_sha == current_head) succeeds cleanly
-    sync(&mut mq, 5, Some("s5-live-c"), "s5-new").expect("revert");
+    // Force-push ping-pong revert (B -> A back to prev_head) fails closed with ReconcileRequired;
+    // after authoritative ReconcileHead confirms A (setting prev_head=B), a late stale A -> B
+    // replay ALSO fails closed with ReconcileRequired so superseded B can never be admitted!
+    assert_eq!(
+        sync(&mut mq, 5, Some("s5-live-c"), "s5-new"),
+        Err(MqEntryError::ReconcileRequired(5))
+    );
     assert!(mq.ordered_queue().is_empty());
+    mq.apply_event(MqEvent::ReconcileHead {
+        pr_number: 5,
+        authoritative_head_sha: "s5-new".into(),
+    })
+    .expect("reconcile-reverted");
     enq(&mut mq, 5, "s5-new", None).expect("enq-reverted");
+    assert_eq!(
+        sync(&mut mq, 5, Some("s5-new"), "s5-live-c"),
+        Err(MqEntryError::ReconcileRequired(5))
+    );
+    mq.apply_event(MqEvent::ReconcileHead {
+        pr_number: 5,
+        authoritative_head_sha: "s5-new".into(),
+    })
+    .expect("reconcile-post-replay");
+    enq(&mut mq, 5, "s5-new", None).expect("enq-post-replay");
 
     // Blank Synchronize, ReconcileHead, BasePushed are no-ops; BasePushed & Eject bump once
     let ep = mq.batch_epoch();
@@ -332,6 +355,9 @@ fn pr_closed_clears_reconcile_required_tombstones_and_bounds_window() {
     assert!(mq.reconcile_required().contains(&6));
     mq.apply_event(MqEvent::PrClosed { pr_number: 6 })
         .expect("close6");
+    mq.apply_event(MqEvent::PrClosed { pr_number: 6 })
+        .expect("close6-dup");
+    assert_eq!(mq.closed_prs.len(), 1);
     assert!(!mq.reconcile_required().contains(&6));
     assert!(!mq.is_tracked(6));
     assert_eq!(
