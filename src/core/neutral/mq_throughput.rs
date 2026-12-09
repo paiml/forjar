@@ -23,6 +23,7 @@ pub enum BisectMode {
 
 /// One historical CI run sample used to measure `T` (wall time) and `f` (failure rate).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct CiRunSample {
     pub duration_secs: u64,
     pub passed: bool,
@@ -30,6 +31,7 @@ pub struct CiRunSample {
 
 /// Empirical per-repository CI timing and failure rate measured from historical runs.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct RepoCiMetrics {
     pub repo: String,
     pub sample_count: usize,
