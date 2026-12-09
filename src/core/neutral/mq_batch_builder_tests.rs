@@ -406,3 +406,50 @@ fn pr_set_is_rederived_from_chain_dropped_or_altered_record_is_rejected() {
         batch.batch_sha
     );
 }
+
+#[test]
+fn rejects_blank_padded_and_duplicate_required_checks_without_moving_ref() {
+    let (mut gh, prs) = setup();
+    let batch = build_batch_commit(&mut gh, "paiml/forjar", "main", &prs).expect("batch");
+    // Even if green statuses exist on the model, malformed/duplicate check names fail closed
+    for name in ["ci/gate", "  ", " ci/gate "] {
+        gh.set_check(
+            "paiml/forjar",
+            &batch.batch_sha,
+            name,
+            CheckConclusion::Success,
+        )
+        .expect("set-check");
+    }
+    for bad in ["", "  ", " ci/gate "] {
+        assert_eq!(
+            verify_and_fast_forward(
+                &mut gh,
+                "tok-merge-app",
+                &batch,
+                &batch.batch_sha,
+                &["ci/gate", bad]
+            ),
+            Err(E::InvalidCheckName(bad.into()))
+        );
+    }
+    assert_eq!(
+        verify_and_fast_forward(
+            &mut gh,
+            "tok-merge-app",
+            &batch,
+            &batch.batch_sha,
+            &["ci/gate", "ci/gate"]
+        ),
+        Err(E::DuplicateCheck("ci/gate".into()))
+    );
+    assert_eq!(gh.get_ref("paiml/forjar", "main").expect("ref"), "base0");
+    assert_eq!(
+        E::InvalidCheckName("  ".into()).to_string(),
+        "invalid required check name '  '"
+    );
+    assert_eq!(
+        E::DuplicateCheck("ci/gate".into()).to_string(),
+        "duplicate required check 'ci/gate'"
+    );
+}

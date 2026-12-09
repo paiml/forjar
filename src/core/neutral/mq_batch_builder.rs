@@ -33,6 +33,8 @@ pub enum BatchBuilderError {
     DuplicatePr(u64),
     InconsistentBatch(String),
     NoRequiredChecks,
+    InvalidCheckName(String),
+    DuplicateCheck(String),
     PrNotOpen {
         pr: u64,
         state: PrState,
@@ -73,6 +75,12 @@ impl fmt::Display for BatchBuilderError {
             Self::InconsistentBatch(msg) => write!(f, "inconsistent batch record: {msg}"),
             Self::NoRequiredChecks => {
                 write!(f, "fast-forward requires at least one required check")
+            }
+            Self::InvalidCheckName(name) => {
+                write!(f, "invalid required check name '{name}'")
+            }
+            Self::DuplicateCheck(name) => {
+                write!(f, "duplicate required check '{name}'")
             }
             Self::PrNotOpen { pr, state } => write!(f, "PR #{pr} is {state:?}, expected Open"),
             Self::BaseRefMismatch {
@@ -272,6 +280,15 @@ fn check_required_green(
 ) -> Result<(), BatchBuilderError> {
     if required_checks.is_empty() {
         return Err(BatchBuilderError::NoRequiredChecks);
+    }
+    let mut seen = BTreeSet::new();
+    for &check in required_checks {
+        if check.trim().is_empty() || check.trim() != check {
+            return Err(BatchBuilderError::InvalidCheckName(check.to_owned()));
+        }
+        if !seen.insert(check) {
+            return Err(BatchBuilderError::DuplicateCheck(check.to_owned()));
+        }
     }
     for &check in required_checks {
         let conclusion = gh.get_check(repo, tested_sha, check);
