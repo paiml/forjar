@@ -66,6 +66,13 @@ pub enum MqEntryError {
         pr: u64,
         max: usize,
     },
+    TooManyHotfixActors {
+        count: usize,
+        max: usize,
+    },
+    SequenceExhausted,
+    PrClosed(u64),
+    ReconcileRequired(u64),
 }
 
 impl fmt::Display for MqEntryError {
@@ -97,6 +104,22 @@ impl fmt::Display for MqEntryError {
             }
             Self::QueueFull { pr, max } => {
                 write!(f, "PR #{pr} rejected: merge queue at capacity ({max})")
+            }
+            Self::TooManyHotfixActors { count, max } => {
+                write!(f, "hotfix actor list has {count} entries (max {max})")
+            }
+            Self::SequenceExhausted => write!(f, "merge queue sequence counter exhausted"),
+            Self::PrClosed(pr) => {
+                write!(
+                    f,
+                    "PR #{pr} is closed; authoritative reconcile required if reopened"
+                )
+            }
+            Self::ReconcileRequired(pr) => {
+                write!(
+                    f,
+                    "PR #{pr} head lineage diverged; authoritative ReconcileHead required"
+                )
             }
         }
     }
