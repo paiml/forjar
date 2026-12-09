@@ -83,10 +83,23 @@ impl std::fmt::Display for PlanError {
 
 impl std::error::Error for PlanError {}
 
+/// Canonicalize a comma-joined label set: split on `,`, trim whitespace,
+/// ASCII-lowercase, drop empty tokens, sort and deduplicate, then rejoin with `,`.
+/// Returns an empty string iff no non-empty label token is present.
+fn normalize_labels(raw: &str) -> String {
+    let set: BTreeSet<String> = raw
+        .split(',')
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+        .map(str::to_ascii_lowercase)
+        .collect();
+    set.into_iter().collect::<Vec<_>>().join(",")
+}
+
 fn validate(s: &Snapshot) -> Result<(), PlanError> {
     let mut ids = BTreeSet::new();
     for seat in &s.seats {
-        if seat.labels.is_empty() {
+        if normalize_labels(&seat.labels).is_empty() {
             return Err(PlanError::EmptyLabels);
         }
         if !ids.insert(seat.id.as_str()) {
@@ -95,11 +108,12 @@ fn validate(s: &Snapshot) -> Result<(), PlanError> {
     }
     let mut labels = BTreeSet::new();
     for q in &s.queue {
-        if q.labels.is_empty() {
+        let key = normalize_labels(&q.labels);
+        if key.is_empty() {
             return Err(PlanError::EmptyLabels);
         }
-        if !labels.insert(q.labels.as_str()) {
-            return Err(PlanError::DuplicateQueueEntry(q.labels.clone()));
+        if !labels.insert(key.clone()) {
+            return Err(PlanError::DuplicateQueueEntry(key));
         }
     }
     Ok(())
@@ -136,12 +150,12 @@ fn pool_at_ttl(s: &Snapshot, c: &Caps) -> bool {
         && s.seats.iter().any(|x| x.age_secs >= effective_max_age(c))
 }
 
-/// Count idle seats of one label set that are not being retired this tick.
+/// Count idle seats of one canonical label set that are not being retired this tick.
 fn count_idle_kept(s: &Snapshot, retired: &BTreeSet<&str>, labels: &str) -> u32 {
     s.seats
         .iter()
         .filter(|x| !retired.contains(x.id.as_str()))
-        .filter(|x| x.labels == labels && x.state == SeatState::Idle)
+        .filter(|x| normalize_labels(&x.labels) == labels && x.state == SeatState::Idle)
         .count() as u32
 }
 
@@ -149,7 +163,7 @@ fn count_idle_kept(s: &Snapshot, retired: &BTreeSet<&str>, labels: &str) -> u32 
 fn count_existing(s: &Snapshot, labels: Option<&str>) -> u32 {
     s.seats
         .iter()
-        .filter(|x| labels.is_none_or(|l| x.labels == l))
+        .filter(|x| labels.is_none_or(|l| normalize_labels(&x.labels) == l))
         .count() as u32
 }
 
@@ -173,12 +187,16 @@ fn blocked_by(labels: &str, queued: u32, room_label: u32, room_total: u32) -> St
 /// no label set launches in a tick where `decide()` scales to zero (`pool_at_ttl`).
 pub fn plan(s: &Snapshot, c: &Caps) -> Result<Vec<Action>, PlanError> {
     validate(s)?;
-    let queue: BTreeMap<&str, &QueueEntry> =
-        s.queue.iter().map(|q| (q.labels.as_str(), q)).collect();
+    let queue: BTreeMap<String, &QueueEntry> = s
+        .queue
+        .iter()
+        .map(|q| (normalize_labels(&q.labels), q))
+        .collect();
     let mut actions = Vec::new();
     let mut retired = BTreeSet::new();
     for seat in &s.seats {
-        let queued = queue.get(seat.labels.as_str()).map_or(0, |q| q.queued);
+        let seat_key = normalize_labels(&seat.labels);
+        let queued = queue.get(&seat_key).map_or(0, |q| q.queued);
         if let Some(a) = seat_action(seat, queued, c) {
             if matches!(a, Action::Retire { .. }) {
                 retired.insert(seat.id.as_str());
@@ -214,7 +232,7 @@ pub fn plan(s: &Snapshot, c: &Caps) -> Result<Vec<Action>, PlanError> {
             total_live += count;
             budget -= count;
             actions.push(Action::Launch {
-                labels: (*labels).to_string(),
+                labels: labels.clone(),
                 count,
                 reason: format!(
                     "{} queued, {idle} idle, oldest {}s",
