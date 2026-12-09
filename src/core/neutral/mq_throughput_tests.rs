@@ -345,7 +345,8 @@ fn throughput_structs_deny_unknown_fields() {
         duration_secs: 120,
         passed: true,
     };
-    let metrics = measure_repo_ci_metrics("paiml/forjar", &[sample.clone()]).expect("metrics");
+    let metrics =
+        measure_repo_ci_metrics("paiml/forjar", std::slice::from_ref(&sample)).expect("metrics");
     assert_strict(&sample, "extra_sample");
     assert_strict(&metrics, "extra_metrics");
 }
