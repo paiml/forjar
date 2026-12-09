@@ -30,7 +30,7 @@ fn contract_ids_display_and_forjar_error_conversion() {
 }
 
 #[test]
-fn c14_and_c15_pass_valid_traces_and_kill_seeded_mutants() {
+fn c14_and_c15_pass_valid_traces_and_reject_violations() {
     let good_c14 = vec![MergeSpan {
         repo: "paiml/forjar".into(),
         tested_sha: "abc123".into(),
@@ -47,12 +47,16 @@ fn c14_and_c15_pass_valid_traces_and_kill_seeded_mutants() {
         MqContractId::C14
     );
 
-    let mut bad_blank = good_c14.clone();
-    bad_blank[0].tested_sha = "  ".into();
-    assert_eq!(
-        check_c14_tested_sha(&bad_blank).unwrap_err().id,
-        MqContractId::C14
-    );
+    // Blank BOTH SHAs equally (only the blank check catches this) and mirror blank new_base_sha
+    for (tested, base) in [("  ", "  "), ("abc123", "  "), ("  ", "abc123")] {
+        let mut bad_blank = good_c14.clone();
+        bad_blank[0].tested_sha = tested.into();
+        bad_blank[0].new_base_sha = base.into();
+        assert_eq!(
+            check_c14_tested_sha(&bad_blank).unwrap_err().id,
+            MqContractId::C14
+        );
+    }
 
     let mut bad_red = good_c14;
     bad_red[0].all_required_checks_green = false;
@@ -160,16 +164,30 @@ fn c16_bisect_bounds_culprit_and_requeue_order() {
         check_c16_bisect_isolation(&scrambled).unwrap_err().id,
         MqContractId::C16
     );
-    let mut empty = ok_bin;
+    let mut empty = ok_bin.clone();
     empty.batch_prs.clear();
     assert_eq!(
         check_c16_bisect_isolation(&empty).unwrap_err().id,
         MqContractId::C16
     );
+    // Non-empty batch whose first_failing_pr is NOT in batch_prs must be rejected
+    let outsider = BisectRecord {
+        batch_prs: vec![1, 2, 3],
+        first_failing_pr: 99,
+        mode: BisectMode::Binary,
+        rounds: 2,
+        runs: 2,
+        ejected_culprit: Some(99),
+        requeued_prs: vec![1, 2, 3],
+    };
+    assert_eq!(
+        check_c16_bisect_isolation(&outsider).unwrap_err().id,
+        MqContractId::C16
+    );
 }
 
 #[test]
-fn c17_c18_and_c25_pass_valid_traces_and_kill_seeded_mutants() {
+fn c17_c18_and_c25_pass_valid_traces_and_reject_violations() {
     let queued = [1, 2, 3];
     let ok_outcomes = vec![
         (1, PrOutcome::MergedOnce),
@@ -182,6 +200,16 @@ fn c17_c18_and_c25_pass_valid_traces_and_kill_seeded_mutants() {
         (3, PrOutcome::StillQueued),
     ];
     assert!(check_c17_conservation(&queued, &ok_outcomes).is_ok());
+    // Duplicate PR in queued_prs breaks 1-to-1 conservation
+    assert_eq!(
+        check_c17_conservation(
+            &[1, 1, 2],
+            &[(1, PrOutcome::MergedOnce), (2, PrOutcome::StillQueued)]
+        )
+        .unwrap_err()
+        .id,
+        MqContractId::C17
+    );
 
     let dup = vec![
         (1, PrOutcome::MergedOnce),
@@ -225,13 +253,23 @@ fn c17_c18_and_c25_pass_valid_traces_and_kill_seeded_mutants() {
         MqContractId::C17
     );
 
-    // C-18: base parent and every member PR head match observed live SHAs (and non-blank)
+    // C-18: non-empty spans, non-empty member list, matching non-blank base & PR heads
+    assert_eq!(
+        check_c18_head_freshness(&[]).unwrap_err().id,
+        MqContractId::C18
+    );
     let ok_fresh = vec![BatchFreshnessSpan {
         base_parent_sha: "b0".into(),
         observed_base_at_merge: "b0".into(),
         pr_heads: vec![(1, "h1".into(), "h1".into()), (2, "h2".into(), "h2".into())],
     }];
     assert!(check_c18_head_freshness(&ok_fresh).is_ok());
+    let mut no_members = ok_fresh.clone();
+    no_members[0].pr_heads.clear();
+    assert_eq!(
+        check_c18_head_freshness(&no_members).unwrap_err().id,
+        MqContractId::C18
+    );
 
     let mut moved_base = ok_fresh.clone();
     moved_base[0].observed_base_at_merge = "b1".into();
@@ -260,16 +298,26 @@ fn c17_c18_and_c25_pass_valid_traces_and_kill_seeded_mutants() {
         MqContractId::C18
     );
 
-    // C-25: entry gate validation across admitted entries
+    // C-25: entry gate validation across admitted entries (ticket + every receipt violation)
     let ok_entries = vec![good_entry(1, "s1"), good_entry(2, "s2")];
     assert!(check_c25_entry_gate(&ok_entries).is_ok());
 
-    let mut bad_entry = good_entry(3, "s3");
-    bad_entry.pmat_ticket = None;
-    assert_eq!(
-        check_c25_entry_gate(&[good_entry(1, "s1"), bad_entry])
-            .unwrap_err()
-            .id,
-        MqContractId::C25
-    );
+    let mut no_ticket = good_entry(3, "s3");
+    no_ticket.pmat_ticket = None;
+    let mut no_receipt = good_entry(4, "s4");
+    no_receipt.receipt = None;
+    let mut waived = good_entry(5, "s5");
+    waived.receipt.as_mut().expect("r").waived = true;
+    let mut stale_sha = good_entry(6, "s6");
+    stale_sha.receipt.as_mut().expect("r").reviewed_sha = "old".into();
+    let mut self_review = good_entry(7, "s7");
+    self_review.receipt.as_mut().expect("r").lane_models[0] = "gemini-4-neon-high".into();
+    for bad in [no_ticket, no_receipt, waived, stale_sha, self_review] {
+        assert_eq!(
+            check_c25_entry_gate(&[good_entry(1, "s1"), bad])
+                .unwrap_err()
+                .id,
+            MqContractId::C25
+        );
+    }
 }

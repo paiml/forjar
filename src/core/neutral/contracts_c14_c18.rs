@@ -1,5 +1,5 @@
-//! FJ-SERVERLESS-001 §4 / M01–M10: provider-neutral merge-queue behaviour contracts
-//! C-14 through C-18 and C-25 with seeded-mutant verification harnesses.
+//! FJ-SERVERLESS-001 §4 / M01–M10: provider-neutral merge-queue behaviour contract checkers
+//! C-14 through C-18 and C-25 with positive and negative verification tests.
 
 use super::mq_state_types::{validate_entry_gate, MqEntry, MqPriority};
 use super::mq_throughput::BisectMode;
@@ -240,13 +240,18 @@ pub fn check_c16_bisect_isolation(rec: &BisectRecord) -> Result<(), MqContractVi
     Ok(())
 }
 
-/// C-17: every queued PR appears exactly once in `outcomes` (no lost or double-merged PRs),
-/// and every ejection carries a non-blank reason.
+/// C-17: 1-to-1 conservation between `queued_prs` (no duplicate queued entries) and `outcomes`
+/// (exactly one outcome per queued PR, non-blank ejection reasons, no dropped or extra PRs).
 pub fn check_c17_conservation(
     queued_prs: &[u64],
     outcomes: &[(u64, PrOutcome)],
 ) -> Result<(), MqContractViolation> {
-    let expected: BTreeSet<u64> = queued_prs.iter().copied().collect();
+    let mut expected = BTreeSet::new();
+    for &pr in queued_prs {
+        if !expected.insert(pr) {
+            return fail(MqContractId::C17, format!("PR #{pr} queued more than once"));
+        }
+    }
     let mut seen = BTreeSet::new();
     for (pr, outcome) in outcomes {
         if !seen.insert(*pr) {
@@ -271,26 +276,41 @@ pub fn check_c17_conservation(
     Ok(())
 }
 
-/// C-18: every merged batch's base parent and every member PR head still match live refs at merge.
-pub fn check_c18_head_freshness(spans: &[BatchFreshnessSpan]) -> Result<(), MqContractViolation> {
-    for (idx, s) in spans.iter().enumerate() {
-        if s.base_parent_sha.trim().is_empty() || s.base_parent_sha != s.observed_base_at_merge {
+fn check_single_batch_freshness(
+    idx: usize,
+    s: &BatchFreshnessSpan,
+) -> Result<(), MqContractViolation> {
+    if s.base_parent_sha.trim().is_empty() || s.base_parent_sha != s.observed_base_at_merge {
+        return fail(
+            MqContractId::C18,
+            format!(
+                "batch {idx} base parent '{}' != observed '{}'",
+                s.base_parent_sha, s.observed_base_at_merge
+            ),
+        );
+    }
+    if s.pr_heads.is_empty() {
+        return fail(MqContractId::C18, format!("batch {idx} has no member PRs"));
+    }
+    for (pr, built, observed) in &s.pr_heads {
+        if built.trim().is_empty() || built != observed {
             return fail(
                 MqContractId::C18,
-                format!(
-                    "batch {idx} base parent '{}' != observed '{}'",
-                    s.base_parent_sha, s.observed_base_at_merge
-                ),
+                format!("batch {idx} PR #{pr} built '{built}' != observed '{observed}'"),
             );
         }
-        for (pr, built, observed) in &s.pr_heads {
-            if built.trim().is_empty() || built != observed {
-                return fail(
-                    MqContractId::C18,
-                    format!("batch {idx} PR #{pr} built '{built}' != observed '{observed}'"),
-                );
-            }
-        }
+    }
+    Ok(())
+}
+
+/// C-18: every merged batch (non-empty trace, non-empty member list) has matching non-blank
+/// base parent and member PR heads against live refs at merge time.
+pub fn check_c18_head_freshness(spans: &[BatchFreshnessSpan]) -> Result<(), MqContractViolation> {
+    if spans.is_empty() {
+        return fail(MqContractId::C18, "no batch freshness spans recorded");
+    }
+    for (idx, s) in spans.iter().enumerate() {
+        check_single_batch_freshness(idx, s)?;
     }
     Ok(())
 }
