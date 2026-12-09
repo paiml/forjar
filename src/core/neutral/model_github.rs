@@ -86,6 +86,7 @@ pub enum PrState {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ModelCommit {
     pub sha: String,
     /// First parent (the line of history the commit was made on).
@@ -97,6 +98,7 @@ pub struct ModelCommit {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ModelPr {
     pub number: u64,
     pub title: String,
@@ -109,6 +111,7 @@ pub struct ModelPr {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ModelEvent {
     pub seq: u64,
     pub repo: String,
