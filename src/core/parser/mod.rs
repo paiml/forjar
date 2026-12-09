@@ -18,6 +18,8 @@ mod ami_bake_validate;
 mod cloud_instance_validate;
 mod cron_network_validate;
 mod ec2_spot_seat_validate;
+mod gate_validate;
+pub use gate_validate::refuse_unrun_gates;
 mod includes;
 mod known_fields;
 mod lambda_function_validate;
@@ -46,6 +48,8 @@ mod tests_docker_pulled;
 mod tests_expansion;
 #[cfg(test)]
 mod tests_format_validation;
+#[cfg(test)]
+mod tests_gate_validate;
 #[cfg(test)]
 mod tests_iam_role_declared;
 #[cfg(test)]

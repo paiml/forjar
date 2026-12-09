@@ -207,6 +207,7 @@ fn resource_fields_has_no_stale_entries() {
         "identity_grants",
         "log_name",
         "log_retention_days",
+        "contract",
     ];
 
     let stale: Vec<&&str> = RESOURCE_FIELDS

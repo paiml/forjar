@@ -74,6 +74,7 @@ pub(super) fn validate_resource_type(
         ResourceType::SqsQueue => validate_sqs_queue(id, resource, errors),
         ResourceType::LambdaFunction => validate_lambda_function(id, resource, errors),
         ResourceType::LambdaUrl => validate_lambda_url(id, resource, errors),
+        ResourceType::Gate => super::gate_validate::validate_gate(id, resource, errors),
         ResourceType::AmiBake => validate_ami_bake(id, resource, errors),
         ResourceType::Ec2SpotSeat => validate_ec2_spot_seat(id, resource, errors),
     }

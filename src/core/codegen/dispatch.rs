@@ -98,7 +98,7 @@ fn handlers(resource_type: &ResourceType) -> Option<ScriptHandlers> {
         | ResourceType::Ec2SpotSeat => handlers_fleet(resource_type),
 
         // A recipe is expanded into concrete resources before codegen runs.
-        ResourceType::Recipe => None,
+        ResourceType::Recipe | ResourceType::Gate => None,
     }
 }
 
@@ -148,6 +148,7 @@ fn handlers_host(resource_type: &ResourceType) -> Option<ScriptHandlers> {
         | ResourceType::LambdaFunction
         | ResourceType::LambdaUrl
         | ResourceType::Ec2SpotSeat
+        | ResourceType::Gate
         | ResourceType::Recipe => return None,
     };
     Some(row)
@@ -194,6 +195,7 @@ fn handlers_workload(resource_type: &ResourceType) -> Option<ScriptHandlers> {
         | ResourceType::ServiceIdentity
         | ResourceType::LogSink
         | ResourceType::Ec2SpotSeat
+        | ResourceType::Gate
         | ResourceType::Recipe => return None,
     };
     Some(row)
@@ -239,6 +241,7 @@ fn handlers_fleet(resource_type: &ResourceType) -> Option<ScriptHandlers> {
         | ResourceType::Workflow
         | ResourceType::ServiceIdentity
         | ResourceType::LogSink
+        | ResourceType::Gate
         | ResourceType::Recipe => return None,
     };
     Some(row)

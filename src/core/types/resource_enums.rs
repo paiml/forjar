@@ -86,6 +86,8 @@ pub enum ResourceType {
     ServiceIdentity,
     /// FJ-SERVERLESS-001 W01: neutral log sink (provider-agnostic).
     LogSink,
+    /// A check that measures and reports a verdict; not a convergence resource.
+    Gate,
 }
 
 impl fmt::Display for ResourceType {
@@ -126,6 +128,7 @@ impl fmt::Display for ResourceType {
             Self::Workflow => write!(f, "workflow"),
             Self::ServiceIdentity => write!(f, "service_identity"),
             Self::LogSink => write!(f, "log_sink"),
+            Self::Gate => write!(f, "gate"),
         }
     }
 }
@@ -269,6 +272,7 @@ mod tests {
             (ResourceType::Workflow, "workflow"),
             (ResourceType::ServiceIdentity, "service_identity"),
             (ResourceType::LogSink, "log_sink"),
+            (ResourceType::Gate, "gate"),
         ];
         for (variant, expected) in &cases {
             assert_eq!(variant.to_string(), *expected);
@@ -283,6 +287,7 @@ mod tests {
             ("workflow", ResourceType::Workflow),
             ("service_identity", ResourceType::ServiceIdentity),
             ("log_sink", ResourceType::LogSink),
+            ("gate", ResourceType::Gate),
         ] {
             let rt: ResourceType = serde_yaml_ng::from_str(yaml).unwrap();
             assert_eq!(rt, expected);

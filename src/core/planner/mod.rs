@@ -190,6 +190,7 @@ fn default_state(resource_type: &ResourceType) -> &'static str {
         | ResourceType::SqsQueue
         | ResourceType::LambdaFunction
         | ResourceType::LambdaUrl
+        | ResourceType::Gate
         | ResourceType::AmiBake
         | ResourceType::IamRole
         | ResourceType::Function
