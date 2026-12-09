@@ -186,7 +186,7 @@ fn valid_bundle_advances_completes_and_allows_empty_bisect_records() {
 
 #[test]
 fn manifest_and_each_contract_failure_force_halt_without_short_circuiting() {
-    // Bad manifest alone halts even when contracts and rollout are green
+    // Bad manifests across multiple MqManifestError variants halt even when contracts & rollout pass
     let bad_yaml = VALID_MANIFEST.replace("wf_class: durable", "wf_class: short");
     let f = Fixture::valid(RolloutStage::Sandbox, 1);
     let v_man = evaluate_mq_gate_bundle(&f.bundle(&bad_yaml));
@@ -197,6 +197,43 @@ fn manifest_and_each_contract_failure_force_halt_without_short_circuiting() {
     ));
     assert!(matches!(
         v_man.rollout_decision,
+        RolloutDecision::Halt { ref reasons } if reasons.iter().any(|r| r.contains("manifest:"))
+    ));
+
+    let v_yaml = evaluate_mq_gate_bundle(&f.bundle("resources: [unclosed"));
+    assert!(!v_yaml.is_passing());
+    assert!(matches!(
+        v_yaml.manifest_error,
+        Some(MqManifestError::YamlParse(_))
+    ));
+    assert!(matches!(
+        v_yaml.rollout_decision,
+        RolloutDecision::Halt { ref reasons } if reasons.iter().any(|r| r.contains("manifest:"))
+    ));
+
+    let v_no_mq = evaluate_mq_gate_bundle(
+        &f.bundle("resources:\n  logs:\n    type: log_sink\n    log_name: x\n"),
+    );
+    assert!(!v_no_mq.is_passing());
+    assert_eq!(
+        v_no_mq.manifest_error,
+        Some(MqManifestError::NoMergeQueueDeclared)
+    );
+    assert!(matches!(
+        v_no_mq.rollout_decision,
+        RolloutDecision::Halt { ref reasons } if reasons.iter().any(|r| r.contains("manifest:"))
+    ));
+
+    let bad_key = VALID_MANIFEST.replace("mq_flake_retries: 1", "mq_bogus_key: 1");
+    let v_key = evaluate_mq_gate_bundle(&f.bundle(&bad_key));
+    assert!(!v_key.is_passing());
+    assert!(matches!(
+        v_key.manifest_error,
+        Some(MqManifestError::InvalidResourceSpec { ref resource, ref kind, .. })
+            if resource == "merges" && kind == "merge_queue"
+    ));
+    assert!(matches!(
+        v_key.rollout_decision,
         RolloutDecision::Halt { ref reasons } if reasons.iter().any(|r| r.contains("manifest:"))
     ));
 
