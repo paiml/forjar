@@ -10,15 +10,19 @@ const SEAT: &str = r#"{"id":"s1","labels":"l","state":"idle","age_secs":1,"idle_
 
 #[test]
 fn a_full_snapshot_round_trips_its_fields() {
-    let json = format!(
-        r#"{{"queue":[{{"labels":"a","queued":3,"oldest_age_secs":9}}],"seats":[{SEAT}]}}"#
-    );
-    let s = parse(&json).unwrap();
-    assert_eq!(s.queue[0].queued, 3);
-    assert_eq!(s.queue[0].oldest_age_secs, 9);
-    assert_eq!(s.seats[0].id, "s1");
+    let want = serde_json::json!({
+        "queue": [{"labels": "a", "queued": 3, "oldest_age_secs": 9}],
+        "seats": [
+            {"id": "s1", "labels": "l", "state": "idle", "age_secs": 1, "idle_secs": 2},
+            {"id": "s2", "labels": "m", "state": "busy", "age_secs": 5, "idle_secs": 0}
+        ]
+    });
+    let s: Snapshot = serde_json::from_value(want.clone()).unwrap();
     assert_eq!(s.seats[0].state, SeatState::Idle);
-    assert_eq!((s.seats[0].age_secs, s.seats[0].idle_secs), (1, 2));
+    assert_eq!(s.seats[1].state, SeatState::Busy);
+    let out = serde_json::to_value(&s).unwrap();
+    assert_eq!(out, want);
+    assert_eq!(serde_json::from_value::<Snapshot>(out).unwrap(), s);
 }
 
 #[test]
@@ -29,9 +33,10 @@ fn unknown_key_at_the_top_level_is_rejected_by_name() {
 
 #[test]
 fn unknown_key_inside_a_seat_is_rejected_by_name() {
-    let json = SEAT.replace('}', r#","seat_extra":1}"#);
+    // The extra key comes first so the failure is about it, not about later fields.
+    let json = SEAT.replacen('{', r#"{"seat_extra":1,"#, 1);
     let err = parse(&format!(r#"{{"queue":[],"seats":[{json}]}}"#)).unwrap_err();
-    assert!(err.contains("seat_extra"), "{err}");
+    assert!(err.contains("unknown field `seat_extra`"), "{err}");
 }
 
 #[test]
@@ -58,34 +63,25 @@ fn every_action_variant_serializes_with_a_snake_case_tag_and_fields() {
     let launch = Action::Launch {
         labels: "a".into(),
         count: 2,
-        reason: "r".into(),
+        reason: "r1".into(),
     };
-    let v = json_of(&launch);
-    assert_eq!(
-        (v["action"].as_str(), v["count"].as_u64()),
-        (Some("launch"), Some(2))
-    );
-    assert_eq!(v["labels"], "a");
+    let want = serde_json::json!({"action":"launch","labels":"a","count":2,"reason":"r1"});
+    assert_eq!(json_of(&launch), want);
     let retire = Action::Retire {
         seat: "s".into(),
-        reason: "r".into(),
+        reason: "r2".into(),
     };
-    assert_eq!(json_of(&retire)["action"], "retire");
+    let want = serde_json::json!({"action":"retire","seat":"s","reason":"r2"});
+    assert_eq!(json_of(&retire), want);
     let drain = Action::Drain {
         seat: "s".into(),
-        reason: "r".into(),
+        reason: "r3".into(),
     };
-    let v = json_of(&drain);
-    assert_eq!(
-        (v["action"].as_str(), v["seat"].as_str()),
-        (Some("drain"), Some("s"))
-    );
+    let want = serde_json::json!({"action":"drain","seat":"s","reason":"r3"});
+    assert_eq!(json_of(&drain), want);
     let nothing = Action::Nothing {
         reason: "why".into(),
     };
-    let v = json_of(&nothing);
-    assert_eq!(
-        (v["action"].as_str(), v["reason"].as_str()),
-        (Some("nothing"), Some("why"))
-    );
+    let want = serde_json::json!({"action":"nothing","reason":"why"});
+    assert_eq!(json_of(&nothing), want);
 }
