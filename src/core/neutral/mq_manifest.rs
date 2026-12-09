@@ -11,16 +11,29 @@ use serde_yaml_ng::{Mapping, Value};
 use std::collections::BTreeMap;
 use std::fmt;
 
+/// Generic resource envelope keys permitted alongside type-specific keys.
+const ENVELOPE_KEYS: &[&str] = &["type", "provider", "machine", "depends_on"];
+
 /// Typed errors produced when parsing or cross-wiring a merge-queue neutral manifest.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MqManifestError {
     YamlParse(String),
     MissingResources,
     NoMergeQueueDeclared,
+    InvalidResourceEntry {
+        detail: String,
+    },
+    UnknownResourceType {
+        resource: String,
+        kind: String,
+    },
     InvalidResourceSpec {
         resource: String,
         kind: String,
         detail: String,
+    },
+    MissingWorkflowRef {
+        merge_queue: String,
     },
     DanglingWorkflowRef {
         merge_queue: String,
@@ -45,11 +58,20 @@ impl fmt::Display for MqManifestError {
             Self::NoMergeQueueDeclared => {
                 f.write_str("manifest declares no `type: merge_queue` resource")
             }
+            Self::InvalidResourceEntry { detail } => {
+                write!(f, "invalid resource entry in manifest: {detail}")
+            }
+            Self::UnknownResourceType { resource, kind } => {
+                write!(f, "resource '{resource}' has unknown resource type '{kind}'")
+            }
             Self::InvalidResourceSpec {
                 resource,
                 kind,
                 detail,
             } => write!(f, "resource '{resource}' ({kind}): {detail}"),
+            Self::MissingWorkflowRef { merge_queue } => {
+                write!(f, "merge_queue '{merge_queue}' missing required `mq_workflow`")
+            }
             Self::DanglingWorkflowRef {
                 merge_queue,
                 workflow,
@@ -92,10 +114,12 @@ pub struct ValidatedMqManifest {
     pub workflows: BTreeMap<String, WorkflowSpec>,
 }
 
-fn extract_prefixed(map: &Mapping, prefix: &str) -> Mapping {
+/// Strip only the allow-listed generic envelope keys so every remaining key (including
+/// misspelled, unprefixed, or cross-type keys) reaches the spec struct's `deny_unknown_fields`.
+fn extract_spec_keys(map: &Mapping) -> Mapping {
     let mut out = Mapping::new();
     for (k, v) in map {
-        if k.as_str().is_some_and(|s| s.starts_with(prefix)) {
+        if !k.as_str().is_some_and(|s| ENVELOPE_KEYS.contains(&s)) {
             out.insert(k.clone(), v.clone());
         }
     }
@@ -106,9 +130,8 @@ fn decode_section<T: serde::de::DeserializeOwned>(
     resource: &str,
     kind: &str,
     map: &Mapping,
-    prefix: &str,
 ) -> Result<T, MqManifestError> {
-    let keys = extract_prefixed(map, prefix);
+    let keys = extract_spec_keys(map);
     serde_yaml_ng::from_value(Value::Mapping(keys)).map_err(|e| {
         MqManifestError::InvalidResourceSpec {
             resource: resource.to_owned(),
@@ -116,6 +139,48 @@ fn decode_section<T: serde::de::DeserializeOwned>(
             detail: e.to_string(),
         }
     })
+}
+
+fn insert_resource(
+    manifest: &mut ValidatedMqManifest,
+    id: &str,
+    map: &Mapping,
+) -> Result<(), MqManifestError> {
+    let Some(kind) = map.get("type").and_then(Value::as_str) else {
+        return Err(MqManifestError::InvalidResourceEntry {
+            detail: format!("resource '{id}' missing string `type`"),
+        });
+    };
+    match kind {
+        "merge_queue" => {
+            manifest
+                .merge_queues
+                .insert(id.to_owned(), decode_section(id, kind, map)?);
+        }
+        "queue" => {
+            manifest
+                .queues
+                .insert(id.to_owned(), decode_section(id, kind, map)?);
+        }
+        "service_identity" => {
+            manifest
+                .identities
+                .insert(id.to_owned(), decode_section(id, kind, map)?);
+        }
+        "workflow" => {
+            manifest
+                .workflows
+                .insert(id.to_owned(), decode_section(id, kind, map)?);
+        }
+        "function" | "log_sink" => {}
+        other => {
+            return Err(MqManifestError::UnknownResourceType {
+                resource: id.to_owned(),
+                kind: other.to_owned(),
+            });
+        }
+    }
+    Ok(())
 }
 
 /// Parse a neutral multi-resource YAML document, resolve cross-resource references
@@ -140,34 +205,17 @@ pub fn parse_and_validate_mq_manifest(
         workflows: BTreeMap::new(),
     };
     for (id_val, body) in resources {
-        let Some(id) = id_val.as_str() else { continue };
-        let Some(map) = body.as_mapping() else {
-            continue;
+        let Some(id) = id_val.as_str() else {
+            return Err(MqManifestError::InvalidResourceEntry {
+                detail: format!("non-string resource key {id_val:?}"),
+            });
         };
-        let kind = map.get("type").and_then(Value::as_str).unwrap_or("");
-        match kind {
-            "merge_queue" => {
-                manifest
-                    .merge_queues
-                    .insert(id.to_owned(), decode_section(id, kind, map, "mq_")?);
-            }
-            "queue" => {
-                manifest
-                    .queues
-                    .insert(id.to_owned(), decode_section(id, kind, map, "queue_")?);
-            }
-            "service_identity" => {
-                manifest
-                    .identities
-                    .insert(id.to_owned(), decode_section(id, kind, map, "identity_")?);
-            }
-            "workflow" => {
-                manifest
-                    .workflows
-                    .insert(id.to_owned(), decode_section(id, kind, map, "wf_")?);
-            }
-            _ => {}
-        }
+        let Some(map) = body.as_mapping() else {
+            return Err(MqManifestError::InvalidResourceEntry {
+                detail: format!("resource '{id}' body must be a mapping"),
+            });
+        };
+        insert_resource(&mut manifest, id, map)?;
     }
     if manifest.merge_queues.is_empty() {
         return Err(MqManifestError::NoMergeQueueDeclared);
@@ -184,11 +232,13 @@ fn validate_cross_wiring(
         let identity_for = spec
             .mq_identity
             .as_deref()
+            .map(str::trim)
             .and_then(|r| manifest.identities.get(r))
             .and_then(|id| id.identity_for.as_deref());
         let events_queue_ordered = spec
             .mq_events
             .as_deref()
+            .map(str::trim)
             .and_then(|r| manifest.queues.get(r))
             .and_then(|q| q.queue_ordered);
         let ctx = MqWiringContext {
@@ -213,7 +263,12 @@ fn check_workflow_wiring(
     spec: &MergeQueueSpec,
     workflows: &BTreeMap<String, WorkflowSpec>,
 ) -> Result<(), MqManifestError> {
-    let wf_name = spec.mq_workflow.as_deref().unwrap_or("").trim();
+    let wf_name = spec.mq_workflow.as_deref().map(str::trim).unwrap_or("");
+    if wf_name.is_empty() {
+        return Err(MqManifestError::MissingWorkflowRef {
+            merge_queue: mq_id.to_owned(),
+        });
+    }
     let Some(wf) = workflows.get(wf_name) else {
         return Err(MqManifestError::DanglingWorkflowRef {
             merge_queue: mq_id.to_owned(),
