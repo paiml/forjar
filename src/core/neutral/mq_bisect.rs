@@ -15,6 +15,7 @@
 //!   (including later culprits) are returned in `requeue` for the caller to re-batch.
 
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 use std::fmt;
 
 /// Bisection strategy for isolating the culprit PR in a red batch (§8.2 / M06).
@@ -46,10 +47,12 @@ pub struct BisectOutcome {
     pub tests_run: usize,
 }
 
-/// Typed errors for [`bisect_red_batch`] and [`resolve_parallel_verdicts`].
+/// Typed errors for [`bisect_red_batch`], [`plan_parallel_prefixes`], and
+/// [`resolve_parallel_verdicts`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BisectError {
     EmptyBatch,
+    DuplicatePr(u64),
     Inconclusive { prefix_len: usize },
     VerdictCountMismatch { expected: usize, got: usize },
 }
@@ -58,6 +61,9 @@ impl fmt::Display for BisectError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::EmptyBatch => write!(f, "cannot bisect empty merge-queue batch"),
+            Self::DuplicatePr(pr) => {
+                write!(f, "cannot bisect batch containing duplicate PR #{pr}")
+            }
             Self::Inconclusive { prefix_len } => {
                 write!(
                     f,
@@ -76,22 +82,37 @@ impl fmt::Display for BisectError {
 
 impl std::error::Error for BisectError {}
 
-/// Plan all prefix slices `batch[..1], batch[..2], ..., batch[..b]` for parallel execution.
-pub fn plan_parallel_prefixes(batch: &[u64]) -> Result<Vec<&[u64]>, BisectError> {
+fn validate_batch(batch: &[u64]) -> Result<(), BisectError> {
     if batch.is_empty() {
         return Err(BisectError::EmptyBatch);
     }
+    let mut seen = BTreeSet::new();
+    for &pr in batch {
+        if !seen.insert(pr) {
+            return Err(BisectError::DuplicatePr(pr));
+        }
+    }
+    Ok(())
+}
+
+/// Plan all prefix slices `batch[..1], batch[..2], ..., batch[..b]` for parallel execution.
+///
+/// Fails closed with [`BisectError::EmptyBatch`] on an empty batch and
+/// [`BisectError::DuplicatePr`] if any PR number appears more than once.
+pub fn plan_parallel_prefixes(batch: &[u64]) -> Result<Vec<&[u64]>, BisectError> {
+    validate_batch(batch)?;
     Ok((1..=batch.len()).map(|len| &batch[..len]).collect())
 }
 
 /// Resolve verdicts returned for [`plan_parallel_prefixes`] into a [`BisectOutcome`].
+///
+/// Fails closed with [`BisectError::EmptyBatch`] or [`BisectError::DuplicatePr`] before
+/// inspecting `verdicts`.
 pub fn resolve_parallel_verdicts(
     batch: &[u64],
     verdicts: &[PrefixVerdict],
 ) -> Result<BisectOutcome, BisectError> {
-    if batch.is_empty() {
-        return Err(BisectError::EmptyBatch);
-    }
+    validate_batch(batch)?;
     if verdicts.len() != batch.len() {
         return Err(BisectError::VerdictCountMismatch {
             expected: batch.len(),
@@ -140,6 +161,9 @@ fn build_outcome(
 }
 
 /// Bisect a red `batch` using `strategy` and three-state `oracle(prefix) -> PrefixVerdict`.
+///
+/// Rejects empty batches ([`BisectError::EmptyBatch`]) and duplicate PR numbers
+/// ([`BisectError::DuplicatePr`]) before invoking `oracle`.
 pub fn bisect_red_batch<F>(
     batch: &[u64],
     strategy: BisectStrategy,
@@ -148,9 +172,7 @@ pub fn bisect_red_batch<F>(
 where
     F: FnMut(&[u64]) -> PrefixVerdict,
 {
-    if batch.is_empty() {
-        return Err(BisectError::EmptyBatch);
-    }
+    validate_batch(batch)?;
     match strategy {
         BisectStrategy::ParallelPrefix => {
             let prefixes = plan_parallel_prefixes(batch)?;
@@ -329,6 +351,7 @@ mod tests {
         );
         for err in [
             BisectError::EmptyBatch,
+            BisectError::DuplicatePr(2),
             BisectError::Inconclusive { prefix_len: 2 },
             BisectError::VerdictCountMismatch {
                 expected: 2,
@@ -337,5 +360,36 @@ mod tests {
         ] {
             assert!(!err.to_string().is_empty());
         }
+    }
+
+    #[test]
+    fn rejects_duplicate_prs_before_invoking_oracle_across_all_entrypoints() {
+        let dup = [1, 2, 2, 3];
+        assert_eq!(
+            plan_parallel_prefixes(&dup),
+            Err(BisectError::DuplicatePr(2))
+        );
+        assert_eq!(
+            resolve_parallel_verdicts(&dup, &[V::Green, V::Red, V::Red, V::Red]),
+            Err(BisectError::DuplicatePr(2))
+        );
+        // Duplicate check runs before verdict-length check
+        assert_eq!(
+            resolve_parallel_verdicts(&dup, &[V::Green]),
+            Err(BisectError::DuplicatePr(2))
+        );
+        for strat in [S::ParallelPrefix, S::Binary] {
+            let mut calls = 0usize;
+            let res = bisect_red_batch(&dup, strat, |_| {
+                calls += 1;
+                V::Red
+            });
+            assert_eq!(res, Err(BisectError::DuplicatePr(2)));
+            assert_eq!(calls, 0);
+        }
+        assert_eq!(
+            BisectError::DuplicatePr(2).to_string(),
+            "cannot bisect batch containing duplicate PR #2"
+        );
     }
 }
