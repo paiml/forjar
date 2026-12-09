@@ -453,3 +453,38 @@ fn model_github_merging_fast_forward_refuses_any_pr_not_in_the_pushed_commit() {
     let st = gh.get_pr("paiml/forjar", pr).expect("pr").state;
     assert_eq!(st, PrState::Merged);
 }
+
+#[test]
+fn model_github_structs_deny_unknown_fields() {
+    fn assert_strict<
+        T: serde::Serialize + serde::de::DeserializeOwned + PartialEq + std::fmt::Debug,
+    >(
+        item: &T,
+        extra_key: &str,
+    ) {
+        let val = serde_json::to_value(item).expect("serialize");
+        assert_eq!(
+            serde_json::from_value::<T>(val.clone()).expect("roundtrip"),
+            *item
+        );
+        let mut bad = val;
+        bad[extra_key] = serde_json::json!(true);
+        assert!(serde_json::from_value::<T>(bad)
+            .unwrap_err()
+            .to_string()
+            .contains(extra_key));
+    }
+
+    let mut gh = ModelGitHub::new("tok").expect("gh");
+    gh.init_repo("paiml/forjar", "main", "base0").expect("repo");
+    let sha = gh.create_commit("paiml/forjar", "base0", "m").expect("c");
+    let pr_num = gh
+        .open_pr("paiml/forjar", "t", &sha, "main", None)
+        .expect("pr");
+    assert_strict(
+        gh.get_commit("paiml/forjar", &sha).expect("commit"),
+        "extra_commit",
+    );
+    assert_strict(gh.get_pr("paiml/forjar", pr_num).expect("pr"), "extra_pr");
+    assert_strict(&gh.events()[0], "extra_event");
+}
