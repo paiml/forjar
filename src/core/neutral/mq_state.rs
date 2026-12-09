@@ -114,21 +114,29 @@ impl MergeQueueState {
     /// Fold one webhook or reconciler event into queue state.
     ///
     /// Upstream caller responsibilities (FJ-SERVERLESS-001 §2.1):
-    /// - Any non-monotonic `Synchronize` (mismatched `before_sha`, unknown `before_sha` on a tracked
-    ///   PR, or any cycle/revert revisiting a SHA in the PR's bounded [`MAX_SEEN_HEADS_PER_PR`] (64)
-    ///   history) fails closed with [`MqEntryError::ReconcileRequired`]. Divergent and blocked-state
-    ///   `Synchronize` events also record their SHAs in `seen_heads` so a subsequent `ReconcileHead`
-    ///   cannot be followed by a stale replay of those SHAs (fail-closed trade-off: if a previously
-    ///   rejected SHA later becomes the real head, one additional `ReconcileHead` confirms it).
+    /// - Any non-monotonic `Synchronize` (blank `new_head_sha` -> [`MqEntryError::EmptyHeadSha`],
+    ///   mismatched `before_sha` including exact redeliveries `A->B` when `current_head == B`,
+    ///   unknown `before_sha` on a tracked PR, or any cycle/revert revisiting a SHA in the PR's
+    ///   bounded [`MAX_SEEN_HEADS_PER_PR`] (64) history) fails closed with
+    ///   [`MqEntryError::ReconcileRequired`]. Treating exact redeliveries as divergent prevents
+    ///   confusing a reordered revert `A->B` with a duplicate (upstream `X-GitHub-Delivery`
+    ///   deduplication avoids redundant reconciles). Divergent and blocked-state `Synchronize`
+    ///   events also record their SHAs in `seen_heads` so a subsequent `ReconcileHead` cannot be
+    ///   followed by a stale replay (fail-closed trade-off: if a rejected SHA later becomes the
+    ///   real head, one additional `ReconcileHead` confirms it).
     /// - [`MqEvent::ReconcileHead`] pins an open PR from a fresh GitHub API read-back, clearing
-    ///   `reconcile_required`; it fails closed with [`MqEntryError::EmptyHeadSha`] on blank SHAs
+    ///   `reconcile_required`; fails closed with [`MqEntryError::EmptyHeadSha`] on blank SHAs
     ///   and [`MqEntryError::PrClosed`] on tombstoned PRs.
     /// - [`MqEvent::ReopenPr`] requires the PR to be tombstoned (else [`MqEntryError::PrNotClosed`]),
     ///   requires a non-empty SHA (else [`MqEntryError::EmptyHeadSha`]), checks capacity before
-    ///   clearing the tombstone, and pins the reopened PR's live head.
+    ///   clearing the tombstone, and preserves pre-close `seen_heads` so stale pre-close sync
+    ///   replays after reopen still fail closed.
     /// - Callers emit [`MqEvent::PrClosed`] on close/merge to reclaim [`MAX_TRACKED_PRS`] slots.
-    ///   `closed_prs` retains [`MAX_CLOSED_TOMBSTONES`] (1024) FIFO tombstones; `seen_heads` retains
-    ///   [`MAX_SEEN_HEADS_PER_PR`] (64) SHAs per PR in LRU recency order (never evicting `current_head`).
+    ///   `closed_prs` retains [`MAX_CLOSED_TOMBSTONES`] (1024) FIFO tombstones (evicting the
+    ///   oldest PR's tombstone and `seen_heads` together); `seen_heads` retains
+    ///   [`MAX_SEEN_HEADS_PER_PR`] (64) SHAs per PR in LRU recency order (never evicting
+    ///   `current_head`). Beyond the 1024-closure window, open-state verification is the caller's
+    ///   responsibility.
     /// - N22 hotfix authorization runs only after freshness, `validate_entry_gate`, capacity, and
     ///   sequence checks all succeed.
     pub fn apply_event(&mut self, event: MqEvent) -> Result<(), MqEntryError> {
@@ -170,7 +178,6 @@ impl MergeQueueState {
             self.bump_epoch();
         }
         self.current_head.remove(&pr_number);
-        self.seen_heads.remove(&pr_number);
         self.reconcile_required.remove(&pr_number);
         self.record_closed(pr_number);
     }
@@ -180,7 +187,8 @@ impl MergeQueueState {
             return;
         }
         if self.closed_prs.len() >= MAX_CLOSED_TOMBSTONES {
-            self.closed_prs.remove(0);
+            let evicted = self.closed_prs.remove(0);
+            self.seen_heads.remove(&evicted);
         }
         self.closed_prs.push(pr_number);
     }
@@ -366,7 +374,10 @@ impl MergeQueueState {
         before_sha: Option<&str>,
         new_head_sha: String,
     ) -> Result<(), MqEntryError> {
-        if new_head_sha.trim().is_empty() || self.is_closed(pr_number) {
+        if new_head_sha.trim().is_empty() {
+            return Err(MqEntryError::EmptyHeadSha(pr_number));
+        }
+        if self.is_closed(pr_number) {
             return Ok(());
         }
         let cur = self.current_head.get(&pr_number).map(String::as_str);

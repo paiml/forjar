@@ -226,7 +226,8 @@ fn c18_lineage_loss_reordered_revert_unknown_before_and_reconcile() {
     assert_eq!(mq.ordered_queue().len(), 1);
     assert_eq!(mq.batch_epoch(), ep_before_bad);
 
-    // Reversed force-push revert through previous head fails closed so delayed revert cannot roll back
+    // Exact redelivery / reversed revert (`s5-orig -> s5-new` while current is `s5-new`)
+    // intentionally fails closed so a delayed `s5-new -> s5-orig` cannot roll state back
     assert_rec(sync(&mut mq, 5, Some("s5-orig"), "s5-new"), 5);
     assert!(mq.ordered_queue().is_empty());
     assert_eq!(mq.batch_epoch(), ep_before_bad + 1);
@@ -292,7 +293,10 @@ fn c18_lineage_loss_reordered_revert_unknown_before_and_reconcile() {
     assert_rec(sync(&mut cycle_mq, 9, Some("h-f"), "h-d"), 9);
 
     let ep = mq.batch_epoch();
-    sync(&mut mq, 5, None, "  ").expect("blank-sync");
+    assert_eq!(
+        sync(&mut mq, 5, None, "  "),
+        Err(MqEntryError::EmptyHeadSha(5))
+    );
     assert_eq!(
         reconcile(&mut mq, 5, ""),
         Err(MqEntryError::EmptyHeadSha(5))
@@ -326,10 +330,8 @@ fn c18_lineage_loss_reordered_revert_unknown_before_and_reconcile() {
 fn pr_closed_clears_reconcile_required_tombstones_and_bounds_window() {
     let mut mq = MergeQueueState::new("paiml/forjar", "base0", &["arbiter-cop"]).expect("mq");
     enq(&mut mq, 6, "s6-v1", None).expect("enq6");
-    assert_eq!(
-        sync(&mut mq, 6, Some("wrong"), "s6-v2"),
-        Err(MqEntryError::ReconcileRequired(6))
-    );
+    sync(&mut mq, 6, Some("s6-v1"), "s6-v2").expect("s6-v2");
+    assert_rec(sync(&mut mq, 6, Some("wrong"), "s6-v3"), 6);
     assert_eq!(
         reopen(&mut mq, 6, "s6-v2"),
         Err(MqEntryError::PrNotClosed(6))
@@ -346,8 +348,9 @@ fn pr_closed_clears_reconcile_required_tombstones_and_bounds_window() {
         Err(MqEntryError::PrClosed(6))
     );
     assert!(mq.hotfix_denials().is_empty());
-    sync(&mut mq, 6, Some("s6-v1"), "s6-v2").expect("sync-while-closed-ignored");
-    assert!(!mq.current_head.contains_key(&6) && !mq.seen_heads.contains_key(&6));
+    let pre_close_seen = mq.seen_heads.get(&6).cloned();
+    sync(&mut mq, 6, Some("s6-v1"), "s6-ignored").expect("sync-while-closed-ignored");
+    assert!(!mq.current_head.contains_key(&6) && mq.seen_heads.get(&6) == pre_close_seen.as_ref());
     assert!(!mq.reconcile_required().contains(&6) && !mq.is_tracked(6));
     assert_eq!(
         reconcile(&mut mq, 6, "s6-stale"),
@@ -356,6 +359,9 @@ fn pr_closed_clears_reconcile_required_tombstones_and_bounds_window() {
     assert_eq!(reopen(&mut mq, 6, "  "), Err(MqEntryError::EmptyHeadSha(6)));
     assert!(mq.is_closed(6));
     reopen(&mut mq, 6, "s6-reopened").expect("reopen-pr");
+    // Pre-close seen_heads are preserved across close/reopen so a delayed pre-close sync fails closed
+    assert_rec(sync(&mut mq, 6, Some("s6-reopened"), "s6-v2"), 6);
+    reconcile(&mut mq, 6, "s6-reopened").expect("re-pin-reopened");
     assert_eq!(
         enq(&mut mq, 6, "s6-v1", None),
         Err(MqEntryError::StaleHeadSha {
@@ -469,7 +475,10 @@ fn capacity_cap_fifo_bounds_seen_heads_lru_and_sequence_exhaustion() {
         Err(MqEntryError::ReconcileRequired(7))
     );
     for i in 0..70 {
-        let _ = sync(&mut push_mq, 7, Some(&format!("d-{i}")), &format!("e-{i}"));
+        assert_rec(
+            sync(&mut push_mq, 7, Some(&format!("d-{i}")), &format!("e-{i}")),
+            7,
+        );
     }
     assert!(push_mq.seen_heads[&7].iter().any(|s| s == "x-62"));
 
