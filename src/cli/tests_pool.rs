@@ -73,3 +73,218 @@ fn duplicate_seat_id_is_validation_and_prints_nothing() {
     assert!(err.to_string().contains("duplicate seat id: s1"), "{err}");
     assert!(out.is_empty());
 }
+
+// --- flag mapping, defaults, dispatch (R412 round 1) ---
+
+use super::commands::{Commands, PoolCmd};
+use super::pool::dispatch_pool_with;
+
+#[derive(clap::Parser)]
+#[command(name = "forjar")]
+struct TestCli {
+    #[command(subcommand)]
+    cmd: Commands,
+}
+
+/// Parse `forjar pool plan <flags>` through the real `Commands` enum. The enum's
+/// parser frames exceed a default test-thread stack, so parse on 16 MiB (as other
+/// cli tests do).
+fn parse_pool(flags: &[&str]) -> PoolCmd {
+    let mut argv: Vec<String> = ["forjar", "pool", "plan"].map(String::from).to_vec();
+    argv.extend(flags.iter().map(|s| s.to_string()));
+    std::thread::Builder::new()
+        .stack_size(16 * 1024 * 1024)
+        .spawn(move || {
+            let cli = <TestCli as clap::Parser>::try_parse_from(argv).expect("clap parse");
+            let Commands::Pool(cmd) = cli.cmd else {
+                panic!("not a pool command");
+            };
+            cmd
+        })
+        .expect("spawn")
+        .join()
+        .expect("join")
+}
+
+fn dispatch(flags: &[&str], input: &str) -> (Result<(), crate::core::error::ForjarError>, String) {
+    let mut out = Vec::new();
+    let res = dispatch_pool_with(
+        parse_pool(flags),
+        &mut Cursor::new(input.as_bytes().to_vec()),
+        &mut out,
+    );
+    (res, String::from_utf8(out).expect("utf8 output"))
+}
+
+const TWO_LABELS: &str = r#"{"queue":[
+  {"labels":"a","queued":5,"oldest_age_secs":400},
+  {"labels":"b","queued":5,"oldest_age_secs":400}],"seats":[]}"#;
+
+fn launches(out: &str) -> Vec<(String, u64)> {
+    let v: serde_json::Value = serde_json::from_str(out).expect("json");
+    v.as_array()
+        .expect("array")
+        .iter()
+        .map(|a| {
+            (
+                a["labels"].as_str().unwrap().to_string(),
+                a["count"].as_u64().unwrap(),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn each_cap_flag_reaches_its_own_caps_field() {
+    // max_seats=3, per_labels=2: a gets 2, b gets the 1 seat of pool room left.
+    // A swap of the two flags would give a=2, b=0 (blocked), so this pins the mapping.
+    let flags = [
+        "--max-seats",
+        "3",
+        "--max-seats-per-labels",
+        "2",
+        "--max-launch-per-tick",
+        "10",
+    ];
+    let (res, out) = dispatch(&flags, TWO_LABELS);
+    res.expect("plan succeeds");
+    assert_eq!(launches(&out), vec![("a".into(), 2), ("b".into(), 1)]);
+}
+
+#[test]
+fn max_launch_per_tick_flag_limits_the_whole_tick() {
+    let flags = [
+        "--max-seats",
+        "9",
+        "--max-seats-per-labels",
+        "9",
+        "--max-launch-per-tick",
+        "1",
+    ];
+    let (res, out) = dispatch(&flags, TWO_LABELS);
+    res.expect("plan succeeds");
+    assert_eq!(launches(&out), vec![("a".into(), 1)]);
+}
+
+#[test]
+fn clap_defaults_are_the_hard_ttl_and_ten_minutes() {
+    let PoolCmd::Plan {
+        max_age_secs,
+        idle_retire_secs,
+        ..
+    } = parse_pool(&[
+        "--max-seats",
+        "1",
+        "--max-seats-per-labels",
+        "1",
+        "--max-launch-per-tick",
+        "1",
+    ]);
+    assert_eq!(max_age_secs, 12 * 3600);
+    assert_eq!(idle_retire_secs, 600);
+}
+
+#[test]
+fn idle_retire_flag_changes_the_retire_threshold() {
+    let seat = r#"{"queue":[],"seats":[{"id":"s1","labels":"l","state":"idle","age_secs":10,"idle_secs":300}]}"#;
+    let base = [
+        "--max-seats",
+        "1",
+        "--max-seats-per-labels",
+        "1",
+        "--max-launch-per-tick",
+        "1",
+    ];
+    let (_, kept) = dispatch(&base, seat); // default 600 s: 300 s idle is kept
+    assert!(kept.contains("\"nothing\""), "{kept}");
+    let mut short = base.to_vec();
+    short.extend(["--idle-retire-secs", "200"]);
+    let (_, retired) = dispatch(&short, seat);
+    assert!(retired.contains("\"retire\""), "{retired}");
+}
+
+#[test]
+fn max_age_above_the_hard_ttl_is_clamped_through_the_cli() {
+    let seat = r#"{"queue":[],"seats":[{"id":"s1","labels":"l","state":"idle","age_secs":43300,"idle_secs":0}]}"#;
+    let flags = [
+        "--max-seats",
+        "1",
+        "--max-seats-per-labels",
+        "1",
+        "--max-launch-per-tick",
+        "1",
+        "--max-age-secs",
+        "999999",
+    ];
+    let (res, out) = dispatch(&flags, seat);
+    res.expect("plan succeeds");
+    assert!(
+        out.contains("\"retire\""),
+        "12 h + 100 s old seat must retire: {out}"
+    );
+}
+
+#[test]
+fn busy_seat_past_max_age_plans_drain() {
+    let seat = r#"{"queue":[],"seats":[{"id":"s1","labels":"l","state":"busy","age_secs":50000,"idle_secs":0}]}"#;
+    let (res, out) = run(&CAPS, seat);
+    res.expect("plan succeeds");
+    let v: serde_json::Value = serde_json::from_str(&out).expect("json");
+    assert_eq!(v[0]["action"], "drain");
+    assert_eq!(v[0]["seat"], "s1");
+}
+
+#[test]
+fn unknown_key_inside_a_seat_is_rejected_by_name() {
+    let input = r#"{"queue":[],"seats":[{"id":"s1","labels":"l","state":"idle","age_secs":1,"idle_secs":0,"seat_extra":1}]}"#;
+    let err = run(&CAPS, input).0.expect_err("unknown seat key must fail");
+    assert_eq!(err.class(), ErrorClass::Validation);
+    assert!(err.to_string().contains("seat_extra"), "{err}");
+}
+
+#[test]
+fn unknown_key_inside_a_queue_entry_is_rejected_by_name() {
+    let input =
+        r#"{"queue":[{"labels":"l","queued":1,"oldest_age_secs":1,"queue_extra":1}],"seats":[]}"#;
+    let err = run(&CAPS, input)
+        .0
+        .expect_err("unknown queue key must fail");
+    assert_eq!(err.class(), ErrorClass::Validation);
+    assert!(err.to_string().contains("queue_extra"), "{err}");
+}
+
+struct FailingReader;
+impl std::io::Read for FailingReader {
+    fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+        Err(std::io::Error::other("stdin closed"))
+    }
+}
+struct FailingWriter;
+impl std::io::Write for FailingWriter {
+    fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+        Err(std::io::Error::other("stdout closed"))
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[test]
+fn stdin_read_failure_is_reported_not_panicked() {
+    let err = run_plan(&CAPS, &mut FailingReader, &mut Vec::new()).expect_err("read fails");
+    assert!(
+        err.to_string()
+            .contains("failed to read Snapshot from stdin"),
+        "{err}"
+    );
+}
+
+#[test]
+fn stdout_write_failure_is_reported_not_panicked() {
+    let mut r = Cursor::new(br#"{"queue":[],"seats":[]}"#.to_vec());
+    let err = run_plan(&CAPS, &mut r, &mut FailingWriter).expect_err("write fails");
+    assert!(
+        err.to_string().contains("failed to write pool plan"),
+        "{err}"
+    );
+}

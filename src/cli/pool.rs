@@ -11,6 +11,15 @@ use std::io::{self, Read, Write};
 
 /// Dispatch `forjar pool <subcommand>`.
 pub(crate) fn dispatch_pool(cmd: PoolCmd) -> Result<(), ForjarError> {
+    dispatch_pool_with(cmd, &mut io::stdin().lock(), &mut io::stdout().lock())
+}
+
+/// `dispatch_pool` with injectable reader/writer: maps the flags to `Caps`, then plans.
+pub(crate) fn dispatch_pool_with(
+    cmd: PoolCmd,
+    reader: &mut dyn Read,
+    writer: &mut dyn Write,
+) -> Result<(), ForjarError> {
     match cmd {
         PoolCmd::Plan {
             max_seats,
@@ -26,7 +35,7 @@ pub(crate) fn dispatch_pool(cmd: PoolCmd) -> Result<(), ForjarError> {
                 max_age_secs,
                 idle_retire_secs,
             };
-            run_plan(&caps, &mut io::stdin().lock(), &mut io::stdout().lock())
+            run_plan(&caps, reader, writer)
         }
     }
 }
