@@ -1,5 +1,17 @@
 //! FJ-SERVERLESS-001 M03 (slice 3): validated snapshot deserialization for
 //! [`super::MergeQueueState`], rejecting malformed or cross-field-inconsistent snapshots.
+//!
+//! Validation vs. normalization:
+//! - Unknown top-level fields fail closed via `#[serde(deny_unknown_fields)]`.
+//! - Scalar, raw-input capacity (checked before deduplication so oversized raw lists cannot
+//!   bypass caps), disjointness, head-lineage, and entry-gate checks fail closed with
+//!   [`MqSnapshotError`].
+//! - Normalization matches live `MergeQueueState` constructors/handlers: `hotfix_actors` are
+//!   trimmed/lowercased/blank-dropped/deduped; `hotfix_denials` normalize blank actors to
+//!   `"<blank>"` and dedup; `closed_prs` and per-PR `seen_heads` dedup while preserving order.
+//! - `BTreeMap` (`entries`, `current_head`, `seen_heads`) and `BTreeSet` (`reconcile_required`)
+//!   use serde's standard deserialization (duplicate JSON map keys take last-value-wins and
+//!   duplicate set elements deduplicate).
 
 use super::{
     norm_id, validate_entry_gate, MergeQueueState, MqEntry, MqEntryError, MAX_CLOSED_TOMBSTONES,

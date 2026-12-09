@@ -81,6 +81,30 @@ fn live_state_serde_roundtrip_and_normalization_succeed() {
     let err = serde_json::from_value::<MergeQueueState>(val).unwrap_err();
     assert!(err.to_string().contains("bogus_field"));
 
+    // Cross-field semantic violations fail closed through live serde_json::from_str
+    let mut bad_head: serde_json::Value = serde_json::from_str(&json).expect("json-val-2");
+    bad_head["current_head"]["10"] = serde_json::json!("sha-10-drifted");
+    bad_head["seen_heads"]["10"]
+        .as_array_mut()
+        .expect("seen-10")
+        .push(serde_json::json!("sha-10-drifted"));
+    let bad_head_json = serde_json::to_string(&bad_head).expect("ser-bad-head");
+    let err_head = serde_json::from_str::<MergeQueueState>(&bad_head_json).unwrap_err();
+    assert!(err_head
+        .to_string()
+        .contains("snapshot PR #10 entry head 'sha-10' != current_head Some(\"sha-10-drifted\")"));
+
+    let mut bad_closed: serde_json::Value = serde_json::from_str(&json).expect("json-val-3");
+    bad_closed["closed_prs"]
+        .as_array_mut()
+        .expect("closed")
+        .push(serde_json::json!(10));
+    let bad_closed_json = serde_json::to_string(&bad_closed).expect("ser-bad-closed");
+    let err_closed = serde_json::from_str::<MergeQueueState>(&bad_closed_json).unwrap_err();
+    assert!(err_closed
+        .to_string()
+        .contains("snapshot closed PR #10 also appears in active state"));
+
     // Raw normalization: dedupes actors, denials (blank -> <blank>), closed_prs, and seen_heads
     let norm = MergeQueueState::try_from(valid_raw()).expect("valid-raw");
     assert_eq!(norm.hotfix_actors().len(), 1);
@@ -181,6 +205,32 @@ fn rejects_every_scalar_and_capacity_snapshot_defect() {
         MergeQueueState::try_from(too_many_tracked),
         Err(MqSnapshotError::TrackedPrsExceeded { max, .. }) if max == MAX_TRACKED_PRS
     ));
+
+    // Exact-at-cap boundary snapshots must be accepted (kills any `>` -> `>=` mutation)
+    let mut at_caps = valid_raw();
+    at_caps.hotfix_actors = (0..MAX_HOTFIX_ACTORS)
+        .map(|i| format!("actor-{i}"))
+        .collect();
+    at_caps.hotfix_denials = (0..MAX_HOTFIX_DENIALS)
+        .map(|i| (i as u64 + 1, format!("rogue-{i}")))
+        .collect();
+    at_caps.closed_prs = (5000..(5000 + MAX_CLOSED_TOMBSTONES as u64)).collect();
+    at_caps.seen_heads.remove(&9);
+    let mut pr1_heads: Vec<String> = (1..MAX_SEEN_HEADS_PER_PR)
+        .map(|i| format!("sha-cap-{i}"))
+        .collect();
+    pr1_heads.push("s1".into());
+    at_caps.seen_heads.insert(1, pr1_heads);
+    // valid_raw() already tracks PRs 1 and 2, so add MAX_TRACKED_PRS - 2 more active PRs
+    for pr in 100..(100 + (MAX_TRACKED_PRS - 2) as u64) {
+        at_caps.reconcile_required.insert(pr);
+    }
+    let loaded = MergeQueueState::try_from(at_caps).expect("exact-at-cap snapshot must succeed");
+    assert_eq!(loaded.hotfix_actors().len(), MAX_HOTFIX_ACTORS);
+    assert_eq!(loaded.hotfix_denials().len(), MAX_HOTFIX_DENIALS);
+    assert_eq!(loaded.closed_prs.len(), MAX_CLOSED_TOMBSTONES);
+    assert_eq!(loaded.seen_heads[&1].len(), MAX_SEEN_HEADS_PER_PR);
+    assert_eq!(loaded.reconcile_required().len(), MAX_TRACKED_PRS - 1);
 }
 
 #[test]
@@ -296,55 +346,109 @@ fn rejects_every_cross_field_entry_and_head_invariant_violation() {
         })
     );
 
-    // Every MqSnapshotError variant formats a non-empty Display string
-    let all_errs = [
-        MqSnapshotError::BlankRepo,
-        MqSnapshotError::BlankBaseSha,
-        MqSnapshotError::InvalidNextSeq(0),
-        MqSnapshotError::InvalidBatchEpoch(u64::MAX),
-        MqSnapshotError::HotfixActorsExceeded { count: 65, max: 64 },
-        MqSnapshotError::HotfixDenialsExceeded {
-            count: 257,
-            max: 256,
-        },
-        MqSnapshotError::ClosedTombstonesExceeded {
-            count: 1025,
-            max: 1024,
-        },
-        MqSnapshotError::SeenHeadsExceeded {
-            pr: 1,
-            count: 65,
-            max: 64,
-        },
-        MqSnapshotError::TrackedPrsExceeded {
-            count: 1025,
-            max: 1024,
-        },
-        MqSnapshotError::ClosedPrStillActive(1),
-        MqSnapshotError::ReconcileRequiredPrQueued(1),
-        MqSnapshotError::OrphanSeenHeads(1),
-        MqSnapshotError::PrKeyMismatch {
-            key: 1,
-            entry_pr: 2,
-        },
-        MqSnapshotError::InvalidEntry(MqEntryError::MissingReceipt(1)),
-        MqSnapshotError::InvalidEnqueuedSeq {
-            pr: 1,
-            seq: 0,
-            next_seq: 2,
-        },
-        MqSnapshotError::DuplicateEnqueuedSeq { pr: 2, seq: 1 },
-        MqSnapshotError::EntryHeadMismatch {
-            pr: 1,
-            entry_head: "a".into(),
-            current_head: Some("b".into()),
-        },
-        MqSnapshotError::InvalidHeadSha {
-            pr: 1,
-            detail: "blank".into(),
-        },
+    // Every MqSnapshotError variant formats its exact Display string
+    let all_errs: [(MqSnapshotError, &str); 18] = [
+        (
+            MqSnapshotError::BlankRepo,
+            "snapshot repo must be non-empty",
+        ),
+        (
+            MqSnapshotError::BlankBaseSha,
+            "snapshot base_sha must be non-empty",
+        ),
+        (
+            MqSnapshotError::InvalidNextSeq(0),
+            "snapshot next_seq must be in 1..u64::MAX, got 0",
+        ),
+        (
+            MqSnapshotError::InvalidBatchEpoch(u64::MAX),
+            "snapshot batch_epoch must be < u64::MAX, got 18446744073709551615",
+        ),
+        (
+            MqSnapshotError::HotfixActorsExceeded { count: 65, max: 64 },
+            "snapshot hotfix_actors 65 exceeds cap 64",
+        ),
+        (
+            MqSnapshotError::HotfixDenialsExceeded {
+                count: 257,
+                max: 256,
+            },
+            "snapshot hotfix_denials 257 exceeds cap 256",
+        ),
+        (
+            MqSnapshotError::ClosedTombstonesExceeded {
+                count: 1025,
+                max: 1024,
+            },
+            "snapshot closed_prs 1025 exceeds cap 1024",
+        ),
+        (
+            MqSnapshotError::SeenHeadsExceeded {
+                pr: 1,
+                count: 65,
+                max: 64,
+            },
+            "snapshot PR #1 seen_heads 65 exceeds cap 64",
+        ),
+        (
+            MqSnapshotError::TrackedPrsExceeded {
+                count: 1025,
+                max: 1024,
+            },
+            "snapshot tracked PR count 1025 exceeds cap 1024",
+        ),
+        (
+            MqSnapshotError::ClosedPrStillActive(1),
+            "snapshot closed PR #1 also appears in active state",
+        ),
+        (
+            MqSnapshotError::ReconcileRequiredPrQueued(1),
+            "snapshot PR #1 is in reconcile_required and still queued",
+        ),
+        (
+            MqSnapshotError::OrphanSeenHeads(1),
+            "snapshot PR #1 has seen_heads without active or closed tracking",
+        ),
+        (
+            MqSnapshotError::PrKeyMismatch {
+                key: 1,
+                entry_pr: 2,
+            },
+            "snapshot entries key 1 != entry.pr_number 2",
+        ),
+        (
+            MqSnapshotError::InvalidEntry(MqEntryError::MissingReceipt(1)),
+            "snapshot entry failed gate: PR #1 missing prah-quorum receipt (N23)",
+        ),
+        (
+            MqSnapshotError::InvalidEnqueuedSeq {
+                pr: 1,
+                seq: 0,
+                next_seq: 2,
+            },
+            "snapshot PR #1 enqueued_seq 0 outside 1..2",
+        ),
+        (
+            MqSnapshotError::DuplicateEnqueuedSeq { pr: 2, seq: 1 },
+            "snapshot PR #2 reuses enqueued_seq 1",
+        ),
+        (
+            MqSnapshotError::EntryHeadMismatch {
+                pr: 1,
+                entry_head: "a".into(),
+                current_head: Some("b".into()),
+            },
+            "snapshot PR #1 entry head 'a' != current_head Some(\"b\")",
+        ),
+        (
+            MqSnapshotError::InvalidHeadSha {
+                pr: 1,
+                detail: "blank".into(),
+            },
+            "snapshot PR #1 invalid head SHA: blank",
+        ),
     ];
-    for err in all_errs {
-        assert!(!err.to_string().is_empty());
+    for (err, expected) in all_errs {
+        assert_eq!(err.to_string(), expected);
     }
 }
