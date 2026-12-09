@@ -453,3 +453,24 @@ fn rejects_blank_padded_and_duplicate_required_checks_without_moving_ref() {
         "duplicate required check 'ci/gate'"
     );
 }
+
+#[test]
+fn batch_commit_denies_unknown_fields() {
+    let (mut gh, prs) = setup();
+    let batch = build_batch_commit(&mut gh, "paiml/forjar", "main", &prs).expect("batch");
+    let json = serde_json::to_string(&batch).expect("serialize batch");
+    let roundtrip: BatchCommit = serde_json::from_str(&json).expect("valid batch roundtrip");
+    assert_eq!(roundtrip, batch);
+
+    let mut value: serde_json::Value = serde_json::from_str(&json).expect("parse batch json");
+    value
+        .as_object_mut()
+        .expect("object")
+        .insert("unexpected".into(), serde_json::Value::Bool(true));
+    let err = serde_json::from_value::<BatchCommit>(value)
+        .expect_err("unknown field on BatchCommit must fail closed");
+    assert!(
+        err.to_string().contains("unknown field `unexpected`"),
+        "unexpected error: {err}"
+    );
+}
