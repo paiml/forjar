@@ -214,12 +214,25 @@ fn parse_depends_on(id: &str, map: &Mapping) -> Result<Vec<String>, MqManifestEr
         });
     };
     let mut deps = Vec::with_capacity(seq.len());
+    let mut seen = BTreeSet::new();
     for item in seq {
         let Some(target) = item.as_str().map(str::trim).filter(|s| !s.is_empty()) else {
             return Err(MqManifestError::InvalidResourceEntry {
                 detail: format!("resource '{id}' `depends_on` contains blank or non-string entry"),
             });
         };
+        if target == id {
+            return Err(MqManifestError::InvalidResourceEntry {
+                detail: format!("resource '{id}' `depends_on` cannot reference itself"),
+            });
+        }
+        if !seen.insert(target) {
+            return Err(MqManifestError::InvalidResourceEntry {
+                detail: format!(
+                    "resource '{id}' `depends_on` contains duplicate target '{target}'"
+                ),
+            });
+        }
         deps.push(target.to_owned());
     }
     Ok(deps)
@@ -257,6 +270,13 @@ pub fn parse_and_validate_mq_manifest(
                 detail: format!("non-string resource key {id_val:?}"),
             });
         };
+        if id.trim().is_empty() || id.trim() != id {
+            return Err(MqManifestError::InvalidResourceEntry {
+                detail: format!(
+                    "resource key '{id}' must be non-empty without leading or trailing whitespace"
+                ),
+            });
+        }
         let Some(map) = body.as_mapping() else {
             return Err(MqManifestError::InvalidResourceEntry {
                 detail: format!("resource '{id}' body must be a mapping"),
