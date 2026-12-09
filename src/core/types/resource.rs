@@ -443,7 +443,6 @@ pub struct Resource {
     /// Binary name to extract from the asset (e.g., "apr", "forjar").
     #[serde(default)]
     pub binary: Option<String>,
-
     /// Directory to install binary into (default: /usr/local/bin).
     #[serde(default)]
     pub install_dir: Option<String>,
@@ -453,19 +452,20 @@ pub struct Resource {
     /// (e.g. "10.42.0.11/24").
     #[serde(default)]
     pub overlay_ip: Option<String>,
-
     /// Explicit network interface to bind the overlay IP on. When omitted, the
     /// default-route NIC is auto-detected at apply time.
     #[serde(default)]
     pub overlay_iface: Option<String>,
-
     /// Optional name->IP map written into a managed `/etc/hosts` block.
     #[serde(default)]
     pub overlay_hosts: Option<HashMap<String, String>>,
-
     /// Optional: open the overlay /24 subnet through ufw.
     #[serde(default)]
     pub overlay_firewall: Option<bool>,
+    /// `gate`: path of the one gate contract. Kept untyped so `validate` can
+    /// tell a list from a string.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub contract: Option<serde_yaml_ng::Value>,
 
     // -- Disk budget (FJ-036: fleet disk budget + reclaim reaper) --
     /// Watermarks, cadence and reclaim rules. Flattened: YAML keys stay top level.

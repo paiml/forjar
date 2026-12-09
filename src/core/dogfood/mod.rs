@@ -110,6 +110,7 @@ pub const fn coverage(t: &ResourceType) -> Coverage {
         ResourceType::LambdaFunction => {
             Coverage::NotApplicable("W08a: declaration only; handlers land in W08b/W08c")
         }
+        ResourceType::Gate => Coverage::NotApplicable("runs from a later release step"),
         ResourceType::LambdaUrl => {
             Coverage::NotApplicable("talks to AWS; tested against a stub aws")
         }
@@ -164,6 +165,7 @@ pub const ALL_TYPES: &[ResourceType] = &[
     ResourceType::SqsQueue,
     ResourceType::LambdaFunction,
     ResourceType::LambdaUrl,
+    ResourceType::Gate,
     ResourceType::AmiBake,
     ResourceType::IamRole,
     ResourceType::Ec2SpotSeat,

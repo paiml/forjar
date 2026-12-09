@@ -197,7 +197,7 @@ pub(crate) fn run_drift_remediation(
 }
 
 /// Load config if the config file exists.
-fn load_drift_config(
+pub(super) fn load_drift_config(
     config_path: &Path,
     env_file: Option<&Path>,
 ) -> Result<Option<types::ForjarConfig>, String> {
@@ -205,6 +205,7 @@ fn load_drift_config(
         return Ok(None);
     }
     let mut cfg = parse_and_validate(config_path)?;
+    crate::core::parser::refuse_unrun_gates(&cfg)?;
     if let Some(path) = env_file {
         load_env_params(&mut cfg, path)?;
     }

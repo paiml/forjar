@@ -373,6 +373,8 @@ mod tests_apply_selection_closure;
 #[cfg(test)]
 mod tests_apply_selection_tag;
 #[cfg(test)]
+mod tests_gate_refusal;
+#[cfg(test)]
 mod tests_plan_param;
 #[cfg(test)]
 mod tests_plan_review_fixes;

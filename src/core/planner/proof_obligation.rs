@@ -64,6 +64,7 @@ fn classify_create(rtype: &ResourceType) -> ProofObligation {
         ResourceType::SqsQueue => ProofObligation::Idempotent,
         ResourceType::LambdaFunction => ProofObligation::Idempotent,
         ResourceType::LambdaUrl => ProofObligation::Idempotent,
+        ResourceType::Gate => ProofObligation::Idempotent,
         ResourceType::AmiBake => ProofObligation::Idempotent,
         ResourceType::IamRole => ProofObligation::Idempotent,
         ResourceType::Function => ProofObligation::Idempotent,
@@ -114,6 +115,7 @@ fn classify_destroy(rtype: &ResourceType) -> ProofObligation {
         ResourceType::SqsQueue => ProofObligation::Destructive,
         ResourceType::LambdaFunction => ProofObligation::Destructive,
         ResourceType::LambdaUrl => ProofObligation::Destructive,
+        ResourceType::Gate => ProofObligation::Idempotent,
         ResourceType::AmiBake => ProofObligation::Destructive,
         // Removing a role breaks whatever assumes it: destroy is destructive.
         ResourceType::IamRole => ProofObligation::Destructive,

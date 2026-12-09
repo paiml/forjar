@@ -16,7 +16,7 @@ impl ResourceType {
     /// the twelve, so the suite agreed with the reader about a schema neither
     /// of them had. A hand-written list goes stale silently, so this one is
     /// checked against the enum's own `Deserialize` derive by the test below.
-    pub const ALL: [Self; 35] = [
+    pub const ALL: [Self; 36] = [
         Self::Package,
         Self::File,
         Self::Service,
@@ -52,6 +52,7 @@ impl ResourceType {
         Self::Workflow,
         Self::ServiceIdentity,
         Self::LogSink,
+        Self::Gate,
     ];
 }
 

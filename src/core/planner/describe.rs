@@ -54,6 +54,7 @@ pub(super) fn describe_action(
             | ResourceType::SqsQueue
             | ResourceType::LambdaFunction
             | ResourceType::LambdaUrl
+            | ResourceType::Gate
             | ResourceType::AmiBake
             | ResourceType::IamRole
             | ResourceType::Function

@@ -229,6 +229,9 @@ pub struct LogSinkSpec {
 /// adds it. `None` for every other type.
 pub fn not_implemented_until(rt: &ResourceType) -> Option<String> {
     let row = match rt {
+        ResourceType::Gate => {
+            return Some("resource type 'gate' runs from a later release step".to_string())
+        }
         ResourceType::Function => "W08",
         ResourceType::Queue | ResourceType::LogSink => "W04",
         ResourceType::Workflow => "W14",

@@ -135,6 +135,7 @@ pub(crate) const RESOURCE_FIELDS: &[&str] = &[
     "overlay_iface",
     "overlay_hosts",
     "overlay_firewall",
+    "contract",
     // FJ-036: disk_budget
     "budget_high_watermark_pct",
     "budget_target_free_pct",
