@@ -31,9 +31,16 @@ resources:
     type: workflow
     provider: aws
     machine: localhost
+    depends_on: [mq-logs, mq-events]
     wf_name: gh-mq-train
     wf_class: durable
     wf_identity: merge-id
+  mq-hook:
+    type: function
+    provider: aws
+    machine: localhost
+    fn_name: gh-mq-hook
+    fn_arch: arm64
   merges:
     type: merge_queue
     provider: aws
@@ -63,10 +70,21 @@ fn valid_multi_resource_manifest_resolves_and_validates_all_wiring() {
     assert_eq!(m.queues.len(), 1);
     assert_eq!(m.identities.len(), 1);
     assert_eq!(m.workflows.len(), 1);
+    assert_eq!(m.functions.len(), 1);
+    assert_eq!(m.log_sinks.len(), 1);
     assert_eq!(
         m.merge_queues["merges"].mq_name.as_deref(),
         Some("fleet-merge")
     );
+
+    // Whitespace-padded cross-resource references and wf_class resolve cleanly via .trim()
+    let padded = VALID_MANIFEST
+        .replace("mq_events: mq-events", "mq_events: \" mq-events \"")
+        .replace("mq_workflow: mq-train", "mq_workflow: \" mq-train \"")
+        .replace("mq_identity: merge-id", "mq_identity: \" merge-id \"")
+        .replace("wf_class: durable", "wf_class: \" durable \"");
+    let mp = parse_and_validate_default_mq_manifest(&padded).expect("padded refs valid");
+    assert_eq!(mp.merge_queues.len(), 1);
 
     // Narrower allowed_hotfix_actors passed to parse_and_validate_mq_manifest rejects with N22
     let err = parse_and_validate_mq_manifest(VALID_MANIFEST, &["arbiter-cop"]).unwrap_err();
@@ -79,8 +97,9 @@ fn valid_multi_resource_manifest_resolves_and_validates_all_wiring() {
 
 #[test]
 fn cross_resource_wiring_and_shape_defects_fail_closed() {
-    // Dangling and mismatched mq_identity -> N20
+    // Absent, dangling, and mismatched mq_identity -> N20
     for yaml in [
+        VALID_MANIFEST.replace("    mq_identity: merge-id\n", ""),
         VALID_MANIFEST.replace("identity_for: merge", "identity_for: function"),
         VALID_MANIFEST.replace("mq_identity: merge-id", "mq_identity: ghost-id"),
     ] {
@@ -94,8 +113,9 @@ fn cross_resource_wiring_and_shape_defects_fail_closed() {
         assert!(err.to_string().contains("N20_MqMergeIdentityNotAuthor"));
     }
 
-    // Dangling and unordered mq_events -> N21
+    // Absent, dangling, and unordered mq_events -> N21
     for yaml in [
+        VALID_MANIFEST.replace("    mq_events: mq-events\n", ""),
         VALID_MANIFEST.replace("queue_ordered: true", "queue_ordered: false"),
         VALID_MANIFEST.replace("mq_events: mq-events", "mq_events: ghost-queue"),
     ] {
@@ -162,6 +182,28 @@ fn cross_resource_wiring_and_shape_defects_fail_closed() {
         }
     );
     assert!(e_short.to_string().contains("must have wf_class 'durable'"));
+
+    // Dangling and malformed depends_on fail closed
+    let bad_dep = VALID_MANIFEST.replace("depends_on: [mq-logs, mq-events]", "depends_on: [ghost]");
+    let e_dep = parse_and_validate_default_mq_manifest(&bad_dep).unwrap_err();
+    assert_eq!(
+        e_dep,
+        MqManifestError::DanglingDependsOn {
+            resource: "mq-train".into(),
+            target: "ghost".into(),
+        }
+    );
+    assert!(e_dep
+        .to_string()
+        .contains("depends_on missing resource 'ghost'"));
+
+    for bad_dep_shape in ["depends_on: mq-logs", "depends_on: [\"\"]"] {
+        let bad = VALID_MANIFEST.replace("depends_on: [mq-logs, mq-events]", bad_dep_shape);
+        assert!(matches!(
+            parse_and_validate_default_mq_manifest(&bad).unwrap_err(),
+            MqManifestError::InvalidResourceEntry { .. }
+        ));
+    }
 }
 
 #[test]
@@ -213,23 +255,67 @@ fn malformed_entries_unknown_types_and_unprefixed_unknown_keys_fail_closed() {
         .to_string()
         .contains("unknown resource type 'merge-queue'"));
 
-    // Both prefixed (`mq_bogus_key`), misspelled-prefix (`mqflake_retries`), bare (`batch_max`),
-    // and cross-type (`queue_name`) unknown keys fail closed via deny_unknown_fields
-    for bad_line in [
-        "mq_bogus_key: 1",
-        "mqflake_retries: 1",
-        "batch_max: 8",
-        "queue_name: cross-type",
+    // Unknown keys fail closed via deny_unknown_fields across ALL six neutral resource types
+    for (needle, bad_line, expected_res, expected_kind) in [
+        (
+            "mq_flake_retries: 1",
+            "mq_bogus_key: 1",
+            "merges",
+            "merge_queue",
+        ),
+        (
+            "mq_flake_retries: 1",
+            "mqflake_retries: 1",
+            "merges",
+            "merge_queue",
+        ),
+        (
+            "mq_flake_retries: 1",
+            "batch_max: 8",
+            "merges",
+            "merge_queue",
+        ),
+        (
+            "mq_flake_retries: 1",
+            "queue_name: cross-type",
+            "merges",
+            "merge_queue",
+        ),
+        (
+            "queue_encrypted: true",
+            "queue_bogus: true",
+            "mq-events",
+            "queue",
+        ),
+        (
+            "identity_name: gh-merge",
+            "identity_bogus: x",
+            "merge-id",
+            "service_identity",
+        ),
+        (
+            "wf_name: gh-mq-train",
+            "wf_bogus: x",
+            "mq-train",
+            "workflow",
+        ),
+        ("fn_arch: arm64", "fn_bogus: x", "mq-hook", "function"),
+        (
+            "log_retention_days: 30",
+            "queue_name: cross",
+            "mq-logs",
+            "log_sink",
+        ),
     ] {
-        let bad = VALID_MANIFEST.replace("mq_flake_retries: 1", bad_line);
+        let bad = VALID_MANIFEST.replace(needle, bad_line);
         let e_key = parse_and_validate_default_mq_manifest(&bad).unwrap_err();
         assert!(
             matches!(
                 &e_key,
                 MqManifestError::InvalidResourceSpec { resource, kind, .. }
-                    if resource == "merges" && kind == "merge_queue"
+                    if resource == expected_res && kind == expected_kind
             ),
-            "expected InvalidResourceSpec for '{bad_line}', got {e_key:?}"
+            "expected InvalidResourceSpec({expected_res}, {expected_kind}) for '{bad_line}', got {e_key:?}"
         );
     }
 }

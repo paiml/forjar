@@ -6,9 +6,11 @@ use super::mq_spec::{
     validate_merge_queue_shapes, MergeQueueSpec, MqShapeViolation, MqWiringContext,
     DEFAULT_HOTFIX_ACTORS,
 };
-use crate::core::types::neutral_types::{QueueSpec, ServiceIdentitySpec, WorkflowSpec};
+use crate::core::types::neutral_types::{
+    FunctionSpec, LogSinkSpec, QueueSpec, ServiceIdentitySpec, WorkflowSpec,
+};
 use serde_yaml_ng::{Mapping, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 /// Generic resource envelope keys permitted alongside type-specific keys.
@@ -43,6 +45,10 @@ pub enum MqManifestError {
         merge_queue: String,
         workflow: String,
         actual_class: Option<String>,
+    },
+    DanglingDependsOn {
+        resource: String,
+        target: String,
     },
     ShapeViolations {
         merge_queue: String,
@@ -87,6 +93,10 @@ impl fmt::Display for MqManifestError {
                 f,
                 "merge_queue '{merge_queue}' workflow '{workflow}' must have wf_class 'durable', got {actual_class:?}"
             ),
+            Self::DanglingDependsOn { resource, target } => write!(
+                f,
+                "resource '{resource}' depends_on missing resource '{target}'"
+            ),
             Self::ShapeViolations {
                 merge_queue,
                 violations,
@@ -112,6 +122,8 @@ pub struct ValidatedMqManifest {
     pub queues: BTreeMap<String, QueueSpec>,
     pub identities: BTreeMap<String, ServiceIdentitySpec>,
     pub workflows: BTreeMap<String, WorkflowSpec>,
+    pub functions: BTreeMap<String, FunctionSpec>,
+    pub log_sinks: BTreeMap<String, LogSinkSpec>,
 }
 
 /// Strip only the allow-listed generic envelope keys so every remaining key (including
@@ -172,7 +184,16 @@ fn insert_resource(
                 .workflows
                 .insert(id.to_owned(), decode_section(id, kind, map)?);
         }
-        "function" | "log_sink" => {}
+        "function" => {
+            manifest
+                .functions
+                .insert(id.to_owned(), decode_section(id, kind, map)?);
+        }
+        "log_sink" => {
+            manifest
+                .log_sinks
+                .insert(id.to_owned(), decode_section(id, kind, map)?);
+        }
         other => {
             return Err(MqManifestError::UnknownResourceType {
                 resource: id.to_owned(),
@@ -183,10 +204,32 @@ fn insert_resource(
     Ok(())
 }
 
-/// Parse a neutral multi-resource YAML document, resolve cross-resource references
-/// (`mq_identity -> service_identity`, `mq_events -> queue`, `mq_workflow -> durable workflow`),
-/// and enforce all N18–N23 shapes with `allowed_hotfix_actors` (use [`DEFAULT_HOTFIX_ACTORS`]
-/// for the §3.3 default).
+fn parse_depends_on(id: &str, map: &Mapping) -> Result<Vec<String>, MqManifestError> {
+    let Some(val) = map.get("depends_on") else {
+        return Ok(Vec::new());
+    };
+    let Some(seq) = val.as_sequence() else {
+        return Err(MqManifestError::InvalidResourceEntry {
+            detail: format!("resource '{id}' `depends_on` must be a sequence of resource IDs"),
+        });
+    };
+    let mut deps = Vec::with_capacity(seq.len());
+    for item in seq {
+        let Some(target) = item.as_str().map(str::trim).filter(|s| !s.is_empty()) else {
+            return Err(MqManifestError::InvalidResourceEntry {
+                detail: format!("resource '{id}' `depends_on` contains blank or non-string entry"),
+            });
+        };
+        deps.push(target.to_owned());
+    }
+    Ok(deps)
+}
+
+/// Parse a neutral multi-resource YAML document, decode every supported neutral resource under
+/// `deny_unknown_fields`, resolve cross-resource references (`depends_on`, `mq_identity ->
+/// service_identity`, `mq_events -> queue`, `mq_workflow -> durable workflow`), and enforce all
+/// N18–N23 shapes with `allowed_hotfix_actors` (use [`DEFAULT_HOTFIX_ACTORS`] for the §3.3
+/// default).
 pub fn parse_and_validate_mq_manifest(
     yaml: &str,
     allowed_hotfix_actors: &[&str],
@@ -203,7 +246,11 @@ pub fn parse_and_validate_mq_manifest(
         queues: BTreeMap::new(),
         identities: BTreeMap::new(),
         workflows: BTreeMap::new(),
+        functions: BTreeMap::new(),
+        log_sinks: BTreeMap::new(),
     };
+    let mut declared = BTreeSet::new();
+    let mut deps_by_resource = Vec::new();
     for (id_val, body) in resources {
         let Some(id) = id_val.as_str() else {
             return Err(MqManifestError::InvalidResourceEntry {
@@ -215,7 +262,16 @@ pub fn parse_and_validate_mq_manifest(
                 detail: format!("resource '{id}' body must be a mapping"),
             });
         };
+        declared.insert(id.to_owned());
+        deps_by_resource.push((id.to_owned(), parse_depends_on(id, map)?));
         insert_resource(&mut manifest, id, map)?;
+    }
+    for (resource, deps) in deps_by_resource {
+        for target in deps {
+            if !declared.contains(&target) {
+                return Err(MqManifestError::DanglingDependsOn { resource, target });
+            }
+        }
     }
     if manifest.merge_queues.is_empty() {
         return Err(MqManifestError::NoMergeQueueDeclared);
@@ -275,7 +331,7 @@ fn check_workflow_wiring(
             workflow: wf_name.to_owned(),
         });
     };
-    if wf.wf_class.as_deref() != Some("durable") {
+    if wf.wf_class.as_deref().map(str::trim) != Some("durable") {
         return Err(MqManifestError::NonDurableWorkflow {
             merge_queue: mq_id.to_owned(),
             workflow: wf_name.to_owned(),
