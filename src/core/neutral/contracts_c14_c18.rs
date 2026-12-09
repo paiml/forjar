@@ -122,33 +122,51 @@ pub struct BatchFreshnessSpan {
     pub pr_heads: Vec<(u64, String, String)>,
 }
 
+fn is_padded(s: &str) -> bool {
+    s.trim() != s
+}
+
+fn check_one_c14_span(idx: usize, s: &MergeSpan) -> Result<(), MqContractViolation> {
+    if s.repo.trim().is_empty() {
+        return fail(MqContractId::C14, format!("span {idx} has blank repo"));
+    }
+    if s.tested_sha.trim().is_empty() || s.new_base_sha.trim().is_empty() {
+        return fail(
+            MqContractId::C14,
+            format!("span {idx} ({}) has blank SHA", s.repo),
+        );
+    }
+    if is_padded(&s.tested_sha) || is_padded(&s.new_base_sha) {
+        return fail(
+            MqContractId::C14,
+            format!("span {idx} ({}) has whitespace-padded SHA", s.repo),
+        );
+    }
+    if s.tested_sha != s.new_base_sha {
+        return fail(
+            MqContractId::C14,
+            format!(
+                "span {idx} ({}) merged {} != tested {}",
+                s.repo, s.new_base_sha, s.tested_sha
+            ),
+        );
+    }
+    if !s.all_required_checks_green {
+        return fail(
+            MqContractId::C14,
+            format!("span {idx} ({}) merged without green checks", s.repo),
+        );
+    }
+    Ok(())
+}
+
 /// C-14: every base-branch ref update is byte-identical to a green tested commit.
 pub fn check_c14_tested_sha(spans: &[MergeSpan]) -> Result<(), MqContractViolation> {
     if spans.is_empty() {
         return fail(MqContractId::C14, "no merge spans recorded");
     }
     for (idx, s) in spans.iter().enumerate() {
-        if s.tested_sha.trim().is_empty() || s.new_base_sha.trim().is_empty() {
-            return fail(
-                MqContractId::C14,
-                format!("span {idx} ({}) has blank SHA", s.repo),
-            );
-        }
-        if s.tested_sha != s.new_base_sha {
-            return fail(
-                MqContractId::C14,
-                format!(
-                    "span {idx} ({}) merged {} != tested {}",
-                    s.repo, s.new_base_sha, s.tested_sha
-                ),
-            );
-        }
-        if !s.all_required_checks_green {
-            return fail(
-                MqContractId::C14,
-                format!("span {idx} ({}) merged without green checks", s.repo),
-            );
-        }
+        check_one_c14_span(idx, s)?;
     }
     Ok(())
 }
@@ -163,6 +181,12 @@ pub fn check_c15_fifo_within_priority(
     }
     let mut last_seq: BTreeMap<(&str, MqPriority), u64> = BTreeMap::new();
     for r in records {
+        if r.repo.trim().is_empty() {
+            return fail(
+                MqContractId::C15,
+                format!("PR #{} has blank repo", r.pr_number),
+            );
+        }
         let key = (r.repo.as_str(), r.priority);
         if let Some(&prev) = last_seq.get(&key) {
             if r.enqueued_seq <= prev {
@@ -290,6 +314,40 @@ pub fn check_c17_conservation(
     Ok(())
 }
 
+fn check_batch_pr_heads(
+    idx: usize,
+    pr_heads: &[(u64, String, String)],
+) -> Result<(), MqContractViolation> {
+    let mut seen_prs = BTreeSet::new();
+    for (pr, built, observed) in pr_heads {
+        if !seen_prs.insert(*pr) {
+            return fail(
+                MqContractId::C18,
+                format!("batch {idx} contains duplicate PR #{pr}"),
+            );
+        }
+        if built.trim().is_empty() {
+            return fail(
+                MqContractId::C18,
+                format!("batch {idx} PR #{pr} has blank built head"),
+            );
+        }
+        if is_padded(built) || is_padded(observed) {
+            return fail(
+                MqContractId::C18,
+                format!("batch {idx} PR #{pr} has whitespace-padded head SHA"),
+            );
+        }
+        if built != observed {
+            return fail(
+                MqContractId::C18,
+                format!("batch {idx} PR #{pr} built '{built}' != observed '{observed}'"),
+            );
+        }
+    }
+    Ok(())
+}
+
 fn check_single_batch_freshness(
     idx: usize,
     s: &BatchFreshnessSpan,
@@ -298,6 +356,12 @@ fn check_single_batch_freshness(
         return fail(
             MqContractId::C18,
             format!("batch {idx} has blank base_parent_sha"),
+        );
+    }
+    if is_padded(&s.base_parent_sha) || is_padded(&s.observed_base_at_merge) {
+        return fail(
+            MqContractId::C18,
+            format!("batch {idx} has whitespace-padded base SHA"),
         );
     }
     if s.base_parent_sha != s.observed_base_at_merge {
@@ -312,21 +376,7 @@ fn check_single_batch_freshness(
     if s.pr_heads.is_empty() {
         return fail(MqContractId::C18, format!("batch {idx} has no member PRs"));
     }
-    for (pr, built, observed) in &s.pr_heads {
-        if built.trim().is_empty() {
-            return fail(
-                MqContractId::C18,
-                format!("batch {idx} PR #{pr} has blank built head"),
-            );
-        }
-        if built != observed {
-            return fail(
-                MqContractId::C18,
-                format!("batch {idx} PR #{pr} built '{built}' != observed '{observed}'"),
-            );
-        }
-    }
-    Ok(())
+    check_batch_pr_heads(idx, &s.pr_heads)
 }
 
 /// C-18: rejects empty traces, batches with no member PRs, and blank or mismatched base-parent
