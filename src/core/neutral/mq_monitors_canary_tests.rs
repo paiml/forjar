@@ -402,3 +402,47 @@ fn padded_shas_fail_closed_across_c14_c16_and_c18() {
         assert!(v16.detail.contains("whitespace-padded red batch commit"));
     }
 }
+
+#[test]
+fn monitor_record_structs_deny_unknown_fields() {
+    fn assert_strict<
+        T: serde::Serialize + serde::de::DeserializeOwned + PartialEq + std::fmt::Debug,
+    >(
+        item: &T,
+        extra_key: &str,
+    ) {
+        let val = serde_json::to_value(item).expect("serialize");
+        assert_eq!(
+            serde_json::from_value::<T>(val.clone()).expect("roundtrip"),
+            *item
+        );
+        let mut bad = val;
+        bad[extra_key] = serde_json::json!(true);
+        assert!(serde_json::from_value::<T>(bad)
+            .unwrap_err()
+            .to_string()
+            .contains(extra_key));
+    }
+
+    let flake = FlakeConfirmation {
+        red_batch_sha: "s1".into(),
+        rerun_sha: "s1".into(),
+        rerun_verdict: PrefixVerdict::Green,
+    };
+    let viol = MqViolation {
+        contract_id: "C-14".into(),
+        repo: "paiml/forjar".into(),
+        detail: "mismatch".into(),
+    };
+    let clear = AndonClearRecord {
+        repo: "paiml/forjar".into(),
+        cleared_by: "noahgift".into(),
+        reason: "fixed".into(),
+        cleared_violations: vec![viol.clone()],
+        cleared_collector_down: None,
+        cleared_at_unix_ms: 1000,
+    };
+    assert_strict(&flake, "extra_flake");
+    assert_strict(&viol, "extra_violation");
+    assert_strict(&clear, "extra_clear");
+}
