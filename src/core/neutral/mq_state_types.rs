@@ -71,7 +71,9 @@ pub enum MqEntryError {
         max: usize,
     },
     SequenceExhausted,
+    EmptyHeadSha(u64),
     PrClosed(u64),
+    PrNotClosed(u64),
     ReconcileRequired(u64),
 }
 
@@ -109,11 +111,17 @@ impl fmt::Display for MqEntryError {
                 write!(f, "hotfix actor list has {count} entries (max {max})")
             }
             Self::SequenceExhausted => write!(f, "merge queue sequence counter exhausted"),
+            Self::EmptyHeadSha(pr) => {
+                write!(f, "PR #{pr} authoritative head SHA must be non-empty")
+            }
             Self::PrClosed(pr) => {
                 write!(
                     f,
                     "PR #{pr} is closed; explicit ReopenPr required if reopened"
                 )
+            }
+            Self::PrNotClosed(pr) => {
+                write!(f, "PR #{pr} is not closed; use ReconcileHead for open PRs")
             }
             Self::ReconcileRequired(pr) => {
                 write!(

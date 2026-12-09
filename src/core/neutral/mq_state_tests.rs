@@ -49,6 +49,17 @@ fn reconcile(mq: &mut MergeQueueState, pr: u64, sha: &str) -> Result<(), MqEntry
     })
 }
 
+fn reopen(mq: &mut MergeQueueState, pr: u64, sha: &str) -> Result<(), MqEntryError> {
+    mq.apply_event(MqEvent::ReopenPr {
+        pr_number: pr,
+        authoritative_head_sha: sha.into(),
+    })
+}
+
+fn assert_rec(res: Result<(), MqEntryError>, pr: u64) {
+    assert_eq!(res, Err(MqEntryError::ReconcileRequired(pr)));
+}
+
 #[test]
 fn priority_fifo_ordering_n22_hotfix_guard_and_fail_closed_actor_cap() {
     let mut raw_actors = vec!["Arbiter-Cop"; MAX_HOTFIX_ACTORS + 10];
@@ -215,43 +226,23 @@ fn c18_lineage_loss_reordered_revert_unknown_before_and_reconcile() {
     assert_eq!(mq.ordered_queue().len(), 1);
     assert_eq!(mq.batch_epoch(), ep_before_bad);
 
-    // Reversed force-push revert through previous head: starting at s5-new (after s5-orig->s5-new),
-    // s5-orig->s5-new arriving ahead of s5-new->s5-orig MUST fail closed with ReconcileRequired
-    // so the delayed s5-new->s5-orig CANNOT advance state to superseded s5-orig!
-    assert_eq!(
-        sync(&mut mq, 5, Some("s5-orig"), "s5-new"),
-        Err(MqEntryError::ReconcileRequired(5))
-    );
+    // Reversed force-push revert through previous head fails closed so delayed revert cannot roll back
+    assert_rec(sync(&mut mq, 5, Some("s5-orig"), "s5-new"), 5);
     assert!(mq.ordered_queue().is_empty());
     assert_eq!(mq.batch_epoch(), ep_before_bad + 1);
-    assert_eq!(
-        sync(&mut mq, 5, Some("s5-new"), "s5-orig"),
-        Err(MqEntryError::ReconcileRequired(5))
-    );
-    assert_eq!(
-        enq(&mut mq, 5, "s5-orig", None),
-        Err(MqEntryError::ReconcileRequired(5))
-    );
+    assert_rec(sync(&mut mq, 5, Some("s5-new"), "s5-orig"), 5);
+    assert_rec(enq(&mut mq, 5, "s5-orig", None), 5);
     reconcile(&mut mq, 5, "s5-new").expect("reconcile-a");
     enq(&mut mq, 5, "s5-new", None).expect("re-enq-a");
 
     // Lost/reordered forward webhook: queued at s5-new (A), A->B lost, B->C arrives -> fail closed
     let ep_before_lost = mq.batch_epoch();
-    assert_eq!(
-        sync(&mut mq, 5, Some("s5-mid"), "s5-live-c"),
-        Err(MqEntryError::ReconcileRequired(5))
-    );
+    assert_rec(sync(&mut mq, 5, Some("s5-mid"), "s5-live-c"), 5);
     assert!(mq.ordered_queue().is_empty());
     assert_eq!(mq.batch_epoch(), ep_before_lost + 1);
     assert!(mq.reconcile_required().contains(&5));
-    assert_eq!(
-        enq(&mut mq, 5, "s5-new", None),
-        Err(MqEntryError::ReconcileRequired(5))
-    );
-    assert_eq!(
-        enq(&mut mq, 5, "s5-live-c", None),
-        Err(MqEntryError::ReconcileRequired(5))
-    );
+    assert_rec(enq(&mut mq, 5, "s5-new", None), 5);
+    assert_rec(enq(&mut mq, 5, "s5-live-c", None), 5);
 
     // Authoritative ReconcileHead to live C clears reconcile_required and pins current_head=C
     reconcile(&mut mq, 5, "s5-live-c").expect("reconcile-c");
@@ -269,63 +260,48 @@ fn c18_lineage_loss_reordered_revert_unknown_before_and_reconcile() {
     // Unknown-lineage Synchronize (None or blank before_sha) with a different head fails closed
     for unknown_before in [None, Some("   ")] {
         let ep_pre = mq.batch_epoch();
-        assert_eq!(
-            sync(&mut mq, 5, unknown_before, "s5-unknown"),
-            Err(MqEntryError::ReconcileRequired(5))
-        );
+        assert_rec(sync(&mut mq, 5, unknown_before, "s5-unknown"), 5);
         assert!(mq.ordered_queue().is_empty());
         assert_eq!(mq.batch_epoch(), ep_pre + 1);
         reconcile(&mut mq, 5, "s5-live-c").expect("re-pin");
         enq(&mut mq, 5, "s5-live-c", None).expect("re-enq");
     }
 
-    // Force-push ping-pong revert (B -> A) fails closed; after ReconcileHead confirms A,
-    // a late stale A -> B replay ALSO fails closed via seen_heads
-    assert_eq!(
-        sync(&mut mq, 5, Some("s5-live-c"), "s5-new"),
-        Err(MqEntryError::ReconcileRequired(5))
-    );
+    // Force-push ping-pong revert (B -> A) fails closed; late stale A -> B replay ALSO fails closed
+    assert_rec(sync(&mut mq, 5, Some("s5-live-c"), "s5-new"), 5);
     assert!(mq.ordered_queue().is_empty());
     reconcile(&mut mq, 5, "s5-new").expect("reconcile-reverted");
     enq(&mut mq, 5, "s5-new", None).expect("enq-reverted");
-    assert_eq!(
-        sync(&mut mq, 5, Some("s5-new"), "s5-live-c"),
-        Err(MqEntryError::ReconcileRequired(5))
-    );
+    assert_rec(sync(&mut mq, 5, Some("s5-new"), "s5-live-c"), 5);
     reconcile(&mut mq, 5, "s5-new").expect("reconcile-post-replay");
     enq(&mut mq, 5, "s5-new", None).expect("enq-post-replay");
 
-    // Stale A->B after ReconcileHead confirms A (following lost B->C), 3-step cycle A->B->C->A,
-    // and unverified webhook while blocked must NOT pollute seen_heads
+    // Divergent + blocked-period syncs record SHAs so post-ReconcileHead stale replays fail closed
     let mut cycle_mq = MergeQueueState::new("paiml/forjar", "base0", &["arbiter-cop"]).unwrap();
     enq(&mut cycle_mq, 9, "h-a", None).expect("a");
-    assert_eq!(
-        sync(&mut cycle_mq, 9, Some("h-b"), "h-c"),
-        Err(MqEntryError::ReconcileRequired(9))
-    );
-    // Unverified webhook arriving while reconcile_required is set does NOT poison h-future
-    assert_eq!(
-        sync(&mut cycle_mq, 9, Some("h-x"), "h-future"),
-        Err(MqEntryError::ReconcileRequired(9))
-    );
+    assert_rec(sync(&mut cycle_mq, 9, Some("h-b"), "h-c"), 9);
+    assert_rec(sync(&mut cycle_mq, 9, Some("h-x"), "h-y"), 9);
     reconcile(&mut cycle_mq, 9, "h-a").expect("confirm-a");
-    assert_eq!(
-        sync(&mut cycle_mq, 9, Some("h-a"), "h-b"),
-        Err(MqEntryError::ReconcileRequired(9))
-    );
-    reconcile(&mut cycle_mq, 9, "h-a").expect("confirm-a-again");
-    sync(&mut cycle_mq, 9, Some("h-a"), "h-future").expect("unblocked-future-head-accepted");
+    for replay in ["h-b", "h-y"] {
+        assert_rec(sync(&mut cycle_mq, 9, Some("h-a"), replay), 9);
+        reconcile(&mut cycle_mq, 9, "h-a").expect("re-confirm-a");
+    }
     reconcile(&mut cycle_mq, 9, "h-d").expect("d");
     sync(&mut cycle_mq, 9, Some("h-d"), "h-e").expect("d-e");
     sync(&mut cycle_mq, 9, Some("h-e"), "h-f").expect("e-f");
-    assert_eq!(
-        sync(&mut cycle_mq, 9, Some("h-f"), "h-d"),
-        Err(MqEntryError::ReconcileRequired(9))
-    );
+    assert_rec(sync(&mut cycle_mq, 9, Some("h-f"), "h-d"), 9);
 
     let ep = mq.batch_epoch();
     sync(&mut mq, 5, None, "  ").expect("blank-sync");
-    reconcile(&mut mq, 5, "").expect("blank-rec");
+    assert_eq!(
+        reconcile(&mut mq, 5, ""),
+        Err(MqEntryError::EmptyHeadSha(5))
+    );
+    assert_eq!(
+        reopen(&mut mq, 5, "s5-open"),
+        Err(MqEntryError::PrNotClosed(5))
+    );
+    assert_eq!(mq.ordered_queue().len(), 1);
     for (sha, want_ep, want_base) in [
         ("  ", ep, "base0"),
         ("base1", ep + 1, "base1"),
@@ -354,6 +330,10 @@ fn pr_closed_clears_reconcile_required_tombstones_and_bounds_window() {
         sync(&mut mq, 6, Some("wrong"), "s6-v2"),
         Err(MqEntryError::ReconcileRequired(6))
     );
+    assert_eq!(
+        reopen(&mut mq, 6, "s6-v2"),
+        Err(MqEntryError::PrNotClosed(6))
+    );
     assert!(mq.reconcile_required().contains(&6));
     mq.apply_event(MqEvent::PrClosed { pr_number: 6 })
         .expect("close6");
@@ -373,11 +353,9 @@ fn pr_closed_clears_reconcile_required_tombstones_and_bounds_window() {
         reconcile(&mut mq, 6, "s6-stale"),
         Err(MqEntryError::PrClosed(6))
     );
-    mq.apply_event(MqEvent::ReopenPr {
-        pr_number: 6,
-        authoritative_head_sha: "s6-reopened".into(),
-    })
-    .expect("reopen-pr");
+    assert_eq!(reopen(&mut mq, 6, "  "), Err(MqEntryError::EmptyHeadSha(6)));
+    assert!(mq.is_closed(6));
+    reopen(&mut mq, 6, "s6-reopened").expect("reopen-pr");
     assert_eq!(
         enq(&mut mq, 6, "s6-v1", None),
         Err(MqEntryError::StaleHeadSha {
@@ -438,6 +416,14 @@ fn capacity_cap_fifo_bounds_seen_heads_lru_and_sequence_exhaustion() {
         Err(MqEntryError::PrClosed(1))
     );
     enq(&mut mq, over, "sha-over", None).expect("fits-now");
+    assert_eq!(
+        reopen(&mut mq, 1, "sha-1-reopen"),
+        Err(MqEntryError::QueueFull {
+            pr: 1,
+            max: MAX_TRACKED_PRS
+        })
+    );
+    assert!(mq.is_closed(1));
 
     let mut denials_mq = MergeQueueState::new("paiml/forjar", "base0", &["arbiter-cop"]).unwrap();
     enq(&mut denials_mq, 1, "s1", Some("actor-0")).expect("d0");
@@ -449,8 +435,9 @@ fn capacity_cap_fifo_bounds_seen_heads_lru_and_sequence_exhaustion() {
     assert_eq!(denials_mq.hotfix_denials().len(), MAX_HOTFIX_DENIALS);
     assert_eq!(denials_mq.hotfix_denials()[0], (1, "actor-5".to_owned()));
 
-    // Bounded 64-SHA seen_heads LRU: cap enforced, oldest evicted, current_head & in-window
-    // heads retained, and in-window revert (before==current, new in seen_heads) fails closed
+    // Bounded 64-SHA seen_heads LRU via apply_event: cap enforced, oldest evicted, LRU refresh
+    // preserves revisited h-10 across 62 newer forward pushes (mutation-killing), and current_head
+    // is never evicted even across 70 divergent syncs
     let mut push_mq = MergeQueueState::new("paiml/forjar", "base0", &["arbiter-cop"]).unwrap();
     enq(&mut push_mq, 7, "h-0", None).expect("h0");
     for step in 1..=70 {
@@ -464,20 +451,27 @@ fn capacity_cap_fifo_bounds_seen_heads_lru_and_sequence_exhaustion() {
     }
     let seen = &push_mq.seen_heads[&7];
     assert_eq!(seen.len(), MAX_SEEN_HEADS_PER_PR);
-    assert!(!seen.iter().any(|s| s == "h-0"));
-    assert_eq!(seen.last().map(String::as_str), Some("h-70"));
+    assert!(!seen.iter().any(|s| s == "h-0") && seen.last().map(String::as_str) == Some("h-70"));
     assert_eq!(
         sync(&mut push_mq, 7, Some("h-70"), "h-10"),
         Err(MqEntryError::ReconcileRequired(7))
     );
-    // LRU recency refresh: revisiting h-70 keeps it most-recent while filling 63 newer SHAs
-    reconcile(&mut push_mq, 7, "h-70").expect("refresh-70");
-    for step in 71..=133 {
-        let _ = sync(&mut push_mq, 7, Some("h-70"), "h-70");
-        push_mq.record_seen_head(7, &format!("extra-{step}"));
+    reconcile(&mut push_mq, 7, "h-10").expect("refresh-h10");
+    let mut prev = "h-10".to_owned();
+    for step in 1..=62 {
+        let next = format!("x-{step}");
+        sync(&mut push_mq, 7, Some(&prev), &next).expect("fwd-after-refresh");
+        prev = next;
     }
     assert_eq!(push_mq.seen_heads[&7].len(), MAX_SEEN_HEADS_PER_PR);
-    assert!(push_mq.seen_heads[&7].iter().any(|s| s == "h-70"));
+    assert_eq!(
+        sync(&mut push_mq, 7, Some("x-62"), "h-10"),
+        Err(MqEntryError::ReconcileRequired(7))
+    );
+    for i in 0..70 {
+        let _ = sync(&mut push_mq, 7, Some(&format!("d-{i}")), &format!("e-{i}"));
+    }
+    assert!(push_mq.seen_heads[&7].iter().any(|s| s == "x-62"));
 
     // Sequence exhaustion fails closed without mutating entries or hotfix_denials
     let mut exhausted = MergeQueueState::new("paiml/forjar", "base0", &["arbiter-cop"]).unwrap();

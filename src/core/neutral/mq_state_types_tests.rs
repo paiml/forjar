@@ -147,8 +147,16 @@ fn priority_ordering_display_and_event_serde_roundtrip() {
         "merge queue sequence counter exhausted"
     );
     assert_eq!(
+        E::EmptyHeadSha(8).to_string(),
+        "PR #8 authoritative head SHA must be non-empty"
+    );
+    assert_eq!(
         E::PrClosed(9).to_string(),
         "PR #9 is closed; explicit ReopenPr required if reopened"
+    );
+    assert_eq!(
+        E::PrNotClosed(9).to_string(),
+        "PR #9 is not closed; use ReconcileHead for open PRs"
     );
     assert_eq!(
         E::ReconcileRequired(10).to_string(),
