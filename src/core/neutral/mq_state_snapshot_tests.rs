@@ -27,12 +27,12 @@ fn valid_raw() -> RawMergeQueueState {
         entries: BTreeMap::from([(1, valid_entry(1, "s1", 1))]),
         current_head: BTreeMap::from([(1, "s1".into()), (2, "s2".into())]),
         seen_heads: BTreeMap::from([
-            (1, vec!["s1-old".into(), "s1".into(), "s1".into()]),
+            (1, vec!["s1".into(), "s1-old".into(), "s1".into()]),
             (2, vec!["s2".into()]),
             (9, vec!["s9-closed".into()]),
         ]),
         reconcile_required: BTreeSet::from([2]),
-        closed_prs: vec![9, 9],
+        closed_prs: vec![9, 8, 9],
         next_seq: 2,
     }
 }
@@ -105,14 +105,39 @@ fn live_state_serde_roundtrip_and_normalization_succeed() {
         .to_string()
         .contains("snapshot closed PR #10 also appears in active state"));
 
-    // Raw normalization: dedupes actors, denials (blank -> <blank>), closed_prs, and seen_heads
+    // Duplicate JSON map key and duplicate reconcile_required set element fail closed
+    let dup_key_json = json.replacen(
+        "\"entries\":{\"10\":",
+        "\"entries\":{\"10\":{\"pr_number\":999,\"head_sha\":\"\",\"priority\":\"normal\",\"enqueued_seq\":0,\"pmat_ticket\":null,\"receipt\":null},\"10\":",
+        1,
+    );
+    assert_ne!(
+        dup_key_json, json,
+        "serialized json must contain entries[10]"
+    );
+    let err_dup_key = serde_json::from_str::<MergeQueueState>(&dup_key_json).unwrap_err();
+    assert!(err_dup_key.to_string().contains("duplicate map key 10"));
+
+    let dup_set_json = json.replacen(
+        "\"reconcile_required\":[12]",
+        "\"reconcile_required\":[12,12]",
+        1,
+    );
+    assert_ne!(
+        dup_set_json, json,
+        "serialized json must contain reconcile_required[12]"
+    );
+    let err_dup_set = serde_json::from_str::<MergeQueueState>(&dup_set_json).unwrap_err();
+    assert!(err_dup_set.to_string().contains("duplicate set element 12"));
+
+    // Raw normalization: FIFO order on denials/closed_prs, LRU recency order on seen_heads
     let norm = MergeQueueState::try_from(valid_raw()).expect("valid-raw");
     assert_eq!(norm.hotfix_actors().len(), 1);
     assert_eq!(
         norm.hotfix_denials(),
         &[(1, "rogue".to_owned()), (2, "<blank>".to_owned())]
     );
-    assert_eq!(norm.closed_prs, vec![9]);
+    assert_eq!(norm.closed_prs, vec![9, 8]);
     assert_eq!(
         norm.seen_heads[&1],
         vec!["s1-old".to_owned(), "s1".to_owned()]
@@ -235,12 +260,20 @@ fn rejects_every_scalar_and_capacity_snapshot_defect() {
 
 #[test]
 fn rejects_every_cross_field_entry_and_head_invariant_violation() {
-    // Closed PR still active in entries / current_head / reconcile_required
+    // Closed PR still active in entries, or present ONLY in current_head (kills dropping current_head from active)
     let mut closed_active = valid_raw();
     closed_active.closed_prs.push(1);
     assert_eq!(
         MergeQueueState::try_from(closed_active),
         Err(MqSnapshotError::ClosedPrStillActive(1))
+    );
+    let mut closed_cur_only = valid_raw();
+    closed_cur_only.current_head.insert(3, "s3".into());
+    closed_cur_only.seen_heads.insert(3, vec!["s3".into()]);
+    closed_cur_only.closed_prs.push(3);
+    assert_eq!(
+        MergeQueueState::try_from(closed_cur_only),
+        Err(MqSnapshotError::ClosedPrStillActive(3))
     );
 
     // Reconcile-required PR still queued in entries
@@ -259,31 +292,40 @@ fn rejects_every_cross_field_entry_and_head_invariant_violation() {
         Err(MqSnapshotError::OrphanSeenHeads(77))
     );
 
-    // Blank SHA in seen_heads, blank SHA in current_head, current_head absent from seen_heads
+    // Blank SHA in seen_heads, blank SHA in current_head, current_head absent from seen_heads (exact detail)
     let mut blank_seen = valid_raw();
     blank_seen
         .seen_heads
         .get_mut(&1)
         .expect("1")
         .push("  ".into());
-    assert!(matches!(
+    assert_eq!(
         MergeQueueState::try_from(blank_seen),
-        Err(MqSnapshotError::InvalidHeadSha { pr: 1, .. })
-    ));
+        Err(MqSnapshotError::InvalidHeadSha {
+            pr: 1,
+            detail: "blank SHA in seen_heads".into(),
+        })
+    );
     let mut blank_cur = valid_raw();
     blank_cur.current_head.insert(2, " ".into());
-    assert!(matches!(
+    assert_eq!(
         MergeQueueState::try_from(blank_cur),
-        Err(MqSnapshotError::InvalidHeadSha { pr: 2, .. })
-    ));
+        Err(MqSnapshotError::InvalidHeadSha {
+            pr: 2,
+            detail: "blank SHA in current_head".into(),
+        })
+    );
     let mut unrecorded_cur = valid_raw();
     unrecorded_cur
         .current_head
         .insert(2, "s2-unrecorded".into());
-    assert!(matches!(
+    assert_eq!(
         MergeQueueState::try_from(unrecorded_cur),
-        Err(MqSnapshotError::InvalidHeadSha { pr: 2, .. })
-    ));
+        Err(MqSnapshotError::InvalidHeadSha {
+            pr: 2,
+            detail: "current_head 's2-unrecorded' missing from seen_heads".into(),
+        })
+    );
 
     // Entry map key mismatch, failed entry gate, out-of-range seq, duplicate seq, head mismatch
     let mut key_mismatch = valid_raw();

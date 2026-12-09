@@ -2,24 +2,27 @@
 //! [`super::MergeQueueState`], rejecting malformed or cross-field-inconsistent snapshots.
 //!
 //! Validation vs. normalization:
-//! - Unknown top-level fields fail closed via `#[serde(deny_unknown_fields)]`.
+//! - Unknown top-level fields fail closed via `#[serde(deny_unknown_fields)]`; duplicate map
+//!   keys in `entries`/`current_head`/`seen_heads` and duplicate elements in `reconcile_required`
+//!   fail closed via custom serde deserializers (`de_unique_map` / `de_unique_set`).
 //! - Scalar, raw-input capacity (checked before deduplication so oversized raw lists cannot
 //!   bypass caps), disjointness, head-lineage, and entry-gate checks fail closed with
 //!   [`MqSnapshotError`].
 //! - Normalization matches live `MergeQueueState` constructors/handlers: `hotfix_actors` are
 //!   trimmed/lowercased/blank-dropped/deduped; `hotfix_denials` normalize blank actors to
-//!   `"<blank>"` and dedup; `closed_prs` and per-PR `seen_heads` dedup while preserving order.
-//! - `BTreeMap` (`entries`, `current_head`, `seen_heads`) and `BTreeSet` (`reconcile_required`)
-//!   use serde's standard deserialization (duplicate JSON map keys take last-value-wins and
-//!   duplicate set elements deduplicate).
+//!   `"<blank>"` and dedup in first-occurrence FIFO order; `closed_prs` dedups in first-occurrence
+//!   FIFO order; per-PR `seen_heads` dedups in last-occurrence LRU recency order (matching
+//!   `MergeQueueState::record_seen_head`).
 
 use super::{
     norm_id, validate_entry_gate, MergeQueueState, MqEntry, MqEntryError, MAX_CLOSED_TOMBSTONES,
     MAX_HOTFIX_ACTORS, MAX_HOTFIX_DENIALS, MAX_SEEN_HEADS_PER_PR, MAX_TRACKED_PRS,
 };
-use serde::Deserialize;
+use serde::de::{self, MapAccess, SeqAccess, Visitor};
+use serde::{Deserialize, Deserializer};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use std::marker::PhantomData;
 
 /// Typed failure when deserializing a malformed or inconsistent merge-queue snapshot.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -149,6 +152,64 @@ impl fmt::Display for MqSnapshotError {
 
 impl std::error::Error for MqSnapshotError {}
 
+fn de_unique_map<'de, D, K, V>(deserializer: D) -> Result<BTreeMap<K, V>, D::Error>
+where
+    D: Deserializer<'de>,
+    K: Ord + Deserialize<'de> + fmt::Display,
+    V: Deserialize<'de>,
+{
+    struct UniqueMapVisitor<K, V>(PhantomData<(K, V)>);
+    impl<'de, K, V> Visitor<'de> for UniqueMapVisitor<K, V>
+    where
+        K: Ord + Deserialize<'de> + fmt::Display,
+        V: Deserialize<'de>,
+    {
+        type Value = BTreeMap<K, V>;
+        fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.write_str("a map with unique keys")
+        }
+        fn visit_map<M: MapAccess<'de>>(self, mut access: M) -> Result<Self::Value, M::Error> {
+            let mut map = BTreeMap::new();
+            while let Some((k, v)) = access.next_entry::<K, V>()? {
+                if map.contains_key(&k) {
+                    return Err(de::Error::custom(format!("duplicate map key {k}")));
+                }
+                map.insert(k, v);
+            }
+            Ok(map)
+        }
+    }
+    deserializer.deserialize_map(UniqueMapVisitor(PhantomData))
+}
+
+fn de_unique_set<'de, D, T>(deserializer: D) -> Result<BTreeSet<T>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Ord + Deserialize<'de> + fmt::Display,
+{
+    struct UniqueSetVisitor<T>(PhantomData<T>);
+    impl<'de, T> Visitor<'de> for UniqueSetVisitor<T>
+    where
+        T: Ord + Deserialize<'de> + fmt::Display,
+    {
+        type Value = BTreeSet<T>;
+        fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.write_str("a sequence with unique elements")
+        }
+        fn visit_seq<S: SeqAccess<'de>>(self, mut seq: S) -> Result<Self::Value, S::Error> {
+            let mut set = BTreeSet::new();
+            while let Some(elem) = seq.next_element::<T>()? {
+                if set.contains(&elem) {
+                    return Err(de::Error::custom(format!("duplicate set element {elem}")));
+                }
+                set.insert(elem);
+            }
+            Ok(set)
+        }
+    }
+    deserializer.deserialize_seq(UniqueSetVisitor(PhantomData))
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct RawMergeQueueState {
@@ -157,9 +218,13 @@ pub(super) struct RawMergeQueueState {
     pub(super) hotfix_actors: Vec<String>,
     pub(super) hotfix_denials: Vec<(u64, String)>,
     pub(super) batch_epoch: u64,
+    #[serde(deserialize_with = "de_unique_map")]
     pub(super) entries: BTreeMap<u64, MqEntry>,
+    #[serde(deserialize_with = "de_unique_map")]
     pub(super) current_head: BTreeMap<u64, String>,
+    #[serde(deserialize_with = "de_unique_map")]
     pub(super) seen_heads: BTreeMap<u64, Vec<String>>,
+    #[serde(deserialize_with = "de_unique_set")]
     pub(super) reconcile_required: BTreeSet<u64>,
     pub(super) closed_prs: Vec<u64>,
     pub(super) next_seq: u64,
