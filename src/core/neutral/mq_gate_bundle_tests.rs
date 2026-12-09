@@ -196,7 +196,7 @@ fn manifest_and_each_contract_failure_force_halt_without_short_circuiting() {
     let f = Fixture::valid(RolloutStage::Sandbox, 1);
     let v_man = evaluate_mq_gate_bundle(&f.bundle(&bad_yaml));
     assert!(!v_man.is_passing());
-    assert!(v_man.contract_failures.is_empty());
+    assert!(v_man.contract_violations.is_empty());
     assert!(matches!(
         v_man.manifest_error,
         Some(MqManifestError::NonDurableWorkflow { .. })
@@ -216,9 +216,9 @@ fn manifest_and_each_contract_failure_force_halt_without_short_circuiting() {
         Some(MqManifestError::YamlParse(_))
     ));
     assert!(v_yaml
-        .contract_failures
+        .contract_violations
         .iter()
-        .any(|c| c.contract_id == "C-14"));
+        .any(|c| c.id == MqContractId::C14));
     assert!(matches!(
         v_yaml.rollout_decision,
         RolloutDecision::Halt { ref reasons }
@@ -236,9 +236,9 @@ fn manifest_and_each_contract_failure_force_halt_without_short_circuiting() {
         Some(MqManifestError::NoMergeQueueDeclared)
     );
     assert!(v_no_mq
-        .contract_failures
+        .contract_violations
         .iter()
-        .any(|c| c.contract_id == "C-14"));
+        .any(|c| c.id == MqContractId::C14));
     assert!(matches!(
         v_no_mq.rollout_decision,
         RolloutDecision::Halt { ref reasons }
@@ -260,9 +260,9 @@ fn manifest_and_each_contract_failure_force_halt_without_short_circuiting() {
             if resource == "merges" && kind == "merge_queue"
     ));
     assert!(v_key
-        .contract_failures
+        .contract_violations
         .iter()
-        .any(|c| c.contract_id == "C-14"));
+        .any(|c| c.id == MqContractId::C14));
     assert!(matches!(
         v_key.rollout_decision,
         RolloutDecision::Halt { ref reasons }
