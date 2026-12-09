@@ -47,3 +47,20 @@ fn aws_log_queue_structs_deny_unknown_fields() {
         "extra_queue",
     );
 }
+
+/// The parent queue must reject an unknown key inside its nested redrive policy.
+#[test]
+fn aws_sqs_queue_denies_unknown_field_in_nested_redrive_policy() {
+    let queue = AwsSqsQueue {
+        queue_name: "q".into(),
+        redrive_policy: Some(SqsRedrivePolicy {
+            dead_letter_target: "dlq".into(),
+            max_receive_count: 5,
+        }),
+        ..Default::default()
+    };
+    let mut bad = serde_json::to_value(&queue).expect("serialize");
+    bad["redrive_policy"]["extra_nested"] = serde_json::json!(true);
+    let err = serde_json::from_value::<AwsSqsQueue>(bad).unwrap_err();
+    assert!(err.to_string().contains("extra_nested"), "{err}");
+}
