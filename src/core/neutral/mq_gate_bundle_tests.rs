@@ -210,12 +210,14 @@ fn manifest_and_each_contract_failure_force_halt_without_short_circuiting() {
     let mut f15_order = Fixture::valid(RolloutStage::Sandbox, 1);
     f15_order.order[1].enqueued_seq = 0;
     let mut f16 = Fixture::valid(RolloutStage::Sandbox, 1);
-    f16.bisects[0].ejected_culprit = Some(10);
+    let mut bad_bisect = f16.bisects[0].clone();
+    bad_bisect.ejected_culprit = Some(10);
+    // Valid first record + invalid second record verifies the loop checks every bisect entry
+    f16.bisects.push(bad_bisect);
     let mut f17_empty = Fixture::valid(RolloutStage::Sandbox, 1);
     f17_empty.queued.clear();
-    f17_empty.outcomes.clear();
-    let mut f17_empty_q = Fixture::valid(RolloutStage::Sandbox, 1);
-    f17_empty_q.queued.clear();
+    let mut f17_empty_outcomes = Fixture::valid(RolloutStage::Sandbox, 1);
+    f17_empty_outcomes.outcomes.clear();
     let mut f17_drop = Fixture::valid(RolloutStage::Sandbox, 1);
     f17_drop.outcomes.pop();
     let mut f18_empty = Fixture::valid(RolloutStage::Sandbox, 1);
@@ -229,25 +231,29 @@ fn manifest_and_each_contract_failure_force_halt_without_short_circuiting() {
 
     for (fx, expected_id, detail_needle) in [
         (f14_empty, MqContractId::C14, "no merge spans recorded"),
-        (f14, MqContractId::C14, "tested wrong"),
+        (f14, MqContractId::C14, "merged sha-merged != tested wrong"),
         (
             f15_empty,
             MqContractId::C15,
             "no merge order records recorded",
         ),
-        (f15_order, MqContractId::C15, "seq 0"),
+        (f15_order, MqContractId::C15, "seq 0 <= prior seq 1"),
         (f16, MqContractId::C16, "ejected Some(10)"),
         (f17_empty, MqContractId::C17, "no queued PRs recorded"),
-        (f17_empty_q, MqContractId::C17, "no queued PRs recorded"),
-        (f17_drop, MqContractId::C17, "outcome PR set"),
+        (f17_empty_outcomes, MqContractId::C17, "outcome PR set {}"),
+        (f17_drop, MqContractId::C17, "outcome PR set {1}"),
         (
             f18_empty,
             MqContractId::C18,
             "no batch freshness spans recorded",
         ),
-        (f18, MqContractId::C18, "moved"),
+        (
+            f18,
+            MqContractId::C18,
+            "batch 0 PR #1 built 'h1' != observed 'moved'",
+        ),
         (f25_empty, MqContractId::C25, "no admitted entries recorded"),
-        (f25_bad, MqContractId::C25, "Pmat-Ticket"),
+        (f25_bad, MqContractId::C25, "missing Pmat-Ticket"),
     ] {
         let v = evaluate_mq_gate_bundle(&fx.bundle(VALID_MANIFEST));
         assert!(!v.is_passing());
@@ -304,8 +310,10 @@ fn clean_manifest_and_contracts_respect_rollout_hold_and_raw_halt() {
     f_raw_halt.rollout.c14_violations = 1;
     let v_raw = evaluate_mq_gate_bundle(&f_raw_halt.bundle(VALID_MANIFEST));
     assert!(!v_raw.is_passing());
-    assert!(matches!(
+    assert_eq!(
         v_raw.rollout_decision,
-        RolloutDecision::Halt { .. }
-    ));
+        RolloutDecision::Halt {
+            reasons: vec!["C-14 red (1 violations)".into()]
+        }
+    );
 }
