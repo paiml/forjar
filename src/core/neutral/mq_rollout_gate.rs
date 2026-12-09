@@ -373,7 +373,7 @@ mod tests {
                     && reasons.iter().any(|r| r.contains("of §8.2 model"))
         ));
 
-        // Invalid numeric inputs still suppress nonsensical throughput comparison
+        // Invalid numeric inputs suppress nonsensical throughput comparison across all 3 guards
         let mut neg_and_zero_base = good_obs(RolloutStage::Sandbox, 1);
         neg_and_zero_base.measured_merges_per_hour = -1.0;
         neg_and_zero_base.baseline_api_calls_per_hour = 0;
@@ -381,6 +381,29 @@ mod tests {
             evaluate_rollout_gate(&neg_and_zero_base, 0.8),
             RolloutDecision::Hold { ref reasons, .. }
                 if reasons.len() == 2 && !reasons.iter().any(|r| r.contains("of §8.2 model"))
+        ));
+
+        let mut slow_bad_ratio = good_obs(RolloutStage::Sandbox, 1);
+        slow_bad_ratio.measured_merges_per_hour = 0.5;
+        assert!(matches!(
+            evaluate_rollout_gate(&slow_bad_ratio, 1.5),
+            RolloutDecision::Hold { ref reasons, .. }
+                if reasons.len() == 1
+                    && reasons[0].starts_with("config:")
+                    && !reasons.iter().any(|r| r.contains("of §8.2 model"))
+        ));
+
+        let mut inf_pred = good_obs(RolloutStage::Sandbox, 1);
+        inf_pred.repo_metrics.check_wall_minutes = f64::MIN_POSITIVE;
+        inf_pred.measured_merges_per_hour = 1.0;
+        assert!(parallel_prefix_merges_per_hour(&inf_pred.repo_metrics, 4, 2).is_infinite());
+        assert!(matches!(
+            evaluate_rollout_gate(&inf_pred, 0.8),
+            RolloutDecision::Hold { ref reasons, predicted_merges_per_hour }
+                if predicted_merges_per_hour == 0.0
+                    && reasons.len() == 1
+                    && reasons[0].contains("throughput model")
+                    && !reasons.iter().any(|r| r.contains("of §8.2 model"))
         ));
     }
 }
