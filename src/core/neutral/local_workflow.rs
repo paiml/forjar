@@ -464,3 +464,7 @@ fn compare_event(
 #[cfg(test)]
 #[path = "local_workflow_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "local_workflow_strict_tests.rs"]
+mod strict_tests;
