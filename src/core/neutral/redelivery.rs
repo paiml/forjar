@@ -9,6 +9,7 @@ use std::fmt;
 
 /// One recorded GitHub webhook delivery entry.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct WebhookDelivery {
     pub id: String,
     pub guid: String,
@@ -130,6 +131,7 @@ impl GitHubDeliveriesApi for FakeGitHubDeliveriesApi {
 
 /// Idempotency state persisted across redelivery reconciliation ticks.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ReconcileState {
     pub seen_guids: BTreeSet<String>,
     pub redelivered_ids: BTreeSet<String>,
@@ -137,6 +139,7 @@ pub struct ReconcileState {
 
 /// Summary counters for one reconciliation tick.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ReconcileReport {
     pub inspected: usize,
     pub succeeded: usize,
@@ -319,5 +322,37 @@ mod tests {
         assert!(hook_err.to_string().contains("hook_id"));
         let fj_hook = ForjarError::from(hook_err);
         assert_eq!(fj_hook.class(), ErrorClass::Validation);
+    }
+
+    #[test]
+    fn redelivery_structs_deny_unknown_fields() {
+        fn assert_strict<
+            T: serde::Serialize + serde::de::DeserializeOwned + PartialEq + std::fmt::Debug,
+        >(
+            item: &T,
+            extra_key: &str,
+        ) {
+            let val = serde_json::to_value(item).expect("serialize");
+            assert_eq!(
+                serde_json::from_value::<T>(val.clone()).expect("roundtrip"),
+                *item
+            );
+            let mut bad = val;
+            bad[extra_key] = serde_json::json!(true);
+            assert!(serde_json::from_value::<T>(bad)
+                .unwrap_err()
+                .to_string()
+                .contains(extra_key));
+        }
+
+        let mut state = ReconcileState::default();
+        state.seen_guids.insert("g-1".into());
+        let report = ReconcileReport {
+            inspected: 2,
+            ..Default::default()
+        };
+        assert_strict(&delivery("d-1", "g-1", 500, 10), "extra_delivery");
+        assert_strict(&state, "extra_state");
+        assert_strict(&report, "extra_report");
     }
 }
