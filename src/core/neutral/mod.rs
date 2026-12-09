@@ -24,6 +24,7 @@ pub mod mq_rollout_gate;
 pub mod mq_spec;
 pub mod mq_speculation;
 pub mod mq_state_types;
+pub mod mq_throughput;
 pub mod mq_train_workflow;
 pub mod redelivery;
 pub mod rollback;
