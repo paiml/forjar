@@ -65,7 +65,11 @@ fn c14_and_c15_pass_valid_traces_and_reject_violations() {
         MqContractId::C14
     );
 
-    // C-15: Hotfix and Normal sequences are independent per repo, and repos are independent
+    // C-15: empty trace fails closed; Hotfix and Normal sequences are independent per repo
+    assert_eq!(
+        check_c15_fifo_within_priority(&[]).unwrap_err().id,
+        MqContractId::C15
+    );
     let good_c15 = vec![
         MergeOrderRecord {
             repo: "paiml/forjar".into(),
@@ -184,6 +188,19 @@ fn c16_bisect_bounds_culprit_and_requeue_order() {
         check_c16_bisect_isolation(&outsider).unwrap_err().id,
         MqContractId::C16
     );
+    // Duplicate PR numbers in batch_prs must fail closed
+    let dup_batch = BisectRecord {
+        batch_prs: vec![1, 2, 2],
+        first_failing_pr: 1,
+        mode: BisectMode::Binary,
+        rounds: 2,
+        runs: 2,
+        ejected_culprit: Some(1),
+        requeued_prs: vec![2, 2],
+    };
+    let e_dup = check_c16_bisect_isolation(&dup_batch).unwrap_err();
+    assert_eq!(e_dup.id, MqContractId::C16);
+    assert!(e_dup.detail.contains("duplicate PR #2"));
 }
 
 #[test]
@@ -280,10 +297,9 @@ fn c17_c18_and_c25_pass_valid_traces_and_reject_violations() {
     let mut blank_base = ok_fresh.clone();
     blank_base[0].base_parent_sha = "  ".into();
     blank_base[0].observed_base_at_merge = "  ".into();
-    assert_eq!(
-        check_c18_head_freshness(&blank_base).unwrap_err().id,
-        MqContractId::C18
-    );
+    let e_blank_base = check_c18_head_freshness(&blank_base).unwrap_err();
+    assert_eq!(e_blank_base.id, MqContractId::C18);
+    assert!(e_blank_base.detail.contains("blank base_parent_sha"));
     let mut moved_pr = ok_fresh.clone();
     moved_pr[0].pr_heads[1].2 = "h2-new".into();
     assert_eq!(
@@ -293,12 +309,12 @@ fn c17_c18_and_c25_pass_valid_traces_and_reject_violations() {
     let mut blank_pr = ok_fresh;
     blank_pr[0].pr_heads[0].1 = "".into();
     blank_pr[0].pr_heads[0].2 = "".into();
-    assert_eq!(
-        check_c18_head_freshness(&blank_pr).unwrap_err().id,
-        MqContractId::C18
-    );
+    let e_blank_pr = check_c18_head_freshness(&blank_pr).unwrap_err();
+    assert_eq!(e_blank_pr.id, MqContractId::C18);
+    assert!(e_blank_pr.detail.contains("blank built head"));
 
-    // C-25: entry gate validation across admitted entries (ticket + every receipt violation)
+    // C-25: empty trace fails closed; entry gate validation across admitted entries
+    assert_eq!(check_c25_entry_gate(&[]).unwrap_err().id, MqContractId::C25);
     let ok_entries = vec![good_entry(1, "s1"), good_entry(2, "s2")];
     assert!(check_c25_entry_gate(&ok_entries).is_ok());
 

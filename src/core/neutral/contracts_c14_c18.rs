@@ -153,10 +153,14 @@ pub fn check_c14_tested_sha(spans: &[MergeSpan]) -> Result<(), MqContractViolati
     Ok(())
 }
 
-/// C-15: within each `(repo, priority)`, merged PRs preserve strictly increasing `enqueued_seq`.
+/// C-15: within each `(repo, priority)`, merged PRs (non-empty trace) preserve strictly
+/// increasing `enqueued_seq`.
 pub fn check_c15_fifo_within_priority(
     records: &[MergeOrderRecord],
 ) -> Result<(), MqContractViolation> {
+    if records.is_empty() {
+        return fail(MqContractId::C15, "no merge order records recorded");
+    }
     let mut last_seq: BTreeMap<(&str, MqPriority), u64> = BTreeMap::new();
     for r in records {
         let key = (r.repo.as_str(), r.priority);
@@ -184,8 +188,8 @@ fn ceil_log2(n: u32) -> u32 {
     }
 }
 
-/// C-16: red-batch bisect finishes within spec bounds, ejects the first failing PR, and
-/// re-queues the remaining PRs in their original order.
+/// C-16: red-batch bisect finishes within spec bounds on a non-empty deduplicated batch, ejects
+/// the first failing PR, and re-queues the remaining PRs in their original order.
 pub fn check_c16_bisect_isolation(rec: &BisectRecord) -> Result<(), MqContractViolation> {
     let b = rec.batch_prs.len() as u32;
     if b == 0 || !rec.batch_prs.contains(&rec.first_failing_pr) {
@@ -193,6 +197,15 @@ pub fn check_c16_bisect_isolation(rec: &BisectRecord) -> Result<(), MqContractVi
             MqContractId::C16,
             "batch_prs must be non-empty and contain first_failing_pr",
         );
+    }
+    let mut seen_batch = BTreeSet::new();
+    for &pr in &rec.batch_prs {
+        if !seen_batch.insert(pr) {
+            return fail(
+                MqContractId::C16,
+                format!("batch_prs contains duplicate PR #{pr}"),
+            );
+        }
     }
     match rec.mode {
         BisectMode::Binary if rec.rounds > ceil_log2(b) => {
@@ -280,7 +293,13 @@ fn check_single_batch_freshness(
     idx: usize,
     s: &BatchFreshnessSpan,
 ) -> Result<(), MqContractViolation> {
-    if s.base_parent_sha.trim().is_empty() || s.base_parent_sha != s.observed_base_at_merge {
+    if s.base_parent_sha.trim().is_empty() {
+        return fail(
+            MqContractId::C18,
+            format!("batch {idx} has blank base_parent_sha"),
+        );
+    }
+    if s.base_parent_sha != s.observed_base_at_merge {
         return fail(
             MqContractId::C18,
             format!(
@@ -293,7 +312,13 @@ fn check_single_batch_freshness(
         return fail(MqContractId::C18, format!("batch {idx} has no member PRs"));
     }
     for (pr, built, observed) in &s.pr_heads {
-        if built.trim().is_empty() || built != observed {
+        if built.trim().is_empty() {
+            return fail(
+                MqContractId::C18,
+                format!("batch {idx} PR #{pr} has blank built head"),
+            );
+        }
+        if built != observed {
             return fail(
                 MqContractId::C18,
                 format!("batch {idx} PR #{pr} built '{built}' != observed '{observed}'"),
@@ -304,7 +329,8 @@ fn check_single_batch_freshness(
 }
 
 /// C-18: every merged batch (non-empty trace, non-empty member list) has matching non-blank
-/// base parent and member PR heads against live refs at merge time.
+/// base parent and member PR heads against the caller-supplied observed SHAs in each
+/// [`BatchFreshnessSpan`].
 pub fn check_c18_head_freshness(spans: &[BatchFreshnessSpan]) -> Result<(), MqContractViolation> {
     if spans.is_empty() {
         return fail(MqContractId::C18, "no batch freshness spans recorded");
@@ -315,8 +341,13 @@ pub fn check_c18_head_freshness(spans: &[BatchFreshnessSpan]) -> Result<(), MqCo
     Ok(())
 }
 
-/// C-25: every admitted queue entry passes the N23/C-25 receipt + `Pmat-Ticket` gate.
+/// C-25: every admitted queue entry (non-empty trace) passes
+/// [`crate::core::neutral::mq_state_types::validate_entry_gate`] (N23/C-25 receipt +
+/// `Pmat-Ticket` gate).
 pub fn check_c25_entry_gate(entries: &[MqEntry]) -> Result<(), MqContractViolation> {
+    if entries.is_empty() {
+        return fail(MqContractId::C25, "no admitted entries recorded");
+    }
     for entry in entries {
         if let Err(err) = validate_entry_gate(entry) {
             return fail(MqContractId::C25, err.to_string());
