@@ -310,7 +310,7 @@ impl MergeQueueState {
         let cur = self.current_head.get(&pr_number).map(String::as_str);
         let non_blank_before = before_sha.filter(|b| !b.trim().is_empty());
         if let Some(c) = cur {
-            if c == new_head_sha && non_blank_before.is_none_or(|b| b == c) {
+            if c == new_head_sha {
                 return Ok(());
             }
             if non_blank_before != Some(c) {

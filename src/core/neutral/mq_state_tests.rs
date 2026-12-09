@@ -202,7 +202,8 @@ fn c18_lineage_loss_reordering_unknown_before_and_reconcile_recovery() {
     assert_eq!(mq.ordered_queue()[0].receipt, expected_receipt);
     assert!(mq.hotfix_denials().is_empty());
 
-    // Idempotent same-head Synchronize (equal or absent before_sha) is a no-op
+    // Idempotent same-head Synchronize (including exact replay before=s5-orig -> new=s5-new) is no-op
+    sync(&mut mq, 5, Some("s5-orig"), "s5-new").expect("idemp-replay");
     sync(&mut mq, 5, Some("s5-new"), "s5-new").expect("idemp-eq");
     sync(&mut mq, 5, None, "s5-new").expect("idemp-none");
     assert_eq!(mq.ordered_queue().len(), 1);
@@ -266,10 +267,16 @@ fn c18_lineage_loss_reordering_unknown_before_and_reconcile_recovery() {
         enq(&mut mq, 5, "s5-live-c", None).expect("re-enq");
     }
 
-    // Explicit force-push revert (before_sha == current_head) succeeds cleanly
+    // Explicit force-push revert (before_sha == current_head) succeeds cleanly;
+    // replaying A->B after A->B->A chains from current_head==A (pins upstream X-GitHub-Delivery
+    // dedup precondition documented on apply_event)
     sync(&mut mq, 5, Some("s5-live-c"), "s5-new").expect("revert");
     assert!(mq.ordered_queue().is_empty());
     enq(&mut mq, 5, "s5-new", None).expect("enq-reverted");
+    sync(&mut mq, 5, Some("s5-new"), "s5-live-c").expect("replayed-a-to-b-after-revert");
+    assert!(mq.ordered_queue().is_empty());
+    sync(&mut mq, 5, Some("s5-live-c"), "s5-new").expect("restore-s5-new");
+    enq(&mut mq, 5, "s5-new", None).expect("enq-restored");
 
     // Blank Synchronize, ReconcileHead, BasePushed are no-ops; BasePushed & Eject bump once
     let ep = mq.batch_epoch();
