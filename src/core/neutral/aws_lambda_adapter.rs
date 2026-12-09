@@ -35,6 +35,7 @@ impl std::error::Error for LambdaAdapterError {}
 
 /// Pinned OpenTelemetry Collector Lambda extension layer metadata (commercial `aws` partition).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct PinnedCollectorLayer {
     pub region: String,
     pub arch: String,
@@ -141,7 +142,7 @@ fn arch_ok(a: &str) -> R<&str> {
 
 /// AWS Lambda `Code` S3 artifact location wire object.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "PascalCase")]
+#[serde(rename_all = "PascalCase", deny_unknown_fields)]
 pub struct LambdaCode {
     pub s3_bucket: String,
     pub s3_key: String,
@@ -149,20 +150,20 @@ pub struct LambdaCode {
 
 /// AWS Lambda `Environment` wire object (`{"Variables": {...}}`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "PascalCase")]
+#[serde(rename_all = "PascalCase", deny_unknown_fields)]
 pub struct LambdaEnvironment {
     pub variables: BTreeMap<String, String>,
 }
 
 /// AWS Lambda `TracingConfig` wire object (`{"Mode": "Active"|"PassThrough"}`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "PascalCase")]
+#[serde(rename_all = "PascalCase", deny_unknown_fields)]
 pub struct LambdaTracingConfig {
     pub mode: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "PascalCase")]
+#[serde(rename_all = "PascalCase", deny_unknown_fields)]
 pub struct CreateFunctionRequest {
     #[serde(skip)]
     pub region: String,
@@ -180,7 +181,7 @@ pub struct CreateFunctionRequest {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "PascalCase")]
+#[serde(rename_all = "PascalCase", deny_unknown_fields)]
 pub struct UpdateFunctionCodeRequest {
     pub function_name: String,
     pub s3_bucket: String,
@@ -189,14 +190,14 @@ pub struct UpdateFunctionCodeRequest {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "PascalCase")]
+#[serde(rename_all = "PascalCase", deny_unknown_fields)]
 pub struct PublishVersionRequest {
     pub function_name: String,
     pub code_sha256: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "PascalCase")]
+#[serde(rename_all = "PascalCase", deny_unknown_fields)]
 pub struct UpsertAliasRequest {
     pub function_name: String,
     pub name: String,
@@ -204,7 +205,7 @@ pub struct UpsertAliasRequest {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "PascalCase")]
+#[serde(rename_all = "PascalCase", deny_unknown_fields)]
 pub struct PutFunctionUrlRequest {
     pub function_name: String,
     pub qualifier: String,
