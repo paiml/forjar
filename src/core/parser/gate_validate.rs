@@ -15,7 +15,7 @@ fn push(errors: &mut Vec<ValidationError>, id: &str, rule: String) {
 
 fn is_repo_relative(p: &str) -> bool {
     let path = Path::new(p);
-    !path.is_absolute() && !path.components().any(|c| c == Component::ParentDir)
+    !p.is_empty() && !path.is_absolute() && !path.components().any(|c| c == Component::ParentDir)
 }
 
 fn check_path(errors: &mut Vec<ValidationError>, id: &str, field: &str, p: &str) {
@@ -23,7 +23,7 @@ fn check_path(errors: &mut Vec<ValidationError>, id: &str, field: &str, p: &str)
         push(
             errors,
             id,
-            format!("{field} path '{p}' is absolute or contains '..'"),
+            format!("{field} path '{p}' is empty, absolute or contains '..'"),
         );
     }
 }

@@ -380,7 +380,7 @@ fn apply_failure_path(
 /// rather than in the command body. Order is load-bearing: env params land
 /// before the workspace injection, and data sources resolve last so they can
 /// see both.
-fn load_apply_config(
+pub(super) fn load_apply_config(
     file: &Path,
     env_file: Option<&Path>,
     workspace: Option<&str>,

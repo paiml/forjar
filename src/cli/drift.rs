@@ -197,7 +197,7 @@ pub(crate) fn run_drift_remediation(
 }
 
 /// Load config if the config file exists.
-fn load_drift_config(
+pub(super) fn load_drift_config(
     config_path: &Path,
     env_file: Option<&Path>,
 ) -> Result<Option<types::ForjarConfig>, String> {

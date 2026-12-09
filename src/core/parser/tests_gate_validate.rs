@@ -3,7 +3,7 @@
 use super::resource_types::validate_resource_type;
 use super::unknown_fields::detect_unknown_fields;
 use super::*;
-use crate::core::codegen::{apply_script, check_script};
+use crate::core::codegen::{apply_script, check_script, state_query_script};
 
 fn gate(body: &str) -> Vec<String> {
     let r: Resource = serde_yaml_ng::from_str(&format!("type: gate\n{body}")).unwrap();
@@ -42,11 +42,19 @@ fn each_rule_has_its_own_message() {
         ("contract: c.yaml", "no script; name the committed script"),
         (
             "contract: /e/c.yaml\nscript: s",
-            "contract path '/e/c.yaml' is absolute or contains '..'",
+            "contract path '/e/c.yaml' is empty, absolute or contains '..'",
         ),
         (
             "contract: c.yaml\nscript: ../s",
-            "script path '../s' is absolute or contains '..'",
+            "script path '../s' is empty, absolute or contains '..'",
+        ),
+        (
+            "contract: \"\"\nscript: s",
+            "contract path '' is empty, absolute or contains '..'",
+        ),
+        (
+            "contract: c.yaml\nscript: \"\"",
+            "script path '' is empty, absolute or contains '..'",
         ),
     ];
     for (body, rule) in cases {
@@ -70,7 +78,12 @@ fn plan_apply_drift_refuse_a_gate() {
 #[test]
 fn codegen_refuses_a_gate() {
     let r = config_with_gate().resources["g"].clone();
-    for e in [apply_script(&r).unwrap_err(), check_script(&r).unwrap_err()] {
+    let errs = [
+        apply_script(&r).unwrap_err(),
+        check_script(&r).unwrap_err(),
+        state_query_script(&r).unwrap_err(),
+    ];
+    for e in errs {
         assert!(e.contains("'gate' runs from a later release step"), "{e}");
     }
 }
