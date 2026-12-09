@@ -383,25 +383,26 @@ fn seal_digest_is_sensitive_to_every_queue_field() {
     let sealed = JournalEnvelope::seal(base.clone());
     assert!(sealed.verify());
 
-    let mutations: [(&str, fn(&mut RebuiltQueue)); 12] = [
-        ("repo", |q| q.repo.push('x')),
-        ("base_ref", |q| q.base_ref.push('x')),
-        ("base_sha", |q| q.base_sha.push('x')),
-        ("entries_len", |q| {
+    struct FieldMut(&'static str, fn(&mut RebuiltQueue));
+    let mutations = [
+        FieldMut("repo", |q| q.repo.push('x')),
+        FieldMut("base_ref", |q| q.base_ref.push('x')),
+        FieldMut("base_sha", |q| q.base_sha.push('x')),
+        FieldMut("entries_len", |q| {
             q.entries.pop();
         }),
-        ("pr_number", |q| q.entries[0].pr_number += 1),
-        ("head_sha", |q| q.entries[0].head_sha.push('x')),
-        ("hotfix", |q| q.entries[0].hotfix = !q.entries[0].hotfix),
-        ("labeled_seq", |q| q.entries[0].labeled_seq += 1),
-        ("pmat_ticket", |q| q.entries[0].pmat_ticket.push('0')),
-        ("denials_len", |q| {
+        FieldMut("pr_number", |q| q.entries[0].pr_number += 1),
+        FieldMut("head_sha", |q| q.entries[0].head_sha.push('x')),
+        FieldMut("hotfix", |q| q.entries[0].hotfix = !q.entries[0].hotfix),
+        FieldMut("labeled_seq", |q| q.entries[0].labeled_seq += 1),
+        FieldMut("pmat_ticket", |q| q.entries[0].pmat_ticket.push('0')),
+        FieldMut("denials_len", |q| {
             q.hotfix_denials.pop();
         }),
-        ("denial_pr", |q| q.hotfix_denials[0].0 += 1),
-        ("denial_actor", |q| q.hotfix_denials[0].1.push('x')),
+        FieldMut("denial_pr", |q| q.hotfix_denials[0].0 += 1),
+        FieldMut("denial_actor", |q| q.hotfix_denials[0].1.push('x')),
     ];
-    for (field, mutate) in &mutations {
+    for FieldMut(field, mutate) in &mutations {
         let mut tampered = sealed.clone();
         mutate(&mut tampered.queue);
         assert!(
