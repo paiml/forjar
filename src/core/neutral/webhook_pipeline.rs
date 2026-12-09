@@ -13,6 +13,7 @@ use std::fmt;
 
 /// Trimmed event envelope queued by the receiver (no raw GitHub payload stored).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct TrimmedEnvelope {
     pub delivery_id: String,
     pub event_type: String,
@@ -443,5 +444,31 @@ mod tests {
             E::UnauthorizedSignature
         );
         assert!(rf.refetch("paiml/forjar", "missing").is_err());
+    }
+
+    #[test]
+    fn trimmed_envelope_denies_unknown_fields() {
+        let env = TrimmedEnvelope {
+            delivery_id: "del-1".into(),
+            event_type: "pull_request".into(),
+            repo: "paiml/forjar".into(),
+            pr_number: Some(42),
+            traceparent: Some("00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01".into()),
+            received_at_ms: 1_000,
+        };
+        let val = serde_json::to_value(&env).expect("serialize TrimmedEnvelope");
+        assert_eq!(
+            serde_json::from_value::<TrimmedEnvelope>(val.clone()).expect("valid roundtrip"),
+            env
+        );
+        let mut bad = val;
+        bad["extra_raw_payload"] = serde_json::json!("secret");
+        let err = serde_json::from_value::<TrimmedEnvelope>(bad)
+            .expect_err("unknown field on TrimmedEnvelope must fail closed");
+        assert!(
+            err.to_string()
+                .contains("unknown field `extra_raw_payload`"),
+            "unexpected error: {err}"
+        );
     }
 }
