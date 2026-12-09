@@ -40,6 +40,7 @@ pub enum PrefixVerdict {
 
 /// Outcome of bisecting a batch: optional ejected culprit plus all non-ejected PRs in FIFO order.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct BisectOutcome {
     pub strategy: BisectStrategy,
     pub culprit: Option<u64>,
@@ -391,5 +392,21 @@ mod tests {
             BisectError::DuplicatePr(2).to_string(),
             "cannot bisect batch containing duplicate PR #2"
         );
+    }
+
+    #[test]
+    fn bisect_outcome_denies_unknown_fields() {
+        let out = BisectOutcome {
+            strategy: S::ParallelPrefix,
+            culprit: Some(2),
+            requeue: vec![1, 3],
+            tests_run: 3,
+        };
+        let mut val = serde_json::to_value(&out).expect("val");
+        val["bogus_outcome_field"] = serde_json::json!(true);
+        assert!(serde_json::from_value::<BisectOutcome>(val)
+            .unwrap_err()
+            .to_string()
+            .contains("bogus_outcome_field"));
     }
 }
