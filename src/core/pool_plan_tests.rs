@@ -233,3 +233,80 @@ fn property_plan_never_exceeds_caps() {
         }
     }
 }
+
+/// #894 / #1433: label order, case, whitespace, and duplicate tokens must not split a label set.
+#[test]
+fn label_order_and_case_do_not_split_a_set() {
+    // One idle seat with reversed/lowercase labels serves queue entry "linux,X64" and is NOT
+    // retired even past idle_retire_secs (proves both queue lookup and count_idle_kept match).
+    let s = Snapshot {
+        queue: vec![q("linux,X64", 1, 1)],
+        seats: vec![seat("i1", "x64,linux", SeatState::Idle, 100, 9_999)],
+    };
+    let p = plan(&s, &C).unwrap();
+    assert_eq!(launched(&p), 0, "expected no launch, got {p:?}");
+    assert!(
+        matches!(p.as_slice(), [Action::Nothing { .. }]),
+        "expected Nothing (no launch, no retire), got {p:?}"
+    );
+
+    // Two queue entries that differ only in order, case, whitespace, or duplicate tokens collide.
+    let dup = Snapshot {
+        queue: vec![q("linux,X64", 1, 1), q(" x64 , LINUX , x64 ", 2, 1)],
+        seats: vec![],
+    };
+    assert_eq!(
+        plan(&dup, &C),
+        Err(PlanError::DuplicateQueueEntry("linux,x64".into()))
+    );
+
+    // Whitespace- or comma-only labels are rejected as EmptyLabels on both seats and queue entries.
+    for bad in ["   ", ", , "] {
+        let bad_q = Snapshot {
+            queue: vec![q(bad, 1, 1)],
+            seats: vec![],
+        };
+        assert_eq!(plan(&bad_q, &C), Err(PlanError::EmptyLabels));
+        let bad_s = Snapshot {
+            queue: vec![],
+            seats: vec![seat("s1", bad, SeatState::Idle, 10, 0)],
+        };
+        assert_eq!(plan(&bad_s, &C), Err(PlanError::EmptyLabels));
+    }
+}
+
+/// #894 / #1433: per-label cap counts existing seats across label spellings and emits canonical labels.
+#[test]
+fn label_set_normalization_enforces_per_label_cap_and_canonical_launch_labels() {
+    let cap = Caps {
+        max_seats_per_labels: 1,
+        ..C
+    };
+    let s = Snapshot {
+        queue: vec![q("linux,X64", 2, 1)],
+        seats: vec![seat("b1", " X64 , Linux ", SeatState::Busy, 100, 0)],
+    };
+    let p = plan(&s, &cap).unwrap();
+    assert_eq!(launched(&p), 0, "busy seat must fill per-label cap: {p:?}");
+    assert!(
+        matches!(
+            p.as_slice(),
+            [Action::Nothing { reason }]
+                if reason.contains("linux,x64") && reason.ends_with("by max_seats_per_labels")
+        ),
+        "expected per-label cap Nothing for canonical linux,x64, got {p:?}"
+    );
+
+    let starved = Snapshot {
+        queue: vec![q(" X64 , Linux , linux ", 1, 1)],
+        seats: vec![],
+    };
+    let p2 = plan(&starved, &C).unwrap();
+    assert!(
+        matches!(
+            p2.as_slice(),
+            [Action::Launch { labels, count: 1, .. }] if labels == "linux,x64"
+        ),
+        "expected canonical launch labels linux,x64, got {p2:?}"
+    );
+}
