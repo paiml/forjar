@@ -9,6 +9,7 @@ pub mod contract;
 pub mod contract_gate;
 pub mod contracts_c01_c05;
 pub mod contracts_c06_c13;
+pub mod contracts_c14_c18;
 pub mod event_fixtures;
 pub mod local_queue;
 pub mod local_runtime;
