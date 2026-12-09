@@ -452,9 +452,14 @@ fn train_trace_and_run_result_deny_unknown_fields() {
         sha: "sha1".into(),
         detail: "formed".into(),
     };
-    let mut e_val = serde_json::to_value(&entry).expect("entry-val");
-    e_val["extra_trace_key"] = serde_json::json!(1);
-    assert!(serde_json::from_value::<TrainTraceEntry>(e_val)
+    let e_val = serde_json::to_value(&entry).expect("entry-val");
+    assert_eq!(
+        serde_json::from_value::<TrainTraceEntry>(e_val.clone()).expect("valid entry roundtrip"),
+        entry
+    );
+    let mut e_bad = e_val;
+    e_bad["extra_trace_key"] = serde_json::json!(1);
+    assert!(serde_json::from_value::<TrainTraceEntry>(e_bad)
         .unwrap_err()
         .to_string()
         .contains("extra_trace_key"));
@@ -468,6 +473,10 @@ fn train_trace_and_run_result_deny_unknown_fields() {
         trace: vec![entry],
     };
     let r_val = serde_json::to_value(&run).expect("run-val");
+    assert_eq!(
+        serde_json::from_value::<TrainRunResult>(r_val.clone()).expect("valid run roundtrip"),
+        run
+    );
     let mut top_bad = r_val.clone();
     top_bad["extra_run_key"] = serde_json::json!(true);
     assert!(serde_json::from_value::<TrainRunResult>(top_bad)
