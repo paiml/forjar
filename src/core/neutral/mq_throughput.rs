@@ -203,6 +203,12 @@ pub fn estimate_throughput(p: ThroughputParams) -> Result<ThroughputEstimate, Th
     let merges_per_hour_upper_bound =
         f64::from(p.speculation_depth) * expected_merged * 60.0 / time_per_batch_min;
     let ci_runs_per_merge = runs_per_batch / expected_merged;
+    if !time_per_batch_min.is_finite()
+        || !merges_per_hour_upper_bound.is_finite()
+        || !ci_runs_per_merge.is_finite()
+    {
+        return Err(ThroughputError::InvalidWallTime(p.wall_time_min));
+    }
     Ok(ThroughputEstimate {
         p_batch_green: p_green,
         expected_merged_per_batch: expected_merged,
