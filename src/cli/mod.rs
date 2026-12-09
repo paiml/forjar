@@ -219,6 +219,7 @@ pub(crate) mod plugin;
 mod plugin_run;
 mod policy_coverage;
 mod policy_install;
+mod pool;
 mod preservation_check;
 mod print_helpers;
 mod print_withhold;
@@ -389,6 +390,8 @@ mod tests_1010;
 mod tests_446;
 #[cfg(test)]
 mod tests_merge_queue;
+#[cfg(test)]
+mod tests_pool;
 
 /// FJ-2729: the phony filter, for the MCP layer.
 ///
