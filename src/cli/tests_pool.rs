@@ -330,3 +330,96 @@ fn any_swap_of_the_three_cap_flags_changes_the_plan() {
         assert_ne!(plan_for(m, p, t), want, "({m},{p},{t}) must differ");
     }
 }
+
+// --- production wiring on real stdin: dispatch_pool and both Commands::Pool arms ---
+//
+// `dispatch_pool` reads the process stdin, so these run the test binary itself as a
+// child with piped stdin (a bare in-process call would block on a terminal).
+
+use super::dispatch::{dispatch as dispatch_string, dispatch_classified};
+
+/// Does the work only when the parent set `FORJAR_POOL_CHILD`; otherwise a no-op.
+#[test]
+fn child_dispatch_via_real_stdin() {
+    let Ok(mode) = std::env::var("FORJAR_POOL_CHILD") else {
+        return;
+    };
+    std::thread::Builder::new()
+        .stack_size(16 * 1024 * 1024)
+        .spawn(move || {
+            let cmd = Commands::Pool(PoolCmd::Plan {
+                max_seats: 1,
+                max_seats_per_labels: 1,
+                max_launch_per_tick: 1,
+                max_age_secs: crate::core::pool_reconcile::HARD_TTL_SECS,
+                idle_retire_secs: 600,
+            });
+            if mode == "classified" {
+                let r = dispatch_classified(cmd, 0, false);
+                println!("CLASS:{:?}", r.err().map(|e| e.class()));
+            } else {
+                println!("STRING:{:?}", dispatch_string(cmd, 0, false));
+            }
+        })
+        .expect("spawn")
+        .join()
+        .expect("join");
+}
+
+fn run_child(mode: &str, stdin: &str) -> String {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+    let exe = std::env::current_exe().expect("current_exe");
+    let mut child = Command::new(exe)
+        .args([
+            "--exact",
+            "cli::tests_pool::child_dispatch_via_real_stdin",
+            "--nocapture",
+            "--test-threads=1",
+        ])
+        .env("FORJAR_POOL_CHILD", mode)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("spawn child");
+    child
+        .stdin
+        .take()
+        .expect("stdin")
+        .write_all(stdin.as_bytes())
+        .expect("write stdin");
+    let out = child.wait_with_output().expect("child output");
+    String::from_utf8(out.stdout).expect("utf8")
+}
+
+const EMPTY: &str = r#"{"queue":[],"seats":[]}"#;
+
+#[test]
+fn classified_route_reads_stdin_and_prints_the_plan() {
+    let out = run_child("classified", EMPTY);
+    assert!(out.contains("\"action\": \"nothing\""), "{out}");
+    assert!(out.contains("CLASS:None"), "{out}");
+}
+
+#[test]
+fn classified_route_keeps_the_validation_class() {
+    let out = run_child("classified", "not json");
+    assert!(out.contains("CLASS:Some(Validation)"), "{out}");
+}
+
+#[test]
+fn string_route_prints_the_plan_and_returns_ok() {
+    let out = run_child("string", EMPTY);
+    assert!(out.contains("\"action\": \"nothing\""), "{out}");
+    assert!(out.contains("STRING:Ok(())"), "{out}");
+}
+
+#[test]
+fn string_route_returns_the_error_message() {
+    let out = run_child("string", "not json");
+    assert!(
+        out.contains("STRING:Err(\"failed to parse Snapshot JSON"),
+        "{out}"
+    );
+}
