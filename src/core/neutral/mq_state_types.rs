@@ -139,6 +139,7 @@ impl std::error::Error for MqEntryError {}
 
 /// Webhook or reconciler event folded into per-repository merge-queue state.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub enum MqEvent {
     Enqueue {
         entry: MqEntry,

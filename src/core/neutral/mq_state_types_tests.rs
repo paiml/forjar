@@ -244,3 +244,46 @@ fn nested_unknown_fields_and_snapshot_scalar_boundaries_are_enforced() {
     assert_eq!(loaded.batch_epoch(), u64::MAX - 1);
     assert!(loaded.ordered_queue().is_empty());
 }
+
+#[test]
+fn mq_event_variants_round_trip_and_reject_unknown_fields() {
+    let events = [
+        MqEvent::Enqueue {
+            entry: good_entry(7, "aaa"),
+            requested_hotfix_by: Some("arbiter-cop".into()),
+        },
+        MqEvent::Synchronize {
+            pr_number: 7,
+            before_sha: Some("aaa".into()),
+            new_head_sha: "bbb".into(),
+        },
+        MqEvent::ReconcileHead {
+            pr_number: 7,
+            authoritative_head_sha: "bbb".into(),
+        },
+        MqEvent::ReopenPr {
+            pr_number: 7,
+            authoritative_head_sha: "bbb".into(),
+        },
+        MqEvent::Eject { pr_number: 7 },
+        MqEvent::PrClosed { pr_number: 7 },
+        MqEvent::BasePushed {
+            new_base_sha: "ccc".into(),
+        },
+    ];
+    for ev in &events {
+        let val = serde_json::to_value(ev).expect("serialize");
+        assert_eq!(
+            serde_json::from_value::<MqEvent>(val.clone()).expect("rt"),
+            *ev
+        );
+        let variant = val.as_object().unwrap().keys().next().unwrap().clone();
+        let mut bad = val;
+        bad[variant.as_str()]["extra_event_key"] = serde_json::json!(true);
+        let err = serde_json::from_value::<MqEvent>(bad).unwrap_err();
+        assert!(
+            err.to_string().contains("extra_event_key"),
+            "{variant}: {err}"
+        );
+    }
+}
