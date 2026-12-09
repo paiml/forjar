@@ -107,12 +107,14 @@ impl NeutralSpec {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct NeutralResource {
     pub id: String,
     pub spec: NeutralSpec,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct RenderedResource {
     pub kind: String,
     pub id: String,
@@ -120,12 +122,14 @@ pub struct RenderedResource {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ObservedState {
     pub state_hash: String,
     pub attributes: serde_json::Value,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ProviderPlan {
     pub action: PlanAction,
     pub rendered: Vec<RenderedResource>,
@@ -134,6 +138,7 @@ pub struct ProviderPlan {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ApplyOutcome {
     pub action: PlanAction,
     pub state_hash: String,
@@ -328,3 +333,7 @@ impl Provider for FakeProvider {
         Ok(DestroyOutcome(true))
     }
 }
+
+#[cfg(test)]
+#[path = "mod_strict_tests.rs"]
+mod strict_tests;
