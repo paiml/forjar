@@ -373,9 +373,7 @@ fn apply_failure_path(
 
 /// Parse the config and fold in every *input* that can still change it before
 /// planning starts: the `--env-file` params, the injected workspace param and
-/// the resolved data sources.
-///
-/// Exists so `cmd_apply_scoped` names one "read the desired state" step instead
+/// the resolved data sources. Exists so `cmd_apply_scoped` names one "read the desired state" step instead
 /// of open-coding four, and so the optional `--env-file` branch is decided here
 /// rather than in the command body. Order is load-bearing: env params land
 /// before the workspace injection, and data sources resolve last so they can
