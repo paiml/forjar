@@ -20,6 +20,9 @@ pub const MAX_TRACKED_PRS: usize = 1024;
 /// Bounded FIFO closed-PR tombstone window rejecting late/replayed events after `PrClosed`.
 pub const MAX_CLOSED_TOMBSTONES: usize = 1024;
 
+/// Maximum distinct historical head SHAs retained per tracked PR for cycle/replay detection.
+pub const MAX_SEEN_HEADS_PER_PR: usize = 64;
+
 /// Event-sourced per-repository merge queue state (§8.1).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct MergeQueueState {
@@ -30,7 +33,7 @@ pub struct MergeQueueState {
     batch_epoch: u64,
     entries: BTreeMap<u64, MqEntry>,
     current_head: BTreeMap<u64, String>,
-    prev_head: BTreeMap<u64, String>,
+    seen_heads: BTreeMap<u64, Vec<String>>,
     reconcile_required: BTreeSet<u64>,
     closed_prs: Vec<u64>,
     next_seq: u64,
@@ -64,7 +67,7 @@ impl MergeQueueState {
             batch_epoch: 0,
             entries: BTreeMap::new(),
             current_head: BTreeMap::new(),
-            prev_head: BTreeMap::new(),
+            seen_heads: BTreeMap::new(),
             reconcile_required: BTreeSet::new(),
             closed_prs: Vec::new(),
             next_seq: 1,
@@ -111,15 +114,16 @@ impl MergeQueueState {
     ///
     /// Upstream caller responsibilities (FJ-SERVERLESS-001 §2.1):
     /// - Any non-monotonic `Synchronize` (mismatched `before_sha`, unknown `before_sha` on a tracked
-    ///   PR, or ping-pong revert targeting `prev_head` — including a stale `A -> B` replayed after
-    ///   `ReconcileHead` resolves an `A -> B -> A` revert) fails closed with
-    ///   [`MqEntryError::ReconcileRequired`]; upstream `X-GitHub-Delivery` deduplication avoids
-    ///   unnecessary reconciliations on duplicate deliveries.
-    /// - [`MqEvent::ReconcileHead`] is only emitted from an authoritative, fresh GitHub API
-    ///   read-back (never a replayed webhook), clearing `reconcile_required` and `closed_prs`.
-    /// - `closed_prs` is a bounded FIFO window of [`MAX_CLOSED_TOMBSTONES`] (1024) closed PRs;
-    ///   within that window the fold rejects with [`MqEntryError::PrClosed`], while beyond 1024
-    ///   newer closures open-state verification is the caller's responsibility.
+    ///   PR, or any cycle/revert revisiting a SHA in the PR's bounded [`MAX_SEEN_HEADS_PER_PR`] (64)
+    ///   history — including 3+ step cycles `A -> B -> C -> A` and stale `A -> B` deliveries after
+    ///   `ReconcileHead` confirms `A`) fails closed with [`MqEntryError::ReconcileRequired`];
+    ///   upstream `X-GitHub-Delivery` deduplication avoids unnecessary reconciliations on duplicates.
+    /// - [`MqEvent::ReconcileHead`] is trusted as an authoritative, fresh GitHub API read-back
+    ///   (never a replayed webhook), clearing `reconcile_required` and `closed_prs`.
+    /// - Callers emit [`MqEvent::PrClosed`] on both PR close and PR merge to reclaim active
+    ///   [`MAX_TRACKED_PRS`] slots. `closed_prs` is a bounded FIFO window of
+    ///   [`MAX_CLOSED_TOMBSTONES`] (1024) closed PRs; beyond 1024 newer closures open-state
+    ///   verification is the caller's responsibility.
     /// - N22 hotfix authorization runs only after freshness, `validate_entry_gate`, capacity, and
     ///   sequence checks all succeed.
     pub fn apply_event(&mut self, event: MqEvent) -> Result<(), MqEntryError> {
@@ -157,7 +161,7 @@ impl MergeQueueState {
             self.bump_epoch();
         }
         self.current_head.remove(&pr_number);
-        self.prev_head.remove(&pr_number);
+        self.seen_heads.remove(&pr_number);
         self.reconcile_required.remove(&pr_number);
         self.record_closed(pr_number);
     }
@@ -243,6 +247,7 @@ impl MergeQueueState {
                 }
             }
         }
+        self.record_seen_head(pr, &entry.head_sha);
         self.current_head.insert(pr, entry.head_sha.clone());
         self.entries.insert(pr, entry);
     }
@@ -311,8 +316,32 @@ impl MergeQueueState {
         Err(MqEntryError::ReconcileRequired(pr_number))
     }
 
+    fn record_seen_head(&mut self, pr: u64, sha: &str) {
+        let list = self.seen_heads.entry(pr).or_default();
+        if list.iter().any(|s| s == sha) {
+            return;
+        }
+        if list.len() >= MAX_SEEN_HEADS_PER_PR {
+            list.remove(0);
+        }
+        list.push(sha.to_owned());
+    }
+
+    fn has_seen_head(&self, pr: u64, sha: &str) -> bool {
+        self.seen_heads
+            .get(&pr)
+            .is_some_and(|list| list.iter().any(|s| s == sha))
+    }
+
     fn is_divergent_sync(&self, pr: u64, cur: &str, before: Option<&str>, new_head: &str) -> bool {
-        before != Some(cur) || self.prev_head.get(&pr).map(String::as_str) == Some(new_head)
+        before != Some(cur) || self.has_seen_head(pr, new_head)
+    }
+
+    fn record_sync_pair(&mut self, pr: u64, before: Option<&str>, new_head: &str) {
+        if let Some(b) = before {
+            self.record_seen_head(pr, b);
+        }
+        self.record_seen_head(pr, new_head);
     }
 
     fn apply_synchronize(
@@ -324,25 +353,23 @@ impl MergeQueueState {
         if new_head_sha.trim().is_empty() || self.is_closed(pr_number) {
             return Ok(());
         }
-        if self.reconcile_required.contains(&pr_number) {
-            return Err(MqEntryError::ReconcileRequired(pr_number));
-        }
         let cur = self.current_head.get(&pr_number).map(String::as_str);
         let non_blank_before = before_sha.filter(|b| !b.trim().is_empty());
+        if self.reconcile_required.contains(&pr_number) {
+            self.record_sync_pair(pr_number, non_blank_before, &new_head_sha);
+            return Err(MqEntryError::ReconcileRequired(pr_number));
+        }
         if let Some(c) = cur {
             if c == new_head_sha && non_blank_before.is_none_or(|b| b == c) {
                 return Ok(());
             }
             if self.is_divergent_sync(pr_number, c, non_blank_before, &new_head_sha) {
+                self.record_sync_pair(pr_number, non_blank_before, &new_head_sha);
                 return self.mark_reconcile_required(pr_number);
             }
         }
         self.check_pr_capacity(pr_number)?;
-        if cur.is_none() {
-            if let Some(b) = non_blank_before.filter(|&b| b != new_head_sha) {
-                self.prev_head.insert(pr_number, b.to_owned());
-            }
-        }
+        self.record_sync_pair(pr_number, non_blank_before, &new_head_sha);
         self.advance_current_head(pr_number, new_head_sha);
         Ok(())
     }
@@ -365,11 +392,8 @@ impl MergeQueueState {
     }
 
     fn advance_current_head(&mut self, pr_number: u64, new_head_sha: String) {
-        if let Some(old) = self.current_head.insert(pr_number, new_head_sha.clone()) {
-            if old != new_head_sha {
-                self.prev_head.insert(pr_number, old);
-            }
-        }
+        self.record_seen_head(pr_number, &new_head_sha);
+        self.current_head.insert(pr_number, new_head_sha.clone());
         if self
             .entries
             .get(&pr_number)
