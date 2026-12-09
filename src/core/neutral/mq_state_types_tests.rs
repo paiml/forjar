@@ -191,3 +191,56 @@ fn priority_ordering_display_and_event_serde_roundtrip() {
     let back: Vec<MqEvent> = serde_json::from_str(&json).expect("de");
     assert_eq!(back, events);
 }
+
+#[test]
+fn nested_unknown_fields_and_snapshot_scalar_boundaries_are_enforced() {
+    use crate::core::neutral::mq_state::MergeQueueState;
+
+    // Unknown field on MqEntry and QuorumReceipt fails closed standalone
+    let mut entry_val = serde_json::to_value(good_entry(1, "s1")).expect("entry-val");
+    entry_val["bogus_entry_field"] = serde_json::json!(1);
+    assert!(serde_json::from_value::<MqEntry>(entry_val)
+        .unwrap_err()
+        .to_string()
+        .contains("bogus_entry_field"));
+
+    let mut rcpt_val =
+        serde_json::to_value(good_entry(1, "s1").receipt.expect("receipt")).expect("rcpt-val");
+    rcpt_val["bogus_receipt_field"] = serde_json::json!(true);
+    assert!(serde_json::from_value::<QuorumReceipt>(rcpt_val)
+        .unwrap_err()
+        .to_string()
+        .contains("bogus_receipt_field"));
+
+    // Unknown nested fields inside a MergeQueueState snapshot also fail closed
+    let mut mq = MergeQueueState::new("paiml/forjar", "base0", &["arbiter-cop"]).expect("mq");
+    mq.apply_event(MqEvent::Enqueue {
+        entry: good_entry(10, "sha-10"),
+        requested_hotfix_by: None,
+    })
+    .expect("enq");
+    let snap = serde_json::to_value(&mq).expect("snap-val");
+
+    let mut bad_entry_snap = snap.clone();
+    bad_entry_snap["entries"]["10"]["extra_entry_key"] = serde_json::json!("x");
+    assert!(serde_json::from_value::<MergeQueueState>(bad_entry_snap)
+        .unwrap_err()
+        .to_string()
+        .contains("extra_entry_key"));
+
+    let mut bad_rcpt_snap = snap;
+    bad_rcpt_snap["entries"]["10"]["receipt"]["extra_rcpt_key"] = serde_json::json!("y");
+    assert!(serde_json::from_value::<MergeQueueState>(bad_rcpt_snap)
+        .unwrap_err()
+        .to_string()
+        .contains("extra_rcpt_key"));
+
+    // Accepted scalar boundaries: next_seq == 1 (empty entries) and batch_epoch == u64::MAX - 1
+    let empty_mq = MergeQueueState::new("paiml/forjar", "base0", &["arbiter-cop"]).expect("empty");
+    let mut boundary = serde_json::to_value(&empty_mq).expect("empty-val");
+    assert_eq!(boundary["next_seq"], serde_json::json!(1));
+    boundary["batch_epoch"] = serde_json::json!(u64::MAX - 1);
+    let loaded: MergeQueueState = serde_json::from_value(boundary).expect("boundary-ok");
+    assert_eq!(loaded.batch_epoch(), u64::MAX - 1);
+    assert!(loaded.ordered_queue().is_empty());
+}

@@ -15,6 +15,7 @@ pub enum MqPriority {
 
 /// Quorum receipt metadata checked at merge-queue entry (N23 / C-25, §18).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct QuorumReceipt {
     pub reviewed_sha: String,
     pub lane_models: Vec<String>,
@@ -24,6 +25,7 @@ pub struct QuorumReceipt {
 
 /// Pull request entry candidate submitted to the merge queue.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct MqEntry {
     pub pr_number: u64,
     pub head_sha: String,
