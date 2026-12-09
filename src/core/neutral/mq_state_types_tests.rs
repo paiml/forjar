@@ -150,6 +150,10 @@ fn priority_ordering_display_and_event_serde_roundtrip() {
         E::PrClosed(9).to_string(),
         "PR #9 is closed; authoritative reconcile required if reopened"
     );
+    assert_eq!(
+        E::ReconcileRequired(10).to_string(),
+        "PR #10 head lineage diverged; authoritative ReconcileHead required"
+    );
 
     let events = vec![
         MqEvent::Enqueue {

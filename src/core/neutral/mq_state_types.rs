@@ -72,6 +72,7 @@ pub enum MqEntryError {
     },
     SequenceExhausted,
     PrClosed(u64),
+    ReconcileRequired(u64),
 }
 
 impl fmt::Display for MqEntryError {
@@ -112,6 +113,12 @@ impl fmt::Display for MqEntryError {
                 write!(
                     f,
                     "PR #{pr} is closed; authoritative reconcile required if reopened"
+                )
+            }
+            Self::ReconcileRequired(pr) => {
+                write!(
+                    f,
+                    "PR #{pr} head lineage diverged; authoritative ReconcileHead required"
                 )
             }
         }

@@ -29,6 +29,19 @@ fn enq(
     })
 }
 
+fn sync(
+    mq: &mut MergeQueueState,
+    pr: u64,
+    before: Option<&str>,
+    new_head: &str,
+) -> Result<(), MqEntryError> {
+    mq.apply_event(MqEvent::Synchronize {
+        pr_number: pr,
+        before_sha: before.map(str::to_owned),
+        new_head_sha: new_head.into(),
+    })
+}
+
 #[test]
 fn priority_fifo_ordering_n22_hotfix_guard_and_fail_closed_actor_cap() {
     let mut raw_actors = vec!["Arbiter-Cop"; MAX_HOTFIX_ACTORS + 10];
@@ -119,13 +132,8 @@ fn priority_fifo_ordering_n22_hotfix_guard_and_fail_closed_actor_cap() {
         (MqPriority::Hotfix, seq12)
     );
 
-    // Synchronize to s12-v2 ejects Hotfix PR #12 and bumps epoch; re-enqueue resets to Normal
-    mq.apply_event(MqEvent::Synchronize {
-        pr_number: 12,
-        before_sha: Some("s12".into()),
-        new_head_sha: "s12-v2".into(),
-    })
-    .expect("sync-12");
+    // In-order Synchronize to s12-v2 ejects Hotfix PR #12 and bumps epoch; re-enqueue resets to Normal
+    sync(&mut mq, 12, Some("s12"), "s12-v2").expect("sync-12");
     assert_eq!(mq.batch_epoch(), ep_same + 1);
     enq(&mut mq, 12, "s12-v2", None).expect("reenq-12");
     let order_after: Vec<(u64, MqPriority)> = mq
@@ -144,24 +152,20 @@ fn priority_fifo_ordering_n22_hotfix_guard_and_fail_closed_actor_cap() {
 }
 
 #[test]
-fn c18_synchronize_current_head_reconcile_base_pushed_and_eject() {
+fn c18_lineage_loss_reordering_unknown_before_and_reconcile_recovery() {
     let mut mq = MergeQueueState::new("paiml/forjar", "base0", &["arbiter-cop"]).expect("mq");
 
-    // Synchronize on fresh PR retires before_sha and pins current_head
-    mq.apply_event(MqEvent::Synchronize {
-        pr_number: 5,
-        before_sha: Some("s5-orig".into()),
-        new_head_sha: "s5-new".into(),
-    })
-    .expect("sync5");
-    assert!(mq.is_retired(5, "s5-orig"));
+    // Initial Synchronize on untracked PR pins current_head without bumping batch_epoch
+    assert_eq!(mq.batch_epoch(), 0);
+    sync(&mut mq, 5, Some("s5-orig"), "s5-new").expect("sync5");
+    assert_eq!(mq.batch_epoch(), 0);
 
     // Gate-failing enqueue on unqueued PR must NOT admit an entry or touch hotfix_denials
-    let mut bad_same_head = good_entry(5, "s5-new");
-    bad_same_head.receipt = None;
+    let mut bad = good_entry(5, "s5-new");
+    bad.receipt = None;
     assert_eq!(
         mq.apply_event(MqEvent::Enqueue {
-            entry: bad_same_head,
+            entry: bad,
             requested_hotfix_by: Some("rogue-pre-gate".into()),
         }),
         Err(MqEntryError::MissingReceipt(5))
@@ -169,20 +173,20 @@ fn c18_synchronize_current_head_reconcile_base_pushed_and_eject() {
     assert!(mq.ordered_queue().is_empty());
     assert!(mq.hotfix_denials().is_empty());
 
-    // Valid enqueue at s5-new succeeds and keeps current_head="s5-new" pinned
+    // Valid enqueue at s5-new succeeds; any other head fails with StaleHeadSha
     enq(&mut mq, 5, "s5-new", None).expect("enq5");
-    for stale_or_unseen in ["s5-orig", "s5-unseen-valid"] {
+    for other in ["s5-orig", "s5-unseen"] {
         assert_eq!(
-            enq(&mut mq, 5, stale_or_unseen, None),
+            enq(&mut mq, 5, other, None),
             Err(MqEntryError::StaleHeadSha {
                 pr: 5,
-                submitted: stale_or_unseen.into(),
+                submitted: other.into(),
                 latest: "s5-new".into(),
             })
         );
     }
 
-    // Gate-failing same-head enqueue on queued PR must NOT alter receipt, epoch, or denials
+    // Gate-failing same-head enqueue preserves receipt, epoch, and denials
     let ep_before_bad = mq.batch_epoch();
     let expected_receipt = mq.ordered_queue()[0].receipt.clone();
     let mut bad_same = good_entry(5, "s5-new");
@@ -195,65 +199,81 @@ fn c18_synchronize_current_head_reconcile_base_pushed_and_eject() {
         Err(MqEntryError::MissingReceipt(5))
     );
     assert_eq!(mq.batch_epoch(), ep_before_bad);
-    assert_eq!(mq.ordered_queue().len(), 1);
     assert_eq!(mq.ordered_queue()[0].receipt, expected_receipt);
-    assert!(!mq.is_retired(5, "s5-new"));
     assert!(mq.hotfix_denials().is_empty());
 
-    // Synchronize to s5-v2 ejects queued s5-new and retires s5-new
-    mq.apply_event(MqEvent::Synchronize {
-        pr_number: 5,
-        before_sha: Some("s5-new".into()),
-        new_head_sha: "s5-v2".into(),
-    })
-    .expect("sync-v2");
+    // Idempotent same-head Synchronize (equal or absent before_sha) is a no-op
+    sync(&mut mq, 5, Some("s5-new"), "s5-new").expect("idemp-eq");
+    sync(&mut mq, 5, None, "s5-new").expect("idemp-none");
+    assert_eq!(mq.ordered_queue().len(), 1);
+    assert_eq!(mq.batch_epoch(), ep_before_bad);
+
+    // Lost/reordered webhook: PR queued at s5-new (A), A->B lost, B->C arrives!
+    // MUST fail closed: eject A, bump epoch, mark reconcile_required, reject Enqueue(A & C)
+    // AND reject delayed A->B until authoritative ReconcileHead runs!
+    assert_eq!(
+        sync(&mut mq, 5, Some("s5-mid"), "s5-live-c"),
+        Err(MqEntryError::ReconcileRequired(5))
+    );
     assert!(mq.ordered_queue().is_empty());
     assert_eq!(mq.batch_epoch(), ep_before_bad + 1);
+    assert!(mq.reconcile_required().contains(&5));
+    assert_eq!(
+        enq(&mut mq, 5, "s5-new", None),
+        Err(MqEntryError::ReconcileRequired(5))
+    );
+    assert_eq!(
+        enq(&mut mq, 5, "s5-live-c", None),
+        Err(MqEntryError::ReconcileRequired(5))
+    );
+    assert_eq!(
+        sync(&mut mq, 5, Some("s5-new"), "s5-mid"),
+        Err(MqEntryError::ReconcileRequired(5))
+    );
 
-    // Late out-of-order Synchronize with mismatched before_sha OR retired target without matching before is ignored
-    for before in [Some("wrong-before".into()), None] {
-        mq.apply_event(MqEvent::Synchronize {
-            pr_number: 5,
-            before_sha: before,
-            new_head_sha: "s5-new".into(),
-        })
-        .expect("late-noop");
-    }
+    // Authoritative ReconcileHead to live C clears reconcile_required and pins current_head=C
+    mq.apply_event(MqEvent::ReconcileHead {
+        pr_number: 5,
+        authoritative_head_sha: "s5-live-c".into(),
+    })
+    .expect("reconcile-c");
+    assert!(!mq.reconcile_required().contains(&5));
     assert_eq!(
         enq(&mut mq, 5, "s5-new", None),
         Err(MqEntryError::StaleHeadSha {
             pr: 5,
             submitted: "s5-new".into(),
-            latest: "s5-v2".into(),
+            latest: "s5-live-c".into(),
         })
     );
+    enq(&mut mq, 5, "s5-live-c", None).expect("enq-c");
 
-    // Explicit force-push revert (before_sha == current_head) unretires s5-new
-    mq.apply_event(MqEvent::Synchronize {
-        pr_number: 5,
-        before_sha: Some("s5-v2".into()),
-        new_head_sha: "s5-new".into(),
-    })
-    .expect("revert");
+    // Unknown-lineage Synchronize (before_sha = None or blank) with a new head on an already-
+    // tracked PR ALSO fails closed with ReconcileRequired (cannot overwrite live head)
+    for unknown_before in [None, Some("   ")] {
+        let ep_pre = mq.batch_epoch();
+        assert_eq!(
+            sync(&mut mq, 5, unknown_before, "s5-unknown"),
+            Err(MqEntryError::ReconcileRequired(5))
+        );
+        assert!(mq.ordered_queue().is_empty());
+        assert_eq!(mq.batch_epoch(), ep_pre + 1);
+        mq.apply_event(MqEvent::ReconcileHead {
+            pr_number: 5,
+            authoritative_head_sha: "s5-live-c".into(),
+        })
+        .expect("re-pin");
+        enq(&mut mq, 5, "s5-live-c", None).expect("re-enq");
+    }
+
+    // Explicit force-push revert (before_sha == current_head) succeeds cleanly
+    sync(&mut mq, 5, Some("s5-live-c"), "s5-new").expect("revert");
+    assert!(mq.ordered_queue().is_empty());
     enq(&mut mq, 5, "s5-new", None).expect("enq-reverted");
 
-    // ReconcileHead authoritatively resets to retired s5-v2
-    mq.apply_event(MqEvent::ReconcileHead {
-        pr_number: 5,
-        authoritative_head_sha: "s5-v2".into(),
-    })
-    .expect("reconcile");
-    assert!(mq.ordered_queue().is_empty());
-    enq(&mut mq, 5, "s5-v2", None).expect("enq-reconciled");
-
-    // Blank Synchronize, ReconcileHead, and BasePushed are no-ops; real BasePushed bumps once
+    // Blank Synchronize, ReconcileHead, BasePushed are no-ops; BasePushed & Eject bump once
     let ep = mq.batch_epoch();
-    mq.apply_event(MqEvent::Synchronize {
-        pr_number: 5,
-        before_sha: None,
-        new_head_sha: "  ".into(),
-    })
-    .expect("blank-sync");
+    sync(&mut mq, 5, None, "  ").expect("blank-sync");
     mq.apply_event(MqEvent::ReconcileHead {
         pr_number: 5,
         authoritative_head_sha: "".into(),
@@ -273,8 +293,6 @@ fn c18_synchronize_current_head_reconcile_base_pushed_and_eject() {
     })
     .expect("base1-dup");
     assert_eq!((mq.batch_epoch(), mq.base_sha.as_str()), (ep + 1, "base1"));
-
-    // Eject removes queued entry (bumps epoch) and is a no-op when not queued
     mq.apply_event(MqEvent::Eject { pr_number: 5 })
         .expect("eject");
     assert!(mq.ordered_queue().is_empty());
@@ -285,33 +303,12 @@ fn c18_synchronize_current_head_reconcile_base_pushed_and_eject() {
 }
 
 #[test]
-fn pr_closed_tombstone_reopen_reconcile_and_sync_before_sha_guards() {
+fn pr_closed_tombstone_reopen_reconcile_and_eviction_boundary() {
     let mut mq = MergeQueueState::new("paiml/forjar", "base0", &["arbiter-cop"]).expect("mq");
     enq(&mut mq, 6, "s6-v1", None).expect("enq6");
 
-    // Blank before_sha does NOT retire the blank string while still advancing head
-    mq.apply_event(MqEvent::Synchronize {
-        pr_number: 6,
-        before_sha: Some("   ".into()),
-        new_head_sha: "s6-v2".into(),
-    })
-    .expect("sync-blank-before");
-    assert!(!mq.is_retired(6, "   "));
-    assert!(mq.is_retired(6, "s6-v1"));
-    assert!(mq.ordered_queue().is_empty());
-
-    // Equal before_sha == new_head_sha must NOT retire new_head_sha
-    mq.apply_event(MqEvent::Synchronize {
-        pr_number: 6,
-        before_sha: Some("s6-v2".into()),
-        new_head_sha: "s6-v2".into(),
-    })
-    .expect("sync-same-before");
-    assert!(!mq.is_retired(6, "s6-v2"));
-    enq(&mut mq, 6, "s6-v2", None).expect("enq-after-same-before");
-
-    // PrClosed tombstones PR #6: late/replayed Enqueue (even w/ valid receipt) fails closed with
-    // PrClosed, late Synchronize is ignored, and duplicate PrClosed is a no-op
+    // PrClosed tombstones PR #6: late Enqueue fails closed with PrClosed, late Synchronize is
+    // ignored, duplicate PrClosed is no-op, and hotfix_denials is untouched
     let ep_pre = mq.batch_epoch();
     mq.apply_event(MqEvent::PrClosed { pr_number: 6 })
         .expect("close6");
@@ -323,19 +320,10 @@ fn pr_closed_tombstone_reopen_reconcile_and_sync_before_sha_guards() {
         enq(&mut mq, 6, "s6-v1", Some("rogue")),
         Err(MqEntryError::PrClosed(6))
     );
+    assert!(mq.hotfix_denials().is_empty());
+    sync(&mut mq, 6, Some("s6-v1"), "s6-v2").expect("sync-while-closed-ignored");
     assert_eq!(
         enq(&mut mq, 6, "s6-v2", None),
-        Err(MqEntryError::PrClosed(6))
-    );
-    assert!(mq.hotfix_denials().is_empty());
-    mq.apply_event(MqEvent::Synchronize {
-        pr_number: 6,
-        before_sha: Some("s6-v2".into()),
-        new_head_sha: "s6-v3".into(),
-    })
-    .expect("sync-while-closed-ignored");
-    assert_eq!(
-        enq(&mut mq, 6, "s6-v3", None),
         Err(MqEntryError::PrClosed(6))
     );
 
@@ -354,6 +342,28 @@ fn pr_closed_tombstone_reopen_reconcile_and_sync_before_sha_guards() {
         })
     );
     enq(&mut mq, 6, "s6-reopened", None).expect("enq-reopened");
+
+    // Bounded FIFO closed_prs window (MAX_CLOSED_TOMBSTONES = 1024): PRs inside window fail closed
+    // with PrClosed; PR #1 evicted after 1024 newer closures leaves the bounded fold window
+    let mut closed_mq = MergeQueueState::new("paiml/forjar", "base0", &["arbiter-cop"]).unwrap();
+    for pr in 1..=((MAX_CLOSED_TOMBSTONES as u64) + 3) {
+        closed_mq
+            .apply_event(MqEvent::PrClosed { pr_number: pr })
+            .expect("close");
+    }
+    assert_eq!(closed_mq.closed_prs.len(), MAX_CLOSED_TOMBSTONES);
+    assert_eq!(
+        enq(
+            &mut closed_mq,
+            (MAX_CLOSED_TOMBSTONES as u64) + 3,
+            "s",
+            None
+        ),
+        Err(MqEntryError::PrClosed((MAX_CLOSED_TOMBSTONES as u64) + 3))
+    );
+    assert!(!closed_mq.is_closed(1));
+    enq(&mut closed_mq, 1, "s1-post-eviction", None)
+        .expect("evicted tombstone outside 1024-PR window relies on caller open-state check");
 }
 
 #[test]
@@ -368,14 +378,7 @@ fn capacity_cap_fifo_bounds_65_plus_push_freshness_and_sequence_exhaustion() {
         max: MAX_TRACKED_PRS,
     });
     assert_eq!(enq(&mut mq, over, "sha-over", None), full);
-    assert_eq!(
-        mq.apply_event(MqEvent::Synchronize {
-            pr_number: over,
-            before_sha: None,
-            new_head_sha: "sha-over".into(),
-        }),
-        full
-    );
+    assert_eq!(sync(&mut mq, over, None, "sha-over"), full);
     assert_eq!(
         mq.apply_event(MqEvent::ReconcileHead {
             pr_number: over,
@@ -384,7 +387,7 @@ fn capacity_cap_fifo_bounds_65_plus_push_freshness_and_sequence_exhaustion() {
         full
     );
 
-    // PrClosed on active PR #1 frees active capacity, preserves hotfix_denials, and tombstones #1
+    // PrClosed on active PR #1 frees capacity, preserves hotfix_denials, and tombstones #1
     enq(&mut mq, 1, "sha-1", Some("rogue-1")).expect("deny1");
     let ep_before_close = mq.batch_epoch();
     mq.apply_event(MqEvent::PrClosed { pr_number: 1 })
@@ -408,55 +411,31 @@ fn capacity_cap_fifo_bounds_65_plus_push_freshness_and_sequence_exhaustion() {
     assert_eq!(denials_mq.hotfix_denials().len(), MAX_HOTFIX_DENIALS);
     assert_eq!(denials_mq.hotfix_denials()[0], (1, "actor-5".to_owned()));
 
-    // >64 Synchronize pushes evict oldest retired_shas FIFO, YET h-0 STILL fails C-18 via current_head!
-    let mut ret_mq = MergeQueueState::new("paiml/forjar", "base0", &["arbiter-cop"]).unwrap();
-    enq(&mut ret_mq, 7, "h-0", None).expect("h0");
-    let last = MAX_RETIRED_SHAS_PER_PR + 4;
-    for step in 1..=last {
-        ret_mq
-            .apply_event(MqEvent::Synchronize {
-                pr_number: 7,
-                before_sha: Some(format!("h-{}", step - 1)),
-                new_head_sha: format!("h-{step}"),
-            })
-            .expect("sync-step");
+    // 70+ sequential pushes: earliest SHA h-0 STILL rejected via current_head, and late h-0 -> h-1
+    // triggers ReconcileRequired rather than rolling back current_head
+    let mut push_mq = MergeQueueState::new("paiml/forjar", "base0", &["arbiter-cop"]).unwrap();
+    enq(&mut push_mq, 7, "h-0", None).expect("h0");
+    for step in 1..=70 {
+        sync(
+            &mut push_mq,
+            7,
+            Some(&format!("h-{}", step - 1)),
+            &format!("h-{step}"),
+        )
+        .expect("push");
     }
     assert_eq!(
-        ret_mq.retired_shas.get(&7).map(Vec::len),
-        Some(MAX_RETIRED_SHAS_PER_PR)
-    );
-    assert!(!ret_mq.is_retired(7, "h-0"));
-    assert_eq!(
-        enq(&mut ret_mq, 7, "h-0", None),
+        enq(&mut push_mq, 7, "h-0", None),
         Err(MqEntryError::StaleHeadSha {
             pr: 7,
             submitted: "h-0".into(),
-            latest: format!("h-{last}"),
+            latest: "h-70".into(),
         })
     );
-    // Late out-of-order Synchronize referencing evicted h-0 -> h-1 is also ignored via current_head
-    ret_mq
-        .apply_event(MqEvent::Synchronize {
-            pr_number: 7,
-            before_sha: Some("h-0".into()),
-            new_head_sha: "h-1".into(),
-        })
-        .expect("late-evicted-sync-ignored");
     assert_eq!(
-        ret_mq.current_head.get(&7).map(String::as_str),
-        Some(format!("h-{last}").as_str())
+        sync(&mut push_mq, 7, Some("h-0"), "h-1"),
+        Err(MqEntryError::ReconcileRequired(7))
     );
-
-    // Bounded FIFO closed_prs tombstones (MAX_CLOSED_TOMBSTONES)
-    let mut closed_mq = MergeQueueState::new("paiml/forjar", "base0", &["arbiter-cop"]).unwrap();
-    for pr in 1..=((MAX_CLOSED_TOMBSTONES as u64) + 3) {
-        closed_mq
-            .apply_event(MqEvent::PrClosed { pr_number: pr })
-            .expect("close");
-    }
-    assert_eq!(closed_mq.closed_prs.len(), MAX_CLOSED_TOMBSTONES);
-    assert!(closed_mq.is_closed((MAX_CLOSED_TOMBSTONES as u64) + 3));
-    assert!(!closed_mq.is_closed(1));
 
     // Sequence exhaustion fails closed without mutating entries or hotfix_denials
     let mut exhausted = MergeQueueState::new("paiml/forjar", "base0", &["arbiter-cop"]).unwrap();
