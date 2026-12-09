@@ -11,6 +11,7 @@ pub const DEFAULT_MAX_STEPS: usize = 256;
 
 /// Typed error returned by a [`TaskExecutor`] on a single attempt.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct TaskError {
     pub code: String,
     pub message: String,
@@ -111,6 +112,7 @@ impl From<WorkflowError> for ForjarError {
 
 /// Deterministic retry policy for a `Task` state.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct RetryPolicy {
     pub max_attempts: u32,
     pub interval_s: u64,
@@ -136,6 +138,7 @@ pub enum ChoicePredicate {
 
 /// One branch of a `Choice` state.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ChoiceBranch {
     pub field: String,
     pub predicate: ChoicePredicate,
@@ -219,6 +222,7 @@ pub enum EventStatus {
 
 /// Named workflow definition with a start state and bounded step limit.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct WorkflowDef {
     pub name: String,
     pub start_at: String,
@@ -243,6 +247,7 @@ impl WorkflowDef {
 
 /// One deterministic event in a workflow's [`ExecutionHistory`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct HistoryEvent {
     pub step_index: usize,
     pub state: String,
@@ -256,6 +261,7 @@ pub struct HistoryEvent {
 
 /// Ordered execution history produced by [`super::run`] and verified by [`super::replay`].
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ExecutionHistory {
     pub workflow_name: String,
     pub events: Vec<HistoryEvent>,
@@ -264,6 +270,7 @@ pub struct ExecutionHistory {
 
 /// Result of a successful workflow execution.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ExecutionOutcome {
     pub output: Value,
     pub history: ExecutionHistory,
@@ -271,6 +278,7 @@ pub struct ExecutionOutcome {
 
 /// Summary returned when [`super::replay`] verifies every event without divergence.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ReplayReport {
     pub steps_verified: usize,
     pub final_output: Value,
