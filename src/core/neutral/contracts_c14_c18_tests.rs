@@ -351,7 +351,7 @@ fn c14_c15_and_c18_reject_blank_repo_padded_shas_and_duplicate_pr_heads() {
     assert_eq!(e_c14_repo.id, MqContractId::C14);
     assert!(e_c14_repo.detail.contains("blank repo"));
 
-    for (tested, new_base) in [(" abc ", " abc "), ("abc", " abc ")] {
+    for (tested, new_base) in [(" abc ", "abc"), ("abc", " abc "), (" abc ", " abc ")] {
         let e_c14_pad = check_c14_tested_sha(&[MergeSpan {
             repo: "paiml/forjar".into(),
             tested_sha: tested.into(),
@@ -374,8 +374,8 @@ fn c14_c15_and_c18_reject_blank_repo_padded_shas_and_duplicate_pr_heads() {
     assert_eq!(e_c15_repo.id, MqContractId::C15);
     assert!(e_c15_repo.detail.contains("blank repo"));
 
-    // C-18: padded base SHA (both sides & observed-only), padded PR head SHA (both & observed-only), and duplicate PR
-    for (base_parent, obs_base) in [(" b0 ", " b0 "), ("b0", " b0 ")] {
+    // C-18: padded base SHA (first-only, second-only, both), padded PR head SHA (first-only, second-only, both), and duplicate PR
+    for (base_parent, obs_base) in [(" b0 ", "b0"), ("b0", " b0 "), (" b0 ", " b0 ")] {
         let e_c18_base = check_c18_head_freshness(&[BatchFreshnessSpan {
             base_parent_sha: base_parent.into(),
             observed_base_at_merge: obs_base.into(),
@@ -386,7 +386,7 @@ fn c14_c15_and_c18_reject_blank_repo_padded_shas_and_duplicate_pr_heads() {
         assert!(e_c18_base.detail.contains("whitespace-padded base SHA"));
     }
 
-    for (built, obs) in [(" h1 ", " h1 "), ("h1", " h1 ")] {
+    for (built, obs) in [(" h1 ", "h1"), ("h1", " h1 "), (" h1 ", " h1 ")] {
         let e_c18_pr = check_c18_head_freshness(&[BatchFreshnessSpan {
             base_parent_sha: "b0".into(),
             observed_base_at_merge: "b0".into(),
