@@ -9,6 +9,7 @@ use std::fmt;
 
 /// One immutable applied revision recorded in a [`RevisionLedger`].
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct RevisionRecord {
     pub revision_id: u64,
     pub resource: NeutralResource,
@@ -16,6 +17,7 @@ pub struct RevisionRecord {
 }
 
 #[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct ResourceHistory {
     revisions: Vec<RevisionRecord>,
     current_revision: Option<u64>,
@@ -23,6 +25,7 @@ struct ResourceHistory {
 
 /// Per-resource ledger of immutable applied revisions and active release pointers.
 #[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct RevisionLedger {
     entries: BTreeMap<String, ResourceHistory>,
 }
@@ -78,6 +81,7 @@ impl RevisionLedger {
 
 /// Outcome of an apply that passed post-apply observed graph verification.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct VerifiedApply {
     pub id: String,
     pub revision_id: u64,
@@ -94,6 +98,7 @@ pub enum DriftReport {
 
 /// Outcome of rolling a resource's release pointer back to its previous revision.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct RollbackOutcome {
     pub id: String,
     pub from_revision: u64,
@@ -387,5 +392,43 @@ mod tests {
         assert_err(np, false, "no previous revision", ErrorClass::Validation);
         let uk = RE::UnknownResource("f".into());
         assert_err(uk, false, "not in revision ledger", ErrorClass::Validation);
+    }
+
+    #[test]
+    fn rollback_structs_deny_unknown_fields() {
+        fn assert_strict<
+            T: serde::Serialize + serde::de::DeserializeOwned + PartialEq + std::fmt::Debug,
+        >(
+            item: &T,
+            extra_key: &str,
+        ) {
+            let val = serde_json::to_value(item).expect("serialize");
+            assert_eq!(
+                serde_json::from_value::<T>(val.clone()).expect("roundtrip"),
+                *item
+            );
+            let mut bad = val;
+            bad[extra_key] = serde_json::json!(true);
+            assert!(serde_json::from_value::<T>(bad)
+                .unwrap_err()
+                .to_string()
+                .contains(extra_key));
+        }
+
+        let (p, mut l) = (FakeProvider::default(), RevisionLedger::new());
+        let v1 = apply_and_verify(&p, &fn_res("s", 256), &mut l).expect("v1");
+        apply_and_verify(&p, &fn_res("s", 512), &mut l).expect("v2");
+        let rb = rollback(&p, &mut l, "s").expect("rollback");
+        let rec = l.revisions("s")[0].clone();
+        assert_strict(&rec, "extra_record");
+        assert_strict(&v1, "extra_verified");
+        assert_strict(&rb, "extra_outcome");
+        assert_strict(&l, "extra_ledger");
+
+        // Private per-resource history is reached through the ledger JSON.
+        let mut val = serde_json::to_value(&l).expect("serialize ledger");
+        val["entries"]["s"]["extra_history"] = serde_json::json!(true);
+        let err = serde_json::from_value::<RevisionLedger>(val).unwrap_err();
+        assert!(err.to_string().contains("extra_history"));
     }
 }
