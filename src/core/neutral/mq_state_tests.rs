@@ -297,6 +297,10 @@ fn c18_lineage_loss_reordered_revert_unknown_before_and_reconcile() {
         sync(&mut mq, 5, None, "  "),
         Err(MqEntryError::EmptyHeadSha(5))
     );
+    assert!(mq.ordered_queue().is_empty() && mq.reconcile_required().contains(&5));
+    assert_eq!(mq.batch_epoch(), ep + 1);
+    reconcile(&mut mq, 5, "s5-new").expect("re-pin-after-blank");
+    enq(&mut mq, 5, "s5-new", None).expect("re-enq-after-blank");
     assert_eq!(
         reconcile(&mut mq, 5, ""),
         Err(MqEntryError::EmptyHeadSha(5))
@@ -306,6 +310,7 @@ fn c18_lineage_loss_reordered_revert_unknown_before_and_reconcile() {
         Err(MqEntryError::PrNotClosed(5))
     );
     assert_eq!(mq.ordered_queue().len(), 1);
+    let ep = mq.batch_epoch();
     for (sha, want_ep, want_base) in [
         ("  ", ep, "base0"),
         ("base1", ep + 1, "base1"),
@@ -372,9 +377,10 @@ fn pr_closed_clears_reconcile_required_tombstones_and_bounds_window() {
     );
     enq(&mut mq, 6, "s6-reopened", None).expect("enq-reopened");
 
-    // Bounded FIFO closed_prs window (MAX_CLOSED_TOMBSTONES = 1024): inside window -> PrClosed;
-    // oldest entry evicted once >1024 newer PRs close (beyond window, caller verifies open state)
+    // Bounded FIFO closed_prs window (MAX_CLOSED_TOMBSTONES = 1024): evicts tombstone + seen_heads
     let mut closed_mq = MergeQueueState::new("paiml/forjar", "base0", &["arbiter-cop"]).unwrap();
+    enq(&mut closed_mq, 1, "s1-hist", None).expect("seed-pr1");
+    assert!(closed_mq.seen_heads.contains_key(&1));
     for pr in 1..=((MAX_CLOSED_TOMBSTONES as u64) + 3) {
         closed_mq
             .apply_event(MqEvent::PrClosed { pr_number: pr })
@@ -390,7 +396,7 @@ fn pr_closed_clears_reconcile_required_tombstones_and_bounds_window() {
         ),
         Err(MqEntryError::PrClosed((MAX_CLOSED_TOMBSTONES as u64) + 3))
     );
-    assert!(!closed_mq.is_closed(1));
+    assert!(!closed_mq.is_closed(1) && !closed_mq.seen_heads.contains_key(&1));
 }
 
 #[test]

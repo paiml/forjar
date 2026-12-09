@@ -115,15 +115,16 @@ impl MergeQueueState {
     ///
     /// Upstream caller responsibilities (FJ-SERVERLESS-001 §2.1):
     /// - Any non-monotonic `Synchronize` (blank `new_head_sha` -> [`MqEntryError::EmptyHeadSha`],
-    ///   mismatched `before_sha` including exact redeliveries `A->B` when `current_head == B`,
-    ///   unknown `before_sha` on a tracked PR, or any cycle/revert revisiting a SHA in the PR's
-    ///   bounded [`MAX_SEEN_HEADS_PER_PR`] (64) history) fails closed with
-    ///   [`MqEntryError::ReconcileRequired`]. Treating exact redeliveries as divergent prevents
-    ///   confusing a reordered revert `A->B` with a duplicate (upstream `X-GitHub-Delivery`
-    ///   deduplication avoids redundant reconciles). Divergent and blocked-state `Synchronize`
-    ///   events also record their SHAs in `seen_heads` so a subsequent `ReconcileHead` cannot be
-    ///   followed by a stale replay (fail-closed trade-off: if a rejected SHA later becomes the
-    ///   real head, one additional `ReconcileHead` confirms it).
+    ///   which also marks any tracked open PR `reconcile_required` and ejects its queued entry;
+    ///   mismatched `before_sha` including exact redeliveries `A->B` when `current_head == B`;
+    ///   unknown `before_sha` on a tracked PR; or any cycle/revert revisiting a SHA in the PR's
+    ///   bounded [`MAX_SEEN_HEADS_PER_PR`] (64) LRU history) fails closed with
+    ///   [`MqEntryError::ReconcileRequired`]. Exact redeliveries eject the PR and require
+    ///   `ReconcileHead` so a reordered revert `A->B` is never confused with a duplicate; callers
+    ///   wanting idempotent redelivery must deduplicate deliveries before calling `apply_event`.
+    ///   Divergent and blocked-state `Synchronize` events also record their SHAs in `seen_heads`
+    ///   (bounded to the 64 most recently recorded SHAs per PR; replay protection covers those 64
+    ///   SHAs, and if a rejected SHA later becomes the real head one `ReconcileHead` confirms it).
     /// - [`MqEvent::ReconcileHead`] pins an open PR from a fresh GitHub API read-back, clearing
     ///   `reconcile_required`; fails closed with [`MqEntryError::EmptyHeadSha`] on blank SHAs
     ///   and [`MqEntryError::PrClosed`] on tombstoned PRs.
@@ -316,7 +317,12 @@ impl MergeQueueState {
     }
 
     fn check_pr_capacity(&self, pr: u64) -> Result<(), MqEntryError> {
-        if self.is_tracked(pr) || self.tracked_pr_count() < MAX_TRACKED_PRS {
+        let upper_bound =
+            self.entries.len() + self.current_head.len() + self.reconcile_required.len();
+        if self.is_tracked(pr)
+            || upper_bound < MAX_TRACKED_PRS
+            || self.tracked_pr_count() < MAX_TRACKED_PRS
+        {
             return Ok(());
         }
         Err(MqEntryError::QueueFull {
@@ -375,6 +381,9 @@ impl MergeQueueState {
         new_head_sha: String,
     ) -> Result<(), MqEntryError> {
         if new_head_sha.trim().is_empty() {
+            if self.is_tracked(pr_number) {
+                let _ = self.mark_reconcile_required(pr_number);
+            }
             return Err(MqEntryError::EmptyHeadSha(pr_number));
         }
         if self.is_closed(pr_number) {
