@@ -223,3 +223,43 @@ fn n20_n21_n22_and_n23_reject_every_bad_fixture() {
         ]
     );
 }
+
+#[test]
+fn rejects_duplicate_required_checks_priorities_and_hotfix_actors() {
+    let ctx = valid_ctx();
+
+    let mut dup_chk = valid_spec();
+    dup_chk.mq_required_checks = vec!["ci/gate".into(), "ci/gate".into()];
+    let v_chk = validate_merge_queue_shapes(&dup_chk, &ctx);
+    assert_eq!(v_chk.len(), 1);
+    assert_eq!(
+        (v_chk[0].shape, v_chk[0].field),
+        (MqShapeId::N18, "mq_required_checks")
+    );
+    assert!(v_chk[0].detail.contains("duplicates"));
+
+    let mut dup_prio = valid_spec();
+    dup_prio.mq_priorities = vec!["hotfix".into(), "hotfix".into()];
+    let v_prio = validate_merge_queue_shapes(&dup_prio, &ctx);
+    assert_eq!(v_prio.len(), 1);
+    assert_eq!(
+        (v_prio[0].shape, v_prio[0].field),
+        (MqShapeId::N22, "mq_priorities")
+    );
+    assert!(v_prio[0].detail.contains("duplicates"));
+
+    for actors in [
+        vec!["arbiter-cop".into(), "arbiter-cop".into()],
+        vec!["arbiter-cop".into(), " Arbiter-Cop ".into()],
+    ] {
+        let mut dup_act = valid_spec();
+        dup_act.mq_hotfix_actors = actors;
+        let v_act = validate_merge_queue_shapes(&dup_act, &ctx);
+        assert_eq!(v_act.len(), 1);
+        assert_eq!(
+            (v_act[0].shape, v_act[0].field),
+            (MqShapeId::N22, "mq_hotfix_actors")
+        );
+        assert!(v_act[0].detail.contains("duplicate actors"));
+    }
+}

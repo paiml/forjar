@@ -9,6 +9,16 @@ fn norm_actor(raw: &str) -> String {
     raw.trim().to_ascii_lowercase()
 }
 
+fn has_duplicate_str(items: &[String]) -> bool {
+    let mut seen = BTreeSet::new();
+    items.iter().any(|s| !seen.insert(s.as_str()))
+}
+
+fn has_duplicate_norm(items: &[String]) -> bool {
+    let mut seen = BTreeSet::new();
+    items.iter().any(|s| !seen.insert(norm_actor(s)))
+}
+
 /// Default operator-authorized hotfix actors per FJ-SERVERLESS-001 §3.3 N22.
 pub const DEFAULT_HOTFIX_ACTORS: &[&str] = &["arbiter-cop", "noahgift"];
 
@@ -171,17 +181,27 @@ fn check_n18(spec: &MergeQueueSpec, out: &mut Vec<MqShapeViolation>) {
             "mq_required_checks",
             "at least one required check must be declared",
         );
-    } else if spec
-        .mq_required_checks
-        .iter()
-        .any(|c| c.is_empty() || c.chars().any(char::is_whitespace))
-    {
-        push(
-            out,
-            MqShapeId::N18,
-            "mq_required_checks",
-            "each required check must match ^\\S+$ (non-empty, no whitespace)",
-        );
+    } else {
+        if spec
+            .mq_required_checks
+            .iter()
+            .any(|c| c.is_empty() || c.chars().any(char::is_whitespace))
+        {
+            push(
+                out,
+                MqShapeId::N18,
+                "mq_required_checks",
+                "each required check must match ^\\S+$ (non-empty, no whitespace)",
+            );
+        }
+        if has_duplicate_str(&spec.mq_required_checks) {
+            push(
+                out,
+                MqShapeId::N18,
+                "mq_required_checks",
+                "required checks must not contain duplicates",
+            );
+        }
     }
     match spec.mq_check_timeout_s {
         Some(t) if (1..=MAX_CHECK_TIMEOUT_SECS).contains(&t) => {}
@@ -301,6 +321,13 @@ fn check_n22(spec: &MergeQueueSpec, ctx: &MqWiringContext<'_>, out: &mut Vec<MqS
             "mq_priorities",
             "priorities must be a non-empty subset of ['hotfix', 'normal']",
         );
+    } else if has_duplicate_str(&spec.mq_priorities) {
+        push(
+            out,
+            MqShapeId::N22,
+            "mq_priorities",
+            "priorities must not contain duplicates",
+        );
     }
     let allowed: BTreeSet<String> = ctx
         .allowed_hotfix_actors
@@ -319,6 +346,13 @@ fn check_n22(spec: &MergeQueueSpec, ctx: &MqWiringContext<'_>, out: &mut Vec<MqS
             MqShapeId::N22,
             "mq_hotfix_actors",
             "hotfix_actors must be non-empty and restricted to operator-approved actors",
+        );
+    } else if has_duplicate_norm(&spec.mq_hotfix_actors) {
+        push(
+            out,
+            MqShapeId::N22,
+            "mq_hotfix_actors",
+            "hotfix_actors must not contain duplicate actors",
         );
     }
 }
