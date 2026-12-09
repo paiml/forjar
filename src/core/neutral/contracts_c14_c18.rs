@@ -188,8 +188,9 @@ fn ceil_log2(n: u32) -> u32 {
     }
 }
 
-/// C-16: red-batch bisect finishes within spec bounds on a non-empty deduplicated batch, ejects
-/// the first failing PR, and re-queues the remaining PRs in their original order.
+/// C-16: red-batch bisect finishes within spec bounds on a non-empty batch with no duplicate
+/// PR numbers (empty batches and duplicate PRs are rejected), ejects the first failing PR, and
+/// re-queues the remaining PRs in their original order.
 pub fn check_c16_bisect_isolation(rec: &BisectRecord) -> Result<(), MqContractViolation> {
     let b = rec.batch_prs.len() as u32;
     if b == 0 || !rec.batch_prs.contains(&rec.first_failing_pr) {
@@ -328,8 +329,8 @@ fn check_single_batch_freshness(
     Ok(())
 }
 
-/// C-18: every merged batch (non-empty trace, non-empty member list) has matching non-blank
-/// base parent and member PR heads against the caller-supplied observed SHAs in each
+/// C-18: rejects empty traces, batches with no member PRs, and blank or mismatched base-parent
+/// or member PR head SHAs against the caller-supplied observed SHAs in each
 /// [`BatchFreshnessSpan`].
 pub fn check_c18_head_freshness(spans: &[BatchFreshnessSpan]) -> Result<(), MqContractViolation> {
     if spans.is_empty() {
