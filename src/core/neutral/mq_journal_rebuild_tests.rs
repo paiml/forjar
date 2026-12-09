@@ -383,38 +383,23 @@ fn seal_digest_is_sensitive_to_every_queue_field() {
     let sealed = JournalEnvelope::seal(base.clone());
     assert!(sealed.verify());
 
-    let mutations: [(&str, Box<dyn Fn(&mut RebuiltQueue)>); 12] = [
-        ("repo", Box::new(|q| q.repo.push('x'))),
-        ("base_ref", Box::new(|q| q.base_ref.push('x'))),
-        ("base_sha", Box::new(|q| q.base_sha.push('x'))),
-        (
-            "entries_len",
-            Box::new(|q| {
-                q.entries.pop();
-            }),
-        ),
-        ("pr_number", Box::new(|q| q.entries[0].pr_number += 1)),
-        ("head_sha", Box::new(|q| q.entries[0].head_sha.push('x'))),
-        (
-            "hotfix",
-            Box::new(|q| q.entries[0].hotfix = !q.entries[0].hotfix),
-        ),
-        ("labeled_seq", Box::new(|q| q.entries[0].labeled_seq += 1)),
-        (
-            "pmat_ticket",
-            Box::new(|q| q.entries[0].pmat_ticket.push('0')),
-        ),
-        (
-            "denials_len",
-            Box::new(|q| {
-                q.hotfix_denials.pop();
-            }),
-        ),
-        ("denial_pr", Box::new(|q| q.hotfix_denials[0].0 += 1)),
-        (
-            "denial_actor",
-            Box::new(|q| q.hotfix_denials[0].1.push('x')),
-        ),
+    let mutations: [(&str, fn(&mut RebuiltQueue)); 12] = [
+        ("repo", |q| q.repo.push('x')),
+        ("base_ref", |q| q.base_ref.push('x')),
+        ("base_sha", |q| q.base_sha.push('x')),
+        ("entries_len", |q| {
+            q.entries.pop();
+        }),
+        ("pr_number", |q| q.entries[0].pr_number += 1),
+        ("head_sha", |q| q.entries[0].head_sha.push('x')),
+        ("hotfix", |q| q.entries[0].hotfix = !q.entries[0].hotfix),
+        ("labeled_seq", |q| q.entries[0].labeled_seq += 1),
+        ("pmat_ticket", |q| q.entries[0].pmat_ticket.push('0')),
+        ("denials_len", |q| {
+            q.hotfix_denials.pop();
+        }),
+        ("denial_pr", |q| q.hotfix_denials[0].0 += 1),
+        ("denial_actor", |q| q.hotfix_denials[0].1.push('x')),
     ];
     for (field, mutate) in &mutations {
         let mut tampered = sealed.clone();
