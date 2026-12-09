@@ -8,6 +8,10 @@ use std::collections::BTreeSet;
 use std::fmt;
 
 /// One recorded GitHub webhook delivery entry.
+///
+/// This is forjar's normalized record, not the GitHub REST wire shape: an adapter
+/// behind [`GitHubDeliveriesApi`] maps the wire fields into it, so strict parsing
+/// here never sees raw GitHub JSON.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WebhookDelivery {
