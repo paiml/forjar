@@ -207,6 +207,7 @@ pub fn merge_queue_shapes_n18_n23() -> Vec<Shape> {
 
 /// Measured per-repo CI parameters (`T` minutes, `f` failure rate) for §8.2 throughput estimation.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct RepoCiMetrics {
     pub repo: String,
     pub check_wall_minutes: f64,
@@ -339,5 +340,28 @@ mod tests {
                 "expected {iri} violation for {pred}={bad_val}, got {viols:?}"
             );
         }
+    }
+
+    #[test]
+    fn repo_ci_metrics_denies_unknown_fields() {
+        let m = RepoCiMetrics {
+            repo: "paiml/forjar".into(),
+            check_wall_minutes: 15.0,
+            pr_failure_rate: 0.05,
+        };
+        let val = serde_json::to_value(&m).expect("serialize RepoCiMetrics");
+        assert_eq!(
+            serde_json::from_value::<RepoCiMetrics>(val.clone()).expect("valid roundtrip"),
+            m
+        );
+        let mut bad = val;
+        bad["unexpected_metrics_field"] = serde_json::json!(true);
+        let err = serde_json::from_value::<RepoCiMetrics>(bad)
+            .expect_err("unknown field on RepoCiMetrics must fail closed");
+        assert!(
+            err.to_string()
+                .contains("unknown field `unexpected_metrics_field`"),
+            "unexpected error: {err}"
+        );
     }
 }
