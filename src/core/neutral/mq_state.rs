@@ -139,7 +139,9 @@ impl MergeQueueState {
     ///   `current_head`). Beyond the 1024-closure window, open-state verification is the caller's
     ///   responsibility.
     /// - N22 hotfix authorization runs only after freshness, `validate_entry_gate`, capacity, and
-    ///   sequence checks all succeed.
+    ///   sequence checks all succeed. `Enqueue` ignores caller-supplied `entry.priority` and
+    ///   derives priority exclusively from `requested_hotfix_by` against `hotfix_actors`
+    ///   (preserving existing `Hotfix` priority on same-head re-enqueue).
     pub fn apply_event(&mut self, event: MqEvent) -> Result<(), MqEntryError> {
         match event {
             MqEvent::Enqueue {

@@ -23,8 +23,20 @@ fn enq(
     sha: &str,
     hotfix: Option<&str>,
 ) -> Result<(), MqEntryError> {
+    enq_prio(mq, pr, sha, MqPriority::Normal, hotfix)
+}
+
+fn enq_prio(
+    mq: &mut MergeQueueState,
+    pr: u64,
+    sha: &str,
+    prio: MqPriority,
+    hotfix: Option<&str>,
+) -> Result<(), MqEntryError> {
+    let mut entry = good_entry(pr, sha);
+    entry.priority = prio;
     mq.apply_event(MqEvent::Enqueue {
-        entry: good_entry(pr, sha),
+        entry,
         requested_hotfix_by: hotfix.map(str::to_owned),
     })
 }
@@ -60,6 +72,11 @@ fn assert_rec(res: Result<(), MqEntryError>, pr: u64) {
     assert_eq!(res, Err(MqEntryError::ReconcileRequired(pr)));
 }
 
+fn close_pr(mq: &mut MergeQueueState, pr: u64) {
+    mq.apply_event(MqEvent::PrClosed { pr_number: pr })
+        .expect("close-pr");
+}
+
 #[test]
 fn priority_fifo_ordering_n22_hotfix_guard_and_fail_closed_actor_cap() {
     let mut raw_actors = vec!["Arbiter-Cop"; MAX_HOTFIX_ACTORS + 10];
@@ -74,6 +91,9 @@ fn priority_fifo_ordering_n22_hotfix_guard_and_fail_closed_actor_cap() {
         .map(|i| format!("actor-{i:03}"))
         .collect();
     let many_refs: Vec<&str> = many_owned.iter().map(String::as_str).collect();
+    let exact_cap = MergeQueueState::new("paiml/forjar", "base0", &many_refs[..MAX_HOTFIX_ACTORS])
+        .expect("exact-cap-accepted");
+    assert_eq!(exact_cap.hotfix_actors().len(), MAX_HOTFIX_ACTORS);
     assert_eq!(
         MergeQueueState::new("paiml/forjar", "base0", &many_refs),
         Err(MqEntryError::TooManyHotfixActors {
@@ -82,9 +102,10 @@ fn priority_fifo_ordering_n22_hotfix_guard_and_fail_closed_actor_cap() {
         })
     );
 
-    enq(&mut mq, 10, "s10", None).expect("e10");
+    // Caller-supplied Hotfix priority without authorized actor is ignored -> stored as Normal
+    enq_prio(&mut mq, 10, "s10", MqPriority::Hotfix, None).expect("e10");
     let ep_before_unauth = mq.batch_epoch();
-    enq(&mut mq, 11, "s11", Some(" Rogue-Bot ")).expect("e11");
+    enq_prio(&mut mq, 11, "s11", MqPriority::Hotfix, Some(" Rogue-Bot ")).expect("e11");
     assert_eq!(mq.batch_epoch(), ep_before_unauth);
     enq(&mut mq, 11, "s11", Some("   ")).expect("e11-blank");
     assert_eq!(
@@ -111,44 +132,24 @@ fn priority_fifo_ordering_n22_hotfix_guard_and_fail_closed_actor_cap() {
     assert_eq!(batch, vec![12, 10]);
 
     // Same-head priority upgrade (Normal -> Hotfix) bumps epoch and keeps enqueued_seq
-    let seq10 = mq
-        .ordered_queue()
-        .iter()
-        .find(|e| e.pr_number == 10)
-        .expect("p10")
-        .enqueued_seq;
+    let prio_seq = |s: &MergeQueueState, pr: u64| {
+        let e = s
+            .ordered_queue()
+            .into_iter()
+            .find(|e| e.pr_number == pr)
+            .expect("pr");
+        (e.priority, e.enqueued_seq)
+    };
+    let (_, seq10) = prio_seq(&mq, 10);
     let ep_before_upgrade = mq.batch_epoch();
     enq(&mut mq, 10, "s10", Some("arbiter-cop")).expect("upgrade-10");
     assert_eq!(mq.batch_epoch(), ep_before_upgrade + 1);
-    let p10 = mq
-        .ordered_queue()
-        .into_iter()
-        .find(|e| e.pr_number == 10)
-        .expect("p10-after");
-    assert_eq!(
-        (p10.priority, p10.enqueued_seq),
-        (MqPriority::Hotfix, seq10)
-    );
-
-    // Same-head re-enqueue preserves Hotfix & seq even when rogue requests hotfix
-    let seq12 = mq
-        .ordered_queue()
-        .iter()
-        .find(|e| e.pr_number == 12)
-        .expect("p12")
-        .enqueued_seq;
+    assert_eq!(prio_seq(&mq, 10), (MqPriority::Hotfix, seq10));
+    let (_, seq12) = prio_seq(&mq, 12);
     let ep_same = mq.batch_epoch();
     enq(&mut mq, 12, "s12", Some("rogue-2")).expect("same-head");
     assert_eq!(mq.batch_epoch(), ep_same);
-    let p12 = mq
-        .ordered_queue()
-        .into_iter()
-        .find(|e| e.pr_number == 12)
-        .expect("p12-after");
-    assert_eq!(
-        (p12.priority, p12.enqueued_seq),
-        (MqPriority::Hotfix, seq12)
-    );
+    assert_eq!(prio_seq(&mq, 12), (MqPriority::Hotfix, seq12));
 
     // In-order Synchronize to s12-v2 ejects Hotfix PR #12 and bumps epoch; re-enqueue resets to Normal
     sync(&mut mq, 12, Some("s12"), "s12-v2").expect("sync-12");
@@ -177,21 +178,19 @@ fn c18_lineage_loss_reordered_revert_unknown_before_and_reconcile() {
     assert_eq!(mq.batch_epoch(), 0);
     sync(&mut mq, 5, Some("s5-orig"), "s5-new").expect("sync5");
     assert_eq!(mq.batch_epoch(), 0);
-
-    // Gate-failing enqueue on unqueued PR must NOT admit an entry or touch hotfix_denials
-    let mut bad = good_entry(5, "s5-new");
-    bad.receipt = None;
-    assert_eq!(
+    let enq_no_receipt = |mq: &mut MergeQueueState, actor: &str| {
+        let mut entry = good_entry(5, "s5-new");
+        entry.receipt = None;
         mq.apply_event(MqEvent::Enqueue {
-            entry: bad,
-            requested_hotfix_by: Some("rogue-pre-gate".into()),
-        }),
+            entry,
+            requested_hotfix_by: Some(actor.into()),
+        })
+    };
+    assert_eq!(
+        enq_no_receipt(&mut mq, "rogue-pre-gate"),
         Err(MqEntryError::MissingReceipt(5))
     );
-    assert!(mq.ordered_queue().is_empty());
-    assert!(mq.hotfix_denials().is_empty());
-
-    // Valid enqueue at s5-new succeeds; any other head fails with StaleHeadSha
+    assert!(mq.ordered_queue().is_empty() && mq.hotfix_denials().is_empty());
     enq(&mut mq, 5, "s5-new", None).expect("enq5");
     for other in ["s5-orig", "s5-unseen"] {
         assert_eq!(
@@ -199,28 +198,19 @@ fn c18_lineage_loss_reordered_revert_unknown_before_and_reconcile() {
             Err(MqEntryError::StaleHeadSha {
                 pr: 5,
                 submitted: other.into(),
-                latest: "s5-new".into(),
+                latest: "s5-new".into()
             })
         );
     }
-
-    // Gate-failing same-head enqueue preserves receipt, epoch, and denials
     let ep_before_bad = mq.batch_epoch();
     let expected_receipt = mq.ordered_queue()[0].receipt.clone();
-    let mut bad_same = good_entry(5, "s5-new");
-    bad_same.receipt = None;
     assert_eq!(
-        mq.apply_event(MqEvent::Enqueue {
-            entry: bad_same,
-            requested_hotfix_by: Some("rogue-queued".into()),
-        }),
+        enq_no_receipt(&mut mq, "rogue-queued"),
         Err(MqEntryError::MissingReceipt(5))
     );
     assert_eq!(mq.batch_epoch(), ep_before_bad);
     assert_eq!(mq.ordered_queue()[0].receipt, expected_receipt);
     assert!(mq.hotfix_denials().is_empty());
-
-    // Equal before or absent before at current_head are idempotent no-ops
     sync(&mut mq, 5, Some("s5-new"), "s5-new").expect("idemp-eq");
     sync(&mut mq, 5, None, "s5-new").expect("idemp-none");
     assert_eq!(mq.ordered_queue().len(), 1);
@@ -292,6 +282,15 @@ fn c18_lineage_loss_reordered_revert_unknown_before_and_reconcile() {
     sync(&mut cycle_mq, 9, Some("h-e"), "h-f").expect("e-f");
     assert_rec(sync(&mut cycle_mq, 9, Some("h-f"), "h-d"), 9);
 
+    assert_eq!(
+        sync(&mut mq, 999, None, "  "),
+        Err(MqEntryError::EmptyHeadSha(999))
+    );
+    assert!(
+        !mq.is_tracked(999)
+            && !mq.seen_heads.contains_key(&999)
+            && !mq.current_head.contains_key(&999)
+    );
     let ep = mq.batch_epoch();
     assert_eq!(
         sync(&mut mq, 5, None, "  "),
@@ -342,10 +341,8 @@ fn pr_closed_clears_reconcile_required_tombstones_and_bounds_window() {
         Err(MqEntryError::PrNotClosed(6))
     );
     assert!(mq.reconcile_required().contains(&6));
-    mq.apply_event(MqEvent::PrClosed { pr_number: 6 })
-        .expect("close6");
-    mq.apply_event(MqEvent::PrClosed { pr_number: 6 })
-        .expect("close6-dup");
+    close_pr(&mut mq, 6);
+    close_pr(&mut mq, 6);
     assert_eq!(mq.closed_prs.len(), 1);
     assert!(!mq.reconcile_required().contains(&6) && !mq.is_tracked(6));
     assert_eq!(
@@ -364,7 +361,6 @@ fn pr_closed_clears_reconcile_required_tombstones_and_bounds_window() {
     assert_eq!(reopen(&mut mq, 6, "  "), Err(MqEntryError::EmptyHeadSha(6)));
     assert!(mq.is_closed(6));
     reopen(&mut mq, 6, "s6-reopened").expect("reopen-pr");
-    // Pre-close seen_heads are preserved across close/reopen so a delayed pre-close sync fails closed
     assert_rec(sync(&mut mq, 6, Some("s6-reopened"), "s6-v2"), 6);
     reconcile(&mut mq, 6, "s6-reopened").expect("re-pin-reopened");
     assert_eq!(
@@ -376,25 +372,23 @@ fn pr_closed_clears_reconcile_required_tombstones_and_bounds_window() {
         })
     );
     enq(&mut mq, 6, "s6-reopened", None).expect("enq-reopened");
+    let ep_before_close = mq.batch_epoch();
+    close_pr(&mut mq, 6);
+    assert_eq!(mq.batch_epoch(), ep_before_close + 1);
+    assert!(mq.ordered_queue().is_empty());
 
     // Bounded FIFO closed_prs window (MAX_CLOSED_TOMBSTONES = 1024): evicts tombstone + seen_heads
     let mut closed_mq = MergeQueueState::new("paiml/forjar", "base0", &["arbiter-cop"]).unwrap();
     enq(&mut closed_mq, 1, "s1-hist", None).expect("seed-pr1");
     assert!(closed_mq.seen_heads.contains_key(&1));
     for pr in 1..=((MAX_CLOSED_TOMBSTONES as u64) + 3) {
-        closed_mq
-            .apply_event(MqEvent::PrClosed { pr_number: pr })
-            .expect("close");
+        close_pr(&mut closed_mq, pr);
     }
+    let last = (MAX_CLOSED_TOMBSTONES as u64) + 3;
     assert_eq!(closed_mq.closed_prs.len(), MAX_CLOSED_TOMBSTONES);
     assert_eq!(
-        enq(
-            &mut closed_mq,
-            (MAX_CLOSED_TOMBSTONES as u64) + 3,
-            "s",
-            None
-        ),
-        Err(MqEntryError::PrClosed((MAX_CLOSED_TOMBSTONES as u64) + 3))
+        enq(&mut closed_mq, last, "s", None),
+        Err(MqEntryError::PrClosed(last))
     );
     assert!(!closed_mq.is_closed(1) && !closed_mq.seen_heads.contains_key(&1));
 }
