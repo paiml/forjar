@@ -115,6 +115,8 @@ pub enum BranchProtectionDrift {
     MissingMergeAppPermission { repo: String, permission: String },
     MissingMergeAppBypass { repo: String, app_slug: String },
     UnauthorizedBypassActor { repo: String, actor: BypassActor },
+    EmptyRequiredChecks { repo: String },
+    InvalidRequiredCheck { repo: String, check: String },
     MissingRequiredCheck { repo: String, check: String },
     ForcePushAllowed { repo: String },
     LinearHistoryDisabled { repo: String },
@@ -149,6 +151,12 @@ impl fmt::Display for BranchProtectionDrift {
                 "{repo}: unauthorized {:?} bypass actor '{}' ({})",
                 actor.kind, actor.slug, actor.actor_id
             ),
+            Self::EmptyRequiredChecks { repo } => {
+                write!(f, "{repo}: required_checks must be non-empty (N18)")
+            }
+            Self::InvalidRequiredCheck { repo, check } => {
+                write!(f, "{repo}: invalid required check name '{check}'")
+            }
             Self::MissingRequiredCheck { repo, check } => write!(
                 f,
                 "{repo}: required check '{check}' removed from branch protection"
@@ -179,13 +187,20 @@ impl fmt::Display for BranchProtectionDrift {
 
 /// Compare desired [`BranchProtectionSpec`] against API read-back [`ObservedBranchProtection`].
 /// `repo` is compared case-insensitively (GitHub owner/repo semantics); `branch` and
-/// `required_checks` are exact. Returns an empty `Vec` iff there is zero drift.
+/// `required_checks` are exact. Blank `repo`/`branch` on either side fails closed with
+/// `RepoBranchMismatch`; empty or blank/whitespace-padded `spec.required_checks` fails closed
+/// with `EmptyRequiredChecks` / `InvalidRequiredCheck`. Returns an empty `Vec` iff there is
+/// zero drift.
 pub fn detect_branch_protection_drift(
     spec: &BranchProtectionSpec,
     obs: &ObservedBranchProtection,
 ) -> Vec<BranchProtectionDrift> {
     let mut drift = Vec::new();
-    if !spec.repo.eq_ignore_ascii_case(&obs.repo) || spec.branch != obs.branch {
+    let blank_target = spec.repo.trim().is_empty()
+        || obs.repo.trim().is_empty()
+        || spec.branch.trim().is_empty()
+        || obs.branch.trim().is_empty();
+    if blank_target || !spec.repo.eq_ignore_ascii_case(&obs.repo) || spec.branch != obs.branch {
         drift.push(BranchProtectionDrift::RepoBranchMismatch {
             expected: format!("{}:{}", spec.repo, spec.branch),
             observed: format!("{}:{}", obs.repo, obs.branch),
@@ -297,8 +312,18 @@ fn check_protection_rules(
     obs: &ObservedBranchProtection,
     drift: &mut Vec<BranchProtectionDrift>,
 ) {
+    if spec.required_checks.is_empty() {
+        drift.push(BranchProtectionDrift::EmptyRequiredChecks {
+            repo: spec.repo.clone(),
+        });
+    }
     for req in &spec.required_checks {
-        if !obs.required_checks.contains(req) {
+        if req.trim().is_empty() || req.trim() != req {
+            drift.push(BranchProtectionDrift::InvalidRequiredCheck {
+                repo: spec.repo.clone(),
+                check: req.clone(),
+            });
+        } else if !obs.required_checks.contains(req) {
             drift.push(BranchProtectionDrift::MissingRequiredCheck {
                 repo: spec.repo.clone(),
                 check: req.clone(),

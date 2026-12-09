@@ -387,3 +387,57 @@ fn detects_empty_slug_missing_perms_deduped_excess_and_all_drift_variants() {
     );
     assert!(mismatch[0].to_string().contains("target mismatch"));
 }
+
+#[test]
+fn blank_target_empty_checks_and_blank_or_padded_check_names_fail_closed() {
+    // Blank repo or branch on BOTH sides must fail closed with RepoBranchMismatch
+    for (repo, branch) in [
+        ("", "main"),
+        ("  ", "main"),
+        ("paiml/forjar", ""),
+        ("paiml/forjar", "  "),
+    ] {
+        let (mut spec, mut obs) = fixture();
+        spec.repo = repo.into();
+        obs.repo = repo.into();
+        spec.branch = branch.into();
+        obs.branch = branch.into();
+        assert_eq!(
+            detect_branch_protection_drift(&spec, &obs),
+            vec![D::RepoBranchMismatch {
+                expected: format!("{repo}:{branch}"),
+                observed: format!("{repo}:{branch}"),
+            }]
+        );
+    }
+
+    // Empty spec.required_checks fails closed with EmptyRequiredChecks (N18)
+    let (mut spec, obs) = fixture();
+    spec.required_checks.clear();
+    let empty_drift = detect_branch_protection_drift(&spec, &obs);
+    assert_eq!(
+        empty_drift,
+        vec![D::EmptyRequiredChecks {
+            repo: "paiml/forjar".into(),
+        }]
+    );
+    assert!(empty_drift[0].to_string().contains("non-empty"));
+
+    // Blank and whitespace-padded required check names fail closed even when mirrored on observed
+    for bad in ["", "  ", " ci/test "] {
+        let (mut spec, mut obs) = fixture();
+        spec.required_checks.insert(bad.into());
+        obs.required_checks.insert(bad.into());
+        let bad_drift = detect_branch_protection_drift(&spec, &obs);
+        assert_eq!(
+            bad_drift,
+            vec![D::InvalidRequiredCheck {
+                repo: "paiml/forjar".into(),
+                check: bad.into(),
+            }]
+        );
+        assert!(bad_drift[0]
+            .to_string()
+            .contains("invalid required check name"));
+    }
+}
