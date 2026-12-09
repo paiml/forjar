@@ -359,3 +359,46 @@ fn c14_c18_blank_or_moved_sha_trips_and_clear_preserves_evidence() {
         assert!(!err.to_string().is_empty());
     }
 }
+
+#[test]
+fn padded_shas_fail_closed_across_c14_c16_and_c18() {
+    let mut mon = MqContractMonitor::new(60_000);
+    for padded in [" abc ", "abc ", " abc"] {
+        let v14 = mon
+            .observe(&MqSpanEvent::MergePushed {
+                repo: "r".into(),
+                pr_number: 1,
+                tested_sha: padded.into(),
+                pushed_sha: padded.into(),
+            })
+            .expect("C-14 padded SHA must fail closed");
+        assert_eq!(v14.contract_id, "C-14");
+
+        let v18 = mon
+            .observe(&MqSpanEvent::BatchHeadCheck {
+                repo: "r".into(),
+                pr_number: 2,
+                tested_head_sha: padded.into(),
+                live_head_sha: padded.into(),
+            })
+            .expect("C-18 padded SHA must fail closed");
+        assert_eq!(v18.contract_id, "C-18");
+
+        let v16 = mon
+            .observe(&MqSpanEvent::BisectCompleted {
+                repo: "r".into(),
+                batch_sha: padded.into(),
+                batch_prs: vec![10, 20],
+                ejected_pr: None,
+                requeued_prs: vec![10, 20],
+                flake_confirmation: Some(FlakeConfirmation {
+                    red_batch_sha: padded.into(),
+                    rerun_sha: padded.into(),
+                    rerun_verdict: PrefixVerdict::Green,
+                }),
+            })
+            .expect("C-16 padded batch_sha must fail closed even with matching flake");
+        assert_eq!(v16.contract_id, "C-16");
+        assert!(v16.detail.contains("whitespace-padded red batch commit"));
+    }
+}
