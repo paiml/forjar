@@ -186,11 +186,17 @@ fn valid_bundle_advances_completes_and_allows_empty_bisect_records() {
 
 #[test]
 fn manifest_and_each_contract_failure_force_halt_without_short_circuiting() {
-    // Bad manifests across multiple MqManifestError variants halt even when contracts & rollout pass
+    // Bad manifests (NonDurableWorkflow, YamlParse, NoMergeQueueDeclared, InvalidResourceSpec)
+    // halt without short-circuiting contract or rollout evaluation
     let bad_yaml = VALID_MANIFEST.replace("wf_class: durable", "wf_class: short");
+    assert_ne!(
+        bad_yaml, VALID_MANIFEST,
+        "fixture must contain wf_class: durable"
+    );
     let f = Fixture::valid(RolloutStage::Sandbox, 1);
     let v_man = evaluate_mq_gate_bundle(&f.bundle(&bad_yaml));
     assert!(!v_man.is_passing());
+    assert!(v_man.contract_failures.is_empty());
     assert!(matches!(
         v_man.manifest_error,
         Some(MqManifestError::NonDurableWorkflow { .. })
@@ -200,41 +206,68 @@ fn manifest_and_each_contract_failure_force_halt_without_short_circuiting() {
         RolloutDecision::Halt { ref reasons } if reasons.iter().any(|r| r.contains("manifest:"))
     ));
 
-    let v_yaml = evaluate_mq_gate_bundle(&f.bundle("resources: [unclosed"));
+    // Combine YamlParse + seeded C-14 contract violation to pin no short-circuiting
+    let mut f_c14 = Fixture::valid(RolloutStage::Sandbox, 1);
+    f_c14.spans[0].tested_sha = "wrong".into();
+    let v_yaml = evaluate_mq_gate_bundle(&f_c14.bundle("resources: [unclosed"));
     assert!(!v_yaml.is_passing());
     assert!(matches!(
         v_yaml.manifest_error,
         Some(MqManifestError::YamlParse(_))
     ));
+    assert!(v_yaml
+        .contract_failures
+        .iter()
+        .any(|c| c.contract_id == "C-14"));
     assert!(matches!(
         v_yaml.rollout_decision,
-        RolloutDecision::Halt { ref reasons } if reasons.iter().any(|r| r.contains("manifest:"))
+        RolloutDecision::Halt { ref reasons }
+            if reasons.iter().any(|r| r.contains("manifest:"))
+                && reasons.iter().any(|r| r.contains("C-14"))
     ));
 
+    // Combine NoMergeQueueDeclared + seeded C-14 violation to pin no short-circuiting
     let v_no_mq = evaluate_mq_gate_bundle(
-        &f.bundle("resources:\n  logs:\n    type: log_sink\n    log_name: x\n"),
+        &f_c14.bundle("resources:\n  logs:\n    type: log_sink\n    log_name: x\n"),
     );
     assert!(!v_no_mq.is_passing());
     assert_eq!(
         v_no_mq.manifest_error,
         Some(MqManifestError::NoMergeQueueDeclared)
     );
+    assert!(v_no_mq
+        .contract_failures
+        .iter()
+        .any(|c| c.contract_id == "C-14"));
     assert!(matches!(
         v_no_mq.rollout_decision,
-        RolloutDecision::Halt { ref reasons } if reasons.iter().any(|r| r.contains("manifest:"))
+        RolloutDecision::Halt { ref reasons }
+            if reasons.iter().any(|r| r.contains("manifest:"))
+                && reasons.iter().any(|r| r.contains("C-14"))
     ));
 
+    // Combine InvalidResourceSpec + seeded C-14 violation to pin no short-circuiting
     let bad_key = VALID_MANIFEST.replace("mq_flake_retries: 1", "mq_bogus_key: 1");
-    let v_key = evaluate_mq_gate_bundle(&f.bundle(&bad_key));
+    assert_ne!(
+        bad_key, VALID_MANIFEST,
+        "fixture must contain mq_flake_retries: 1"
+    );
+    let v_key = evaluate_mq_gate_bundle(&f_c14.bundle(&bad_key));
     assert!(!v_key.is_passing());
     assert!(matches!(
         v_key.manifest_error,
         Some(MqManifestError::InvalidResourceSpec { ref resource, ref kind, .. })
             if resource == "merges" && kind == "merge_queue"
     ));
+    assert!(v_key
+        .contract_failures
+        .iter()
+        .any(|c| c.contract_id == "C-14"));
     assert!(matches!(
         v_key.rollout_decision,
-        RolloutDecision::Halt { ref reasons } if reasons.iter().any(|r| r.contains("manifest:"))
+        RolloutDecision::Halt { ref reasons }
+            if reasons.iter().any(|r| r.contains("manifest:"))
+                && reasons.iter().any(|r| r.contains("C-14"))
     ));
 
     // Each contract C-14..C-18 and C-25 (including every empty required slice) independently halts
