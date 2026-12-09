@@ -319,3 +319,33 @@ fn invalid_inputs_fail_closed_with_typed_errors_and_display() {
         assert_eq!(e, ThroughputError::InvalidWallTime(extreme_t));
     }
 }
+
+#[test]
+fn throughput_structs_deny_unknown_fields() {
+    fn assert_strict<
+        T: serde::Serialize + serde::de::DeserializeOwned + PartialEq + std::fmt::Debug,
+    >(
+        item: &T,
+        extra_key: &str,
+    ) {
+        let val = serde_json::to_value(item).expect("serialize");
+        assert_eq!(
+            serde_json::from_value::<T>(val.clone()).expect("roundtrip"),
+            *item
+        );
+        let mut bad = val;
+        bad[extra_key] = serde_json::json!(true);
+        assert!(serde_json::from_value::<T>(bad)
+            .unwrap_err()
+            .to_string()
+            .contains(extra_key));
+    }
+
+    let sample = CiRunSample {
+        duration_secs: 120,
+        passed: true,
+    };
+    let metrics = measure_repo_ci_metrics("paiml/forjar", &[sample.clone()]).expect("metrics");
+    assert_strict(&sample, "extra_sample");
+    assert_strict(&metrics, "extra_metrics");
+}
