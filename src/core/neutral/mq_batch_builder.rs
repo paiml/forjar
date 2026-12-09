@@ -17,6 +17,7 @@ use std::fmt;
 
 /// Immutable record of a batch merge commit built on top of `base_sha`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct BatchCommit {
     pub repo: String,
     pub base_ref: String,
