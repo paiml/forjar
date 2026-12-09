@@ -305,4 +305,17 @@ fn invalid_inputs_fail_closed_with_typed_errors_and_display() {
         assert_eq!(e, ThroughputError::InvalidSpeculationDepth(bad_d));
         assert!(e.to_string().contains("speculation_depth"));
     }
+
+    // Extreme finite wall_time_min values that overflow intermediate/output rates to +inf fail closed
+    for extreme_t in [f64::MIN_POSITIVE, f64::MAX] {
+        let e = estimate_throughput(ThroughputParams {
+            wall_time_min: extreme_t,
+            failure_rate: 0.5,
+            batch_size: 4,
+            speculation_depth: 2,
+            bisect: BisectMode::ParallelPrefix,
+        })
+        .unwrap_err();
+        assert_eq!(e, ThroughputError::InvalidWallTime(extreme_t));
+    }
 }
