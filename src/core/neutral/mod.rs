@@ -20,6 +20,7 @@ pub mod mq_batch_builder;
 pub mod mq_bisect;
 pub mod mq_identity_drift;
 pub mod mq_journal_rebuild;
+pub mod mq_manifest;
 pub mod mq_monitors_canary;
 pub mod mq_rollout_gate;
 pub mod mq_spec;
