@@ -180,3 +180,59 @@ fn pointer_last_role_drift_revert_and_errors() {
     ];
     assert!(errs.iter().all(|e| !e.to_string().is_empty()));
 }
+
+#[test]
+fn sfn_structs_round_trip_and_reject_unknown_fields() {
+    fn assert_strict<T: Serialize + serde::de::DeserializeOwned + PartialEq + fmt::Debug>(
+        item: &T,
+        extra_key: &str,
+    ) {
+        let val = serde_json::to_value(item).expect("serialize");
+        assert_eq!(serde_json::from_value::<T>(val.clone()).expect("rt"), *item);
+        let mut bad = val;
+        bad[extra_key] = json!(true);
+        let err = serde_json::from_value::<T>(bad).unwrap_err();
+        assert!(err.to_string().contains(extra_key), "{err}");
+    }
+    assert_strict(
+        &SfnStateMachine {
+            name: "router".into(),
+            arn: "arn:sm".into(),
+            role_arn: "arn:role".into(),
+            machine_type: "STANDARD".into(),
+            definition: "{}".into(),
+            definition_hash: "h".into(),
+        },
+        "extra_sm",
+    );
+    assert_strict(
+        &SfnVersion {
+            state_machine_arn: "arn:sm".into(),
+            version: 1,
+            version_arn: "arn:sm:1".into(),
+            definition_hash: "h".into(),
+        },
+        "extra_version",
+    );
+    assert_strict(
+        &SfnAlias {
+            name: "live".into(),
+            alias_arn: "arn:alias".into(),
+            version: 1,
+            version_arn: "arn:sm:1".into(),
+            definition_hash: "h".into(),
+        },
+        "extra_alias",
+    );
+    assert_strict(
+        &SfnApplyResult {
+            action: PlanAction::Create,
+            state_machine_arn: "arn:sm".into(),
+            version: 1,
+            alias_arn: "arn:alias".into(),
+            definition_hash: "h".into(),
+            writes: 3,
+        },
+        "extra_result",
+    );
+}
