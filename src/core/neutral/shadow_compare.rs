@@ -8,6 +8,7 @@ use std::fmt;
 
 /// One observed decision emitted by either the polling or webhook execution path.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ObservedDecision {
     pub event_id: String,
     pub action: String,
@@ -27,6 +28,7 @@ pub enum DivergenceReason {
 
 /// One per-event divergence recorded during a shadow comparison.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ShadowDivergence {
     pub event_id: String,
     pub polling: Option<ObservedDecision>,
@@ -36,6 +38,7 @@ pub struct ShadowDivergence {
 
 /// Summary report comparing a polling run against a shadow webhook run.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ShadowReport {
     pub total_events: usize,
     pub matched: usize,
@@ -313,5 +316,40 @@ mod tests {
         let fe: ForjarError = dup.into();
         assert_eq!(fe.class(), ErrorClass::Validation);
         assert!(fe.to_string().contains("evt-99"));
+    }
+
+    #[test]
+    fn shadow_compare_structs_deny_unknown_fields() {
+        fn assert_strict<
+            T: serde::Serialize + serde::de::DeserializeOwned + PartialEq + std::fmt::Debug,
+        >(
+            item: &T,
+            extra_key: &str,
+        ) {
+            let val = serde_json::to_value(item).expect("serialize");
+            assert_eq!(
+                serde_json::from_value::<T>(val.clone()).expect("roundtrip"),
+                *item
+            );
+            let mut bad = val;
+            bad[extra_key] = serde_json::json!(true);
+            assert!(serde_json::from_value::<T>(bad)
+                .unwrap_err()
+                .to_string()
+                .contains(extra_key));
+        }
+
+        let dec = decision("evt-1", "apply", "svc/a", 2);
+        let div = ShadowDivergence {
+            event_id: "evt-1".into(),
+            polling: Some(dec.clone()),
+            webhook: None,
+            reason: DivergenceReason::MissingInWebhook,
+        };
+        let rep = compare_shadow_runs(std::slice::from_ref(&dec), std::slice::from_ref(&dec))
+            .expect("report");
+        assert_strict(&dec, "extra_decision");
+        assert_strict(&div, "extra_divergence");
+        assert_strict(&rep, "extra_report");
     }
 }
