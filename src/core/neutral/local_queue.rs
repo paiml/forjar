@@ -480,3 +480,7 @@ fn extract_replay_messages(
 #[cfg(test)]
 #[path = "local_queue_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "local_queue_strict_tests.rs"]
+mod strict_tests;

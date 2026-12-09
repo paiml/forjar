@@ -49,6 +49,7 @@ impl From<QueueError> for ForjarError {
 
 /// Configuration for a local queue.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct QueueConfig {
     pub name: String,
     pub fifo: bool,
@@ -131,6 +132,7 @@ impl QueueConfig {
 
 /// Request payload for enqueuing a message.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SendRequest {
     pub body: String,
     pub group_id: Option<String>,
@@ -162,6 +164,7 @@ impl SendRequest {
 
 /// Result of a send operation.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SendOutcome {
     pub message_id: String,
     pub deduplicated: bool,
@@ -169,6 +172,7 @@ pub struct SendOutcome {
 
 /// Provenance attached to a message moved to a dead-letter queue.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct DeadLetterMetadata {
     pub source_queue: String,
     pub original_message_id: String,
@@ -178,6 +182,7 @@ pub struct DeadLetterMetadata {
 
 /// Message lease returned by receive.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ReceivedMessage {
     pub message_id: String,
     pub receipt_handle: String,
@@ -198,6 +203,7 @@ pub enum NackOutcome {
 
 /// Result of replaying messages from a DLQ back into a target queue.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ReplayOutcome {
     pub replayed: usize,
     pub remaining_in_dlq: usize,
@@ -205,6 +211,7 @@ pub struct ReplayOutcome {
 
 /// Point-in-time counts of ready and in-flight messages in a queue.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct QueueStats {
     pub ready: usize,
     pub in_flight: usize,
@@ -213,6 +220,7 @@ pub struct QueueStats {
 
 /// Point-in-time message ID snapshot for conservation assertions.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct QueueSnapshot {
     pub ready_ids: Vec<String>,
     pub in_flight_ids: Vec<String>,
