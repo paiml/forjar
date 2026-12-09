@@ -127,15 +127,22 @@ fn collect_hold_reasons(
     min_throughput_ratio: f64,
 ) -> Vec<String> {
     let mut reasons = Vec::new();
+    let mut can_compare_throughput = true;
+    if obs.repo_metrics.repo.trim().is_empty() {
+        reasons.push("blank repo in repo_metrics".into());
+    }
     if invalid_ratio(min_throughput_ratio) {
+        can_compare_throughput = false;
         reasons.push(format!(
             "config: invalid min_throughput_ratio {min_throughput_ratio} (must be in (0, 1])"
         ));
     }
     if !obs.measured_merges_per_hour.is_finite() || obs.measured_merges_per_hour < 0.0 {
+        can_compare_throughput = false;
         reasons.push("non-finite or negative measured_merges_per_hour".into());
     }
     if !predicted.is_finite() || predicted <= 0.0 {
+        can_compare_throughput = false;
         reasons.push("throughput model predicted non-finite or <= 0 merges/h".into());
     }
     if obs.baseline_api_calls_per_hour == 0 {
@@ -148,7 +155,7 @@ fn collect_hold_reasons(
             obs.stage.min_repos()
         ));
     }
-    if reasons.is_empty() && obs.measured_merges_per_hour < predicted * min_throughput_ratio {
+    if can_compare_throughput && obs.measured_merges_per_hour < predicted * min_throughput_ratio {
         reasons.push(format!(
             "measured {:.2}/h < {:.2}/h ({:.0}% of §8.2 model {:.2}/h)",
             obs.measured_merges_per_hour,
@@ -168,9 +175,11 @@ fn api_call_reduction_pct(obs: &RolloutObservation) -> f64 {
 ///
 /// Rules:
 /// - Any C-14 or C-17 violation immediately returns [`RolloutDecision::Halt`].
-/// - Non-finite or `<= 0` model prediction, invalid `min_throughput_ratio`, unmeasured API
-///   baseline (`0`), insufficient active repos, or measured throughput below
-///   `predicted * min_throughput_ratio` returns [`RolloutDecision::Hold`].
+/// - Blank `repo_metrics.repo`, non-finite or `<= 0` model prediction, invalid
+///   `min_throughput_ratio`, unmeasured API baseline (`0`), insufficient active repos, or
+///   measured throughput below `predicted * min_throughput_ratio` (evaluated whenever the ratio,
+///   measured rate, and model prediction are valid, even if orthogonal hold reasons also apply)
+///   returns [`RolloutDecision::Hold`].
 /// - Otherwise advances (`Sandbox -> SingleRepo -> FleetEight`) or returns `Complete`.
 pub fn evaluate_rollout_gate(
     obs: &RolloutObservation,
@@ -338,6 +347,63 @@ mod tests {
         assert!(matches!(
             evaluate_rollout_gate(&few_repos, 0.8),
             RolloutDecision::Hold { ref reasons, .. } if reasons[0].contains("active repos 5 < stage minimum 8")
+        ));
+
+        // Blank repo_metrics.repo holds even when throughput and baseline are healthy
+        for blank in ["", "   "] {
+            let mut blank_repo = good_obs(RolloutStage::Sandbox, 1);
+            blank_repo.repo_metrics.repo = blank.into();
+            assert!(matches!(
+                evaluate_rollout_gate(&blank_repo, 0.8),
+                RolloutDecision::Hold { ref reasons, .. }
+                    if reasons == &vec!["blank repo in repo_metrics".to_owned()]
+            ));
+        }
+
+        // Orthogonal hold reasons (unmeasured baseline or low active repos) do NOT mask throughput shortfall
+        let mut unmeasured_and_slow = good_obs(RolloutStage::FleetEight, 5);
+        unmeasured_and_slow.baseline_api_calls_per_hour = 0;
+        unmeasured_and_slow.measured_merges_per_hour = 0.5;
+        assert!(matches!(
+            evaluate_rollout_gate(&unmeasured_and_slow, 0.8),
+            RolloutDecision::Hold { ref reasons, .. }
+                if reasons.len() == 3
+                    && reasons.iter().any(|r| r.contains("unmeasured"))
+                    && reasons.iter().any(|r| r.contains("active repos 5 < stage minimum 8"))
+                    && reasons.iter().any(|r| r.contains("of §8.2 model"))
+        ));
+
+        // Invalid numeric inputs suppress nonsensical throughput comparison across all 3 guards
+        let mut neg_and_zero_base = good_obs(RolloutStage::Sandbox, 1);
+        neg_and_zero_base.measured_merges_per_hour = -1.0;
+        neg_and_zero_base.baseline_api_calls_per_hour = 0;
+        assert!(matches!(
+            evaluate_rollout_gate(&neg_and_zero_base, 0.8),
+            RolloutDecision::Hold { ref reasons, .. }
+                if reasons.len() == 2 && !reasons.iter().any(|r| r.contains("of §8.2 model"))
+        ));
+
+        let mut slow_bad_ratio = good_obs(RolloutStage::Sandbox, 1);
+        slow_bad_ratio.measured_merges_per_hour = 0.5;
+        assert!(matches!(
+            evaluate_rollout_gate(&slow_bad_ratio, 1.5),
+            RolloutDecision::Hold { ref reasons, .. }
+                if reasons.len() == 1
+                    && reasons[0].starts_with("config:")
+                    && !reasons.iter().any(|r| r.contains("of §8.2 model"))
+        ));
+
+        let mut inf_pred = good_obs(RolloutStage::Sandbox, 1);
+        inf_pred.repo_metrics.check_wall_minutes = f64::MIN_POSITIVE;
+        inf_pred.measured_merges_per_hour = 1.0;
+        assert!(parallel_prefix_merges_per_hour(&inf_pred.repo_metrics, 4, 2).is_infinite());
+        assert!(matches!(
+            evaluate_rollout_gate(&inf_pred, 0.8),
+            RolloutDecision::Hold { ref reasons, predicted_merges_per_hour }
+                if predicted_merges_per_hour == 0.0
+                    && reasons.len() == 1
+                    && reasons[0].contains("throughput model")
+                    && !reasons.iter().any(|r| r.contains("of §8.2 model"))
         ));
     }
 }
