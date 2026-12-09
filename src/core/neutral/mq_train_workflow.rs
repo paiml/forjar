@@ -39,6 +39,7 @@ pub struct TrainSpec<'a> {
 
 /// Deterministic trace entry recorded for workflow replay comparison.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct TrainTraceEntry {
     pub step: TrainStep,
     pub sha: String,
@@ -47,6 +48,7 @@ pub struct TrainTraceEntry {
 
 /// Result of running one train cycle (`form` -> `test` -> `green`, `checks_pending`, or `bisect`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct TrainRunResult {
     pub repo: String,
     pub base_ref: String,
