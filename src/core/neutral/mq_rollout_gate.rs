@@ -40,6 +40,7 @@ impl RolloutStage {
 /// Measured rollout window metrics (per-repo minimum across active repos in the stage)
 /// compared against the §8.2 throughput model.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct RolloutObservation {
     pub stage: RolloutStage,
     pub repos_active: usize,
@@ -405,5 +406,24 @@ mod tests {
                     && reasons[0].contains("throughput model")
                     && !reasons.iter().any(|r| r.contains("of §8.2 model"))
         ));
+    }
+
+    #[test]
+    fn rollout_observation_denies_unknown_fields() {
+        let obs = good_obs(RolloutStage::Sandbox, 1);
+        let val = serde_json::to_value(&obs).expect("serialize rollout obs");
+        assert_eq!(
+            serde_json::from_value::<RolloutObservation>(val.clone()).expect("valid roundtrip"),
+            obs
+        );
+        let mut bad = val;
+        bad["unexpected_obs_field"] = serde_json::json!(true);
+        let err = serde_json::from_value::<RolloutObservation>(bad)
+            .expect_err("unknown field on RolloutObservation must fail closed");
+        assert!(
+            err.to_string()
+                .contains("unknown field `unexpected_obs_field`"),
+            "unexpected error: {err}"
+        );
     }
 }
