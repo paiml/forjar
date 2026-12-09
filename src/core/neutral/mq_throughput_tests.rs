@@ -8,7 +8,7 @@ fn approx(actual: f64, expected: f64, tol: f64, label: &str) {
 }
 
 #[test]
-fn spec_section_8_2_reference_table_matches_exact_arithmetic() {
+fn section_8_2_throughput_table_rows_match_formulas() {
     struct Row {
         b: u32,
         d: u32,
@@ -100,19 +100,28 @@ fn spec_section_8_2_reference_table_matches_exact_arithmetic() {
             bisect: r.bisect,
         })
         .expect("valid params");
-        approx(est.p_batch_green, r.p_green, 0.002, "p_batch_green");
-        approx(est.time_per_batch_min, r.time_min, 0.1, "time_per_batch");
+        let expected_p = 0.95_f64.powi(r.b as i32);
+        let expected_merged = f64::from(r.b) * 0.95;
+        approx(est.p_batch_green, expected_p, 1e-12, "exact p_batch_green");
+        approx(
+            est.expected_merged_per_batch,
+            expected_merged,
+            1e-12,
+            "exact expected_merged",
+        );
+        approx(est.p_batch_green, r.p_green, 0.002, "table p_batch_green");
+        approx(est.time_per_batch_min, r.time_min, 0.1, "table time");
         approx(
             est.merges_per_hour_upper_bound,
             r.merges_hr,
             0.1,
-            "merges_per_hour",
+            "table merges/hr",
         );
         approx(est.ci_runs_per_merge, r.runs_per_merge, 0.01, "runs/merge");
         assert_eq!(est.meets_target, r.meets);
     }
 
-    // §8.2 reading: at T = 10 min, b = 8 binary bisect reaches ~22.7/hr; at f = 0.0 zero bisect
+    // At T = 10 min, b = 8 with binary bisect meets the 20/hr/repo target (~22.7/hr).
     let fast = estimate_throughput(ThroughputParams {
         wall_time_min: 10.0,
         failure_rate: 0.05,
@@ -124,6 +133,7 @@ fn spec_section_8_2_reference_table_matches_exact_arithmetic() {
     approx(fast.merges_per_hour_upper_bound, 22.7, 0.1, "T=10 binary");
     assert!(fast.meets_target);
 
+    // At f = 0.0, P(batch green) == 1.0, zero bisect overhead, and 1/b CI runs per merge.
     let clean = estimate_throughput(ThroughputParams {
         wall_time_min: 15.0,
         failure_rate: 0.0,
@@ -178,7 +188,50 @@ fn measure_repo_ci_metrics_computes_percentiles_and_feeds_model() {
         bisect: BisectMode::ParallelPrefix,
     })
     .expect("est");
+    let exp_p = 0.95_f64.powi(8);
+    let exp_time = 14.75 * (1.0 + (1.0 - exp_p));
+    let exp_runs = 1.0 + (1.0 - exp_p) * 7.0;
+    let exp_merges = 8.0 * 0.95 * 60.0 / exp_time;
+    approx(est.p_batch_green, exp_p, 1e-12, "wired p_batch_green");
+    approx(est.time_per_batch_min, exp_time, 1e-12, "wired time");
+    approx(
+        est.merges_per_hour_upper_bound,
+        exp_merges,
+        1e-12,
+        "wired merges_per_hour",
+    );
+    approx(
+        est.ci_runs_per_merge,
+        exp_runs / (8.0 * 0.95),
+        1e-12,
+        "wired runs_per_merge",
+    );
     assert!(est.meets_target);
+
+    // All-failing CI history measures failure_rate == 1.0, which estimate_throughput refuses
+    // fail-closed (no division by zero when expected_merged_per_batch == 0).
+    let all_fail = [
+        CiRunSample {
+            duration_secs: 600,
+            passed: false,
+        },
+        CiRunSample {
+            duration_secs: 900,
+            passed: false,
+        },
+    ];
+    let m_fail = measure_repo_ci_metrics("paiml/broken", &all_fail).expect("all-fail metrics");
+    approx(m_fail.failure_rate, 1.0, 1e-12, "all-fail rate");
+    assert_eq!(
+        estimate_throughput(ThroughputParams {
+            wall_time_min: m_fail.mean_wall_min,
+            failure_rate: m_fail.failure_rate,
+            batch_size: 8,
+            speculation_depth: 1,
+            bisect: BisectMode::ParallelPrefix,
+        }),
+        Err(ThroughputError::InvalidFailureRate(1.0))
+    );
 }
 
 #[test]
