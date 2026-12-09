@@ -153,8 +153,8 @@ pub fn check_c14_tested_sha(spans: &[MergeSpan]) -> Result<(), MqContractViolati
     Ok(())
 }
 
-/// C-15: within each `(repo, priority)`, merged PRs (non-empty trace) preserve strictly
-/// increasing `enqueued_seq`.
+/// C-15: rejects empty `records`, and verifies that within each `(repo, priority)` merged PRs
+/// preserve strictly increasing `enqueued_seq`.
 pub fn check_c15_fifo_within_priority(
     records: &[MergeOrderRecord],
 ) -> Result<(), MqContractViolation> {
@@ -342,7 +342,7 @@ pub fn check_c18_head_freshness(spans: &[BatchFreshnessSpan]) -> Result<(), MqCo
     Ok(())
 }
 
-/// C-25: every admitted queue entry (non-empty trace) passes
+/// C-25: rejects empty `entries`, and verifies that every entry passes
 /// [`crate::core::neutral::mq_state_types::validate_entry_gate`] (N23/C-25 receipt +
 /// `Pmat-Ticket` gate).
 pub fn check_c25_entry_gate(entries: &[MqEntry]) -> Result<(), MqContractViolation> {
