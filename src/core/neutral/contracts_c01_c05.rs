@@ -40,6 +40,7 @@ impl fmt::Display for ContractId {
 
 /// Typed violation produced when a trace or configuration falsifies a contract.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ContractViolation {
     pub id: ContractId,
     pub detail: String,
@@ -71,6 +72,7 @@ impl From<ContractViolation> for ForjarError {
 
 /// Observed retry execution for a single workflow step (C-01).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct RetryObservation {
     pub step: String,
     pub attempts: u32,
@@ -81,6 +83,7 @@ pub struct RetryObservation {
 
 /// Observed consumer idempotency run for one message id (C-02).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ConsumerRun {
     pub message_id: String,
     pub deliveries: u32,
@@ -99,6 +102,7 @@ pub enum TerminalState {
 
 /// Observed delivery and completion timestamps for a keyed message (C-04).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct KeyedDelivery {
     pub key: String,
     pub send_seq: u64,
@@ -108,6 +112,7 @@ pub struct KeyedDelivery {
 
 /// Queue ack timeout versus consumer timeout declaration (C-05).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct AckConfig {
     pub queue: String,
     pub ack_timeout_s: u64,
@@ -116,6 +121,7 @@ pub struct AckConfig {
 
 /// Observed handler execution interval for a single message (C-05).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct HandlerSpan {
     pub message_id: String,
     pub start_ms: u64,
@@ -124,6 +130,7 @@ pub struct HandlerSpan {
 
 /// Aggregated runtime/build trace evidence evaluated against C-01 through C-05.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ContractEvidence {
     pub retries: Vec<RetryObservation>,
     pub consumer_runs: Vec<ConsumerRun>,
@@ -353,6 +360,35 @@ mod tests {
         kill(ContractId::C05, |e| e.ack_configs[0].ack_timeout_s = 179);
         kill(ContractId::C05, |e| e.handler_spans[1].start_ms = 200);
         kill(ContractId::C05, |e| e.handler_spans[0].end_ms = 50);
+    }
+
+    #[test]
+    fn evidence_structs_round_trip_and_reject_unknown_fields() {
+        let ev = reference_evidence();
+        let base = serde_json::to_value(&ev).expect("to_value");
+        assert_eq!(
+            serde_json::from_value::<ContractEvidence>(base.clone()).expect("rt"),
+            ev
+        );
+        let paths = [
+            "",
+            "/retries/0",
+            "/consumer_runs/0",
+            "/keyed_deliveries/0",
+            "/ack_configs/0",
+            "/handler_spans/0",
+        ];
+        for p in paths {
+            let mut v = base.clone();
+            v.pointer_mut(p).expect(p)["extra_key"] = serde_json::json!(1);
+            let err = serde_json::from_value::<ContractEvidence>(v).expect_err(p);
+            assert!(err.to_string().contains("extra_key"), "{p}: {err}");
+        }
+        let viol = serde_json::to_value(ContractViolation::new(ContractId::C01, "d")).expect("v");
+        let mut bad = viol.clone();
+        bad["extra_key"] = serde_json::json!(1);
+        assert!(serde_json::from_value::<ContractViolation>(viol).is_ok());
+        assert!(serde_json::from_value::<ContractViolation>(bad).is_err());
     }
 
     #[test]
