@@ -179,6 +179,10 @@ impl SpeculativeTrain {
         !b.invalidated && !b.completed
     }
 
+    fn is_invalid_sha(sha: &str) -> bool {
+        sha.trim().is_empty() || sha.trim() != sha
+    }
+
     /// Schedule a new speculative batch on top of `parent_sha`.
     /// Rejects empty batches, blank SHAs, duplicate/active PRs, retained completed PRs
     /// (within `MAX_RETAINED_BATCHES`), stale heads (C-18), `live_heads` cap overflow,
@@ -192,7 +196,7 @@ impl SpeculativeTrain {
         if prs.is_empty() {
             return Err(SpeculationError::EmptyBatch);
         }
-        if parent_sha.trim().is_empty() {
+        if Self::is_invalid_sha(&parent_sha) {
             return Err(SpeculationError::BlankSha);
         }
         let active_count = self.batches.iter().filter(|b| Self::is_active(b)).count();
@@ -307,7 +311,7 @@ impl SpeculativeTrain {
         active_prs: &BTreeSet<u64>,
         completed_prs: &BTreeSet<u64>,
     ) -> Result<(), SpeculationError> {
-        if sha.trim().is_empty() {
+        if Self::is_invalid_sha(sha) {
             return Err(SpeculationError::BlankSha);
         }
         if !seen.insert(pr) || active_prs.contains(&pr) {
@@ -368,7 +372,7 @@ impl SpeculativeTrain {
         new_head_sha: impl Into<String>,
     ) -> TrainAction {
         let new_sha = new_head_sha.into();
-        if new_sha.trim().is_empty() {
+        if Self::is_invalid_sha(&new_sha) {
             return TrainAction::NoOp;
         }
         let Some(live) = self.live_heads.get_mut(&pr_number) else {
@@ -396,7 +400,7 @@ impl SpeculativeTrain {
     /// (including external pushes or delayed older push replays) cascades invalidation across
     /// the active train and releases unmoved PR `live_heads` entries.
     pub fn on_base_moved(&mut self, new_base_sha: &str) -> TrainAction {
-        if new_base_sha.trim().is_empty() {
+        if Self::is_invalid_sha(new_base_sha) {
             return TrainAction::NoOp;
         }
         let Some(idx) = self.batches.iter().position(Self::is_active) else {
