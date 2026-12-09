@@ -225,3 +225,45 @@ fn yaml_validates_through_the_parser() {
         "{errs:?}"
     );
 }
+
+/// #1262 / #1392: every shell-unsafe character in `dir:/...` `spot_jit_source` is refused,
+/// while a clean absolute `dir:/...` path is accepted.
+#[test]
+fn unsafe_spot_jit_source_paths_are_refused() {
+    let mut ok = res();
+    ok.spot.jit_source = Some("dir:/var/lib/forjar/jit".into());
+    assert_eq!(
+        spec_of(&ok).expect("clean absolute dir path").jit_source,
+        "dir:/var/lib/forjar/jit"
+    );
+
+    for bad in ["dir:/a'b", "dir:/a$b", "dir:/a`b", "dir:/a\nb"] {
+        let msg = err_of(|r| r.spot.jit_source = Some(bad.into()));
+        assert!(
+            msg.contains("dir:/absolute/path"),
+            "expected dir:/absolute/path refusal for {bad:?}, got {msg:?}"
+        );
+    }
+}
+
+/// #1262 / #1393: both refusal arms of `phase_of` emit their exact diagnostic messages.
+#[test]
+fn spot_phase_refusal_messages_are_pinned() {
+    let absent_launch = err_of(|r| {
+        r.state = Some("absent".into());
+        r.spot.phase = Some("launch".into());
+    });
+    assert!(
+        absent_launch.contains("means teardown, not `spot_phase: launch`"),
+        "unexpected absent+launch message: {absent_launch:?}"
+    );
+
+    let unknown_phase = err_of(|r| {
+        r.state = None;
+        r.spot.phase = Some("reboot".into());
+    });
+    assert!(
+        unknown_phase.contains("is not launch, image-load, seat-start, register or teardown"),
+        "unexpected unknown-phase message: {unknown_phase:?}"
+    );
+}
