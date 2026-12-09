@@ -1,18 +1,8 @@
-//! FJ-SERVERLESS-001 M03 (slice 3): validated snapshot deserialization for
-//! [`super::MergeQueueState`], rejecting malformed or cross-field-inconsistent snapshots.
-//!
-//! Validation vs. normalization:
-//! - Unknown top-level fields fail closed via `#[serde(deny_unknown_fields)]`; duplicate map
-//!   keys in `entries`/`current_head`/`seen_heads` and duplicate elements in `reconcile_required`
-//!   fail closed via custom serde deserializers (`de_unique_map` / `de_unique_set`).
-//! - Scalar, raw-input capacity (checked before deduplication so oversized raw lists cannot
-//!   bypass caps), disjointness, head-lineage, and entry-gate checks fail closed with
-//!   [`MqSnapshotError`].
-//! - Normalization matches live `MergeQueueState` constructors/handlers: `hotfix_actors` are
-//!   trimmed/lowercased/blank-dropped/deduped; `hotfix_denials` normalize blank actors to
-//!   `"<blank>"` and dedup in first-occurrence FIFO order; `closed_prs` dedups in first-occurrence
-//!   FIFO order; per-PR `seen_heads` dedups in last-occurrence LRU recency order (matching
-//!   `MergeQueueState::record_seen_head`).
+//! FJ-SERVERLESS-001 M03 (slice 3): strict fail-closed snapshot deserialization for
+//! [`super::MergeQueueState`]. Rejects unknown fields (`deny_unknown_fields`), duplicate JSON map
+//! keys (`entries`/`current_head`/`seen_heads`), duplicate set/list elements (`reconcile_required`,
+//! `hotfix_actors`, `hotfix_denials`, `closed_prs`, per-PR `seen_heads`), non-canonical actors,
+//! empty `seen_heads` lists, capacity overflows, and cross-field/entry-gate violations.
 
 use super::{
     norm_id, validate_entry_gate, MergeQueueState, MqEntry, MqEntryError, MAX_CLOSED_TOMBSTONES,
@@ -76,6 +66,14 @@ pub enum MqSnapshotError {
     },
     InvalidHeadSha {
         pr: u64,
+        detail: String,
+    },
+    InvalidActor {
+        field: &'static str,
+        actor: String,
+    },
+    DuplicateEntry {
+        field: &'static str,
         detail: String,
     },
 }
@@ -146,68 +144,66 @@ impl fmt::Display for MqSnapshotError {
             Self::InvalidHeadSha { pr, detail } => {
                 write!(f, "snapshot PR #{pr} invalid head SHA: {detail}")
             }
+            Self::InvalidActor { field, actor } => {
+                write!(f, "snapshot {field} contains invalid actor '{actor}'")
+            }
+            Self::DuplicateEntry { field, detail } => {
+                write!(f, "snapshot {field} contains duplicate entry: {detail}")
+            }
         }
     }
 }
 
 impl std::error::Error for MqSnapshotError {}
 
-fn de_unique_map<'de, D, K, V>(deserializer: D) -> Result<BTreeMap<K, V>, D::Error>
+fn de_unique_map<'de, D: Deserializer<'de>, K, V>(d: D) -> Result<BTreeMap<K, V>, D::Error>
 where
-    D: Deserializer<'de>,
     K: Ord + Deserialize<'de> + fmt::Display,
     V: Deserialize<'de>,
 {
-    struct UniqueMapVisitor<K, V>(PhantomData<(K, V)>);
-    impl<'de, K, V> Visitor<'de> for UniqueMapVisitor<K, V>
-    where
-        K: Ord + Deserialize<'de> + fmt::Display,
-        V: Deserialize<'de>,
+    struct Vis<K, V>(PhantomData<(K, V)>);
+    impl<'de, K: Ord + Deserialize<'de> + fmt::Display, V: Deserialize<'de>> Visitor<'de>
+        for Vis<K, V>
     {
         type Value = BTreeMap<K, V>;
         fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
             f.write_str("a map with unique keys")
         }
-        fn visit_map<M: MapAccess<'de>>(self, mut access: M) -> Result<Self::Value, M::Error> {
-            let mut map = BTreeMap::new();
-            while let Some((k, v)) = access.next_entry::<K, V>()? {
-                if map.contains_key(&k) {
+        fn visit_map<M: MapAccess<'de>>(self, mut m: M) -> Result<Self::Value, M::Error> {
+            let mut out = BTreeMap::new();
+            while let Some((k, v)) = m.next_entry::<K, V>()? {
+                if out.contains_key(&k) {
                     return Err(de::Error::custom(format!("duplicate map key {k}")));
                 }
-                map.insert(k, v);
+                out.insert(k, v);
             }
-            Ok(map)
+            Ok(out)
         }
     }
-    deserializer.deserialize_map(UniqueMapVisitor(PhantomData))
+    d.deserialize_map(Vis(PhantomData))
 }
 
-fn de_unique_set<'de, D, T>(deserializer: D) -> Result<BTreeSet<T>, D::Error>
-where
-    D: Deserializer<'de>,
-    T: Ord + Deserialize<'de> + fmt::Display,
-{
-    struct UniqueSetVisitor<T>(PhantomData<T>);
-    impl<'de, T> Visitor<'de> for UniqueSetVisitor<T>
-    where
-        T: Ord + Deserialize<'de> + fmt::Display,
-    {
+fn de_unique_set<'de, D: Deserializer<'de>, T: Ord + Deserialize<'de> + fmt::Display>(
+    d: D,
+) -> Result<BTreeSet<T>, D::Error> {
+    struct Vis<T>(PhantomData<T>);
+    impl<'de, T: Ord + Deserialize<'de> + fmt::Display> Visitor<'de> for Vis<T> {
         type Value = BTreeSet<T>;
         fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
             f.write_str("a sequence with unique elements")
         }
         fn visit_seq<S: SeqAccess<'de>>(self, mut seq: S) -> Result<Self::Value, S::Error> {
-            let mut set = BTreeSet::new();
+            let mut out = BTreeSet::new();
             while let Some(elem) = seq.next_element::<T>()? {
-                if set.contains(&elem) {
+                if out.contains(&elem) {
                     return Err(de::Error::custom(format!("duplicate set element {elem}")));
                 }
-                set.insert(elem);
+                out.insert(elem);
             }
-            Ok(set)
+            Ok(out)
         }
     }
-    deserializer.deserialize_seq(UniqueSetVisitor(PhantomData))
+    d.deserialize_seq(Vis(PhantomData))
 }
 
 #[derive(Deserialize)]
@@ -277,6 +273,10 @@ impl TryFrom<RawMergeQueueState> for MergeQueueState {
     }
 }
 
+fn is_canonical_actor(actor: &str) -> bool {
+    !actor.is_empty() && norm_id(actor) == actor
+}
+
 fn validate_actors(raw: Vec<String>) -> Result<BTreeSet<String>, MqSnapshotError> {
     if raw.len() > MAX_HOTFIX_ACTORS {
         return Err(MqSnapshotError::HotfixActorsExceeded {
@@ -284,11 +284,22 @@ fn validate_actors(raw: Vec<String>) -> Result<BTreeSet<String>, MqSnapshotError
             max: MAX_HOTFIX_ACTORS,
         });
     }
-    Ok(raw
-        .into_iter()
-        .map(|s| norm_id(&s))
-        .filter(|s| !s.is_empty())
-        .collect())
+    let mut out = BTreeSet::new();
+    for actor in raw {
+        if !is_canonical_actor(&actor) {
+            return Err(MqSnapshotError::InvalidActor {
+                field: "hotfix_actors",
+                actor,
+            });
+        }
+        if !out.insert(actor.clone()) {
+            return Err(MqSnapshotError::DuplicateEntry {
+                field: "hotfix_actors",
+                detail: actor,
+            });
+        }
+    }
+    Ok(out)
 }
 
 fn validate_denials(raw: Vec<(u64, String)>) -> Result<Vec<(u64, String)>, MqSnapshotError> {
@@ -298,20 +309,22 @@ fn validate_denials(raw: Vec<(u64, String)>) -> Result<Vec<(u64, String)>, MqSna
             max: MAX_HOTFIX_DENIALS,
         });
     }
-    let mut out = Vec::with_capacity(raw.len());
-    for (pr, actor) in raw {
-        let norm = norm_id(&actor);
-        let key = if norm.is_empty() {
-            "<blank>".to_owned()
-        } else {
-            norm
-        };
-        let rec = (pr, key);
-        if !out.contains(&rec) {
-            out.push(rec);
+    let mut seen = BTreeSet::new();
+    for (pr, actor) in &raw {
+        if actor != "<blank>" && !is_canonical_actor(actor) {
+            return Err(MqSnapshotError::InvalidActor {
+                field: "hotfix_denials",
+                actor: actor.clone(),
+            });
+        }
+        if !seen.insert((*pr, actor.clone())) {
+            return Err(MqSnapshotError::DuplicateEntry {
+                field: "hotfix_denials",
+                detail: format!("PR #{pr} actor '{actor}'"),
+            });
         }
     }
-    Ok(out)
+    Ok(raw)
 }
 
 fn validate_closed(raw: Vec<u64>) -> Result<Vec<u64>, MqSnapshotError> {
@@ -321,45 +334,57 @@ fn validate_closed(raw: Vec<u64>) -> Result<Vec<u64>, MqSnapshotError> {
             max: MAX_CLOSED_TOMBSTONES,
         });
     }
-    let mut out = Vec::with_capacity(raw.len());
-    for pr in raw {
-        if !out.contains(&pr) {
-            out.push(pr);
+    let mut seen = BTreeSet::new();
+    for &pr in &raw {
+        if !seen.insert(pr) {
+            return Err(MqSnapshotError::DuplicateEntry {
+                field: "closed_prs",
+                detail: format!("PR #{pr}"),
+            });
         }
     }
-    Ok(out)
+    Ok(raw)
+}
+
+fn validate_pr_seen_heads(pr: u64, list: &[String]) -> Result<(), MqSnapshotError> {
+    if list.is_empty() {
+        return Err(MqSnapshotError::InvalidHeadSha {
+            pr,
+            detail: "empty seen_heads list".into(),
+        });
+    }
+    if list.len() > MAX_SEEN_HEADS_PER_PR {
+        return Err(MqSnapshotError::SeenHeadsExceeded {
+            pr,
+            count: list.len(),
+            max: MAX_SEEN_HEADS_PER_PR,
+        });
+    }
+    let mut seen = BTreeSet::new();
+    for sha in list {
+        if sha.trim().is_empty() {
+            return Err(MqSnapshotError::InvalidHeadSha {
+                pr,
+                detail: "blank SHA in seen_heads".into(),
+            });
+        }
+        if !seen.insert(sha.as_str()) {
+            return Err(MqSnapshotError::DuplicateEntry {
+                field: "seen_heads",
+                detail: format!("PR #{pr} SHA '{sha}'"),
+            });
+        }
+    }
+    Ok(())
 }
 
 fn validate_seen_heads(
     raw: BTreeMap<u64, Vec<String>>,
 ) -> Result<BTreeMap<u64, Vec<String>>, MqSnapshotError> {
-    let mut out = BTreeMap::new();
-    for (pr, list) in raw {
-        if list.len() > MAX_SEEN_HEADS_PER_PR {
-            return Err(MqSnapshotError::SeenHeadsExceeded {
-                pr,
-                count: list.len(),
-                max: MAX_SEEN_HEADS_PER_PR,
-            });
-        }
-        let mut dedup = Vec::with_capacity(list.len());
-        for sha in list {
-            if sha.trim().is_empty() {
-                return Err(MqSnapshotError::InvalidHeadSha {
-                    pr,
-                    detail: "blank SHA in seen_heads".into(),
-                });
-            }
-            if let Some(pos) = dedup.iter().position(|s| s == &sha) {
-                dedup.remove(pos);
-            }
-            dedup.push(sha);
-        }
-        if !dedup.is_empty() {
-            out.insert(pr, dedup);
-        }
+    for (&pr, list) in &raw {
+        validate_pr_seen_heads(pr, list)?;
     }
-    Ok(out)
+    Ok(raw)
 }
 
 fn collect_active_prs(
