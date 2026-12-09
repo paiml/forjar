@@ -155,26 +155,33 @@ impl Fixture {
 
 #[test]
 fn valid_bundle_advances_completes_and_allows_empty_bisect_records() {
-    let f = Fixture::valid(RolloutStage::Sandbox, 1);
-    let v = evaluate_mq_gate_bundle(&f.bundle(VALID_MANIFEST));
-    assert!(v.is_passing());
-    assert!(v.manifest_error.is_none() && v.contract_violations.is_empty());
-    assert!(matches!(
-        v.rollout_decision,
-        RolloutDecision::Advance {
-            next_stage: RolloutStage::SingleRepo,
-            ..
+    for clear_bisects in [false, true] {
+        let mut f = Fixture::valid(RolloutStage::Sandbox, 1);
+        if clear_bisects {
+            f.bisects.clear();
         }
-    ));
+        let v = evaluate_mq_gate_bundle(&f.bundle(VALID_MANIFEST));
+        assert!(v.is_passing());
+        assert!(v.manifest_error.is_none() && v.contract_violations.is_empty());
+        assert!(matches!(
+            v.rollout_decision,
+            RolloutDecision::Advance {
+                next_stage: RolloutStage::SingleRepo,
+                ..
+            }
+        ));
 
-    let mut f_final = Fixture::valid(RolloutStage::FleetEight, 8);
-    f_final.bisects.clear();
-    let v_final = evaluate_mq_gate_bundle(&f_final.bundle(VALID_MANIFEST));
-    assert!(v_final.is_passing());
-    assert!(matches!(
-        v_final.rollout_decision,
-        RolloutDecision::Complete { .. }
-    ));
+        let mut f_final = Fixture::valid(RolloutStage::FleetEight, 8);
+        if clear_bisects {
+            f_final.bisects.clear();
+        }
+        let v_final = evaluate_mq_gate_bundle(&f_final.bundle(VALID_MANIFEST));
+        assert!(v_final.is_passing());
+        assert!(matches!(
+            v_final.rollout_decision,
+            RolloutDecision::Complete { .. }
+        ));
+    }
 }
 
 #[test]
@@ -220,25 +227,35 @@ fn manifest_and_each_contract_failure_force_halt_without_short_circuiting() {
     let mut f25_bad = Fixture::valid(RolloutStage::Sandbox, 1);
     f25_bad.entries[0].pmat_ticket = None;
 
-    for (fx, expected_id) in [
-        (f14_empty, MqContractId::C14),
-        (f14, MqContractId::C14),
-        (f15_empty, MqContractId::C15),
-        (f15_order, MqContractId::C15),
-        (f16, MqContractId::C16),
-        (f17_empty, MqContractId::C17),
-        (f17_empty_q, MqContractId::C17),
-        (f17_drop, MqContractId::C17),
-        (f18_empty, MqContractId::C18),
-        (f18, MqContractId::C18),
-        (f25_empty, MqContractId::C25),
-        (f25_bad, MqContractId::C25),
+    for (fx, expected_id, detail_needle) in [
+        (f14_empty, MqContractId::C14, "no merge spans recorded"),
+        (f14, MqContractId::C14, "tested wrong"),
+        (
+            f15_empty,
+            MqContractId::C15,
+            "no merge order records recorded",
+        ),
+        (f15_order, MqContractId::C15, "seq 0"),
+        (f16, MqContractId::C16, "ejected Some(10)"),
+        (f17_empty, MqContractId::C17, "no queued PRs recorded"),
+        (f17_empty_q, MqContractId::C17, "no queued PRs recorded"),
+        (f17_drop, MqContractId::C17, "outcome PR set"),
+        (
+            f18_empty,
+            MqContractId::C18,
+            "no batch freshness spans recorded",
+        ),
+        (f18, MqContractId::C18, "moved"),
+        (f25_empty, MqContractId::C25, "no admitted entries recorded"),
+        (f25_bad, MqContractId::C25, "Pmat-Ticket"),
     ] {
         let v = evaluate_mq_gate_bundle(&fx.bundle(VALID_MANIFEST));
         assert!(!v.is_passing());
         assert!(
-            v.contract_violations.iter().any(|c| c.id == expected_id),
-            "expected {expected_id:?} in {:?}",
+            v.contract_violations
+                .iter()
+                .any(|c| c.id == expected_id && c.detail.contains(detail_needle)),
+            "expected ({expected_id:?}, '{detail_needle}') in {:?}",
             v.contract_violations
         );
         assert!(matches!(v.rollout_decision, RolloutDecision::Halt { .. }));
@@ -251,20 +268,22 @@ fn manifest_and_each_contract_failure_force_halt_without_short_circuiting() {
     multi.rollout.c14_violations = 1;
     let v_multi = evaluate_mq_gate_bundle(&multi.bundle(&bad_yaml));
     assert!(v_multi.manifest_error.is_some());
-    assert!(v_multi
+    let c14_v = v_multi
         .contract_violations
         .iter()
-        .any(|c| c.id == MqContractId::C14));
-    assert!(v_multi
+        .find(|c| c.id == MqContractId::C14)
+        .expect("C-14 violation");
+    let c17_v = v_multi
         .contract_violations
         .iter()
-        .any(|c| c.id == MqContractId::C17));
+        .find(|c| c.id == MqContractId::C17)
+        .expect("C-17 violation");
     assert!(matches!(
         v_multi.rollout_decision,
         RolloutDecision::Halt { ref reasons }
             if reasons.iter().any(|r| r.contains("manifest:"))
-                && reasons.iter().any(|r| r.contains("C-14"))
-                && reasons.iter().any(|r| r.contains("C-17"))
+                && reasons.iter().any(|r| r == &c14_v.to_string())
+                && reasons.iter().any(|r| r == &c17_v.to_string())
                 && reasons.iter().any(|r| r.contains("C-14 red (1 violations)"))
     ));
 }
