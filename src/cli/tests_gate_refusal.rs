@@ -15,8 +15,9 @@ fn refused<T>(r: Result<T, String>) {
 fn gate_config() -> (tempfile::TempDir, std::path::PathBuf) {
     let d = tempfile::tempdir().unwrap();
     let cfg = d.path().join("forjar.yaml");
-    let y = "version: \"1.0\"\nname: t\nresources:\n  g:\n    type: gate\n    contract: tests/fixtures/gate/g.yaml\n    script: s.sh\n";
+    let y = "version: \"1.0\"\nname: t\nresources:\n  g:\n    type: gate\n    contract: c.yaml\n    script: s.sh\n";
     std::fs::write(&cfg, y).unwrap();
+    std::fs::write(d.path().join("c.yaml"), "id: g\n").unwrap();
     (d, cfg)
 }
 

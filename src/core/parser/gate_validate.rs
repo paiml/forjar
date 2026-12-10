@@ -81,18 +81,23 @@ fn check_contract_file(base: &Path, id: &str, p: &str, errors: &mut Vec<Validati
     }
 }
 
-/// Validate a `gate` resource; contract paths are read from the working directory.
-pub(super) fn validate_gate(id: &str, r: &Resource, errors: &mut Vec<ValidationError>) {
-    validate_gate_in(Path::new("."), id, r, errors);
+/// The file rules, for every gate in `config`. `base` is the directory of the
+/// config file, so a contract is found wherever `validate` is run from.
+pub(super) fn validate_gate_files(base: &Path, config: &ForjarConfig) -> Vec<ValidationError> {
+    let mut errors = Vec::new();
+    for (id, r) in &config.resources {
+        match (&r.resource_type, &r.contract) {
+            (ResourceType::Gate, Some(Value::String(p))) if is_repo_relative(p) => {
+                check_contract_file(base, id, p, &mut errors);
+            }
+            _ => {}
+        }
+    }
+    errors
 }
 
-/// Validate a `gate` resource, reading contract files under `base`.
-pub(super) fn validate_gate_in(
-    base: &Path,
-    id: &str,
-    r: &Resource,
-    errors: &mut Vec<ValidationError>,
-) {
+/// Validate a `gate` resource's own fields (no file access).
+pub(super) fn validate_gate(id: &str, r: &Resource, errors: &mut Vec<ValidationError>) {
     let foreign = foreign_fields(r);
     if !foreign.is_empty() {
         let list = foreign.join(", ");
@@ -109,7 +114,6 @@ pub(super) fn validate_gate_in(
             "no contract; name exactly one contract file".into(),
         ),
         Some(Value::Sequence(_)) => push(errors, id, "contract is a list; name exactly one".into()),
-        Some(Value::String(p)) if is_repo_relative(p) => check_contract_file(base, id, p, errors),
         Some(Value::String(p)) => check_path(errors, id, "contract", p),
         Some(_) => push(errors, id, "contract must be one path string".into()),
     }
