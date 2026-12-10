@@ -35,6 +35,7 @@ use std::sync::atomic::Ordering;
 pub fn dispatch_classified(cmd: Commands, verbose: u8, no_color: bool) -> Result<(), ForjarError> {
     match cmd {
         Commands::MergeQueue(sub) => super::merge_queue::dispatch_merge_queue(sub),
+        Commands::Pool(sub) => super::pool::dispatch_pool(sub),
         cmd => dispatch(cmd, verbose, no_color).map_err(ForjarError::from_untyped),
     }
 }
@@ -104,6 +105,7 @@ pub fn dispatch(cmd: Commands, verbose: u8, no_color: bool) -> Result<(), String
         Commands::MergeQueue(sub) => {
             super::merge_queue::dispatch_merge_queue(sub).map_err(ForjarError::into_message)
         }
+        Commands::Pool(sub) => super::pool::dispatch_pool(sub).map_err(ForjarError::into_message),
         Commands::Lsp => super::lsp::cmd_lsp(),
         Commands::Drift(DriftArgs {
             file,
