@@ -17,6 +17,7 @@ fn gate_config() -> (tempfile::TempDir, std::path::PathBuf) {
     let cfg = d.path().join("forjar.yaml");
     let y = "version: \"1.0\"\nname: t\nresources:\n  g:\n    type: gate\n    contract: c.yaml\n    script: s.sh\n";
     std::fs::write(&cfg, y).unwrap();
+    std::fs::write(d.path().join("c.yaml"), "id: g\n").unwrap();
     (d, cfg)
 }
 

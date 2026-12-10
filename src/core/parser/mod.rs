@@ -422,7 +422,11 @@ pub fn parse_and_validate_opts(path: &Path, deny_unknown: bool) -> Result<Forjar
         config = includes::merge_includes(config, base_dir)?;
     }
 
-    let errors = validate_config(&config);
+    let mut errors = validate_config(&config);
+    errors.extend(gate_validate::validate_gate_files(
+        path.parent().unwrap_or(Path::new(".")),
+        &config,
+    ));
     if !errors.is_empty() {
         return Err(render_validation_errors(&errors, "validation errors"));
     }

@@ -12,6 +12,23 @@ fn gate(body: &str) -> Vec<String> {
     errors.into_iter().map(|e| e.message).collect()
 }
 
+/// Write `forjar.yaml` (one gate under key `g`) and `files` into a temp dir and
+/// load it by path; the test process stays in its own working directory.
+fn load(
+    contract: &str,
+    files: &[(&str, &str)],
+) -> (tempfile::TempDir, Result<ForjarConfig, String>) {
+    let dir = tempfile::tempdir().unwrap();
+    for (name, text) in files {
+        std::fs::write(dir.path().join(name), text).unwrap();
+    }
+    let y = format!("version: '1.0'\nname: t\nresources:\n  g:\n    type: gate\n    contract: {contract}\n    script: s.sh\n");
+    let cfg = dir.path().join("forjar.yaml");
+    std::fs::write(&cfg, y).unwrap();
+    let r = parse_and_validate(&cfg);
+    (dir, r)
+}
+
 #[test]
 fn valid_gate_validates() {
     let body = "contract: contracts/gates/g.yaml\nscript: gates/a..b.sh\ndepends_on: [a]";
@@ -69,7 +86,9 @@ fn config_with_gate() -> ForjarConfig {
 
 #[test]
 fn plan_apply_drift_refuse_a_gate() {
-    let err = refuse_unrun_gates(&config_with_gate()).unwrap_err();
+    let err = refuse_unrun_gates(&config_with_gate())
+        .unwrap_err()
+        .into_message();
     assert!(err.starts_with("resource 'g' (gate): the gate kind runs from a later release step"));
     let empty = parse_config("version: '1.0'\nname: t\nresources: {}\n").unwrap();
     assert!(refuse_unrun_gates(&empty).is_ok());
@@ -86,4 +105,47 @@ fn codegen_refuses_a_gate() {
     for e in errs {
         assert!(e.contains("'gate' runs from a later release step"), "{e}");
     }
+}
+
+#[test]
+fn foreign_fields_are_refused_by_name() {
+    let errs = gate("contract: c.yaml\nscript: s.sh\ncommand: echo hi\npackages: [a]");
+    assert_eq!(
+        errs,
+        ["resource 'g' (gate): carries fields that belong to another kind: packages, command"]
+    );
+}
+
+#[test]
+fn contract_is_found_beside_the_config_not_in_the_working_directory() {
+    assert!(load("c.yaml", &[("c.yaml", "id: g\nextra: [1]\n")])
+        .1
+        .is_ok());
+}
+
+#[test]
+fn id_mismatch_is_refused() {
+    let e = load("c.yaml", &[("c.yaml", "id: other\n")]).1.unwrap_err();
+    assert!(
+        e.contains("resource 'g' (gate): resource key differs from contract id 'other'"),
+        "{e}"
+    );
+}
+
+#[test]
+fn missing_contract_file_is_refused() {
+    let e = load("nope.yaml", &[]).1.unwrap_err();
+    assert!(
+        e.contains("resource 'g' (gate): contract file 'nope.yaml' is missing or unreadable"),
+        "{e}"
+    );
+}
+
+#[test]
+fn contract_without_an_id_is_refused() {
+    let e = load("c.yaml", &[("c.yaml", "title: x\n")]).1.unwrap_err();
+    assert!(
+        e.contains("resource 'g' (gate): contract file 'c.yaml' has no readable id"),
+        "{e}"
+    );
 }
