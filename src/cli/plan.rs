@@ -89,7 +89,7 @@ pub(crate) fn cmd_plan_with_pins(
     version_pins: PlanVersionPins,
 ) -> Result<(), String> {
     let mut config = parse_and_validate(file)?;
-    crate::core::parser::refuse_unrun_gates(&config)?;
+    crate::core::parser::refuse_unrun_gates(&config).map_err(ForjarError::into_message)?;
 
     // FJ-333: Apply hypothetical param overrides
     apply_what_if_overrides(&mut config, what_if)?;

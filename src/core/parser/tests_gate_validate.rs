@@ -86,7 +86,9 @@ fn config_with_gate() -> ForjarConfig {
 
 #[test]
 fn plan_apply_drift_refuse_a_gate() {
-    let err = refuse_unrun_gates(&config_with_gate()).unwrap_err();
+    let err = refuse_unrun_gates(&config_with_gate())
+        .unwrap_err()
+        .into_message();
     assert!(err.starts_with("resource 'g' (gate): the gate kind runs from a later release step"));
     let empty = parse_config("version: '1.0'\nname: t\nresources: {}\n").unwrap();
     assert!(refuse_unrun_gates(&empty).is_ok());

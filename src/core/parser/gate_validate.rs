@@ -4,6 +4,7 @@
 //! later step, so `plan`, `apply` and `drift` refuse it here.
 
 use super::*;
+use crate::core::error::ForjarError;
 use serde_yaml_ng::Value;
 use std::path::{Component, Path};
 
@@ -125,16 +126,16 @@ pub(super) fn validate_gate(id: &str, r: &Resource, errors: &mut Vec<ValidationE
 
 /// `plan`, `apply` and `drift` refuse a config holding a gate: the kind runs
 /// from a later release step, and skipping it would read as converged.
-pub fn refuse_unrun_gates(config: &ForjarConfig) -> Result<(), String> {
+pub fn refuse_unrun_gates(config: &ForjarConfig) -> Result<(), ForjarError> {
     match config
         .resources
         .iter()
         .find(|(_, r)| r.resource_type == ResourceType::Gate)
     {
-        Some((id, _)) => Err(format!(
+        Some((id, _)) => Err(ForjarError::validation(format!(
             "resource '{id}' (gate): the gate kind runs from a later release step; \
              plan, apply and drift refuse it until then"
-        )),
+        ))),
         None => Ok(()),
     }
 }
