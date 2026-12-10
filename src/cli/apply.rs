@@ -384,7 +384,7 @@ pub(super) fn load_apply_config(
     workspace: Option<&str>,
 ) -> Result<(types::ForjarConfig, Vec<String>), String> {
     let mut config = parse_and_validate(file)?;
-    crate::core::parser::refuse_unrun_gates(&config)?;
+    crate::core::parser::refuse_unrun_gates(&config).map_err(ForjarError::into_message)?;
     if let Some(path) = env_file {
         load_env_params(&mut config, path)?;
     }

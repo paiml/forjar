@@ -205,7 +205,7 @@ pub(super) fn load_drift_config(
         return Ok(None);
     }
     let mut cfg = parse_and_validate(config_path)?;
-    crate::core::parser::refuse_unrun_gates(&cfg)?;
+    crate::core::parser::refuse_unrun_gates(&cfg).map_err(ForjarError::into_message)?;
     if let Some(path) = env_file {
         load_env_params(&mut cfg, path)?;
     }
