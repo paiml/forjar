@@ -14,6 +14,7 @@ mod misc_policy_args;
 mod ops_intel_args;
 mod plan_args;
 mod platform_args;
+mod pool_args;
 mod state_args;
 mod status_args;
 mod store_args;
@@ -37,6 +38,7 @@ pub use misc_policy_args::*;
 pub use ops_intel_args::*;
 pub use plan_args::*;
 pub use platform_args::*;
+pub use pool_args::*;
 pub use state_args::*;
 pub use status_args::*;
 pub use store_args::*;
@@ -460,4 +462,7 @@ pub enum Commands {
     /// Serial merge queue + auto-arm reconciler and shadow-window verifier
     #[command(name = "merge-queue", subcommand)]
     MergeQueue(MergeQueueCmd),
+    /// Cloud host pool planner
+    #[command(subcommand)]
+    Pool(PoolCmd),
 }

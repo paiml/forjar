@@ -703,3 +703,11 @@ the connecting identity, sudo), and the executables the machine's
 resources need (the package provider's manager, `systemctl` for services,
 `curl`/`wget` for downloads, `git` for git sources). The exit code is
 non-zero only when a check fails.
+
+## forjar pool
+
+`forjar pool plan --max-seats N --max-seats-per-labels N --max-launch-per-tick N`
+reads a pool snapshot as JSON on stdin and writes one JSON action per line on
+stdout. `--max-age-secs` defaults to the 12 hour hard TTL and
+`--idle-retire-secs` defaults to 600. Bad input exits with a validation error
+and prints nothing.

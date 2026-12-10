@@ -119,3 +119,77 @@ fn failing_writer_returns_a_named_error() {
         "{e}"
     );
 }
+
+// ---- #1905: CLI args, caps mapping, dispatch routing ----
+
+use super::commands::{Commands, PoolCmd};
+use crate::core::pool_reconcile::HARD_TTL_SECS;
+
+#[derive(clap::Parser, Debug)]
+struct PoolCli {
+    #[command(subcommand)]
+    cmd: Commands,
+}
+
+fn pool_cmd(extra: &[&str]) -> Commands {
+    let mut argv: Vec<String> = ["forjar", "pool", "plan"].map(String::from).to_vec();
+    argv.extend(extra.iter().map(|s| s.to_string()));
+    // Clap parsing of the full command tree overflows the default 2 MiB test stack.
+    std::thread::Builder::new()
+        .stack_size(16 * 1024 * 1024)
+        .spawn(move || {
+            <PoolCli as clap::Parser>::try_parse_from(argv)
+                .expect("clap parse")
+                .cmd
+        })
+        .unwrap()
+        .join()
+        .unwrap()
+}
+
+fn caps_of(extra: &[&str]) -> Caps {
+    match pool_cmd(extra) {
+        Commands::Pool(PoolCmd::Plan(a)) => a.caps(),
+        other => panic!("not pool plan: {other:?}"),
+    }
+}
+
+#[test]
+fn defaults_are_the_hard_ttl_and_600_idle() {
+    let c = caps_of(&[
+        "--max-seats",
+        "1",
+        "--max-seats-per-labels",
+        "1",
+        "--max-launch-per-tick",
+        "1",
+    ]);
+    assert_eq!(c.max_age_secs, HARD_TTL_SECS);
+    assert_eq!(c.idle_retire_secs, 600);
+}
+
+#[test]
+fn each_flag_lands_in_its_own_field() {
+    let c = caps_of(&[
+        "--max-seats",
+        "11",
+        "--max-seats-per-labels",
+        "22",
+        "--max-launch-per-tick",
+        "33",
+        "--max-age-secs",
+        "44",
+        "--idle-retire-secs",
+        "55",
+    ]);
+    assert_eq!(
+        (
+            c.max_seats,
+            c.max_seats_per_labels,
+            c.max_launch_per_tick,
+            c.max_age_secs,
+            c.idle_retire_secs
+        ),
+        (11, 22, 33, 44, 55)
+    );
+}

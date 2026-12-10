@@ -210,6 +210,7 @@ static PARTITION: &[Leaf] = &[
     Leaf { path: &["rolling"], bucket: Bucket::Pending("paiml/forjar#288") },
     Leaf { path: &["merge-queue", "reconcile"], bucket: Bucket::CliOnly("a pipe stage for an external CI adapter (DEVOPS-001): QueueInput arrives on stdin and the soak ledger is a file on the invoking host, stamped from that host's clock; a remote transport would let its caller write the evidence shadow-check judges") },
     Leaf { path: &["merge-queue", "shadow-check"], bucket: Bucket::CliOnly("judges the soak ledger file on the invoking host and answers with its exit status; it gates a CI step on local evidence, which no remote caller holds") },
+    Leaf { path: &["pool", "plan"], bucket: Bucket::CliOnly("a pipe stage: the pool snapshot arrives on stdin and one JSON action per line leaves on stdout; the planner holds no host state for a remote caller to query") },
     Leaf { path: &["rules", "coverage"], bucket: Bucket::Pending("paiml/forjar#288") },
     Leaf { path: &["rules", "validate"], bucket: Bucket::Pending("paiml/forjar#288") },
     Leaf { path: &["run"], bucket: Bucket::Pending("paiml/forjar#288") },

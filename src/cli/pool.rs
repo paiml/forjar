@@ -1,9 +1,21 @@
 //! Pool plan handler (#1904): snapshot JSON in from any reader, plan JSON out
 //! to any writer. Nothing here spawns a process or touches the clock.
 
+use super::commands::PoolCmd;
 use crate::core::error::ForjarError;
 use crate::core::pool_plan::{plan, Action, Caps, Snapshot};
 use std::io::{Read, Write};
+
+/// Dispatch `forjar pool <subcommand>` over stdin and stdout.
+pub(crate) fn dispatch_pool(cmd: PoolCmd) -> Result<(), ForjarError> {
+    match cmd {
+        PoolCmd::Plan(args) => run_plan(
+            &args.caps(),
+            std::io::stdin().lock(),
+            std::io::stdout().lock(),
+        ),
+    }
+}
 
 /// Read a snapshot, plan it, write one JSON object per action (one per line).
 /// `Nothing` actions print nothing. Bad input is `Validation`; I/O failures are
