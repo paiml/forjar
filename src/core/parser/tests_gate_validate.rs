@@ -5,11 +5,21 @@ use super::unknown_fields::detect_unknown_fields;
 use super::*;
 use crate::core::codegen::{apply_script, check_script, state_query_script};
 
-fn gate(body: &str) -> Vec<String> {
+fn gate_in(dir: &std::path::Path, key: &str, body: &str) -> Vec<String> {
     let r: Resource = serde_yaml_ng::from_str(&format!("type: gate\n{body}")).unwrap();
     let mut errors = Vec::new();
-    validate_resource_type("g", &r, &mut errors);
+    super::gate_validate::validate_gate_in(dir, key, &r, &mut errors);
     errors.into_iter().map(|e| e.message).collect()
+}
+
+/// A directory holding the contracts the slice-1 cases name, each `id: g`.
+fn gate(body: &str) -> Vec<String> {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("contracts/gates")).unwrap();
+    for f in ["c.yaml", "contracts/gates/g.yaml"] {
+        std::fs::write(dir.path().join(f), "id: g\nextra: [1]\n").unwrap();
+    }
+    gate_in(dir.path(), "g", body)
 }
 
 #[test]
@@ -86,4 +96,51 @@ fn codegen_refuses_a_gate() {
     for e in errs {
         assert!(e.contains("'gate' runs from a later release step"), "{e}");
     }
+}
+
+#[test]
+fn foreign_fields_are_refused_by_name() {
+    let errs = gate("contract: c.yaml\nscript: s.sh\ncommand: echo hi\npackages: [a]");
+    assert_eq!(
+        errs,
+        ["resource 'g' (gate): carries fields that belong to another kind: packages, command"]
+    );
+}
+
+#[test]
+fn id_mismatch_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("c.yaml"), "id: other\n").unwrap();
+    assert_eq!(
+        gate_in(dir.path(), "g", "contract: c.yaml\nscript: s.sh"),
+        ["resource 'g' (gate): resource key differs from contract id 'other'"]
+    );
+}
+
+#[test]
+fn missing_contract_file_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    assert_eq!(
+        gate_in(dir.path(), "g", "contract: nope.yaml\nscript: s.sh"),
+        ["resource 'g' (gate): contract file 'nope.yaml' is missing or unreadable"]
+    );
+}
+
+#[test]
+fn contract_without_an_id_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("c.yaml"), "title: x\n").unwrap();
+    assert_eq!(
+        gate_in(dir.path(), "g", "contract: c.yaml\nscript: s.sh"),
+        ["resource 'g' (gate): contract file 'c.yaml' has no readable id"]
+    );
+}
+
+#[test]
+fn validate_resource_type_reads_contracts_from_the_working_directory() {
+    let r: Resource =
+        serde_yaml_ng::from_str("type: gate\ncontract: no/such.yaml\nscript: s.sh").unwrap();
+    let mut errors = Vec::new();
+    validate_resource_type("g", &r, &mut errors);
+    assert_eq!(errors.len(), 1);
 }

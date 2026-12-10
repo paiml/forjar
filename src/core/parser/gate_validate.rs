@@ -28,8 +28,80 @@ fn check_path(errors: &mut Vec<ValidationError>, id: &str, field: &str, p: &str)
     }
 }
 
-/// Validate a `gate` resource.
+/// Fields a gate may carry; every other `Resource` field belongs to another kind.
+const GATE_FIELDS: [&str; 5] = ["type", "machine", "depends_on", "contract", "script"];
+
+fn field_map(r: &Resource) -> serde_yaml_ng::Mapping {
+    let value = serde_yaml_ng::to_value(r).ok();
+    value
+        .and_then(|v| v.as_mapping().cloned())
+        .unwrap_or_default()
+}
+
+/// Fields set away from a bare gate that are not the gate's own, taken from
+/// the serialised `Resource` schema so a new field is covered without an edit.
+fn foreign_fields(r: &Resource) -> Vec<String> {
+    let bare: Resource = serde_yaml_ng::from_str("type: gate").unwrap_or_default();
+    let base = field_map(&bare);
+    let mut out = Vec::new();
+    for (k, v) in field_map(r) {
+        let name = k.as_str().unwrap_or_default();
+        if !GATE_FIELDS.contains(&name) && base.get(&k) != Some(&v) {
+            out.push(name.to_string());
+        }
+    }
+    out
+}
+
+#[derive(serde::Deserialize)]
+struct ContractId {
+    id: String,
+}
+
+fn check_contract_file(base: &Path, id: &str, p: &str, errors: &mut Vec<ValidationError>) {
+    let Ok(text) = std::fs::read_to_string(base.join(p)) else {
+        return push(
+            errors,
+            id,
+            format!("contract file '{p}' is missing or unreadable"),
+        );
+    };
+    match serde_yaml_ng::from_str::<ContractId>(&text) {
+        Ok(c) if c.id != id => push(
+            errors,
+            id,
+            format!("resource key differs from contract id '{}'", c.id),
+        ),
+        Ok(_) => {}
+        Err(_) => push(
+            errors,
+            id,
+            format!("contract file '{p}' has no readable id"),
+        ),
+    }
+}
+
+/// Validate a `gate` resource; contract paths are read from the working directory.
 pub(super) fn validate_gate(id: &str, r: &Resource, errors: &mut Vec<ValidationError>) {
+    validate_gate_in(Path::new("."), id, r, errors);
+}
+
+/// Validate a `gate` resource, reading contract files under `base`.
+pub(super) fn validate_gate_in(
+    base: &Path,
+    id: &str,
+    r: &Resource,
+    errors: &mut Vec<ValidationError>,
+) {
+    let foreign = foreign_fields(r);
+    if !foreign.is_empty() {
+        let list = foreign.join(", ");
+        push(
+            errors,
+            id,
+            format!("carries fields that belong to another kind: {list}"),
+        );
+    }
     match &r.contract {
         None => push(
             errors,
@@ -37,6 +109,7 @@ pub(super) fn validate_gate(id: &str, r: &Resource, errors: &mut Vec<ValidationE
             "no contract; name exactly one contract file".into(),
         ),
         Some(Value::Sequence(_)) => push(errors, id, "contract is a list; name exactly one".into()),
+        Some(Value::String(p)) if is_repo_relative(p) => check_contract_file(base, id, p, errors),
         Some(Value::String(p)) => check_path(errors, id, "contract", p),
         Some(_) => push(errors, id, "contract must be one path string".into()),
     }
