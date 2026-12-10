@@ -13,6 +13,7 @@ pub mod cron_source;
 pub mod ephemeral;
 pub mod error;
 pub mod executor;
+pub mod gate_run;
 pub mod gitenv;
 pub mod host_metrics;
 pub mod inode_pressure;
@@ -71,6 +72,8 @@ pub mod state_encryption;
 pub mod store;
 pub mod strutil;
 pub mod task;
+#[cfg(test)]
+mod tests_gate_run;
 #[cfg(test)]
 mod tests_webhook_http;
 #[cfg(test)]
