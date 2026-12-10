@@ -219,6 +219,7 @@ pub(crate) mod plugin;
 mod plugin_run;
 mod policy_coverage;
 mod policy_install;
+pub(crate) mod pool;
 mod preservation_check;
 mod print_helpers;
 mod print_withhold;
@@ -314,6 +315,8 @@ mod store_pin;
 mod store_verify;
 pub mod structured_log;
 mod template_cmd;
+#[cfg(test)]
+mod tests_pool;
 mod trigger;
 mod trigger_exec;
 pub mod tui;
