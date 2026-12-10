@@ -2,8 +2,8 @@
 
 use super::*;
 
-fn parse(json: &str) -> Result<Snapshot, String> {
-    serde_json::from_str(json).map_err(|e| e.to_string())
+fn parse(json: &str) -> Result<Snapshot, serde_json::Error> {
+    serde_json::from_str(json)
 }
 
 const SEAT: &str = r#"{"id":"s1","labels":"l","state":"idle","age_secs":1,"idle_secs":2}"#;
@@ -27,7 +27,9 @@ fn a_full_snapshot_round_trips_its_fields() {
 
 #[test]
 fn unknown_key_at_the_top_level_is_rejected_by_name() {
-    let err = parse(r#"{"queue":[],"seats":[],"top_extra":1}"#).unwrap_err();
+    let err = parse(r#"{"queue":[],"seats":[],"top_extra":1}"#)
+        .unwrap_err()
+        .to_string();
     assert!(err.contains("top_extra"), "{err}");
 }
 
@@ -35,14 +37,18 @@ fn unknown_key_at_the_top_level_is_rejected_by_name() {
 fn unknown_key_inside_a_seat_is_rejected_by_name() {
     // The extra key comes first so the failure is about it, not about later fields.
     let json = SEAT.replacen('{', r#"{"seat_extra":1,"#, 1);
-    let err = parse(&format!(r#"{{"queue":[],"seats":[{json}]}}"#)).unwrap_err();
+    let err = parse(&format!(r#"{{"queue":[],"seats":[{json}]}}"#))
+        .unwrap_err()
+        .to_string();
     assert!(err.contains("unknown field `seat_extra`"), "{err}");
 }
 
 #[test]
 fn unknown_key_inside_a_queue_entry_is_rejected_by_name() {
     let q = r#"{"labels":"a","queued":1,"oldest_age_secs":1,"queue_extra":1}"#;
-    let err = parse(&format!(r#"{{"queue":[{q}],"seats":[]}}"#)).unwrap_err();
+    let err = parse(&format!(r#"{{"queue":[{q}],"seats":[]}}"#))
+        .unwrap_err()
+        .to_string();
     assert!(err.contains("queue_extra"), "{err}");
 }
 
