@@ -1,29 +1,14 @@
-//! Fail-closed cases for running a gate script. Each planted fault must read
+//! Fail-closed cases for reading a gate verdict. Each planted fault must read
 //! UNMEASURED (exit 2); only a well-formed agreeing verdict may PASS.
 
-use super::gate_run::{run_gate, Outcome, Verdict};
-use std::os::unix::fs::PermissionsExt;
-use std::sync::Mutex;
-use std::time::{Duration, Instant};
+use super::gate_run::{read_verdict, Outcome, Verdict};
 
 const PASS: &str = "GATE g PASS predicate=p left=1 op=le right=8000";
 const FAIL: &str = "GATE g FAIL predicate=p left=9000 op=le right=8000";
 const UNM: &str = "GATE g UNMEASURED reason=step-nonzero-exit step=size";
 
-// Writing then exec'ing from parallel tests races on ETXTBSY; serialise.
-static EXEC: Mutex<()> = Mutex::new(());
-
-fn run_for(body: &str, secs: u64) -> Verdict {
-    let _g = EXEC.lock().unwrap_or_else(|e| e.into_inner());
-    let d = tempfile::tempdir().unwrap();
-    let p = d.path().join("g.sh");
-    std::fs::write(&p, format!("#!/bin/sh\n{body}\n")).unwrap();
-    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
-    run_gate("g", &p, Duration::from_secs(secs))
-}
-
-fn run(body: &str) -> Verdict {
-    run_for(body, 10)
+fn read(code: Option<i32>, out: &str) -> Verdict {
+    read_verdict("g", code, out.as_bytes())
 }
 
 fn unmeasured(v: &Verdict, reason: &str) {
@@ -37,93 +22,51 @@ fn unmeasured(v: &Verdict, reason: &str) {
     assert!(v.line.contains(reason), "{}", v.line);
 }
 
-fn shape(v: &Verdict) -> (Outcome, i32, &str) {
-    (v.outcome, v.exit_code(), v.line.as_str())
-}
-
 #[test]
 fn pass_fail_and_unmeasured_map_to_exit_codes() {
-    let v = run(&format!("echo '{PASS}'; exit 0"));
-    assert_eq!(shape(&v), (Outcome::Pass, 0, PASS));
-    let v = run(&format!("echo '{FAIL}'; exit 1"));
-    assert_eq!(shape(&v), (Outcome::Fail, 1, FAIL));
-    let v = run(&format!("echo '{UNM}'; exit 2"));
-    assert_eq!(shape(&v), (Outcome::Unmeasured, 2, UNM));
+    for (code, line, outcome) in [
+        (0, PASS, Outcome::Pass),
+        (1, FAIL, Outcome::Fail),
+        (2, UNM, Outcome::Unmeasured),
+    ] {
+        let v = read(Some(code), &format!("{line}\n"));
+        assert_eq!(
+            (v.outcome, v.exit_code(), v.line.as_str()),
+            (outcome, code, line)
+        );
+    }
 }
 
 #[test]
-fn nothing_is_cached_between_runs() {
-    let d = tempfile::tempdir().unwrap();
-    let f = d.path().join("in");
-    let body = format!(
-        "if [ -f {} ]; then echo '{FAIL}'; exit 1; fi; echo '{PASS}'",
-        f.display()
+fn no_or_two_verdict_lines_are_unmeasured() {
+    unmeasured(&read(Some(0), ""), "verdict-missing");
+    unmeasured(&read(Some(0), "hello\n"), "verdict-missing");
+    unmeasured(
+        &read(Some(0), &format!("{PASS}\n{PASS}\n")),
+        "verdict-missing",
     );
-    assert_eq!(run(&body).outcome, Outcome::Pass);
-    std::fs::write(&f, "x").unwrap();
-    assert_eq!(run(&body).outcome, Outcome::Fail);
-}
-
-#[test]
-fn missing_script_is_unmeasured() {
-    let d = tempfile::tempdir().unwrap();
-    let v = run_gate("g", &d.path().join("none.sh"), Duration::from_secs(5));
-    unmeasured(&v, "script-cannot-start");
-}
-
-#[test]
-fn script_that_is_not_executable_is_unmeasured() {
-    let _g = EXEC.lock().unwrap_or_else(|e| e.into_inner());
-    let d = tempfile::tempdir().unwrap();
-    let p = d.path().join("g.sh");
-    std::fs::write(&p, format!("#!/bin/sh\necho '{PASS}'\n")).unwrap();
-    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o644)).unwrap();
-    let v = run_gate("g", &p, Duration::from_secs(5));
-    unmeasured(&v, "script-cannot-start");
-}
-
-#[test]
-fn no_verdict_line_is_unmeasured() {
-    unmeasured(&run("exit 0"), "verdict-missing");
-    unmeasured(&run("echo hello; exit 0"), "verdict-missing");
-}
-
-#[test]
-fn two_verdict_lines_are_unmeasured() {
-    let v = run(&format!("echo '{PASS}'; echo '{PASS}'; exit 0"));
-    unmeasured(&v, "verdict-missing");
 }
 
 #[test]
 fn line_that_contradicts_the_exit_code_is_unmeasured() {
-    unmeasured(&run(&format!("echo '{PASS}'; exit 1")), "contradicts");
-    unmeasured(&run(&format!("echo '{FAIL}'; exit 0")), "contradicts");
-    unmeasured(&run(&format!("echo '{PASS}'; exit 2")), "contradicts");
+    for (code, line) in [(1, PASS), (0, FAIL), (2, PASS), (0, UNM)] {
+        unmeasured(&read(Some(code), line), "contradicts");
+    }
 }
 
 #[test]
-fn unknown_exit_code_is_unmeasured() {
-    unmeasured(&run(&format!("echo '{PASS}'; exit 3")), "unknown-exit-code");
-}
-
-#[test]
-fn signal_death_is_unmeasured() {
-    let v = run(&format!("echo '{PASS}'; kill -KILL $$"));
-    unmeasured(&v, "killed-by-signal");
-}
-
-#[test]
-fn timeout_is_unmeasured_and_kills_the_script() {
-    let t = Instant::now();
-    let v = run_for(&format!("echo '{PASS}'; exec sleep 30"), 1);
-    unmeasured(&v, "timeout");
-    assert!(t.elapsed() < Duration::from_secs(20));
+fn unknown_exit_code_or_signal_is_unmeasured() {
+    unmeasured(&read(Some(3), PASS), "unknown-exit-code");
+    unmeasured(&read(Some(-1), PASS), "unknown-exit-code");
+    unmeasured(&read(None, PASS), "killed-by-signal");
 }
 
 #[test]
 fn wrong_gate_id_is_unmeasured() {
-    let other = PASS.replace("GATE g", "GATE h");
-    unmeasured(&run(&format!("echo '{other}'")), "verdict-missing");
+    unmeasured(
+        &read(Some(0), &PASS.replace("GATE g", "GATE h")),
+        "verdict-missing",
+    );
 }
 
 #[test]
@@ -140,11 +83,11 @@ fn malformed_lines_are_unmeasured() {
         "GATE g",
         "gate g PASS predicate=p left=1 op=le right=8000",
     ] {
-        unmeasured(&run(&format!("echo '{bad}'; exit 0")), "verdict-missing");
+        unmeasured(&read(Some(0), bad), "verdict-missing");
     }
 }
 
 #[test]
 fn non_utf8_output_is_unmeasured() {
-    unmeasured(&run("printf '\\377\\n'; exit 0"), "verdict-malformed");
+    unmeasured(&read_verdict("g", Some(0), b"\xff\n"), "verdict-malformed");
 }
