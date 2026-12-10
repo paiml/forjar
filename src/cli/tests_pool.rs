@@ -87,7 +87,7 @@ fn duplicate_seat_id_is_validation_and_prints_nothing() {
 struct BadReader;
 impl Read for BadReader {
     fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
-        Err(Error::new(ErrorKind::Other, "disk gone"))
+        Err(Error::other("disk gone"))
     }
 }
 

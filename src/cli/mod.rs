@@ -219,7 +219,7 @@ pub(crate) mod plugin;
 mod plugin_run;
 mod policy_coverage;
 mod policy_install;
-pub(crate) mod pool;
+pub mod pool;
 mod preservation_check;
 mod print_helpers;
 mod print_withhold;
