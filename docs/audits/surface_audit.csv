@@ -112,6 +112,7 @@ cli,command,plugin,yes,yes
 cli,command,policy,yes,yes
 cli,command,policy-coverage,yes,yes
 cli,command,policy-install,yes,yes
+cli,command,pool,yes,yes
 cli,command,preservation,yes,yes
 cli,command,privilege-analysis,yes,yes
 cli,command,promote,yes,yes
@@ -186,6 +187,7 @@ cli,subcommand,plugin list,yes,yes
 cli,subcommand,plugin remove,yes,yes
 cli,subcommand,plugin run,yes,yes
 cli,subcommand,plugin verify,yes,yes
+cli,subcommand,pool plan,yes,yes
 cli,subcommand,rules coverage,yes,yes
 cli,subcommand,rules serve,yes,yes
 cli,subcommand,rules validate,yes,yes
