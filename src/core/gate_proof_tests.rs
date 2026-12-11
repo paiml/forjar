@@ -38,7 +38,6 @@ fn only_a_fail_for_the_named_predicate_counts() {
 
 #[test]
 fn a_typo_a_missing_tool_or_a_green_run_does_not_count() {
-    // Exit 127 is "command not found"; exit 1 with no verdict line is UNMEASURED.
     let typo = red(Some(127), "");
     let missing = red(Some(1), "bash: bashrs: command not found\n");
     let green = red(Some(0), "GATE g PASS predicate=p left=1 op=eq right=1\n");
@@ -73,10 +72,10 @@ fn a_changed_byte_in_any_field_changes_the_digest() {
         |b| b.falsifier_diff.push('x'),
         |b| b.green_log.push('x'),
         |b| b.red_log.push('x'),
-        |b| drop(b.tools.insert("zzz".into(), "1".into())),
-        |b| drop(b.tools.insert("forjar".into(), "ab".into())),
-        |b| drop(b.cases.insert(Case::Pass, Outcome::Fail)),
-        |b| drop(b.cases.remove(&Case::Falsifier)),
+        |b| _ = b.tools.insert("zzz".into(), "1".into()),
+        |b| _ = b.tools.insert("forjar".into(), "ab".into()),
+        |b| _ = b.cases.insert(Case::Pass, Outcome::Fail),
+        |b| _ = b.cases.remove(&Case::Falsifier),
     ];
     for mutate in mutations {
         let mut b = base();
@@ -86,9 +85,16 @@ fn a_changed_byte_in_any_field_changes_the_digest() {
 }
 
 #[test]
+fn a_moved_boundary_changes_the_digest() {
+    let (mut a, mut b) = (base(), base());
+    (a.gate, a.predicate) = ("ab".into(), "c".into());
+    (b.gate, b.predicate) = ("a".into(), "bc".into());
+    assert_ne!(a.digest(), b.digest());
+}
+
+#[test]
 fn the_encoding_is_deterministic() {
     let mut b = base();
-    // Same content, tools inserted in the other order.
     b.tools = tools(&[("bashrs", "bb"), ("forjar", "aa")]);
     assert_eq!(base().canonical(), b.canonical());
     assert_eq!(base().digest(), b.digest());

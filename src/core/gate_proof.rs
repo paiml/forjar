@@ -1,10 +1,7 @@
-//! `gate prove`, slice 1: the proof bundle, its digest and the red-cause check.
-
 use std::collections::BTreeMap;
 
 use crate::core::gate_run::{Outcome, Verdict};
 
-/// The four hermetic cases a proof must carry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Case {
     Pass,
@@ -13,7 +10,6 @@ pub enum Case {
     Falsifier,
 }
 
-/// Each case and the outcome it must produce. The falsifier is a planted defect, so it must go red.
 pub const EXPECTED: [(Case, Outcome); 4] = [
     (Case::Pass, Outcome::Pass),
     (Case::Fail, Outcome::Fail),
@@ -42,7 +38,6 @@ pub struct Bundle {
     pub cases: BTreeMap<Case, Outcome>,
 }
 
-/// The red run counts only if it failed for `predicate`.
 pub fn check_red(predicate: &str, red: &Verdict) -> Result<(), Refusal> {
     if red.outcome != Outcome::Fail {
         return Err(Refusal::RedNotFail);
@@ -87,7 +82,6 @@ impl Bundle {
         out
     }
 
-    /// BLAKE3 of the canonical encoding, hex.
     pub fn digest(&self) -> String {
         blake3::hash(&self.canonical()).to_hex().to_string()
     }
