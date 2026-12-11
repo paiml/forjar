@@ -14,6 +14,7 @@ pub mod ephemeral;
 pub mod error;
 pub mod executor;
 pub mod gate_run;
+pub mod gate_score;
 pub mod gitenv;
 pub mod host_metrics;
 pub mod inode_pressure;
@@ -74,6 +75,8 @@ pub mod strutil;
 pub mod task;
 #[cfg(test)]
 mod tests_gate_run;
+#[cfg(test)]
+mod tests_gate_score;
 #[cfg(test)]
 mod tests_webhook_http;
 #[cfg(test)]
