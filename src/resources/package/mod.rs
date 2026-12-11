@@ -5,6 +5,7 @@ use crate::core::shell_escape::sh_squote;
 use crate::core::types::Resource;
 
 pub mod cargo;
+mod cargo_pin;
 
 use cargo::apply_cargo_present;
 

@@ -6,6 +6,7 @@
 use crate::core::shell_escape::sh_squote;
 use crate::core::types::Resource;
 
+use super::cargo_pin::{pin_readback_fn, pin_sites};
 use super::{parse_cargo_features, per_package_query, per_package_script};
 
 /// FJ-51: Cargo binary cache — skip recompilation when cached binary exists.
@@ -172,6 +173,7 @@ pub(crate) fn apply_cargo_present(resource: &Resource) -> String {
          _CARGO_BIN=\"${{CARGO_HOME:-$HOME/.cargo}}/bin\"\n\
          _CRATES_TOML=\"${{CARGO_HOME:-$HOME/.cargo}}/.crates.toml\"\n\
          {install_fns}\n\
+         {pin_fn}\n\
          # TELL CARGO WHAT WE INSTALLED (forjar#320).\n\
          #\n\
          # `cargo install --root $_STAGING` writes its registry entry to\n\
@@ -258,7 +260,8 @@ pub(crate) fn apply_cargo_present(resource: &Resource) -> String {
          {}",
         installs.join("\n"),
         path_prelude = path_prelude(),
-        install_fns = crate::core::shell_install::atomic_install_dir_fn()
+        install_fns = crate::core::shell_install::atomic_install_dir_fn(),
+        pin_fn = pin_readback_fn()
     )
 }
 
@@ -344,6 +347,7 @@ fn cargo_cached_install(pkg: &str, version: Option<&str>) -> String {
     } else {
         format!("+{}", features.join(","))
     };
+    let (hit_verify, staged_verify, installed_verify) = pin_sites(version);
     format!(
         "{resolve}_CACHE_KEY=\"{crate_name}-{ver_tag}{cache_suffix}-$(uname -m)\"\n\
          _CACHE_DIR=\"${{FORJAR_CACHE_DIR:-$HOME/.forjar/cache/cargo}}/$_CACHE_KEY\"\n\
@@ -352,6 +356,7 @@ fn cargo_cached_install(pkg: &str, version: Option<&str>) -> String {
             ls \"$_CACHE_DIR/bin/\"* >/dev/null 2>&1 && \\\n\
             [ -f \"$_CACHE_DIR/.crates.toml\" ]; then\n\
            _fj_install_bins \"$_CACHE_DIR/bin\" \"$_CARGO_BIN\"\n\
+           {hit_verify}\n\
            _fj_register \"$_CACHE_DIR/.crates.toml\"\n\
            echo \"forjar: cache-hit {crate_name} [$_CACHE_KEY]\"\n\
          else\n\
@@ -363,12 +368,14 @@ fn cargo_cached_install(pkg: &str, version: Option<&str>) -> String {
              rm -rf \"$_STAGING\"\n\
              exit 1\n\
            fi\n\
+           {staged_verify}\n\
            if [ -z \"${{{nc_var}:-}}\" ]; then\n\
              mkdir -p \"$_CACHE_DIR\"\n\
              cp -a \"$_STAGING/bin\" \"$_CACHE_DIR/\"\n\
              cp -f \"$_STAGING/.crates.toml\" \"$_CACHE_DIR/.crates.toml\" 2>/dev/null || true\n\
            fi\n\
            _fj_install_bins \"$_STAGING/bin\" \"$_CARGO_BIN\"\n\
+           {installed_verify}\n\
            _fj_register \"$_STAGING/.crates.toml\"\n\
            rm -rf \"$_STAGING\"\n\
            echo \"forjar: cached {crate_name} [$_CACHE_KEY]\"\n\
