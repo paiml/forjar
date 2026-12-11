@@ -80,7 +80,7 @@ fn classify_destroy(resource: &Resource) -> Reversibility {
         ResourceType::SqsQueue => Reversibility::Irreversible,
         ResourceType::LambdaFunction => Reversibility::Irreversible,
         ResourceType::LambdaUrl => Reversibility::Irreversible,
-        ResourceType::Gate => Reversibility::Reversible,
+        ResourceType::Gate | ResourceType::Action => Reversibility::Reversible,
         ResourceType::AmiBake => Reversibility::Irreversible,
         ResourceType::IamRole => Reversibility::Reversible,
         ResourceType::Function => Reversibility::Reversible,

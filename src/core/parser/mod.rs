@@ -14,6 +14,7 @@ mod nas_archive_validate;
 mod overlay_interface_validate;
 mod unknown_policy;
 pub use unknown_policy::rejects_unknown;
+mod action_validate;
 mod ami_bake_validate;
 mod cloud_instance_validate;
 mod cron_network_validate;
@@ -34,6 +35,8 @@ mod sqs_queue_validate;
 pub(crate) mod unknown_fields;
 mod validation;
 
+#[cfg(test)]
+mod tests_action_validate;
 #[cfg(test)]
 mod tests_ami_bake_validate;
 #[cfg(test)]
@@ -223,6 +226,9 @@ pub fn validate_config(config: &ForjarConfig) -> Vec<ValidationError> {
         resource_types::validate_resource_type(id, resource, &mut errors);
         check_sudo_inference(id, resource, config, &mut errors);
     }
+
+    // #1923: an action must be guarded by at least one gate in depends_on.
+    action_validate::validate_action_guards(config, &mut errors);
 
     // FJ-035 QUORUM MUST-1: overlay addresses must be injective across all
     // present overlay_interface resources (plan-time duplicate-IP rejection).

@@ -88,6 +88,8 @@ pub enum ResourceType {
     LogSink,
     /// A check that measures and reports a verdict; not a convergence resource.
     Gate,
+    /// #1923: a work step that changes something; must be guarded by a gate.
+    Action,
 }
 
 impl fmt::Display for ResourceType {
@@ -129,6 +131,7 @@ impl fmt::Display for ResourceType {
             Self::ServiceIdentity => write!(f, "service_identity"),
             Self::LogSink => write!(f, "log_sink"),
             Self::Gate => write!(f, "gate"),
+            Self::Action => write!(f, "action"),
         }
     }
 }
@@ -273,6 +276,7 @@ mod tests {
             (ResourceType::ServiceIdentity, "service_identity"),
             (ResourceType::LogSink, "log_sink"),
             (ResourceType::Gate, "gate"),
+            (ResourceType::Action, "action"),
         ];
         for (variant, expected) in &cases {
             assert_eq!(variant.to_string(), *expected);

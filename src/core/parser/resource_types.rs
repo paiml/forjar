@@ -75,6 +75,9 @@ pub(super) fn validate_resource_type(
         ResourceType::LambdaFunction => validate_lambda_function(id, resource, errors),
         ResourceType::LambdaUrl => validate_lambda_url(id, resource, errors),
         ResourceType::Gate => super::gate_validate::validate_gate(id, resource, errors),
+        // The guard needs the whole config to see what `depends_on` names, so
+        // it runs from `validate_config` (action_validate::validate_action_guards).
+        ResourceType::Action => {}
         ResourceType::AmiBake => validate_ami_bake(id, resource, errors),
         ResourceType::Ec2SpotSeat => validate_ec2_spot_seat(id, resource, errors),
     }

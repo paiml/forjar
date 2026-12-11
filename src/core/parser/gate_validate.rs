@@ -125,17 +125,21 @@ pub(super) fn validate_gate(id: &str, r: &Resource, errors: &mut Vec<ValidationE
 }
 
 /// `plan`, `apply` and `drift` refuse a config holding a gate: the kind runs
-/// from a later release step, and skipping it would read as converged.
+/// from a later release step, and skipping it would read as converged. Actions
+/// (#1923) share the rule: their runner lands in a later slice.
 pub fn refuse_unrun_gates(config: &ForjarConfig) -> Result<(), ForjarError> {
     match config
         .resources
         .iter()
-        .find(|(_, r)| r.resource_type == ResourceType::Gate)
+        .find(|(_, r)| matches!(r.resource_type, ResourceType::Gate | ResourceType::Action))
     {
-        Some((id, _)) => Err(ForjarError::validation(format!(
-            "resource '{id}' (gate): the gate kind runs from a later release step; \
-             plan, apply and drift refuse it until then"
-        ))),
+        Some((id, r)) => {
+            let kind = &r.resource_type;
+            Err(ForjarError::validation(format!(
+                "resource '{id}' ({kind}): the {kind} kind runs from a later release step; \
+                 plan, apply and drift refuse it until then"
+            )))
+        }
         None => Ok(()),
     }
 }

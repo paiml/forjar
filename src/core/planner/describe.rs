@@ -62,7 +62,8 @@ pub(super) fn describe_action(
             | ResourceType::Workflow
             | ResourceType::ServiceIdentity
             | ResourceType::LogSink
-            | ResourceType::Ec2SpotSeat => format!("{resource_id}: create"),
+            | ResourceType::Ec2SpotSeat
+            | ResourceType::Action => format!("{resource_id}: create"),
         },
         PlanAction::Update => format!("{resource_id}: update (state changed)"),
         PlanAction::Destroy => format!("{resource_id}: destroy"),

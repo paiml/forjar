@@ -74,6 +74,8 @@ fn classify_create(rtype: &ResourceType) -> ProofObligation {
         ResourceType::LogSink => ProofObligation::Idempotent,
         // Launch adopts by client token, caps refuse, teardown reads back 0: idempotent.
         ResourceType::Ec2SpotSeat => ProofObligation::Idempotent,
+        // A work step changes something and reports no verdict: assume the worst.
+        ResourceType::Action => ProofObligation::Destructive,
         // Convergent: repeated passes drive coverage toward the declared
         // threshold; the invariant is verified coverage, not a byte-identical
         // transfer set.
@@ -125,6 +127,8 @@ fn classify_destroy(rtype: &ResourceType) -> ProofObligation {
         ResourceType::ServiceIdentity => ProofObligation::Destructive,
         ResourceType::LogSink => ProofObligation::Destructive,
         ResourceType::Ec2SpotSeat => ProofObligation::Destructive,
+        // Destroying the declaration deletes nothing it did; the work is already done.
+        ResourceType::Action => ProofObligation::Idempotent,
         ResourceType::OverlayInterface
         | ResourceType::DiskBudget
         | ResourceType::BackupSync
