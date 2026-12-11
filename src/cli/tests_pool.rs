@@ -193,3 +193,141 @@ fn each_flag_lands_in_its_own_field() {
         (11, 22, 33, 44, 55)
     );
 }
+
+// ---- #1906: flag mapping, clamp and idle flag through the reader/writer entry ----
+
+/// Plan `json` under the caps parsed from `flags` (the real clap path) and return the printed actions.
+fn plan_with(flags: &[&str], json: &str) -> Vec<serde_json::Value> {
+    let caps = caps_of(flags);
+    let mut out = Vec::new();
+    run_plan(&caps, json.as_bytes(), &mut out).unwrap();
+    lines(&String::from_utf8(out).unwrap())
+}
+
+fn three_caps(ms: u32, pl: u32, lt: u32) -> Vec<String> {
+    [
+        "--max-seats",
+        &ms.to_string(),
+        "--max-seats-per-labels",
+        &pl.to_string(),
+        "--max-launch-per-tick",
+        &lt.to_string(),
+    ]
+    .map(String::from)
+    .to_vec()
+}
+
+/// `other` busy seats of another label set and `same` busy seats of label `l`, plus a deep queue for `l`.
+fn pool_json(other: u32, same: u32) -> String {
+    let seat = |i: String, l: &str| {
+        format!(r#"{{"id":"{i}","labels":"{l}","state":"busy","age_secs":1,"idle_secs":0}}"#)
+    };
+    let seats: Vec<String> = (0..other)
+        .map(|i| seat(format!("o{i}"), "o"))
+        .chain((0..same).map(|i| seat(format!("s{i}"), "l")))
+        .collect();
+    format!(
+        r#"{{"queue":[{{"labels":"l","queued":100,"oldest_age_secs":0}}],"seats":[{}]}}"#,
+        seats.join(",")
+    )
+}
+
+/// Launch count printed for one scenario (0 when no launch line is printed).
+fn launched(flags: &[String], other: u32, same: u32) -> u64 {
+    let f: Vec<&str> = flags.iter().map(String::as_str).collect();
+    plan_with(&f, &pool_json(other, same))
+        .iter()
+        .filter(|v| v["action"] == "launch")
+        .map(|v| v["count"].as_u64().unwrap())
+        .sum()
+}
+
+#[test]
+fn all_six_assignments_of_the_three_caps_print_the_documented_launch_counts() {
+    let perms = [
+        (5, 6, 7),
+        (5, 7, 6),
+        (6, 5, 7),
+        (6, 7, 5),
+        (7, 5, 6),
+        (7, 6, 5),
+    ];
+    let scenarios: Vec<(u32, u32)> = [0, 1, 3, 5]
+        .iter()
+        .flat_map(|&o| [0, 1, 3, 5].map(|s| (o, s)))
+        .collect();
+    for (ms, pl, lt) in perms {
+        let flags = three_caps(ms, pl, lt);
+        let got: Vec<u64> = scenarios
+            .iter()
+            .map(|&(o, s)| launched(&flags, o, s))
+            .collect();
+        // Documented semantics: min(queued, label room, pool room, per-tick budget).
+        let want: Vec<u64> = scenarios
+            .iter()
+            .map(|&(o, s)| {
+                let label_room = pl.saturating_sub(s);
+                let pool_room = ms.saturating_sub(o + s);
+                100.min(label_room).min(pool_room).min(lt) as u64
+            })
+            .collect();
+        assert_eq!(got, want, "caps ({ms},{pl},{lt})");
+    }
+}
+
+#[test]
+fn max_age_above_the_hard_ttl_is_clamped_through_the_cli() {
+    let base = [
+        "--max-seats",
+        "9",
+        "--max-seats-per-labels",
+        "9",
+        "--max-launch-per-tick",
+        "9",
+    ];
+    let huge = (HARD_TTL_SECS * 4).to_string();
+    let flags: Vec<&str> = base
+        .iter()
+        .copied()
+        .chain(["--max-age-secs", huge.as_str()])
+        .collect();
+    let seat = |age: u64| {
+        format!(
+            r#"{{"queue":[],"seats":[{{"id":"b","labels":"l","state":"busy","age_secs":{age},"idle_secs":0}}]}}"#
+        )
+    };
+    let v = plan_with(&flags, &seat(HARD_TTL_SECS));
+    assert_eq!(
+        (v.len(), v[0]["action"].as_str()),
+        (1, Some("drain")),
+        "{v:?}"
+    );
+    assert!(plan_with(&flags, &seat(HARD_TTL_SECS - 1)).is_empty());
+}
+
+#[test]
+fn lower_idle_retire_value_retires_a_seat_the_default_keeps() {
+    let base = [
+        "--max-seats",
+        "9",
+        "--max-seats-per-labels",
+        "9",
+        "--max-launch-per-tick",
+        "9",
+    ];
+    let json = r#"{"queue":[],"seats":[{"id":"i","labels":"l","state":"idle","age_secs":10,"idle_secs":300}]}"#;
+    assert!(
+        plan_with(&base, json).is_empty(),
+        "default 600 keeps a 300 s idle seat"
+    );
+    let flags: Vec<&str> = base
+        .iter()
+        .copied()
+        .chain(["--idle-retire-secs", "100"])
+        .collect();
+    let v = plan_with(&flags, json);
+    assert_eq!(
+        (v.len(), v[0]["action"].as_str(), v[0]["seat"].as_str()),
+        (1, Some("retire"), Some("i"))
+    );
+}
