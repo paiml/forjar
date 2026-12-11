@@ -137,9 +137,16 @@ fn drain(mut r: impl std::io::Read) -> (Vec<u8>, bool) {
 }
 
 fn kill_group(pid: u32) {
-    use nix::sys::signal::Signal::SIGKILL;
-    if let Ok(raw @ 1..) = i32::try_from(pid) {
-        let _ = nix::sys::signal::killpg(nix::unistd::Pid::from_raw(raw), SIGKILL);
+    use nix::{
+        sys::signal::{killpg, Signal::SIGKILL},
+        unistd::{getpgrp, Pid},
+    };
+    let Ok(raw @ 2..) = i32::try_from(pid) else {
+        return;
+    };
+    let pgid = Pid::from_raw(raw);
+    if pgid != getpgrp() {
+        let _ = killpg(pgid, SIGKILL);
     }
 }
 
@@ -154,11 +161,11 @@ fn precheck(script: &Path) -> Option<&'static str> {
 
 /// Wait for the child; on timeout (or a wait error) kill its group and say why.
 fn wait_or_kill(child: &mut Child, timeout: Duration) -> Result<ExitStatus, &'static str> {
-    let deadline = Instant::now() + timeout;
+    let deadline = Instant::now().checked_add(timeout); // overflow: no deadline
     loop {
         match child.try_wait() {
             Ok(Some(st)) => return Ok(st),
-            Ok(None) if Instant::now() < deadline => {
+            Ok(None) if deadline.is_none_or(|d| Instant::now() < d) => {
                 std::thread::sleep(Duration::from_millis(5));
             }
             other => {
@@ -198,7 +205,12 @@ pub fn run_gate(id: &str, script: &Path, cwd: &Path, timeout: Duration) -> GateR
         return forjar_unmeasured(id, "verdict-unreadable");
     };
     let (tx, rx) = std::sync::mpsc::channel();
-    std::thread::spawn(move || tx.send(drain(out)).ok());
+    let reader = std::thread::Builder::new().spawn(move || tx.send(drain(out)).ok());
+    if reader.is_err() {
+        kill_group(child.id());
+        let _ = child.wait();
+        return forjar_unmeasured(id, "verdict-unreadable");
+    }
     let status = match wait_or_kill(&mut child, timeout) {
         Ok(st) => st,
         Err(reason) => return forjar_unmeasured(id, reason),

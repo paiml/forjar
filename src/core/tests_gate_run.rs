@@ -127,18 +127,36 @@ mod run {
         assert_eq!(r.verdict.line, line);
     }
 
+    /// Poll `f` every 20 ms for up to 5 s; `None` if it never returns `Some`.
+    fn poll<T>(mut f: impl FnMut() -> Option<T>) -> Option<T> {
+        let end = Instant::now() + Duration::from_secs(5);
+        loop {
+            let v = f();
+            if v.is_some() || Instant::now() >= end {
+                return v;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// Dead = no /proc entry, or state `Z` (zombie) / `X` (dead) in /proc/<pid>/stat.
     fn assert_dead(pidfile: &Path) {
-        std::thread::sleep(Duration::from_millis(100));
-        let pid = std::fs::read_to_string(pidfile).unwrap();
-        let stat = std::fs::read_to_string(format!("/proc/{}/stat", pid.trim()));
-        assert!(stat.iter().all(|s| s.contains(") Z ")), "{pid} alive");
+        let pid: u32 = poll(|| std::fs::read_to_string(pidfile).ok()?.trim().parse().ok())
+            .expect("pid file never written");
+        let dead = poll(
+            || match std::fs::read_to_string(format!("/proc/{pid}/stat")) {
+                Err(_) => Some(()),
+                Ok(s) => s.rsplit_once(") ")?.1.starts_with(['Z', 'X']).then_some(()),
+            },
+        );
+        assert!(dead.is_some(), "{pid} alive");
     }
 
     #[test]
     fn pass_script_missing_and_not_executable() {
         let d = tempfile::tempdir().unwrap();
         let ok = script(d.path(), "ok.sh", OK, 0o755);
-        let r = run(&ok, d.path(), LONG);
+        let r = run(&ok, d.path(), Duration::MAX);
         assert_eq!((r.reason, r.verdict.exit_code()), (None, 0), "{r:?}");
         let missing = run(&d.path().join("nope.sh"), d.path(), LONG);
         unmeasured_for(&missing, "script-missing");
