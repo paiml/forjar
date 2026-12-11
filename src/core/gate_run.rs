@@ -167,7 +167,10 @@ fn wait_or_kill(child: &mut Child, timeout: Duration) -> Result<ExitStatus, &'st
 /// Run gate `id`'s `script` in `cwd`; on `timeout` kill its group. Failures are UNMEASURED.
 pub fn run_gate(id: &str, script: &Path, cwd: &Path, timeout: Duration) -> GateRun {
     use std::os::unix::process::{CommandExt, ExitStatusExt};
-    let script = cwd.join(script);
+    // The child chdirs into `cwd` before exec: the program path must be absolute.
+    let Ok(script) = std::path::absolute(cwd.join(script)) else {
+        return forjar_unmeasured(id, "script-path-unresolvable");
+    };
     if let Some(reason) = precheck(&script) {
         return forjar_unmeasured(id, reason);
     }
