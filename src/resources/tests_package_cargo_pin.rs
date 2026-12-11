@@ -94,6 +94,50 @@ fn staged_readback_refuses_a_wrong_version() {
     assert!(!ok && err.contains("reports the pinned version"), "{err}");
 }
 
+/// Path install (`source:`) pinned to 3.48.0. The staged binary reports `staged`, the installed one `reported`.
+fn run_path_pinned(reported: &str, staged: &str) -> (bool, String) {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let fake_bin = root.join("fakebin");
+    std::fs::create_dir_all(&fake_bin).unwrap();
+    write_exec(
+        &fake_bin.join("cargo"),
+        &FAKE_INSTALL.replace("REPORTED", reported),
+    );
+    let cargo_home = root.join("cargo-home");
+    std::fs::create_dir_all(cargo_home.join("bin")).unwrap();
+    let mut r = make_apt_resource(&["pmat"]);
+    r.provider = Some("cargo".to_string());
+    r.version = Some("3.48.0".to_string());
+    r.source = Some("/src/pmat".to_string());
+    let out = std::process::Command::new("bash")
+        .arg("-c")
+        .arg(apply_script(&r))
+        .env("CARGO_HOME", &cargo_home)
+        .env("HOME", root)
+        .env("FAKE_STAGED", staged)
+        .env("PATH", format!("{}:/usr/bin:/bin", fake_bin.display()))
+        .output()
+        .unwrap();
+    (
+        out.status.success(),
+        String::from_utf8_lossy(&out.stderr).into_owned(),
+    )
+}
+
+#[test]
+fn path_install_readback_refuses_a_wrong_version() {
+    // Staged binary reports 3.47.1: refuse before anything is placed.
+    let (ok, err) = run_path_pinned("x 3.48.0", "x 3.47.1");
+    assert!(!ok && err.contains("reports the pinned version"), "{err}");
+    // Staged right, installed copy reports 3.47.1: refuse at the installed-side readback.
+    let (ok, err) = run_path_pinned("x 3.47.1", "x 3.48.0");
+    assert!(!ok && err.contains("reports the pinned version"), "{err}");
+    // Both report 3.48.0: converges.
+    let (ok, err) = run_path_pinned("x 3.48.0", "x 3.48.0");
+    assert!(ok, "{err}");
+}
+
 #[test]
 fn pinned_cargo_apply_with_readback_passes_purifier() {
     let s = pinned_apply(Some("3.48.0"));
