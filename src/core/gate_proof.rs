@@ -59,7 +59,6 @@ impl Bundle {
         Ok(())
     }
 
-    /// Strings as a u64 length then their bytes; maps as a u64 count then their entries.
     pub fn canonical(&self) -> Vec<u8> {
         let mut out = Vec::new();
         put(&mut out, &self.gate);

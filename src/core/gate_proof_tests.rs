@@ -3,6 +3,7 @@ use crate::core::gate_run::{read_verdict, Outcome};
 
 const RED: &str = "GATE g FAIL predicate=p left=1 op=eq right=2\n";
 const OTHER: &str = "GATE g FAIL predicate=other left=1 op=eq right=2\n";
+const PREFIX: &str = "GATE g FAIL predicate=p1 left=1 op=eq right=2\n";
 
 fn red(code: Option<i32>, stdout: &str) -> Verdict {
     read_verdict("g", code, stdout.as_bytes())
@@ -34,6 +35,10 @@ fn only_a_fail_for_the_named_predicate_counts() {
         check_red("p", &red(Some(1), OTHER)),
         Err(Refusal::CauseMismatch)
     );
+    assert_eq!(
+        check_red("p", &red(Some(1), PREFIX)),
+        Err(Refusal::CauseMismatch)
+    );
 }
 
 #[test]
@@ -56,8 +61,10 @@ fn every_case_must_be_present_with_its_expected_outcome() {
     }
     let mut b = base();
     b.cases.insert(Case::Falsifier, Outcome::Pass);
-    let refused = Err(Refusal::CaseNotProven(Case::Falsifier));
-    assert_eq!(b.check_cases(), refused);
+    assert_eq!(
+        b.check_cases(),
+        Err(Refusal::CaseNotProven(Case::Falsifier))
+    );
 }
 
 #[test]
