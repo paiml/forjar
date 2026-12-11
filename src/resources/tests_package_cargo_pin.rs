@@ -1,11 +1,5 @@
-//! A cargo package with a pinned `version:` converges only when the binary it
-//! installed reports that version. Exit 0 from `cargo install` is not the
-//! observable: a binary that reports another version must fail the apply, and
-//! the crates registry must not record a version the binary does not report.
-//!
-//! The script is run for real under `bash`, on the cache-hit path, which
-//! installs a binary without a compile. The cache entry's binary is the thing
-//! under test: it reports whatever the test says it reports.
+//! A pinned cargo `version:` converges only when the binary it installed reports
+//! that version. The generated script runs under `bash`: cache hit and fresh install.
 
 use super::package::*;
 use super::tests_package::make_apt_resource;
@@ -14,6 +8,15 @@ use std::path::{Path, PathBuf};
 
 const PIN_REGISTRY: &str =
     "[v1]\n\"pmat 3.48.0 (registry+https://github.com/rust-lang/crates.io-index)\" = [\"pmat\"]\n";
+
+/// Fake `cargo install --root DIR`: DIR/bin/pmat reports REPORTED and is registered.
+const FAKE_INSTALL: &str = r#"#!/bin/sh
+root=; while [ $# -gt 0 ]; do [ "$1" = --root ] && root=$2; shift; done
+[ -n "$root" ] || exit 0
+mkdir -p "$root/bin"
+printf '#!/bin/sh\necho "REPORTED"\n' > "$root/bin/pmat"; chmod +x "$root/bin/pmat"
+printf '[v1]\n"pmat 3.48.0 (registry+https://github.com/rust-lang/crates.io-index)" = ["pmat"]\n' > "$root/.crates.toml"
+"#;
 
 fn pinned_apply(version: Option<&str>) -> String {
     let mut r = make_apt_resource(&["pmat"]);
@@ -27,24 +30,22 @@ fn write_exec(path: &Path, body: &str) {
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
 }
 
-/// Run the pinned apply under `bash` with a cache entry for `pmat 3.48.0` whose
-/// binary reports `reported`. Returns (succeeded, stderr, CARGO_HOME). The
-/// `TempDir` is returned too: dropping it deletes the CARGO_HOME under test.
-fn apply_from_cache(reported: &str) -> (bool, String, PathBuf, tempfile::TempDir) {
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().to_path_buf();
-    let root = root.as_path();
-    let cache = root.join("cache");
-    let entry = cache.join(format!("pmat-3.48.0-{}", std::env::consts::ARCH));
-    std::fs::create_dir_all(entry.join("bin")).unwrap();
-    write_exec(
-        &entry.join("bin").join("pmat"),
-        &format!("#!/bin/sh\necho '{reported}'\n"),
-    );
-    std::fs::write(entry.join(".crates.toml"), PIN_REGISTRY).unwrap();
+/// Apply the pinned script under `bash` in `root`. `cache` seeds an entry whose
+/// binary reports it (None: no entry). Returns (succeeded, stderr, CARGO_HOME).
+fn run_pinned(root: &Path, cache: Option<&str>, cargo: &str) -> (bool, String, PathBuf) {
+    let cache_dir = root.join("cache");
+    if let Some(reported) = cache {
+        let entry = cache_dir.join(format!("pmat-3.48.0-{}", std::env::consts::ARCH));
+        std::fs::create_dir_all(entry.join("bin")).unwrap();
+        write_exec(
+            &entry.join("bin/pmat"),
+            &format!("#!/bin/sh\necho '{reported}'\n"),
+        );
+        std::fs::write(entry.join(".crates.toml"), PIN_REGISTRY).unwrap();
+    }
     let fake_bin = root.join("fakebin");
     std::fs::create_dir_all(&fake_bin).unwrap();
-    write_exec(&fake_bin.join("cargo"), "#!/bin/sh\nexit 0\n");
+    write_exec(&fake_bin.join("cargo"), cargo);
     // rustup creates $CARGO_HOME/bin on a real host; the install does not.
     let cargo_home = root.join("cargo-home");
     std::fs::create_dir_all(cargo_home.join("bin")).unwrap();
@@ -53,7 +54,7 @@ fn apply_from_cache(reported: &str) -> (bool, String, PathBuf, tempfile::TempDir
         .arg(pinned_apply(Some("3.48.0")))
         .env_remove("FORJAR_NO_CARGO_CACHE")
         .env("CARGO_HOME", &cargo_home)
-        .env("FORJAR_CACHE_DIR", &cache)
+        .env("FORJAR_CACHE_DIR", &cache_dir)
         .env("HOME", root)
         .env("PATH", format!("{}:/usr/bin:/bin", fake_bin.display()))
         .output()
@@ -62,8 +63,25 @@ fn apply_from_cache(reported: &str) -> (bool, String, PathBuf, tempfile::TempDir
         out.status.success(),
         String::from_utf8_lossy(&out.stderr).into_owned(),
         cargo_home,
-        dir,
     )
+}
+
+/// Cache hit: the seeded binary reports `reported`.
+fn apply_from_cache(reported: &str) -> (bool, String, PathBuf, tempfile::TempDir) {
+    let dir = tempfile::tempdir().unwrap();
+    let (ok, err, home) = run_pinned(dir.path(), Some(reported), "#!/bin/sh\nexit 0\n");
+    (ok, err, home, dir)
+}
+
+/// Cache miss: the fresh install writes a binary that reports `reported`.
+fn apply_fresh(reported: &str) -> (bool, String, PathBuf, tempfile::TempDir) {
+    let dir = tempfile::tempdir().unwrap();
+    let (ok, err, home) = run_pinned(
+        dir.path(),
+        None,
+        &FAKE_INSTALL.replace("REPORTED", reported),
+    );
+    (ok, err, home, dir)
 }
 
 /// RED before the fix: the apply exited 0 over a binary that reports 3.47.1.
@@ -74,7 +92,7 @@ fn pin_readback_refuses_a_binary_that_reports_another_version() {
     assert!(err.contains("reports the pinned version 3.48.0"), "{err}");
     assert!(
         !cargo_home.join(".crates.toml").exists(),
-        "the registry must not record 3.48.0 for a binary that reports 3.47.1"
+        "registry recorded 3.48.0"
     );
 }
 
@@ -87,8 +105,28 @@ fn pin_readback_converges_when_the_binary_reports_the_pin() {
     assert!(cargo_home.join(".crates.toml").exists());
 }
 
-/// The pin must match as a whole token of the first output line: a pre-release,
-/// build-metadata, longer or superset token, or a pin named on line 2, is refused.
+/// Cache miss: a fresh install whose binary reports 3.47.1 is refused before caching or registering.
+#[test]
+fn fresh_install_refuses_a_binary_that_reports_another_version() {
+    let (ok, err, cargo_home, _dir) = apply_fresh("pmat 3.47.1");
+    assert!(!ok, "fresh install converged over 3.47.1: {err}");
+    assert!(err.contains("reports the pinned version 3.48.0"), "{err}");
+    assert!(
+        !cargo_home.join(".crates.toml").exists(),
+        "registry recorded 3.48.0"
+    );
+}
+
+/// Cache miss: a fresh install whose binary reports the pin converges and registers.
+#[test]
+fn fresh_install_converges_when_the_binary_reports_the_pin() {
+    let (ok, err, cargo_home, _dir) = apply_fresh("pmat 3.48.0");
+    assert!(ok, "{err}");
+    assert!(cargo_home.join("bin").join("pmat").exists());
+    assert!(cargo_home.join(".crates.toml").exists());
+}
+
+/// The pin must match as a whole token of the first output line.
 #[test]
 fn pin_readback_matches_the_pin_as_a_whole_token() {
     for (reported, accept) in [
@@ -118,8 +156,7 @@ fn unpinned_cargo_apply_has_no_pin_readback() {
     assert!(!s.contains("_fj_verify_pin \"$"), "{s}");
 }
 
-/// The readback is part of the generated script, so it must pass the purifier
-/// like every other line the executor runs.
+/// The readback is part of the generated script, so it must pass the purifier.
 #[test]
 fn pinned_cargo_apply_with_readback_passes_purifier() {
     let s = pinned_apply(Some("3.48.0"));
