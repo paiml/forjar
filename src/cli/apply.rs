@@ -213,7 +213,6 @@ pub(crate) fn cmd_apply_scoped(
     let drift_repaired = super::apply_drift::repaired(&observed_drift, &results);
 
     save_apply_reports(state_dir, &results);
-    // M23c: each host's metric file, on every apply that ran, failed ones included.
     super::apply_output::write_host_metric_files(&config, &results, &observed_drift);
 
     // GH-376: record the generation AFTER the host converged, so it pairs the

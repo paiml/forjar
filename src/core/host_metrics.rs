@@ -19,6 +19,7 @@ pub struct HostMetrics {
 
 impl HostMetrics {
     /// The metrics one apply leaves for one host. A failed apply keeps `prev_success`, the last success stamp on disk.
+    #[allow(clippy::too_many_arguments)]
     pub fn from_apply(
         host: &str,
         converged: u32,
