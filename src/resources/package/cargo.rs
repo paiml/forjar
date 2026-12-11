@@ -112,6 +112,36 @@ pub(crate) fn path_prelude() -> &'static str {
      esac"
 }
 
+/// `_fj_verify_pin <run_dir> <names_dir> <pin>`: read the installed binaries
+/// back before the install is recorded as converged.
+///
+/// `cargo install` exiting 0 is not evidence that the declared `version:` is
+/// on disk. The binary that lands can report another version (a poisoned cache
+/// entry, a stale staging dir), and the registry would then record a version
+/// the binary does not report. The rule mirrors the check script: at least one
+/// of the crate's binaries must report the pin, and a binary that reports
+/// nothing is skipped. Apply and check therefore cannot disagree.
+fn pin_readback_fn() -> &'static str {
+    r#"_fj_verify_pin() {
+  # $1 = directory the binaries are run from, $2 = directory that names them,
+  # $3 = the declared version.
+  _fjv_seen=0
+  for _fjv_src in "$2"/*; do
+    [ -f "$_fjv_src" ] || continue
+    _fjv_b=$(basename "$_fjv_src")
+    _fjv_v=$("$1/$_fjv_b" --version 2>/dev/null) || _fjv_v=""
+    if [ -z "$_fjv_v" ]; then
+      case "$_fjv_b" in cargo-*) _fjv_v=$("$1/$_fjv_b" "${_fjv_b#cargo-}" --version 2>/dev/null) || _fjv_v="" ;; esac
+    fi
+    [ -n "$_fjv_v" ] || continue
+    case "$_fjv_v" in *"$3"*) _fjv_seen=1 ;; esac
+  done
+  if [ "$_fjv_seen" = 1 ]; then return 0; fi
+  echo "ERROR: no binary in $1 reports the pinned version $3; refusing to converge" >&2
+  return 1
+}"#
+}
+
 pub(crate) fn apply_cargo_present(resource: &Resource) -> String {
     let packages = &resource.packages;
     let version = resource.version.as_deref();
@@ -172,6 +202,7 @@ pub(crate) fn apply_cargo_present(resource: &Resource) -> String {
          _CARGO_BIN=\"${{CARGO_HOME:-$HOME/.cargo}}/bin\"\n\
          _CRATES_TOML=\"${{CARGO_HOME:-$HOME/.cargo}}/.crates.toml\"\n\
          {install_fns}\n\
+         {pin_fn}\n\
          # TELL CARGO WHAT WE INSTALLED (forjar#320).\n\
          #\n\
          # `cargo install --root $_STAGING` writes its registry entry to\n\
@@ -258,7 +289,8 @@ pub(crate) fn apply_cargo_present(resource: &Resource) -> String {
          {}",
         installs.join("\n"),
         path_prelude = path_prelude(),
-        install_fns = crate::core::shell_install::atomic_install_dir_fn()
+        install_fns = crate::core::shell_install::atomic_install_dir_fn(),
+        pin_fn = pin_readback_fn()
     )
 }
 
@@ -344,6 +376,27 @@ fn cargo_cached_install(pkg: &str, version: Option<&str>) -> String {
     } else {
         format!("+{}", features.join(","))
     };
+    // Readback for a PINNED version (`_fj_verify_pin`). Each site sits where a
+    // failure cannot record the install: staged binaries are checked before
+    // they are cached, and installed copies before the registry is written.
+    // An unpinned crate declares no version to read back.
+    let (hit_verify, staged_verify, installed_verify) = match version {
+        Some(v) => {
+            let q = sh_squote(v);
+            (
+                format!(
+                    "if ! _fj_verify_pin \"$_CARGO_BIN\" \"$_CACHE_DIR/bin\" {q}; then\nrm -rf \"$_CACHE_DIR\"\necho 'HINT: removed the cache entry; re-run to rebuild' >&2\nexit 1\nfi"
+                ),
+                format!(
+                    "if ! _fj_verify_pin \"$_STAGING/bin\" \"$_STAGING/bin\" {q}; then\nrm -rf \"$_STAGING\"\nexit 1\nfi"
+                ),
+                format!(
+                    "if ! _fj_verify_pin \"$_CARGO_BIN\" \"$_STAGING/bin\" {q}; then\nrm -rf \"$_STAGING\"\nexit 1\nfi"
+                ),
+            )
+        }
+        None => (String::new(), String::new(), String::new()),
+    };
     format!(
         "{resolve}_CACHE_KEY=\"{crate_name}-{ver_tag}{cache_suffix}-$(uname -m)\"\n\
          _CACHE_DIR=\"${{FORJAR_CACHE_DIR:-$HOME/.forjar/cache/cargo}}/$_CACHE_KEY\"\n\
@@ -352,6 +405,7 @@ fn cargo_cached_install(pkg: &str, version: Option<&str>) -> String {
             ls \"$_CACHE_DIR/bin/\"* >/dev/null 2>&1 && \\\n\
             [ -f \"$_CACHE_DIR/.crates.toml\" ]; then\n\
            _fj_install_bins \"$_CACHE_DIR/bin\" \"$_CARGO_BIN\"\n\
+           {hit_verify}\n\
            _fj_register \"$_CACHE_DIR/.crates.toml\"\n\
            echo \"forjar: cache-hit {crate_name} [$_CACHE_KEY]\"\n\
          else\n\
@@ -363,12 +417,14 @@ fn cargo_cached_install(pkg: &str, version: Option<&str>) -> String {
              rm -rf \"$_STAGING\"\n\
              exit 1\n\
            fi\n\
+           {staged_verify}\n\
            if [ -z \"${{{nc_var}:-}}\" ]; then\n\
              mkdir -p \"$_CACHE_DIR\"\n\
              cp -a \"$_STAGING/bin\" \"$_CACHE_DIR/\"\n\
              cp -f \"$_STAGING/.crates.toml\" \"$_CACHE_DIR/.crates.toml\" 2>/dev/null || true\n\
            fi\n\
            _fj_install_bins \"$_STAGING/bin\" \"$_CARGO_BIN\"\n\
+           {installed_verify}\n\
            _fj_register \"$_STAGING/.crates.toml\"\n\
            rm -rf \"$_STAGING\"\n\
            echo \"forjar: cached {crate_name} [$_CACHE_KEY]\"\n\
