@@ -2,14 +2,8 @@
 
 use crate::core::shell_escape::sh_squote;
 
-/// `_fj_verify_pin <run_dir> <names_dir> <pin>`: read the installed binaries
-/// back before the install is recorded as converged.
-///
-/// `cargo install` exiting 0 is not evidence that the declared `version:` is
-/// on disk, so an exact pin is read back before the install is recorded. This
-/// readback is intentionally STRICTER than the check script (package_check.rs,
-/// a substring match): whole token, first line only. A prerelease or
-/// build-suffixed binary is refused at apply, so apply and check can disagree.
+/// `_fj_verify_pin <run_dir> <names_dir> <pin>`: refuses unless a binary reports the pin
+/// as a whole token of its first line. STRICTER than package_check.rs (substring), by design.
 pub(super) fn pin_readback_fn() -> &'static str {
     r#"_fj_verify_pin() {
   # $1 = directory the binaries are run from, $2 = directory that names them,
@@ -33,8 +27,7 @@ pub(super) fn pin_readback_fn() -> &'static str {
 }"#
 }
 
-/// True only for a plain `MAJOR.MINOR.PATCH` pin. Requirements (`3.48`, `^3.48.0`,
-/// `*`) and prerelease or build forms are not read back, as before this fix.
+/// Exact `MAJOR.MINOR.PATCH` only; requirements (`3.48`, `^3.48.0`, `*`) are not read back.
 fn is_exact_pin(v: &str) -> bool {
     let p: Vec<&str> = v.split('.').collect();
     p.len() == 3
@@ -70,33 +63,25 @@ mod tests {
     use std::os::unix::fs::PermissionsExt;
 
     #[test]
-    fn only_a_plain_major_minor_patch_is_an_exact_pin() {
-        for (v, exact) in [
-            ("3.48.0", true),
-            ("3.48", false),
-            ("^3.48.0", false),
-            ("*", false),
-            ("", false),
-            ("3.48.0-rc.1", false),
-        ] {
-            assert_eq!(is_exact_pin(v), exact, "{v:?}");
+    fn exact_pin_shape_and_empty_pin_fail_closed() {
+        assert!(is_exact_pin("3.48.0"));
+        for v in ["3.48", "^3.48.0", "*", "", "3.48.0-rc.1"] {
+            assert!(!is_exact_pin(v), "{v:?}");
         }
-    }
-
-    #[test]
-    fn empty_pin_refuses_even_when_the_binary_prints_only_spaces() {
-        let dir = tempfile::tempdir().unwrap();
-        let bin = dir.path().join("pmat");
+        assert!(pin_sites(None).0.is_empty() && pin_sites(Some("3.48")).0.is_empty());
+        assert!(!pin_sites(Some("3.48.0")).0.is_empty());
+        // An empty pin refuses even when the binary prints only spaces.
+        let d = tempfile::tempdir().unwrap();
+        let bin = d.path().join("pmat");
         std::fs::write(&bin, "#!/bin/sh\necho '   '\n").unwrap();
         std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
         let script = format!("{}\n_fj_verify_pin \"$1\" \"$1\" ''", pin_readback_fn());
-        let st = std::process::Command::new("sh")
-            .arg("-c")
-            .arg(script)
-            .arg("sh")
-            .arg(dir.path())
+        let ok = std::process::Command::new("sh")
+            .args(["-c", &script, "sh"])
+            .arg(d.path())
             .status()
-            .unwrap();
-        assert!(!st.success());
+            .unwrap()
+            .success();
+        assert!(!ok);
     }
 }
