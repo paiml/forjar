@@ -3,6 +3,10 @@
 //! Fail closed: everything except a well-formed verdict line that agrees with
 //! the exit code is UNMEASURED. A gate that could not decide never reads as PASS.
 
+use std::path::Path;
+use std::process::{Child, ExitStatus};
+use std::time::{Duration, Instant};
+
 /// The three verdicts; the exit code of `forjar` follows `exit_code`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Outcome {
@@ -94,7 +98,7 @@ pub fn read_verdict(id: &str, code: Option<i32>, stdout: &[u8]) -> Verdict {
 }
 
 const STDOUT_CAP: usize = 64 * 1024;
-const DRAIN_GRACE: std::time::Duration = std::time::Duration::from_secs(2);
+const DRAIN_GRACE: Duration = Duration::from_secs(2);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GateRun {
@@ -121,53 +125,41 @@ fn drain(mut r: impl std::io::Read) -> (Vec<u8>, bool) {
     let (mut keep, mut over, mut buf) = (Vec::new(), false, [0u8; 8192]);
     loop {
         match r.read(&mut buf) {
-            Ok(0) => break,
-            Ok(n) => {
-                let room = STDOUT_CAP - keep.len();
-                keep.extend_from_slice(&buf[..n.min(room)]);
-                over |= n > room;
-            }
             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
-            Err(_) => break,
+            Ok(0) | Err(_) => break,
+            Ok(n) => {
+                over |= n > STDOUT_CAP - keep.len();
+                keep.extend_from_slice(&buf[..n.min(STDOUT_CAP - keep.len())]);
+            }
         }
     }
     (keep, over)
 }
 
 fn kill_group(pid: u32) {
-    #[cfg(unix)]
-    if let Ok(raw) = i32::try_from(pid) {
-        if raw > 0 {
-            let _ = nix::sys::signal::killpg(
-                nix::unistd::Pid::from_raw(raw),
-                nix::sys::signal::Signal::SIGKILL,
-            );
-        }
+    use nix::sys::signal::Signal::SIGKILL;
+    if let Ok(raw @ 1..) = i32::try_from(pid) {
+        let _ = nix::sys::signal::killpg(nix::unistd::Pid::from_raw(raw), SIGKILL);
     }
 }
 
-fn precheck(script: &std::path::Path) -> Option<&'static str> {
+fn precheck(script: &Path) -> Option<&'static str> {
     use std::os::unix::fs::PermissionsExt;
     match std::fs::metadata(script) {
         Err(e) => Some(spawn_reason(e.kind())),
-        Ok(m) if !m.is_file() || m.permissions().mode() & 0o111 == 0 => {
-            Some("script-not-executable")
-        }
-        Ok(_) => None,
+        Ok(m) if m.is_file() && m.permissions().mode() & 0o111 != 0 => None,
+        Ok(_) => Some("script-not-executable"),
     }
 }
 
 /// Wait for the child; on timeout (or a wait error) kill its group and say why.
-fn wait_or_kill(
-    child: &mut std::process::Child,
-    timeout: std::time::Duration,
-) -> Result<std::process::ExitStatus, &'static str> {
-    let deadline = std::time::Instant::now() + timeout;
+fn wait_or_kill(child: &mut Child, timeout: Duration) -> Result<ExitStatus, &'static str> {
+    let deadline = Instant::now() + timeout;
     loop {
         match child.try_wait() {
             Ok(Some(st)) => return Ok(st),
-            Ok(None) if std::time::Instant::now() < deadline => {
-                std::thread::sleep(std::time::Duration::from_millis(5));
+            Ok(None) if Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(5));
             }
             other => {
                 kill_group(child.id());
@@ -182,14 +174,8 @@ fn wait_or_kill(
     }
 }
 
-/// Run gate `id`'s committed `script` by its shebang in `cwd`; on `timeout` kill
-/// its process group. Every failure to measure is UNMEASURED.
-pub fn run_gate(
-    id: &str,
-    script: &std::path::Path,
-    cwd: &std::path::Path,
-    timeout: std::time::Duration,
-) -> GateRun {
+/// Run gate `id`'s `script` in `cwd`; on `timeout` kill its group. Failures are UNMEASURED.
+pub fn run_gate(id: &str, script: &Path, cwd: &Path, timeout: Duration) -> GateRun {
     use std::os::unix::process::{CommandExt, ExitStatusExt};
     use std::process::Stdio;
     let script = cwd.join(script);
@@ -212,16 +198,12 @@ pub fn run_gate(
         return forjar_unmeasured(id, "verdict-unreadable");
     };
     let (tx, rx) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        let _ = tx.send(drain(out));
-    });
+    std::thread::spawn(move || tx.send(drain(out)).ok());
     let status = match wait_or_kill(&mut child, timeout) {
         Ok(st) => st,
-        Err(reason) => {
-            let _ = rx.recv_timeout(DRAIN_GRACE);
-            return forjar_unmeasured(id, reason);
-        }
+        Err(reason) => return forjar_unmeasured(id, reason),
     };
+    kill_group(child.id());
     if status.signal().is_some() {
         return forjar_unmeasured(id, "script-signalled");
     }

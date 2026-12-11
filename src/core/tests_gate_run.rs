@@ -127,6 +127,13 @@ mod run {
         assert_eq!(r.verdict.line, line);
     }
 
+    fn assert_dead(pidfile: &Path) {
+        std::thread::sleep(Duration::from_millis(100));
+        let pid = std::fs::read_to_string(pidfile).unwrap();
+        let stat = std::fs::read_to_string(format!("/proc/{}/stat", pid.trim()));
+        assert!(stat.iter().all(|s| s.contains(") Z ")), "{pid} alive");
+    }
+
     #[test]
     fn pass_script_missing_and_not_executable() {
         let d = tempfile::tempdir().unwrap();
@@ -142,10 +149,20 @@ mod run {
     #[test]
     fn timeout_kills_the_script() {
         let d = tempfile::tempdir().unwrap();
-        let s = script(d.path(), "t.sh", "sleep 25", 0o755);
+        let s = script(d.path(), "t.sh", "sleep 9 & echo $! > pid; sleep 25", 0o755);
         let t0 = Instant::now();
         let r = run(&s, d.path(), Duration::from_millis(500));
         assert!(t0.elapsed() < Duration::from_secs(15), "{:?}", t0.elapsed());
         unmeasured_for(&r, "run-timeout");
+        assert_dead(&d.path().join("pid"));
+    }
+
+    #[test]
+    fn backgrounded_child_dies_with_the_run() {
+        let d = tempfile::tempdir().unwrap();
+        let body = format!("sleep 9 & echo $! > pid; {OK}");
+        let r = run(&script(d.path(), "bg.sh", &body, 0o755), d.path(), LONG);
+        assert_eq!((r.reason, r.verdict.exit_code()), (None, 0), "{r:?}");
+        assert_dead(&d.path().join("pid"));
     }
 }
