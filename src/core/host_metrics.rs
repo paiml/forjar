@@ -1,8 +1,8 @@
 //! M23b (USF 12a, section 4f): per-host forjar metric files and the thresholds they will be checked against.
 //!
-//! This module renders one host's Prometheus-text metric file (`forjar_<host>.prom`). Writing that file by atomic
-//! rename on plan or apply is not wired yet (follow-up work). When it is, a metric file that cannot be written must
-//! be an error (never silence). No listening port, no daemon.
+//! This module renders one host's Prometheus-text metric file (`forjar_<host>.prom`) and writes it by atomic rename.
+//! Apply writes it when `policy.metrics_dir` is set (M23c). A write that fails is reported on stderr and the apply
+//! exit code is unchanged. No listening port, no daemon.
 
 use std::path::{Path, PathBuf};
 
@@ -15,6 +15,30 @@ pub struct HostMetrics {
     pub drift_found: u32,
     pub resources_changed: u32,
     pub last_success_unix: u64,
+}
+
+impl HostMetrics {
+    /// The metrics one apply leaves for one host. A failed apply keeps `prev_success`, the last success stamp on disk.
+    #[allow(clippy::too_many_arguments)]
+    pub fn from_apply(
+        host: &str,
+        converged: u32,
+        failed: u32,
+        duration_s: f64,
+        drift_found: u32,
+        now_unix: u64,
+        prev_success: u64,
+    ) -> Self {
+        let ok = failed == 0;
+        Self {
+            host: host.into(),
+            last_apply_ok: ok,
+            apply_duration_s: duration_s,
+            drift_found,
+            resources_changed: converged,
+            last_success_unix: if ok { now_unix } else { prev_success },
+        }
+    }
 }
 
 /// Thresholds for a host's metrics. No config reads them yet; plan, apply and `forjar check` do not check them (follow-up work).
@@ -44,6 +68,21 @@ pub fn valid_host(h: &str) -> bool {
         && h.len() <= 253
         && h.chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+}
+
+/// The last-success stamp in `dir`'s `forjar_<host>.prom`; 0 when there is none, it cannot be read, or the label is refused.
+pub fn last_success_of(dir: &Path, host: &str) -> u64 {
+    if !valid_host(host) {
+        return 0;
+    }
+    std::fs::read_to_string(dir.join(format!("forjar_{host}.prom")))
+        .ok()
+        .and_then(|t| {
+            t.lines()
+                .find(|l| l.starts_with("forjar_last_success_timestamp_seconds{"))
+                .and_then(|l| l.rsplit(' ').next()?.parse().ok())
+        })
+        .unwrap_or(0)
 }
 
 /// Write `forjar_<host>.prom` under `dir` by temp file + rename. Returns the final path.
@@ -151,6 +190,26 @@ forjar_last_success_timestamp_seconds{host=\"intel\"} 1764576000\n";
         std::fs::write(&f, "x").unwrap();
         assert!(write_metric_file(&f.join("sub"), &host(1.0, true, 0)).is_err());
         let _ = std::fs::remove_file(&f);
+    }
+
+    #[test]
+    fn from_apply_maps_counts_and_keeps_the_last_success_on_failure() {
+        let ok = HostMetrics::from_apply("intel", 3, 0, 42.5, 2, 1764576000, 1);
+        assert!(ok.last_apply_ok && ok.resources_changed == 3 && ok.drift_found == 2);
+        assert!(ok.apply_duration_s == 42.5 && ok.last_success_unix == 1764576000);
+        let bad = HostMetrics::from_apply("intel", 1, 1, 9.0, 0, 1764576000, 1700000000);
+        assert!(!bad.last_apply_ok);
+        assert_eq!(bad.last_success_unix, 1700000000);
+    }
+
+    #[test]
+    fn last_success_is_read_back_and_refused_for_a_hostile_label() {
+        let d = dir("prev");
+        write_metric_file(&d, &host(1.0, true, 0)).unwrap();
+        assert_eq!(last_success_of(&d, "intel"), 1764576000);
+        assert_eq!(last_success_of(&d, "absent"), 0);
+        assert_eq!(last_success_of(&d, "a/../b"), 0);
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]
