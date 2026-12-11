@@ -95,26 +95,26 @@ fn non_utf8_output_is_unmeasured() {
 mod run {
     use super::super::gate_run::{run_gate, GateRun};
     use std::os::unix::fs::PermissionsExt;
-    use std::path::{Path, PathBuf};
+    use std::path::Path;
     use std::time::{Duration, Instant};
 
     const OK: &str = "echo 'GATE g PASS predicate=p left=1 op=le right=2'";
     const LONG: Duration = Duration::from_secs(60);
-    fn script(dir: &Path, name: &str, body: &str, mode: u32) -> PathBuf {
-        let p = dir.join(name);
+    const TREE: &str = "sleep 9 & echo $! > pid; ";
+    const BIG: &str = "head -c 70000 /dev/zero";
+    const KILL: &str = "kill -9 $$";
+    const CONTRA: &str = "GATE g UNMEASURED reason=verdict-contradicts-exit-code step=-";
+    /// Write and run script `name`; ETXTBSY (a sibling fork holds it) retries here.
+    fn go(d: &Path, name: &str, body: &str, mode: u32, t: Duration) -> GateRun {
+        let p = d.join(name);
         std::fs::write(&p, format!("#!/bin/sh\n{body}\n")).unwrap();
         std::fs::set_permissions(&p, std::fs::Permissions::from_mode(mode)).unwrap();
-        p
-    }
-    /// ETXTBSY (a sibling fork holds the script open) retries here, not in product code.
-    fn run(p: &Path, cwd: &Path, t: Duration) -> GateRun {
-        let mut r = run_gate("g", p, cwd, t);
+        let mut r = run_gate("g", &p, d, t);
         for _ in 0..20 {
-            if r.reason != Some("verdict-unreadable") {
-                break;
+            if r.reason == Some("verdict-unreadable") {
+                std::thread::sleep(Duration::from_millis(50));
+                r = run_gate("g", &p, d, t);
             }
-            std::thread::sleep(Duration::from_millis(50));
-            r = run_gate("g", p, cwd, t);
         }
         r
     }
@@ -123,56 +123,59 @@ mod run {
         let line = format!("GATE g UNMEASURED reason={want} step=-");
         assert_eq!(r.verdict.line, line);
     }
-    /// Poll `f` every 20 ms for up to 5 s; `None` if it never returns `Some`.
     fn poll<T>(mut f: impl FnMut() -> Option<T>) -> Option<T> {
-        let end = Instant::now() + Duration::from_secs(5);
-        loop {
+        (0..250).find_map(|_| {
             let v = f();
-            if v.is_some() || Instant::now() >= end {
-                return v;
-            }
             std::thread::sleep(Duration::from_millis(20));
-        }
+            v
+        })
     }
-    /// Dead =no /proc entry, or state `Z` (zombie) / `X` (dead) in /proc/<pid>/stat.
+    /// Dead = no /proc entry, or state `Z`/`X` in /proc/<pid>/stat.
     fn assert_dead(pidfile: &Path) {
         let pid: u32 = poll(|| std::fs::read_to_string(pidfile).ok()?.trim().parse().ok())
             .expect("pid file never written");
-        let dead = poll(
-            || match std::fs::read_to_string(format!("/proc/{pid}/stat")) {
-                Err(_) => Some(()),
-                Ok(s) => s.rsplit_once(") ")?.1.starts_with(['Z', 'X']).then_some(()),
-            },
-        );
+        let stat = format!("/proc/{pid}/stat");
+        let dead = poll(|| match std::fs::read_to_string(&stat) {
+            Err(_) => Some(()),
+            Ok(s) => s.rsplit_once(") ")?.1.starts_with(['Z', 'X']).then_some(()),
+        });
         assert!(dead.is_some(), "{pid} alive");
     }
     #[test]
     fn pass_script_missing_and_not_executable() {
         let d = tempfile::tempdir().unwrap();
-        let ok = script(d.path(), "ok.sh", OK, 0o755);
-        let r = run(&ok, d.path(), Duration::MAX);
+        let r = go(d.path(), "ok.sh", OK, 0o755, Duration::MAX);
         assert_eq!((r.reason, r.verdict.exit_code()), (None, 0), "{r:?}");
-        let missing = run(&d.path().join("nope.sh"), d.path(), LONG);
-        unmeasured_for(&missing, "script-missing");
-        let nx = script(d.path(), "nx.sh", OK, 0o644);
-        unmeasured_for(&run(&nx, d.path(), LONG), "script-not-executable");
+        let miss = run_gate("g", &d.path().join("nope.sh"), d.path(), LONG);
+        unmeasured_for(&miss, "script-missing");
+        let nx = go(d.path(), "nx.sh", OK, 0o644, LONG);
+        unmeasured_for(&nx, "script-not-executable");
     }
     #[test]
     fn timeout_kills_the_script() {
         let d = tempfile::tempdir().unwrap();
-        let s = script(d.path(), "t.sh", "sleep 9 & echo $! > pid; sleep 25", 0o755);
         let t0 = Instant::now();
-        let r = run(&s, d.path(), Duration::from_millis(500));
-        assert!(t0.elapsed() < Duration::from_secs(15), "{:?}", t0.elapsed());
+        let half = Duration::from_millis(500);
+        let r = go(d.path(), "t.sh", &format!("{TREE}sleep 25"), 0o755, half);
         unmeasured_for(&r, "run-timeout");
+        assert!(t0.elapsed() < Duration::from_secs(15), "{:?}", t0.elapsed());
         assert_dead(&d.path().join("pid"));
     }
     #[test]
     fn backgrounded_child_dies_with_the_run() {
         let d = tempfile::tempdir().unwrap();
-        let body = format!("sleep 9 & echo $! > pid; {OK}");
-        let r = run(&script(d.path(), "bg.sh", &body, 0o755), d.path(), LONG);
+        let r = go(d.path(), "bg.sh", &format!("{TREE}{OK}"), 0o755, LONG);
         assert_eq!((r.reason, r.verdict.exit_code()), (None, 0), "{r:?}");
         assert_dead(&d.path().join("pid"));
+    }
+    #[test]
+    fn pass_line_with_a_failing_exit_or_no_exit_is_unmeasured() {
+        let d = tempfile::tempdir().unwrap();
+        let nz = go(d.path(), "nz.sh", &format!("{OK}; exit 1"), 0o755, LONG);
+        assert_eq!(nz.verdict.line, CONTRA);
+        let sig = go(d.path(), "sig.sh", &format!("{OK}; {KILL}"), 0o755, LONG);
+        unmeasured_for(&sig, "script-signalled");
+        let big = go(d.path(), "big.sh", &format!("{OK}; {BIG}"), 0o755, LONG);
+        unmeasured_for(&big, "verdict-unreadable");
     }
 }
