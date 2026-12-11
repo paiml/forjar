@@ -87,6 +87,30 @@ fn pin_readback_converges_when_the_binary_reports_the_pin() {
     assert!(cargo_home.join(".crates.toml").exists());
 }
 
+/// The pin must match as a whole token of the first output line: a pre-release,
+/// build-metadata, longer or superset token, or a pin named on line 2, is refused.
+#[test]
+fn pin_readback_matches_the_pin_as_a_whole_token() {
+    for (reported, accept) in [
+        ("x 3.48.0-rc.1", false),
+        ("x 3.48.0+build.5", false),
+        ("x 3.48.01", false),
+        ("x 13.48.0", false),
+        ("x 3.47.1\nbuilt against 3.48.0", false),
+        ("x 3.48.0", true),
+        ("x v3.48.0", true),
+    ] {
+        let (ok, err, _, _dir) = apply_from_cache(reported);
+        assert_eq!(ok, accept, "{reported:?}: {err}");
+        if !accept {
+            assert!(
+                err.contains("reports the pinned version 3.48.0"),
+                "{reported:?}: {err}"
+            );
+        }
+    }
+}
+
 /// An unpinned crate declares no version to read back, so it gets no readback.
 #[test]
 fn unpinned_cargo_apply_has_no_pin_readback() {

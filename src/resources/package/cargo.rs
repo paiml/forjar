@@ -134,7 +134,9 @@ fn pin_readback_fn() -> &'static str {
       case "$_fjv_b" in cargo-*) _fjv_v=$("$1/$_fjv_b" "${_fjv_b#cargo-}" --version 2>/dev/null) || _fjv_v="" ;; esac
     fi
     [ -n "$_fjv_v" ] || continue
-    case "$_fjv_v" in *"$3"*) _fjv_seen=1 ;; esac
+    # Whole token on the first line only: "3.48.0-rc.1", "3.48.01" and a pin named on line 2 do not match.
+    _fjv_l=" $(printf '%s\n' "$_fjv_v" | head -n 1 | tr -s ' \t' ' ') "
+    case "$_fjv_l" in *" $3 "*|*" v$3 "*) _fjv_seen=1 ;; esac
   done
   if [ "$_fjv_seen" = 1 ]; then return 0; fi
   echo "ERROR: no binary in $1 reports the pinned version $3; refusing to converge" >&2
