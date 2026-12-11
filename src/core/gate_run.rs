@@ -3,6 +3,10 @@
 //! Fail closed: everything except a well-formed verdict line that agrees with
 //! the exit code is UNMEASURED. A gate that could not decide never reads as PASS.
 
+use std::path::Path;
+use std::process::{Child, ChildStdout, ExitStatus, Stdio};
+use std::time::{Duration, Instant};
+
 /// The three verdicts; the exit code of `forjar` follows `exit_code`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Outcome {
@@ -90,5 +94,113 @@ pub fn read_verdict(id: &str, code: Option<i32>, stdout: &[u8]) -> Verdict {
         },
         Some(_) => Verdict::unmeasured(id, "verdict-contradicts-exit-code"),
         None => Verdict::unmeasured(id, "verdict-missing-or-malformed"),
+    }
+}
+
+const STDOUT_CAP: usize = 64 * 1024;
+const DRAIN_GRACE: Duration = Duration::from_secs(2);
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GateRun {
+    pub verdict: Verdict,
+    pub reason: Option<&'static str>,
+}
+fn forjar_unmeasured(id: &str, reason: &'static str) -> GateRun {
+    GateRun {
+        verdict: Verdict::unmeasured(id, reason),
+        reason: Some(reason),
+    }
+}
+fn spawn_reason(kind: std::io::ErrorKind) -> &'static str {
+    match kind {
+        std::io::ErrorKind::NotFound => "script-missing",
+        std::io::ErrorKind::PermissionDenied => "script-not-executable",
+        _ => "verdict-unreadable",
+    }
+}
+fn drain(mut r: impl std::io::Read) -> (Vec<u8>, bool) {
+    let (mut keep, mut over, mut buf) = (Vec::new(), false, [0u8; 8192]);
+    loop {
+        match r.read(&mut buf) {
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Ok(0) | Err(_) => break,
+            Ok(n) => {
+                over |= n > STDOUT_CAP - keep.len();
+                keep.extend_from_slice(&buf[..n.min(STDOUT_CAP - keep.len())]);
+            }
+        }
+    }
+    (keep, over)
+}
+fn kill_group(child: &mut Child) {
+    if let Ok(raw @ 2..) = i32::try_from(child.id()) {
+        let pgid = nix::unistd::Pid::from_raw(raw);
+        if pgid != nix::unistd::getpgrp() {
+            let _ = nix::sys::signal::killpg(pgid, nix::sys::signal::Signal::SIGKILL);
+        }
+    }
+    let _ = child.wait();
+}
+fn precheck(script: &Path) -> Option<&'static str> {
+    use std::os::unix::fs::PermissionsExt;
+    match std::fs::metadata(script) {
+        Err(e) => Some(spawn_reason(e.kind())),
+        Ok(m) if m.is_file() && m.permissions().mode() & 0o111 != 0 => None,
+        Ok(_) => Some("script-not-executable"),
+    }
+}
+/// Wait for the child; on timeout (or a wait error) kill its group and say why.
+fn wait_or_kill(child: &mut Child, timeout: Duration) -> Result<ExitStatus, &'static str> {
+    let deadline = Instant::now().checked_add(timeout); // overflow: no deadline
+    let why = loop {
+        match child.try_wait() {
+            Ok(Some(st)) => return Ok(st),
+            Ok(None) if deadline.is_none_or(|d| Instant::now() < d) => {}
+            Ok(None) => break "run-timeout",
+            Err(_) => break "verdict-unreadable",
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    kill_group(child);
+    Err(why)
+}
+
+/// Run gate `id`'s `script` in `cwd`; on `timeout` kill its group. Failures are UNMEASURED.
+pub fn run_gate(id: &str, script: &Path, cwd: &Path, timeout: Duration) -> GateRun {
+    use std::os::unix::process::{CommandExt, ExitStatusExt};
+    let script = cwd.join(script);
+    if let Some(reason) = precheck(&script) {
+        return forjar_unmeasured(id, reason);
+    }
+    let spawned = std::process::Command::new(&script)
+        .current_dir(cwd)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .process_group(0)
+        .spawn();
+    let mut child = match spawned {
+        Ok(c) => c,
+        Err(e) => return forjar_unmeasured(id, spawn_reason(e.kind())),
+    };
+    let (tx, rx) = std::sync::mpsc::channel();
+    let reader =
+        |out: ChildStdout| std::thread::Builder::new().spawn(move || tx.send(drain(out)).ok());
+    if !matches!(child.stdout.take().map(reader), Some(Ok(_))) {
+        kill_group(&mut child);
+        return forjar_unmeasured(id, "verdict-unreadable");
+    }
+    let status = match wait_or_kill(&mut child, timeout) {
+        Ok(st) => st,
+        Err(reason) => return forjar_unmeasured(id, reason),
+    };
+    kill_group(&mut child);
+    if status.signal().is_some() {
+        return forjar_unmeasured(id, "script-signalled");
+    }
+    match rx.recv_timeout(DRAIN_GRACE) {
+        Ok((bytes, false)) => GateRun {
+            verdict: read_verdict(id, status.code(), &bytes),
+            reason: None,
+        },
+        _ => forjar_unmeasured(id, "verdict-unreadable"),
     }
 }
