@@ -91,3 +91,61 @@ fn malformed_lines_are_unmeasured() {
 fn non_utf8_output_is_unmeasured() {
     unmeasured(&read_verdict("g", Some(0), b"\xff\n"), "verdict-malformed");
 }
+
+mod run {
+    use super::super::gate_run::{run_gate, GateRun};
+    use std::os::unix::fs::PermissionsExt;
+    use std::path::{Path, PathBuf};
+    use std::time::{Duration, Instant};
+
+    const OK: &str = "echo 'GATE g PASS predicate=p left=1 op=le right=2'";
+    const LONG: Duration = Duration::from_secs(60);
+
+    fn script(dir: &Path, name: &str, body: &str, mode: u32) -> PathBuf {
+        let p = dir.join(name);
+        std::fs::write(&p, format!("#!/bin/sh\n{body}\n")).unwrap();
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(mode)).unwrap();
+        p
+    }
+
+    /// ETXTBSY (a sibling fork holds the script open) retries here, not in product code.
+    fn run(p: &Path, cwd: &Path, t: Duration) -> GateRun {
+        let mut r = run_gate("g", p, cwd, t);
+        for _ in 0..20 {
+            if r.reason != Some("verdict-unreadable") {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+            r = run_gate("g", p, cwd, t);
+        }
+        r
+    }
+
+    fn unmeasured_for(r: &GateRun, want: &str) {
+        assert_eq!(r.reason, Some(want), "{r:?}");
+        let line = format!("GATE g UNMEASURED reason={want} step=-");
+        assert_eq!(r.verdict.line, line);
+    }
+
+    #[test]
+    fn pass_script_missing_and_not_executable() {
+        let d = tempfile::tempdir().unwrap();
+        let ok = script(d.path(), "ok.sh", OK, 0o755);
+        let r = run(&ok, d.path(), LONG);
+        assert_eq!((r.reason, r.verdict.exit_code()), (None, 0), "{r:?}");
+        let missing = run(&d.path().join("nope.sh"), d.path(), LONG);
+        unmeasured_for(&missing, "script-missing");
+        let nx = script(d.path(), "nx.sh", OK, 0o644);
+        unmeasured_for(&run(&nx, d.path(), LONG), "script-not-executable");
+    }
+
+    #[test]
+    fn timeout_kills_the_script() {
+        let d = tempfile::tempdir().unwrap();
+        let s = script(d.path(), "t.sh", "sleep 25", 0o755);
+        let t0 = Instant::now();
+        let r = run(&s, d.path(), Duration::from_millis(500));
+        assert!(t0.elapsed() < Duration::from_secs(15), "{:?}", t0.elapsed());
+        unmeasured_for(&r, "run-timeout");
+    }
+}
