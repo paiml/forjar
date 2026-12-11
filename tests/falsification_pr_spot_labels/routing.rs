@@ -101,6 +101,129 @@ pub(crate) fn matrix_options(j: &serde_yaml_ng::Mapping, k: &str) -> Result<Vec<
     Ok(out)
 }
 
+/// Advance past a single-quoted GitHub Actions string literal starting at `b[start] == b'\''`.
+/// Returns the index immediately after the closing quote, or `Err` if unterminated.
+fn scan_quoted(b: &[u8], start: usize, s: &str) -> Result<usize, String> {
+    let mut i = start + 1;
+    while i < b.len() {
+        if b[i] == b'\'' {
+            if i + 1 < b.len() && b[i + 1] == b'\'' {
+                i += 2;
+                continue;
+            }
+            return Ok(i + 1);
+        }
+        i += 1;
+    }
+    Err(format!(
+        "unterminated single quote in runs-on expression: {s}"
+    ))
+}
+
+fn push_non_empty<'a>(out: &mut Vec<&'a str>, seg: &'a str, s: &str) -> Result<(), String> {
+    let part = seg.trim();
+    if part.is_empty() {
+        return Err(format!("empty operand in runs-on expression: {s}"));
+    }
+    out.push(part);
+    Ok(())
+}
+
+/// Split `s` on a 2-byte top-level operator (`||` or `&&`), respecting single-quoted
+/// literals (`'...'`, with `''` escapes) and parentheses `(...)`. Fails closed on
+/// unbalanced quotes/parens or empty operands.
+fn split_top_level<'a>(s: &'a str, op: &[u8; 2]) -> Result<Vec<&'a str>, String> {
+    let b = s.as_bytes();
+    let mut out = Vec::new();
+    let mut start = 0usize;
+    let mut i = 0usize;
+    let mut depth = 0usize;
+    while i < b.len() {
+        match b[i] {
+            b'\'' => {
+                i = scan_quoted(b, i, s)?;
+                continue;
+            }
+            b'(' => depth += 1,
+            b')' => {
+                depth = depth
+                    .checked_sub(1)
+                    .ok_or_else(|| format!("unbalanced ')' in runs-on expression: {s}"))?;
+            }
+            c if depth == 0 && b.get(i..i + 2) == Some(op.as_slice()) && c == op[0] => {
+                push_non_empty(&mut out, &s[start..i], s)?;
+                i += 2;
+                start = i;
+                continue;
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    if depth != 0 {
+        return Err(format!("unbalanced '(' in runs-on expression: {s}"));
+    }
+    push_non_empty(&mut out, &s[start..], s)?;
+    Ok(out)
+}
+
+fn parse_fromjson_literal(part: &str, expr: &str) -> Result<Value, String> {
+    let t = part.trim();
+    if !t
+        .get(..10)
+        .is_some_and(|p| p.eq_ignore_ascii_case("fromjson('"))
+        || !t.ends_with("')")
+    {
+        return Err(format!(
+            "runs-on expression branch is not a literal fromJSON('[...]') call: {expr}"
+        ));
+    }
+    let inner = &t[10..t.len() - 2];
+    if inner.contains('\'') {
+        return Err(format!(
+            "runs-on fromJSON literal contains quote outside array: {expr}"
+        ));
+    }
+    let list: Vec<String> = serde_json::from_str(inner)
+        .map_err(|e| format!("runs-on fromJSON literal is not a list of strings ({e}): {expr}"))?;
+    if list.is_empty() {
+        return Err(format!("runs-on fromJSON literal list is empty: {expr}"));
+    }
+    Ok(Value::Sequence(
+        list.into_iter().map(Value::String).collect(),
+    ))
+}
+
+/// Every literal `fromJSON('[...]')` branch in a `runs-on` expression of the form
+/// `${{ [<cond> &&] fromJSON('[...]') [|| [<cond> &&] fromJSON('[...]')]... }}`.
+/// Fails closed if anything appears outside `${{ ... }}`, if quotes/parens are
+/// unbalanced, if any `||`-branch's final `&&`-part is not a bare literal
+/// `fromJSON('[...]')` call, or if any earlier condition part contains `fromJSON(`.
+pub(crate) fn fromjson_branches(expr: &str) -> Result<Vec<Value>, String> {
+    let trimmed = expr.trim();
+    if !trimmed.starts_with("${{") || !trimmed.ends_with("}}") {
+        return Err(format!("runs-on expression cannot be resolved: {expr}"));
+    }
+    let inner = trimmed[3..trimmed.len() - 2].trim();
+    if inner.is_empty() || inner.contains("${{") || inner.contains("}}") {
+        return Err(format!("runs-on expression cannot be resolved: {expr}"));
+    }
+    let mut branches = Vec::new();
+    for term in split_top_level(inner, b"||")? {
+        let and_parts = split_top_level(term, b"&&")?;
+        let (conds, last) = and_parts.split_at(and_parts.len() - 1);
+        for c in conds {
+            if c.to_ascii_lowercase().contains("fromjson(") {
+                return Err(format!(
+                    "runs-on expression has fromJSON outside branch tail: {expr}"
+                ));
+            }
+        }
+        branches.push(parse_fromjson_literal(last[0], expr)?);
+    }
+    Ok(branches)
+}
+
 /// `runs-on` as a mapping: runner groups are refused outright (no workflow here uses one, and a
 /// group's membership cannot be read from this repository); `labels` alone is judged.
 pub(crate) fn reaches_spot(j: &serde_yaml_ng::Mapping, ro: &Value) -> Result<(), String> {
@@ -120,9 +243,10 @@ pub(crate) fn reaches_spot(j: &serde_yaml_ng::Mapping, ro: &Value) -> Result<(),
             }
         }
         Value::String(s) if s.contains("${{") => {
-            let k = ctx_ref(s, "matrix")
-                .ok_or_else(|| format!("runs-on expression cannot be resolved: {s}"))?;
-            matrix_options(j, k)?.iter().try_for_each(leaves_spot)
+            if let Some(k) = ctx_ref(s, "matrix") {
+                return matrix_options(j, k)?.iter().try_for_each(leaves_spot);
+            }
+            fromjson_branches(s)?.iter().try_for_each(leaves_spot)
         }
         other => leaves_spot(other),
     }
