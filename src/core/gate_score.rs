@@ -1,0 +1,106 @@
+//! Pure per-gate score (forjar#1924 slice 1). Each input is a credit in
+//! 0..=100, higher is better; the caller converts failure rates into credits.
+//! An input that is `None` or above 100 contributes 0 and is listed in
+//! `GateScore::not_measured`. It is never dropped.
+
+/// One scored input, in report order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Input {
+    MutationKill,
+    FalsifierStrength,
+    FlakeCredit,
+    UnmeasuredCredit,
+    RunTimeCredit,
+}
+
+/// Every input, in report order.
+pub const INPUTS: [Input; 5] = [
+    Input::MutationKill,
+    Input::FalsifierStrength,
+    Input::FlakeCredit,
+    Input::UnmeasuredCredit,
+    Input::RunTimeCredit,
+];
+
+impl Input {
+    /// Weight in points; the five weights sum to 100.
+    pub const fn weight(self) -> u32 {
+        match self {
+            Input::MutationKill => 45,
+            Input::FalsifierStrength => 20,
+            Input::FlakeCredit => 15,
+            Input::UnmeasuredCredit => 10,
+            Input::RunTimeCredit => 10,
+        }
+    }
+}
+
+/// The credit for each input. `None` means the input could not be read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GateInputs {
+    pub mutation_kill: Option<u32>,
+    pub falsifier_strength: Option<u32>,
+    pub flake_credit: Option<u32>,
+    pub unmeasured_credit: Option<u32>,
+    pub run_time_credit: Option<u32>,
+}
+
+impl GateInputs {
+    fn value(&self, input: Input) -> Option<u32> {
+        match input {
+            Input::MutationKill => self.mutation_kill,
+            Input::FalsifierStrength => self.falsifier_strength,
+            Input::FlakeCredit => self.flake_credit,
+            Input::UnmeasuredCredit => self.unmeasured_credit,
+            Input::RunTimeCredit => self.run_time_credit,
+        }
+    }
+}
+
+/// How one input entered the score.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InputScore {
+    pub input: Input,
+    pub weight: u32,
+    pub measured: bool,
+    /// The credit used in the score; 0 when unmeasured.
+    pub value: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GateScore {
+    /// 0..=100.
+    pub score: u32,
+    /// One row per input, in `INPUTS` order.
+    pub inputs: Vec<InputScore>,
+    /// The unmeasured inputs, in `INPUTS` order.
+    pub not_measured: Vec<Input>,
+}
+
+/// `sum(weight * credit) / 100`, with unmeasured inputs at 0.
+pub fn score(inputs: &GateInputs) -> GateScore {
+    let rows: Vec<InputScore> = INPUTS
+        .iter()
+        .map(|&input| {
+            let credit = inputs.value(input).filter(|v| *v <= 100);
+            let (measured, value) = (credit.is_some(), credit.unwrap_or(0));
+            InputScore {
+                input,
+                weight: input.weight(),
+                measured,
+                value,
+            }
+        })
+        .collect();
+    let weighted: u32 = rows.iter().map(|r| r.weight * r.value).sum();
+    let not_measured = rows
+        .iter()
+        .filter(|r| !r.measured)
+        .map(|r| r.input)
+        .collect();
+    GateScore {
+        score: weighted / 100,
+        inputs: rows,
+        not_measured,
+    }
+}
