@@ -19,7 +19,7 @@ fn type_cost(rt: &types::ResourceType) -> u32 {
         R::SqsQueue => 3,
         R::LambdaFunction => 3,
         R::LambdaUrl => 3,
-        R::Gate => 1,
+        R::Gate | R::Action => 1,
         R::AmiBake => 3,
         R::IamRole => 3,
         R::Function => 3,

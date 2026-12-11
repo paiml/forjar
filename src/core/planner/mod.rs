@@ -198,7 +198,8 @@ fn default_state(resource_type: &ResourceType) -> &'static str {
         | ResourceType::Workflow
         | ResourceType::ServiceIdentity
         | ResourceType::LogSink
-        | ResourceType::Ec2SpotSeat => "present",
+        | ResourceType::Ec2SpotSeat
+        | ResourceType::Action => "present",
     }
 }
 
