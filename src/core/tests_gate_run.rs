@@ -100,14 +100,12 @@ mod run {
 
     const OK: &str = "echo 'GATE g PASS predicate=p left=1 op=le right=2'";
     const LONG: Duration = Duration::from_secs(60);
-
     fn script(dir: &Path, name: &str, body: &str, mode: u32) -> PathBuf {
         let p = dir.join(name);
         std::fs::write(&p, format!("#!/bin/sh\n{body}\n")).unwrap();
         std::fs::set_permissions(&p, std::fs::Permissions::from_mode(mode)).unwrap();
         p
     }
-
     /// ETXTBSY (a sibling fork holds the script open) retries here, not in product code.
     fn run(p: &Path, cwd: &Path, t: Duration) -> GateRun {
         let mut r = run_gate("g", p, cwd, t);
@@ -120,13 +118,11 @@ mod run {
         }
         r
     }
-
     fn unmeasured_for(r: &GateRun, want: &str) {
         assert_eq!(r.reason, Some(want), "{r:?}");
         let line = format!("GATE g UNMEASURED reason={want} step=-");
         assert_eq!(r.verdict.line, line);
     }
-
     /// Poll `f` every 20 ms for up to 5 s; `None` if it never returns `Some`.
     fn poll<T>(mut f: impl FnMut() -> Option<T>) -> Option<T> {
         let end = Instant::now() + Duration::from_secs(5);
@@ -138,8 +134,7 @@ mod run {
             std::thread::sleep(Duration::from_millis(20));
         }
     }
-
-    /// Dead = no /proc entry, or state `Z` (zombie) / `X` (dead) in /proc/<pid>/stat.
+    /// Dead =no /proc entry, or state `Z` (zombie) / `X` (dead) in /proc/<pid>/stat.
     fn assert_dead(pidfile: &Path) {
         let pid: u32 = poll(|| std::fs::read_to_string(pidfile).ok()?.trim().parse().ok())
             .expect("pid file never written");
@@ -151,7 +146,6 @@ mod run {
         );
         assert!(dead.is_some(), "{pid} alive");
     }
-
     #[test]
     fn pass_script_missing_and_not_executable() {
         let d = tempfile::tempdir().unwrap();
@@ -163,7 +157,6 @@ mod run {
         let nx = script(d.path(), "nx.sh", OK, 0o644);
         unmeasured_for(&run(&nx, d.path(), LONG), "script-not-executable");
     }
-
     #[test]
     fn timeout_kills_the_script() {
         let d = tempfile::tempdir().unwrap();
@@ -174,7 +167,6 @@ mod run {
         unmeasured_for(&r, "run-timeout");
         assert_dead(&d.path().join("pid"));
     }
-
     #[test]
     fn backgrounded_child_dies_with_the_run() {
         let d = tempfile::tempdir().unwrap();
