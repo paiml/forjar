@@ -466,6 +466,7 @@ emit_gate_job() {
   printf '      - uses: %s\n' "$CHECKOUT_ACTION"
   printf '        with:\n'
   printf '          ref: ${{ github.sha }}\n'
+  printf '          fetch-depth: 0\n'
   printf '          persist-credentials: false\n'
   printf '      - name: run gate %s (%s/%s)\n' "$gid" "$shard_idx" "$shard_total"
   printf '        timeout-minutes: %s\n' "$step_timeout_min"
@@ -505,6 +506,7 @@ emit_edit_job() {
   printf '      - uses: %s\n' "$CHECKOUT_ACTION"
   printf '        with:\n'
   printf '          ref: ${{ github.sha }}\n'
+  printf '          fetch-depth: 0\n'
   printf '          persist-credentials: false\n'
   printf '      - name: run edit shadow\n'
   printf '        timeout-minutes: 9\n'

@@ -243,29 +243,36 @@ fn r5_fromjson_branches_are_judged_one_by_one() {
         "not a list of strings",
     );
 
-    for (name, expr) in [
+    // Each plant must be refused for its own reason. A shared needle such as "spot" matches the
+    // generic `can land on a spot seat` wrapper, so it would pass for any refusal at all.
+    for (name, expr, why) in [
         (
             "fj-or-bare-str",
             r#"${{ inputs.pool == 'fixed' && fromJSON('["self-hosted","clean-room"]') || 'self-hosted' }}"#,
+            "not a literal fromJSON",
         ),
         (
             "fj-or-vars",
             r#"${{ inputs.pool == 'fixed' && fromJSON('["self-hosted","clean-room"]') || vars.R }}"#,
+            "not a literal fromJSON",
         ),
         (
             "fj-leading-input",
             r#"${{ inputs.runner || fromJSON('["self-hosted","clean-room"]') }}"#,
+            "not a literal fromJSON",
         ),
         (
             "fj-indexed",
             r#"${{ fromJSON('["self-hosted","clean-room"]')[0] }}"#,
+            "not a literal fromJSON",
         ),
         (
             "fj-trailing-and",
             r#"${{ fromJSON('["self-hosted","clean-room"]') && 'ubuntu-public' }}"#,
+            "fromJSON outside branch tail",
         ),
     ] {
-        r5_red(name, &secret_job("workflow_dispatch", expr), "spot");
+        r5_red(name, &secret_job("workflow_dispatch", expr), why);
     }
 
     for (name, expr) in [
