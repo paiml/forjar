@@ -335,6 +335,7 @@ pub(crate) const POLICY_FIELDS: &[&str] = &[
     "deny_paths",
     "notify",
     "logs",
+    "metrics_dir",
 ];
 
 pub(crate) const NOTIFY_FIELDS: &[&str] = &["on_success", "on_failure", "on_drift"];

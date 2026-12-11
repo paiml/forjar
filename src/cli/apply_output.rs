@@ -3,9 +3,45 @@
 use super::apply_drift::{DriftRepair, GateScope};
 use super::apply_helpers::*;
 use super::helpers::*;
+use crate::core::host_metrics::{self, HostMetrics};
 use crate::core::state::stamp;
 use crate::core::{state, types};
 use std::path::Path;
+
+/// M23c: one `forjar_<host>.prom` per host into `policy.metrics_dir`, when that key is set.
+/// A metric file that cannot be written is reported on stderr; the apply result stands.
+pub(super) fn write_host_metric_files(
+    config: &types::ForjarConfig,
+    results: &[types::ApplyResult],
+    observed: &[DriftRepair],
+) {
+    let Some(dir) = config.policy.metrics_dir.as_deref().map(Path::new) else {
+        return;
+    };
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    for r in results {
+        // One finding per observable: count each drifted resource once.
+        let mut seen = std::collections::HashSet::new();
+        let drift = observed
+            .iter()
+            .filter(|d| d.machine == r.machine && seen.insert(d.resource_id.as_str()))
+            .count();
+        let m = HostMetrics::from_apply(
+            &r.machine,
+            r.resources_converged,
+            r.resources_failed,
+            r.total_duration.as_secs_f64(),
+            u32::try_from(drift).unwrap_or(u32::MAX),
+            now,
+            host_metrics::last_success_of(dir, &r.machine),
+        );
+        if let Err(e) = host_metrics::write_metric_file(dir, &m) {
+            eprintln!("Warning: host metric file not written (apply result kept): {e}");
+        }
+    }
+}
 
 pub(super) fn count_results(results: &[types::ApplyResult]) -> (u32, u32, u32) {
     let mut converged = 0u32;

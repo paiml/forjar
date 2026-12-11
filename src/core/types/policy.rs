@@ -83,6 +83,11 @@ pub struct Policy {
     /// FJ-2301: Log retention policy (gc thresholds for `forjar logs --gc`).
     #[serde(default)]
     pub logs: LogRetention,
+
+    /// M23c: directory for one `forjar_<host>.prom` metric file per host, written on every apply.
+    /// Unset: no metric files are written.
+    #[serde(default)]
+    pub metrics_dir: Option<String>,
 }
 
 /// FJ-225: Notification hooks configuration.
@@ -123,6 +128,7 @@ impl Default for Policy {
             deny_paths: vec![],
             notify: NotifyConfig::default(),
             logs: LogRetention::default(),
+            metrics_dir: None,
         }
     }
 }
