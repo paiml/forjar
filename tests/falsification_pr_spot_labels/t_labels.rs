@@ -212,3 +212,87 @@ fn r6_exclusive_labels_pass_on_every_trigger() {
         assert!(judge(&d, &expected_canary()).is_ok(), "{on} refused");
     }
 }
+
+#[test]
+fn r5_fromjson_branches_are_judged_one_by_one() {
+    let both_pooled = r#"${{ inputs.pool == 'fixed' && fromJSON('["self-hosted","Linux","X64","clean-room"]') || fromJSON('["self-hosted","Linux","X64","tier2"]') }}"#;
+    let d = with_x("fj-ok", &secret_job("workflow_dispatch", both_pooled));
+    assert!(
+        judge(&d, &expected_canary()).is_ok(),
+        "pooled fromJSON refused"
+    );
+
+    let one_unpooled = r#"${{ inputs.pool == 'fixed' && fromJSON('["self-hosted","Linux","X64","clean-room"]') || fromJSON('["self-hosted","Linux","X64","unpooled"]') }}"#;
+    r5_red(
+        "fj-unpooled",
+        &secret_job("workflow_dispatch", one_unpooled),
+        "can land on a spot seat",
+    );
+
+    let mixed_nonlit = r#"${{ inputs.pool == 'fixed' && fromJSON('["self-hosted","clean-room"]') || fromJSON(vars.R) }}"#;
+    r5_red(
+        "fj-nonlit",
+        &secret_job("workflow_dispatch", mixed_nonlit),
+        "not a literal fromJSON",
+    );
+
+    let non_array = r#"${{ fromJSON('{"a":1}') }}"#;
+    r5_red(
+        "fj-nonarray",
+        &secret_job("workflow_dispatch", non_array),
+        "not a list of strings",
+    );
+
+    // Each plant must be refused for its own reason. A shared needle such as "spot" matches the
+    // generic `can land on a spot seat` wrapper, so it would pass for any refusal at all.
+    for (name, expr, why) in [
+        (
+            "fj-or-bare-str",
+            r#"${{ inputs.pool == 'fixed' && fromJSON('["self-hosted","clean-room"]') || 'self-hosted' }}"#,
+            "not a literal fromJSON",
+        ),
+        (
+            "fj-or-vars",
+            r#"${{ inputs.pool == 'fixed' && fromJSON('["self-hosted","clean-room"]') || vars.R }}"#,
+            "not a literal fromJSON",
+        ),
+        (
+            "fj-leading-input",
+            r#"${{ inputs.runner || fromJSON('["self-hosted","clean-room"]') }}"#,
+            "not a literal fromJSON",
+        ),
+        (
+            "fj-indexed",
+            r#"${{ fromJSON('["self-hosted","clean-room"]')[0] }}"#,
+            "not a literal fromJSON",
+        ),
+        (
+            "fj-trailing-and",
+            r#"${{ fromJSON('["self-hosted","clean-room"]') && 'ubuntu-public' }}"#,
+            "fromJSON outside branch tail",
+        ),
+    ] {
+        r5_red(name, &secret_job("workflow_dispatch", expr), why);
+    }
+
+    for (name, expr) in [
+        (
+            "fj-burst-branch",
+            r#"${{ inputs.pool == 'fixed' && fromJSON('["self-hosted","Linux","X64","clean-room"]') || fromJSON('["self-hosted","Linux","X64","burst-x64"]') }}"#,
+        ),
+        (
+            "fj-pool-canary-branch",
+            r#"${{ inputs.pool == 'fixed' && fromJSON('["self-hosted","Linux","X64","clean-room"]') || fromJSON('["self-hosted","Linux","X64","pool-canary"]') }}"#,
+        ),
+        (
+            "fj-burst-with-clean-room",
+            r#"${{ inputs.pool == 'fixed' && fromJSON('["self-hosted","clean-room","burst-x64"]') || fromJSON('["self-hosted","tier2"]') }}"#,
+        ),
+    ] {
+        r5_red(
+            name,
+            &secret_job("workflow_dispatch", expr),
+            "names burst or pool-canary",
+        );
+    }
+}
