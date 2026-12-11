@@ -9,6 +9,9 @@
 #     formatting, and writing `${RUNNER_TEMP}/verdict/<id>.<k>.txt`).
 #   - The rendered `edit` job executes `.gates/gate-edit.sh` (§7.2: emits `na` or
 #     `SHADOW <id>` verdict lines to `${RUNNER_TEMP}/verdict/edit.1.txt`).
+# LOCAL DEVIATION from the shared renderer (paiml/infra commit 472e0f6c46, blob 758f2b0ecc): this file emits "fetch-depth: 0" in the checkout of every rendered gate and edit job
+# (2 added printf lines in emit_gate_job and emit_edit_job; the wrapper's merge-tree and diff need the PR head's history). Upstream this to infra before the next re-bundle.
+# The other four .gates scripts (admit-static, gate-run, gate-wrapper, gate-edit) are blob-identical to that infra commit.
 
 set -euo pipefail
 export LC_ALL=C
