@@ -451,6 +451,8 @@ mod exec_bounded;
 #[cfg(unix)]
 mod exec_unmeasured;
 #[cfg(unix)]
+mod exec_unmeasured_heartbeat;
+#[cfg(unix)]
 mod execution;
 mod reaper_cost;
 #[cfg(unix)]
