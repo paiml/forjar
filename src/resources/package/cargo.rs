@@ -135,17 +135,35 @@ pub(crate) fn apply_cargo_present(resource: &Resource) -> String {
         .iter()
         .map(|p| match (source, version) {
             // Local path installs — no caching, always rebuild
-            (Some(s), _) => {
+            (Some(s), ver) => {
                 let (_, features) = parse_cargo_features(p);
                 let features_arg = if features.is_empty() {
                     String::new()
                 } else {
                     format!(" --features {}", sh_squote(&features.join(",")))
                 };
-                format!(
-                    "cargo install --force --locked --path {}{features_arg}",
-                    sh_squote(s)
-                )
+                // An exact pin reads back like the other arms: stage with `--root`,
+                // prove the staged and the installed binaries report it, then place
+                // them. Any other pin keeps the plain install.
+                let (_, staged, installed) = pin_sites(ver);
+                if staged.is_empty() {
+                    format!(
+                        "cargo install --force --locked --path {}{features_arg}",
+                        sh_squote(s)
+                    )
+                } else {
+                    format!(
+                        "_STAGING=$(mktemp -d /tmp/forjar-cargo.XXXXXX)\n\
+                         cargo install --force --locked --root \"$_STAGING\" --path {}{features_arg}\n\
+                         {staged}\n\
+                         mkdir -p \"$_CARGO_BIN\"\n\
+                         _fj_install_bins \"$_STAGING/bin\" \"$_CARGO_BIN\"\n\
+                         {installed}\n\
+                         _fj_register \"$_STAGING/.crates.toml\"\n\
+                         rm -rf \"$_STAGING\"",
+                        sh_squote(s)
+                    )
+                }
             }
             (None, ver) => cargo_cached_install(p, ver),
         })

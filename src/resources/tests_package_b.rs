@@ -299,21 +299,24 @@ fn test_fj_cargo_install_from_source() {
     );
 }
 
-/// When source is set, version is ignored (version comes from Cargo.toml at path).
+/// When source is set and version is an exact pin, the path install is staged with
+/// `--root`, then read back against that pin. The pin is not dropped (forjar#1930).
 #[test]
-fn test_fj_cargo_source_ignores_version() {
+fn test_fj_cargo_source_exact_pin_stages_path_install() {
     let mut r = make_apt_resource(&["apr-cli"]);
     r.provider = Some("cargo".to_string());
     r.source = Some("/build/apr-cli".to_string());
     r.version = Some("0.1.0".to_string());
     let script = apply_script(&r);
     assert!(
-        script.contains("cargo install --force --locked --path '/build/apr-cli'"),
-        "cargo source+version must still use --path: {script}"
+        script.contains(
+            "cargo install --force --locked --root \"$_STAGING\" --path '/build/apr-cli'"
+        ),
+        "cargo source+exact pin must stage the --path install: {script}"
     );
     assert!(
         !script.contains("@0.1.0"),
-        "cargo source must ignore version: {script}"
+        "cargo path install must not key on a crate@version spec: {script}"
     );
 }
 
