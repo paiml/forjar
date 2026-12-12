@@ -3,7 +3,9 @@ use std::collections::BTreeMap;
 use crate::core::error::ForjarError;
 use crate::core::gate_run::{Outcome, Verdict};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
 pub enum Case {
     Pass,
     Fail,
@@ -27,7 +29,7 @@ pub enum Refusal {
     CaseOutcome(Case, Outcome, Outcome),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Bundle {
     pub gate: String,
     pub predicate: String,

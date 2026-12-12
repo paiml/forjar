@@ -35,6 +35,14 @@ fn base() -> Bundle {
 }
 
 #[test]
+fn bundle_round_trips_through_json_with_the_same_digest() {
+    let b = base();
+    let back: Bundle = serde_json::from_str(&serde_json::to_string(&b).unwrap()).unwrap();
+    assert_eq!(back, b);
+    assert_eq!(back.digest(), b.digest());
+}
+
+#[test]
 fn only_a_fail_for_the_named_predicate_counts() {
     assert_eq!(check_red("p", &red(Some(1), RED)), Ok(()));
     let other = red(Some(1), OTHER);
