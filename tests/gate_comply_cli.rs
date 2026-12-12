@@ -1,9 +1,9 @@
 //! `forjar gate comply` end to end: exit codes and printed lines (forjar#2065).
 
 use std::process::{Command, Output};
-
 const OK_GATE: &str = "g1: {type: gate, contract: c.yaml, script: s.sh}";
 const NO_CONTRACT: &str = "g2: {type: gate, script: s.sh}";
+const LIST_CONTRACT: &str = "g2: {type: gate, contract: [a.yaml, b.yaml], script: s.sh}";
 
 /// Run `forjar gate comply <args>` on a config whose `resources` is `resources`.
 fn comply(resources: &str, args: &[&str]) -> Output {
@@ -46,7 +46,7 @@ fn a_gate_with_no_contract_exits_1_and_prints_the_reason() {
 
 #[test]
 fn all_over_two_gates_prints_one_line_per_gate_and_exits_1() {
-    let o = comply(&format!("{OK_GATE}, {NO_CONTRACT}"), &["--all"]);
+    let o = comply(&format!("{OK_GATE}, {LIST_CONTRACT}"), &["--all"]);
     assert_eq!(o.status.code(), Some(1));
     let text = out(&o);
     assert_eq!(text.lines().count(), 2, "{text}");
