@@ -284,7 +284,18 @@ fn push_mounted_lines(lines: &mut Vec<String>, resource: &Resource) {
     // Matching on the MOUNTPOINT FIELD (second whitespace-separated
     // column) rather than a substring: a bare `grep <target>` also hits
     // /mnt/unas-backup and any comment mentioning the path.
-    let fstab_line = format!("{source} {} {fstype} {options} 0 0", fstab_field(target));
+    // `bind` is not a filesystem type, so fstab(5) spells it as type `none`
+    // with `bind` among the options. `mount -a` and boot reject `bind` as a type.
+    let fstab_line = if fstype == "bind" {
+        let opts = if options.is_empty() {
+            "bind".to_string()
+        } else {
+            format!("bind,{options}")
+        };
+        format!("{source} {} none {opts} 0 0", fstab_field(target))
+    } else {
+        format!("{source} {} {fstype} {options} 0 0", fstab_field(target))
+    };
     let q_line = sh_squote(&fstab_line);
     let awk_drop = fstab_drop_cmd(target);
     lines.push(format!(
