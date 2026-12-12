@@ -181,3 +181,26 @@ fn a_prefixed_gatex_or_a_later_gate_stays_allowed() {
     let out = "\u{feff}GATEX g1 PASS\n\x1b[32mecho GATE PASS\x1b[0m\n\rGATEWAY up\n";
     assert_eq!(check_output(out), Ok(()));
 }
+
+#[test]
+fn stray_escapes_before_the_verdict_token_still_refuse() {
+    // A lone ESC, or `ESC [` with no final byte, is dropped by a terminal.
+    for line in [
+        "\x1b\x1b[1mGATE g1 PASS predicate=p left=a op=eq right=b",
+        "\x1b[\x1b[1mGATE g1 PASS predicate=p left=a op=eq right=b",
+        "\x1b[1\x1b[1mGATE g1 PASS predicate=p left=a op=eq right=b",
+        "\x1b[!1mGATE g1 PASS predicate=p left=a op=eq right=b",
+    ] {
+        assert_eq!(
+            check_output(&format!("{line}\n")),
+            Err(Refusal::VerdictPrinted { line: line.into() }),
+            "{line:?}"
+        );
+    }
+}
+
+#[test]
+fn a_stray_esc_before_a_gatex_stays_allowed_and_truncated_escapes_do_not_panic() {
+    let out = "\x1b\x1bGATEX g1 PASS\n\x1b\n\x1b[\n";
+    assert_eq!(check_output(out), Ok(()));
+}

@@ -22,7 +22,7 @@ pub enum Refusal {
 
 /// Refuse an action whose output prints a verdict line. A line is a verdict
 /// line when its first whitespace-separated token is `GATE`, once any leading
-/// BOM, carriage return or ANSI CSI sequence is skipped.
+/// BOM, carriage return, ANSI CSI sequence or stray ESC is skipped.
 pub fn check_output(stdout: &str) -> Result<(), Refusal> {
     match stdout
         .lines()
@@ -46,10 +46,35 @@ fn first_token(line: &str) -> Option<&str> {
             rest = next;
         } else if let Some(next) = csi_rest(rest) {
             rest = next;
+        } else if let Some(next) = stray_esc_rest(rest) {
+            rest = next;
         } else {
             return rest.split_whitespace().next();
         }
     }
+}
+
+/// `s` without a stray ESC: a lone ESC, or `ESC [` that does not open a complete
+/// CSI. A terminal drops these bytes and shows the token behind them. The `[`
+/// case also drops the parameter and intermediate bytes after it, and the final
+/// byte that ends them. `None` when `s` does not start with ESC. Every byte
+/// tested is ASCII, so the cut falls on a char boundary.
+fn stray_esc_rest(s: &str) -> Option<&str> {
+    let bytes = s.as_bytes();
+    if bytes.first() != Some(&0x1b) {
+        return None;
+    }
+    let mut i = 1;
+    if bytes.get(1) == Some(&b'[') {
+        i = 2;
+        while i < bytes.len() && (0x20..=0x3f).contains(&bytes[i]) {
+            i += 1;
+        }
+        if matches!(bytes.get(i), Some(0x40..=0x7e)) {
+            i += 1;
+        }
+    }
+    Some(&s[i..])
 }
 
 /// `s` without a leading CSI sequence `ESC [ params intermediates final`, or
