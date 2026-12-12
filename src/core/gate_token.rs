@@ -38,3 +38,12 @@ pub fn check_claims(claims: &Claims<'_>, expect: &Expect<'_>) -> Result<(), Forj
     };
     Err(ForjarError::validation(mismatch))
 }
+
+/// A bundle with no signing token is refused as `unsigned` before any claim is
+/// compared; the message names the missing token. A present token goes to
+/// `check_claims`.
+pub fn check_signed(token: Option<&Claims<'_>>, expect: &Expect<'_>) -> Result<(), ForjarError> {
+    let claims =
+        token.ok_or_else(|| ForjarError::validation("unsigned: the signing token is missing"))?;
+    check_claims(claims, expect)
+}
