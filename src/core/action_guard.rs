@@ -66,24 +66,78 @@ fn visible(line: &str) -> String {
 }
 
 /// `line` with every CSI sequence removed whole: ESC `[` or the 8-bit CSI U+009B,
-/// parameter bytes 0x30..=0x3f, intermediate bytes 0x20..=0x2f, one final byte
-/// 0x40..=0x7e. A sequence cut off by the end of the line is removed to the end
-/// of the line. A sequence broken off by another character before its final byte
-/// is dropped up to that character, which is then read as ordinary input.
+/// then parameter bytes 0x30..=0x3f, intermediate bytes 0x20..=0x2f, and one final
+/// byte 0x40..=0x7e. A hidden character inside the sequence, or between ESC and `[`,
+/// is skipped and the sequence goes on: a terminal executes a C0 control there and
+/// the sequence continues. ESC, CAN and SUB end the sequence instead, since a
+/// terminal cancels the open sequence on them, and they are read as ordinary input.
+/// A sequence cut off by the end of the line is removed to the end of the line.
+/// Any other character ends the sequence before itself, and it is read as ordinary
+/// input.
 fn strip_csi(line: &str) -> String {
+    let chars: Vec<char> = line.chars().collect();
     let mut out = String::with_capacity(line.len());
-    let mut chars = line.chars().peekable();
-    while let Some(c) = chars.next() {
-        let opens = c == '\u{9b}' || (c == '\u{1b}' && chars.next_if_eq(&'[').is_some());
-        if opens {
-            while chars.next_if(|p| ('\x30'..='\x3f').contains(p)).is_some() {}
-            while chars.next_if(|p| ('\x20'..='\x2f').contains(p)).is_some() {}
-            chars.next_if(|f| ('\x40'..='\x7e').contains(f));
-        } else {
-            out.push(c);
+    let mut i = 0;
+    while i < chars.len() {
+        match csi_end(&chars, i) {
+            Some(end) => i = end,
+            None => {
+                out.push(chars[i]);
+                i += 1;
+            }
         }
     }
     out
+}
+
+/// The index just past the CSI sequence that opens at `i`, or `None` if no CSI
+/// opens there. See [`strip_csi`].
+fn csi_end(chars: &[char], i: usize) -> Option<usize> {
+    let body = match chars[i] {
+        '\u{9b}' => i + 1,
+        '\u{1b}' => {
+            let bracket = skip_hidden(chars, i + 1);
+            if chars.get(bracket) != Some(&'[') {
+                return None;
+            }
+            bracket + 1
+        }
+        _ => return None,
+    };
+    Some(csi_body_end(chars, body))
+}
+
+/// The index just past a CSI body that starts at `k`: hidden, parameter and
+/// intermediate characters are skipped, then one final byte is consumed. A
+/// cancelling character or any other character ends the body before itself.
+fn csi_body_end(chars: &[char], mut k: usize) -> usize {
+    while let Some(&c) = chars.get(k) {
+        if cancels_csi(c) {
+            return k;
+        }
+        if is_hidden(c) || ('\x20'..='\x3f').contains(&c) {
+            k += 1;
+        } else if ('\x40'..='\x7e').contains(&c) {
+            return k + 1;
+        } else {
+            return k;
+        }
+    }
+    k
+}
+
+/// The first index at or after `k` that is neither hidden nor a cancelling
+/// character. Used to skip the hidden bytes between ESC and `[`.
+fn skip_hidden(chars: &[char], mut k: usize) -> usize {
+    while k < chars.len() && is_hidden(chars[k]) && !cancels_csi(chars[k]) {
+        k += 1;
+    }
+    k
+}
+
+/// Whether `c` cancels an open CSI sequence: CAN, SUB and ESC.
+fn cancels_csi(c: char) -> bool {
+    matches!(c, '\u{18}' | '\u{1a}' | '\u{1b}')
 }
 
 /// A character a terminal may hide: a BOM, DEL, a C0 control other than tab, a

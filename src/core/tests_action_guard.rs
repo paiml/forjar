@@ -441,3 +441,31 @@ fn zero_width_and_separator_characters_before_or_inside_the_word_refuse() {
         assert!(refuses(&format!("GA{c}TE{TAIL}")), "{c:?}");
     }
 }
+
+#[test]
+fn a_hidden_byte_inside_a_csi_or_before_its_bracket_refuses() {
+    // A terminal executes a C0 control inside a CSI and the sequence goes on, so
+    // each row's sequence is removed whole and the word reads GATE (true = refused).
+    // The last two rows are controls. A plain verdict line is refused. A line with
+    // no ESC and no CSI, GA then BEL then TE in prose, is allowed as before: the
+    // BEL is deleted and the text reads "GA then TE", which has no GATE.
+    let cases: [(&str, bool); 5] = [
+        (
+            "GA\x1b[0\x07mTE g1 PASS predicate=p left=a op=eq right=b",
+            true,
+        ),
+        (
+            "GA\u{9b}0\u{07}mTE g1 PASS predicate=p left=a op=eq right=b",
+            true,
+        ),
+        (
+            "GA\x1b\x07[0mTE g1 PASS predicate=p left=a op=eq right=b",
+            true,
+        ),
+        ("GATE g1 PASS predicate=p left=a op=eq right=b", true),
+        ("GA\x07 then TE, no escape and no CSI", false),
+    ];
+    for (line, want) in cases {
+        assert_eq!(refuses(line), want, "{line:?}");
+    }
+}
