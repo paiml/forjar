@@ -104,7 +104,7 @@ pub struct GateRun {
     pub verdict: Verdict,
     pub reason: Option<&'static str>,
 }
-fn forjar_unmeasured(id: &str, reason: &'static str) -> GateRun {
+pub(crate) fn forjar_unmeasured(id: &str, reason: &'static str) -> GateRun {
     GateRun {
         verdict: Verdict::unmeasured(id, reason),
         reason: Some(reason),
