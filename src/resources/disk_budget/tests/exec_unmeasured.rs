@@ -105,7 +105,7 @@ fn every_df_figure_class_is_measured_or_fails_closed() {
             ("unmeasured", "unmeasured")
         };
         assert_eq!(ok, measured, "exit status: {ctx}");
-        assert_eq!(json["target_met"], measured, "{ctx}");
+        assert_eq!(json["target_met"], u8::from(measured), "{ctx}");
         assert_eq!(json["tier"], tier, "{ctx}");
         assert_eq!(json["health"], health, "{ctx}");
         assert_eq!(dead.exists(), !measured, "deleted: {ctx}");
