@@ -16,8 +16,7 @@ pub enum Refusal {
     NoGate,
     /// The first guarding gate, in `depends_on` order, that did not read PASS.
     Blocked { gate: String, outcome: Outcome },
-    /// The output prints a `GATE ...` verdict, or holds a line this check cannot
-    /// read. `line` is the first such line, as the output holds it.
+    /// A `GATE ...` verdict line, or a shape this check cannot read; `line` is the first.
     VerdictPrinted { line: String },
     /// The committed script is not byte-for-byte the script generated from the
     /// config.
@@ -35,8 +34,7 @@ pub fn check_committed(generated: &[u8], committed: &[u8]) -> Result<(), Refusal
     }
 }
 
-/// Refuse output with a verdict line; fail closed. Each line is judged alone:
-/// no allowed sequence spans a line feed.
+/// Refuse output with a verdict line; fail closed. Lines are judged alone.
 pub fn check_output(stdout: &str) -> Result<(), Refusal> {
     for line in stdout.split('\n') {
         let refused = match show(line) {
@@ -75,7 +73,7 @@ fn show(line: &str) -> Option<Shown> {
 }
 
 /// The only two shapes read after an ESC: CSI (`[`) and OSC (`]`). Anything else,
-/// or a sequence cut off by the end of the line, fails.
+/// or a sequence cut off by the end of the line, fails. Only SGR is read as a CSI.
 fn sequence(chars: &mut Chars<'_>) -> Option<()> {
     match chars.next()? {
         '[' => csi(chars),
@@ -84,13 +82,14 @@ fn sequence(chars: &mut Chars<'_>) -> Option<()> {
     }
 }
 
+/// A CSI is read only when its final byte is `m` (SGR); every other final byte fails.
 fn csi(chars: &mut Chars<'_>) -> Option<()> {
     let mut intermediates = false;
     loop {
         match chars.next()? {
             '\x30'..='\x3f' if !intermediates => {}
             '\x20'..='\x2f' => intermediates = true,
-            '\x40'..='\x7e' => return Some(()),
+            'm' => return Some(()),
             _ => return None,
         }
     }
