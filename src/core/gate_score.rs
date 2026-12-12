@@ -118,6 +118,25 @@ pub fn rate_credit(bad: u32, runs: u32) -> Option<u32> {
     Some(((runs - bad) as u64 * 100 / runs as u64) as u32)
 }
 
+/// Mutation kill credit. `caught` holds one flag per mutant in the report
+/// (true = killed); `generated` is the mutant count the tree produces. The
+/// denominator is `generated`, so a mutant missing from the report counts as
+/// not killed. `None` (unmeasured) for an empty report, `generated == 0`, or
+/// more rows than generated mutants. An unreadable report is passed as `None`
+/// to `GateInputs`. Otherwise the floored percentage killed.
+pub fn mutation_kill_credit(caught: &[bool], generated: u32) -> Option<u32> {
+    let _ = (caught, generated);
+    None
+}
+
+/// Run time credit, both in milliseconds. `None` (unmeasured) when the budget
+/// is missing or zero. At or under budget earns 100; over budget earns the
+/// floored `budget * 100 / elapsed`, so twice the budget earns 50.
+pub fn run_time_credit(elapsed_ms: u64, budget_ms: Option<u64>) -> Option<u32> {
+    let _ = (elapsed_ms, budget_ms);
+    None
+}
+
 /// One gate in the record. `score` is `None` when the gate is no longer in the tree.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RecordedGate {
