@@ -197,7 +197,8 @@ mod pin {
     fn may_exec_table() {
         use super::super::gate_run::may_exec;
         // mode, file uid, file gid, euid, egid, supplementary groups, runs
-        let rows: [(u32, u32, u32, u32, u32, &[u32], bool); 9] = [
+        type Row = (u32, u32, u32, u32, u32, &'static [u32], bool);
+        let rows: [Row; 9] = [
             (0o100, 1000, 0, 1000, 1000, &[], true),  // owner x
             (0o010, 1000, 0, 1000, 1000, &[], false), // owner match: group bits do not apply
             (0o010, 0, 1000, 1000, 1000, &[], true),  // group x via egid
