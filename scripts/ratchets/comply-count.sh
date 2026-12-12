@@ -12,8 +12,7 @@
 # number can tell them apart. A rotted check id would print 0 and read as
 # perfection, so an id the roster does not carry is a FAILED measurement.
 set -euo pipefail
-# The digit range in the finding-count regex must be ASCII: under a UTF-8 locale
-# [0-9] matches fullwidth or Arabic-Indic digits, and those are not counts.
+# ASCII digits only: under a UTF-8 locale [0-9] matches fullwidth digits.
 export LC_ALL=C
 
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
@@ -89,36 +88,30 @@ fi
 
 want="${1:?usage: comply-count.sh CB-NNNN}"
 
+tmp="$(mktemp "${TMPDIR:-/tmp}/comply-count.XXXXXX")"
+trap 'rm -f -- "${tmp:?}"' EXIT
 rc=0
-json="$(pmat comply check --format json 2>/dev/null)" || rc=$?
-if [ -z "$json" ]; then
+pmat comply check --format json >"$tmp" 2>/dev/null || rc=$?
+if [ ! -s "$tmp" ]; then
   echo "comply-count: pmat comply check produced no output (exit ${rc})" >&2
   exit 2
 fi
+# Command substitution drops NUL bytes, so refuse one before the file is read.
+if [ "$(wc -c <"$tmp")" -ne "$(tr -d '\000' <"$tmp" | wc -c)" ]; then
+  echo "comply-count: NUL byte in pmat output" >&2
+  exit 1
+fi
+json="$(<"$tmp")"
 
-# BASH, NOT AN INTERPRETER. Bash cannot validate JSON, so this reads the comply
-# output as a token stream and never parses it whole. Unparseable JSON with no
-# matching check entry lands on the `no check named` exit 1 at the bottom, never
-# on a 0.
-#
-# Tokens are every JSON string (escapes included, so a brace, colon or comma
-# inside a message cannot move the structure) and the characters [ ] { } : ,.
-# Numbers, true, false and null are skipped; the comma after each keeps the
-# key/value pairing intact. Nesting is tracked on a stack, so a check is an
-# object directly inside the array under the top-level "checks" key, and its
-# name, status and message are read whatever order its fields come in.
+# A token stream, not a parse: unparseable output falls through to the `no check
+# named` exit 1. Escaped keys, names and statuses inside a check are refused.
 tokens="$(grep -oE '"([^"\\]|\\.)*"|[][{}:,]' <<<"$json" || true)"
-re_finding='^[[:space:]]*([0-9]+)[[:space:]]+finding'
 stk_kind=()
 stk_label=()
 prev2=""
 prev1=""
-name=""
-status=""
-msg=""
 
-# True while the innermost open object is a check: the top-level object, the
-# "checks" array, then the check object itself.
+# True inside a check: the top-level object, then "checks", then the check.
 in_check() {
   [ "${#stk_kind[@]}" -eq 3 ] &&
     [ "${stk_kind[0]}" = "{" ] && [ "${stk_kind[1]}" = "[" ] &&
@@ -142,32 +135,21 @@ while IFS= read -r tok; do
       ;;
     "}" | "]")
       if [ "$tok" = "}" ] && in_check; then
-        # The first check whose name starts with "<id>:" decides, as it did
-        # under the interpreter: a pass is 0, a finding count is its leading
-        # integer, anything else is unmeasurable.
+        # The first check named "<id>:" decides; a status is pass, fail or warn.
+        # A count is the leading integer, at most 15 digits, leading zeros dropped.
         if [[ "$name" == "${want}:"* ]]; then
-          if [ "${status,,}" = "pass" ]; then
-            echo 0
-            exit 0
-          fi
-          # "44 finding(s) — ORPHAN-ROADMAP 24, …". The leading integer is the
-          # count the check itself reports; this script never recounts it from
-          # the sample, which is truncated to a handful of lines.
-          if [[ "$msg" =~ $re_finding ]]; then
-            # Printed as captured, never through bash arithmetic: `$((…))` is
-            # intmax_t, so a count past 2^63 wrapped to a wrong number (or 0).
-            # Leading zeros are not part of the count ("007" is 7). Anything
-            # longer than 15 digits is refused, never printed.
+          case "${status,,}" in
+            pass) echo 0; exit 0 ;;
+            fail | warn) ;;
+            *) echo "comply-count: ${want} has unsupported status '${status}'" >&2; exit 1 ;;
+          esac
+          if [[ "$msg" =~ ^[[:space:]]*([0-9]+)[[:space:]]+finding ]]; then
             digits="${BASH_REMATCH[1]}"
-            digits="${digits#"${digits%%[!0]*}"}"
-            if [ -z "$digits" ]; then
-              digits=0
-            fi
             if [ "${#digits}" -gt 15 ]; then
               echo "comply-count: ${want} reports a finding count too long to read: ${msg:0:40}" >&2
               exit 1
             fi
-            echo "$digits"
+            echo "$((10#$digits))"
             exit 0
           fi
           echo "comply-count: ${want} reports ${status} but its message carries no finding count: ${msg:0:120}" >&2
@@ -180,8 +162,13 @@ while IFS= read -r tok; do
       ;;
     '"'*)
       if [ "$prev1" = ":" ] && [ "${prev2:0:1}" = '"' ] && in_check; then
+        key="${prev2:1:${#prev2}-2}"
         val="${tok:1:${#tok}-2}"
-        case "${prev2:1:${#prev2}-2}" in
+        if [[ "$prev2" == *\\* ]] || { [[ "$key" =~ ^(name|status)$ ]] && [[ "$tok" == *\\* ]]; }; then
+          echo "comply-count: unsupported escape in a name or status" >&2
+          exit 1
+        fi
+        case "$key" in
           name) name="$val" ;;
           status) status="$val" ;;
           message) msg="$val" ;;
