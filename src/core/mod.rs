@@ -21,6 +21,7 @@ pub mod gate_comply_c3;
 pub mod gate_comply_c4;
 pub mod gate_comply_c6;
 pub mod gate_comply_index;
+pub mod gate_contract;
 pub mod gate_depends;
 pub mod gate_drift;
 pub mod gate_falsifier;
@@ -106,6 +107,8 @@ mod tests_gate_comply_c4;
 mod tests_gate_comply_c6;
 #[cfg(test)]
 mod tests_gate_comply_index;
+#[cfg(test)]
+mod tests_gate_contract;
 #[cfg(test)]
 mod tests_gate_depends;
 #[cfg(test)]
