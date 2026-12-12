@@ -264,13 +264,11 @@ fn every_c0_control_except_tab_is_hidden() {
 
 #[test]
 fn a_character_outside_printable_ascii_inside_the_word_refuses() {
-    // Fail closed: everything outside U+0020..=U+007E is deleted, so `G€ATE` reads as `GATE`.
+    // Fail closed: all but U+0020..=U+007E is deleted, so `G€ATE` reads as `GATE`. U+0020 is kept.
     assert!(refuses(&format!("G\u{e0100}ATE{TAIL}")));
     assert!(refuses(&format!("G\u{3164}ATE{TAIL}")));
     assert!(refuses(&format!("G\u{0}ATE{TAIL}")));
-    assert!(refuses(&format!("G\u{1f}ATE{TAIL}")));
     assert!(refuses(&format!("G\u{20ac}ATE{TAIL}")));
-    // U+0020 is kept, so a plain verdict line at the space boundary still refuses.
     assert!(refuses(&format!("\u{20}GATE{TAIL}")));
 }
 
