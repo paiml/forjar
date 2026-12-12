@@ -66,7 +66,23 @@ fn falsifier_diff_names_the_replaced_line_and_shows_only_that_change() {
 
 #[test]
 fn falsifier_diff_of_a_blank_replacement_ends_with_an_empty_plus_line() {
-    assert_eq!(diff_of("a\nb", "b", ""), "@@ -2,1 +2,1 @@\n-b\n+\n");
+    assert_eq!(
+        diff_of("a\nb", "b", ""),
+        "@@ -2,1 +2,1 @@\n-b\n\\ No newline at end of file\n+\n\\ No newline at end of file\n"
+    );
+}
+
+#[test]
+fn falsifier_diff_marks_a_last_line_with_no_final_newline_on_both_sides() {
+    assert_eq!(
+        diff_of("a\nb", "b", "B"),
+        "@@ -2,1 +2,1 @@\n-b\n\\ No newline at end of file\n+B\n\\ No newline at end of file\n"
+    );
+    // A trailing newline, a replaced line that is not last, or a line that is
+    // not the replaced one: no marker.
+    assert_eq!(diff_of("a\nb\n", "b", "B"), "@@ -2,1 +2,1 @@\n-b\n+B\n");
+    assert_eq!(diff_of("a\nb\nc", "b", "B"), "@@ -2,1 +2,1 @@\n-b\n+B\n");
+    assert_eq!(diff_of("a\nb", "a", "A"), "@@ -1,1 +1,1 @@\n-a\n+A\n");
 }
 
 #[test]
@@ -118,8 +134,10 @@ fn falsifier_diff_of_a_multi_line_old_string_is_an_error_with_no_diff() {
     );
 }
 
-/// Applies a hunk from `falsifier_diff` to `target`. The `-` rows must be the
-/// lines it replaces, and both header counts must match the rows that follow.
+/// Applies a hunk from `falsifier_diff` to `target`. Each row keeps its line
+/// terminator; a `\ No newline at end of file` row drops the terminator of the
+/// row before it. The `-` rows must be the lines it replaces, and both header
+/// counts must match the rows that follow.
 fn apply_hunk(target: &str, hunk: &str) -> String {
     let mut rows = hunk.lines();
     let header = rows.next().unwrap();
@@ -128,17 +146,32 @@ fn apply_hunk(target: &str, hunk: &str) -> String {
     let (start, old_count) = parse_range(words.next().unwrap(), '-');
     let (new_start, new_count) = parse_range(words.next().unwrap(), '+');
     assert_eq!(start, new_start, "{header}");
-    let body: Vec<&str> = rows.collect();
-    let old: Vec<&str> = body.iter().filter_map(|r| r.strip_prefix('-')).collect();
-    let new: Vec<&str> = body.iter().filter_map(|r| r.strip_prefix('+')).collect();
+    let mut body: Vec<(char, String)> = Vec::new();
+    for row in rows {
+        if row.starts_with('\\') {
+            body.last_mut().unwrap().1.pop();
+        } else {
+            let (sign, text) = row.split_at(1);
+            body.push((sign.chars().next().unwrap(), format!("{text}\n")));
+        }
+    }
+    let texts = |sign: char| -> Vec<String> {
+        body.iter()
+            .filter(|(s, _)| *s == sign)
+            .map(|(_, text)| text.clone())
+            .collect()
+    };
+    let (old, new) = (texts('-'), texts('+'));
     assert_eq!((old.len(), new.len()), (old_count, new_count), "{header}");
-    let lines: Vec<&str> = target.split('\n').collect();
+    let lines: Vec<&str> = target.split_inclusive('\n').collect();
     let at = start - 1;
-    assert_eq!(&lines[at..at + old_count], old.as_slice(), "{header}");
-    let mut out: Vec<&str> = lines[..at].to_vec();
-    out.extend(new);
-    out.extend_from_slice(&lines[at + old_count..]);
-    out.join("\n")
+    assert_eq!(lines[at..at + old_count].concat(), old.concat(), "{header}");
+    format!(
+        "{}{}{}",
+        lines[..at].concat(),
+        new.concat(),
+        lines[at + old_count..].concat()
+    )
 }
 
 fn parse_range(word: &str, sign: char) -> (usize, usize) {
@@ -153,6 +186,11 @@ fn applying_a_multi_line_falsifier_hunk_reproduces_apply_falsifier() {
         ("a\nb\nc\n", "b", "X\n"),
         ("a\nb", "b", "\nY\n"),
         ("a\nb\nc\n", "b", ""),
+        ("a\nb", "b", ""),
+        ("a\nb", "b", "B"),
+        ("a\nb\n", "b", "B"),
+        ("a\nb\nc", "b", "B"),
+        ("a\nb", "a", "A"),
     ];
     for (target, old, new) in cases {
         assert_eq!(

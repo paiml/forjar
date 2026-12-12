@@ -48,28 +48,34 @@ pub fn apply_falsifier(
 /// naming its 1-based line number and the row count on each side, then one
 /// `-` row per old row and one `+` row per new row. A multi-line `new_line`
 /// yields one `+` row per line. An identical replacement changes nothing, so
-/// its diff is empty.
+/// its diff is empty. When the replaced line is the last one and the target
+/// has no final newline, each side ends with `\ No newline at end of file`,
+/// as `diff -u` writes it: `apply_falsifier` ends its output the same way.
 ///
 /// # Errors
 ///
 /// Fails exactly when [`apply_falsifier`] does, and then carries no diff text.
 pub fn falsifier_diff(target: &str, old_line: &str, new_line: &str) -> Result<String, ForjarError> {
-    let (_, at) = locate(target, old_line)?;
+    let (lines, at) = locate(target, old_line)?;
     if old_line == new_line {
         return Ok(String::new());
     }
     let old_rows: Vec<&str> = old_line.split('\n').collect();
     let new_rows: Vec<&str> = new_line.split('\n').collect();
     let start = at + 1;
-    let header = format!(
+    let unterminated = at + 1 == lines.len();
+    let mut diff = format!(
         "@@ -{start},{} +{start},{} @@\n",
         old_rows.len(),
         new_rows.len()
     );
-    let removed = old_rows.iter().map(|row| format!("-{row}\n"));
-    let added = new_rows.iter().map(|row| format!("+{row}\n"));
-    Ok(std::iter::once(header)
-        .chain(removed)
-        .chain(added)
-        .collect())
+    for (sign, side) in [('-', &old_rows), ('+', &new_rows)] {
+        for row in side {
+            diff.push_str(&format!("{sign}{row}\n"));
+        }
+        if unterminated {
+            diff.push_str("\\ No newline at end of file\n");
+        }
+    }
+    Ok(diff)
 }
