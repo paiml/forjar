@@ -143,7 +143,9 @@ pub(crate) const WITHHELD_SCRIPT: &str = "# (script withheld: sensitive or carri
 
 /// FJ-271: Explain a resource — show raw YAML, resolved templates, codegen script, transport.
 pub(crate) fn cmd_explain(file: &Path, resource_id: &str, json: bool) -> Result<(), String> {
-    let config = parse_and_validate(file)?;
+    let mut config = parse_and_validate(file)?;
+    // forjar#2011: resolve `data:` sources first, as cmd_show does (forjar#660), or `{{data.x}}` is "unknown".
+    resolver::resolve_data_sources(&mut config)?;
 
     let resource = config
         .resources
