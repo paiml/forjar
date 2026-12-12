@@ -1,5 +1,6 @@
 //! Core infrastructure logic — types, parsing, resolution, planning, execution.
 
+pub mod action_decide;
 pub mod action_guard;
 pub mod action_refusal;
 pub mod ami_bake_plan;
@@ -85,6 +86,8 @@ pub mod state_encryption;
 pub mod store;
 pub mod strutil;
 pub mod task;
+#[cfg(test)]
+mod tests_action_decide;
 #[cfg(test)]
 mod tests_action_guard;
 #[cfg(test)]
