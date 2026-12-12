@@ -89,6 +89,8 @@ fb_find_ttl_tree() {
     [ -d "$root" ] || continue
     for d in "$root"/*; do
       [ -e "$d" ] || continue
+      # FS-0992: stop at the pass deadline; what is not walked is NOT MEASURED.
+      if fb_pass_over; then echo "ttl walk of $root not finished (pass deadline)" >>"$FB_UNMLOG"; break; fi
       fb_in_use "$d" && continue
       fb_hit=$(fb_bounded find "$d" -xdev \( -type f \( -name '*.mp4' -o -name '*.mov' -o -name '*.wav' -o -name '*.mp3' -o -name '*.srt' -o -name '*.vtt' -o -name '*.apr' -o -name '*.gguf' -o -name '*.safetensors' -o -name '*.onnx' \) -o -type d \( -name receipts -o -name evidence \) \) -print -quit 2>/dev/null)
       fb_rc=$?
