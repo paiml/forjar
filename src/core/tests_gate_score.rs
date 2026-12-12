@@ -1,8 +1,8 @@
 //! Tests for the pure gate scorer (forjar#1924 slice 1).
 
 use super::gate_score::{
-    mutation_kill_credit, rate_credit, repo_total, run_time_credit, score, GateInputs, GateScore,
-    Input, RecordedGate, INPUTS,
+    falsifier_strength_credit, mutation_kill_credit, rate_credit, repo_total, run_time_credit,
+    score, GateInputs, GateScore, Input, RecordedGate, INPUTS,
 };
 
 fn all(c: Option<u32>) -> GateInputs {
@@ -306,4 +306,64 @@ fn missing_run_time_budget_is_not_measured() {
     assert_eq!(g.score, 90);
     assert_eq!(g.not_measured, [Input::RunTimeCredit]);
     check_rows(&g, Input::RunTimeCredit, false, 0, 100);
+}
+
+#[test]
+fn falsifier_credit_is_full_when_every_declared_falsifier_is_killed() {
+    let contract = ["a", "b", "c", "d"];
+    let bundle = [("a", true), ("b", true), ("c", true), ("d", true)];
+    assert_eq!(falsifier_strength_credit(&contract, &bundle), Some(100));
+}
+
+#[test]
+fn removed_falsifier_stays_in_the_denominator_so_credit_is_three_of_four() {
+    // Four declared, one removed from the bundle, three killed: 3/4, not 3/3.
+    let contract = ["a", "b", "c", "d"];
+    let bundle = [("a", true), ("b", true), ("c", true)];
+    assert_eq!(falsifier_strength_credit(&contract, &bundle), Some(75));
+}
+
+#[test]
+fn falsifier_credit_moves_only_its_weighted_share() {
+    // 3 of 4 killed: 20 * 75 = 1500 instead of 2000; score 95.
+    let contract = ["a", "b", "c", "d"];
+    let bundle = [("a", true), ("b", true), ("c", true)];
+    let credit = falsifier_strength_credit(&contract, &bundle);
+    let g = score(&with(all(Some(100)), Input::FalsifierStrength, credit));
+    assert_eq!(g.score, 95);
+    check_rows(&g, Input::FalsifierStrength, true, 75, 100);
+}
+
+#[test]
+fn all_falsifiers_removed_scores_zero_and_is_not_measured() {
+    let contract = ["a", "b", "c", "d"];
+    let credit = falsifier_strength_credit(&contract, &[]);
+    let g = score(&with(all(Some(100)), Input::FalsifierStrength, credit));
+    assert_eq!(g.score, 80);
+    assert_eq!(g.not_measured, [Input::FalsifierStrength]);
+    check_rows(&g, Input::FalsifierStrength, false, 0, 100);
+}
+
+#[test]
+fn empty_contract_has_no_falsifier_credit_and_no_division() {
+    let credit = falsifier_strength_credit(&[], &[("a", true)]);
+    let g = score(&with(all(Some(100)), Input::FalsifierStrength, credit));
+    assert_eq!(g.score, 80);
+    assert_eq!(g.not_measured, [Input::FalsifierStrength]);
+    check_rows(&g, Input::FalsifierStrength, false, 0, 100);
+}
+
+#[test]
+fn bundle_falsifier_absent_from_contract_does_not_raise_credit() {
+    // "z" killed the gate but is not declared: it cannot count.
+    let contract = ["a", "b"];
+    let bundle = [("a", true), ("z", true)];
+    assert_eq!(falsifier_strength_credit(&contract, &bundle), Some(50));
+    // Only an undeclared falsifier is present: nothing from the contract is measured.
+    assert_eq!(falsifier_strength_credit(&["a"], &[("z", true)]), None);
+}
+
+#[test]
+fn present_but_unkilled_falsifier_is_measured_at_zero() {
+    assert_eq!(falsifier_strength_credit(&["a"], &[("a", false)]), Some(0));
 }
