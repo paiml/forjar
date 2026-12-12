@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 
+use crate::core::error::ForjarError;
 use crate::core::gate_run::{Outcome, Verdict};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -100,6 +101,20 @@ pub fn check_fresh(bundle: &Bundle, now: &Current) -> Result<(), Stale> {
         }
     }
     Ok(())
+}
+
+/// C4: a gate contract has a proof, and that proof is fresh. `None` means no
+/// proof exists; a stale proof names the hash field or the tool that moved.
+pub fn check_c4(proof: Option<&Bundle>, now: &Current) -> Result<(), ForjarError> {
+    let Some(bundle) = proof else {
+        return Err(ForjarError::validation(
+            "C4: no proof for this gate contract",
+        ));
+    };
+    check_fresh(bundle, now).map_err(|stale| match stale {
+        Stale::Field(f) => ForjarError::validation(format!("C4: proof is stale: {f} changed")),
+        Stale::Tool(t) => ForjarError::validation(format!("C4: proof is stale: tool {t} changed")),
+    })
 }
 
 impl Bundle {
