@@ -176,10 +176,58 @@ fn stacked_prefixes_before_the_verdict_token_still_refuse() {
 }
 
 #[test]
-fn a_prefixed_gatex_or_a_later_gate_stays_allowed() {
-    // Stripping a prefix must not turn `GATEX` or a mid-line `GATE` into a verdict.
-    let out = "\u{feff}GATEX g1 PASS\n\x1b[32mecho GATE PASS\x1b[0m\n\rGATEWAY up\n";
+fn plain_gatex_or_a_later_gate_stays_allowed() {
+    let out = "GATEX g1 PASS\nsome GATE later\necho GATE PASS\n";
     assert_eq!(check_output(out), Ok(()));
+}
+
+#[test]
+fn every_hidden_prefix_sequence_before_the_verdict_token_refuses() {
+    // All 258 sequences of 1 to 3 pieces drawn from six hidden-prefix pieces.
+    const PIECES: [&str; 6] = ["\u{feff}", "\r", "\x1b", "\x1b[", "\x1b[1m", "x\r"];
+    let verdict = "GATE g1 PASS predicate=p left=a op=eq right=b";
+    let mut count = 0;
+    for len in 1..=3u32 {
+        for code in 0..PIECES.len().pow(len) {
+            let mut line = String::new();
+            let mut rest = code;
+            for _ in 0..len {
+                line.push_str(PIECES[rest % PIECES.len()]);
+                rest /= PIECES.len();
+            }
+            line.push_str(verdict);
+            assert_eq!(
+                check_output(&format!("{line}\n")),
+                Err(Refusal::VerdictPrinted { line: line.clone() }),
+                "{line:?}"
+            );
+            count += 1;
+        }
+    }
+    assert_eq!(count, 258);
+}
+
+#[test]
+fn a_control_byte_line_without_gate_stays_allowed() {
+    assert_eq!(check_output("\x1b[1mhello\n"), Ok(()));
+}
+
+#[test]
+fn lone_escapes_and_a_lone_bom_do_not_panic() {
+    assert_eq!(check_output("\x1b\n\x1b[\n\u{feff}\n"), Ok(()));
+    assert_eq!(check_output("\x1b"), Ok(()));
+    assert_eq!(check_output("\x1b["), Ok(()));
+    assert_eq!(check_output("\u{feff}"), Ok(()));
+}
+
+#[test]
+fn a_double_escape_before_gatex_refuses_by_design() {
+    // The hidden bytes are deleted, leaving `GATEX`, which contains `GATE`.
+    let line = "\x1b\x1bGATEX g1 PASS";
+    assert_eq!(
+        check_output(&format!("{line}\n")),
+        Err(Refusal::VerdictPrinted { line: line.into() })
+    );
 }
 
 #[test]
@@ -197,10 +245,4 @@ fn stray_escapes_before_the_verdict_token_still_refuse() {
             "{line:?}"
         );
     }
-}
-
-#[test]
-fn a_stray_esc_before_a_gatex_stays_allowed_and_truncated_escapes_do_not_panic() {
-    let out = "\x1b\x1bGATEX g1 PASS\n\x1b\n\x1b[\n";
-    assert_eq!(check_output(out), Ok(()));
 }
