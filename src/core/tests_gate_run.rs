@@ -240,6 +240,32 @@ mod pin {
             );
         }
     }
+
+    #[test]
+    fn may_exec_known_table() {
+        use super::super::gate_run::may_exec_known;
+        // mode, file uid, file gid, euid, egid, supplementary groups, groups known, runs.
+        // Caller: euid 1000, egid 20, supplementary gid 80 (admin), file root:admin.
+        type Row = (u32, u32, u32, u32, u32, &'static [u32], bool, bool);
+        let rows: [Row; 6] = [
+            // Apple: groups unknown. The 80 membership is invisible here, so the file
+            // runs only when the group and other classes both grant execute.
+            (0o601, 0, 80, 1000, 20, &[], false, false), // group class 0: refused
+            (0o611, 0, 80, 1000, 20, &[], false, true),  // group and other both grant
+            (0o610, 0, 80, 1000, 20, &[], false, false), // other class 0: refused
+            // Linux: groups read, so the group class decides.
+            (0o601, 0, 80, 1000, 20, &[80], true, false), // member: group class 0 denies
+            (0o611, 0, 80, 1000, 20, &[80], true, true),  // member: group class grants
+            (0o601, 0, 27, 1000, 20, &[27], true, false), // supplementary gid, group class 0
+        ];
+        for (mode, owner, group, euid, egid, sup, known, runs) in rows {
+            let got = may_exec_known(mode, owner, group, euid, egid, sup, known);
+            assert_eq!(
+                got, runs,
+                "{mode:o} {owner}:{group} euid={euid} egid={egid} groups={sup:?} known={known}"
+            );
+        }
+    }
 }
 
 mod run {

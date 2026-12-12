@@ -259,7 +259,8 @@ pub fn observe_tool(tool: &str, path: Option<&OsStr>) -> Result<Observed, Forjar
     let groups = getgroups().map_err(|_| unresolved("groups"))?;
     #[cfg(not(target_vendor = "apple"))]
     let groups: Vec<u32> = groups.into_iter().map(|g| g.as_raw()).collect();
-    // Apple targets: nix does not export getgroups there, so only the egid is checked.
+    // Apple targets: nix does not export getgroups there, so the list stays empty and
+    // `may_exec_known` refuses any group other than the egid it cannot verify.
     #[cfg(target_vendor = "apple")]
     let groups: Vec<u32> = Vec::new();
     for dir in dirs {
@@ -268,7 +269,15 @@ pub fn observe_tool(tool: &str, path: Option<&OsStr>) -> Result<Observed, Forjar
             continue;
         };
         let unusable = || ForjarError::validation(format!("tool-unusable:{tool}"));
-        let runs = may_exec(meta.mode(), meta.uid(), meta.gid(), uid, gid, &groups);
+        let runs = may_exec_known(
+            meta.mode(),
+            meta.uid(),
+            meta.gid(),
+            uid,
+            gid,
+            &groups,
+            !cfg!(target_vendor = "apple"),
+        );
         if !meta.is_file() || !runs {
             return Err(unusable());
         }
@@ -291,6 +300,25 @@ pub fn may_exec(mode: u32, owner: u32, group: u32, euid: u32, egid: u32, groups:
         0o001
     };
     mode & bits != 0
+}
+
+/// `may_exec` for a caller whose supplementary groups may be unreadable (`groups_known`
+/// false, on Apple targets). A file whose group is not the egid is judged by the group
+/// class only when the caller is a member, which cannot be told here. So it runs only
+/// when the group class and the other class both grant execute.
+pub fn may_exec_known(
+    mode: u32,
+    owner: u32,
+    group: u32,
+    euid: u32,
+    egid: u32,
+    groups: &[u32],
+    groups_known: bool,
+) -> bool {
+    if !groups_known && euid != 0 && owner != euid && group != egid {
+        return (mode & 0o011) == 0o011;
+    }
+    may_exec(mode, owner, group, euid, egid, groups)
 }
 
 /// A pin is 64 lowercase hex characters.
