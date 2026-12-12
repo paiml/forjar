@@ -66,4 +66,32 @@ mod tests {
         bad.action = "edit".into();
         assert!(record(&conn, &bad).is_err());
     }
+
+    /// Spool fact (#2100): the newest row across all hosts, None when empty.
+    #[test]
+    fn latest_is_none_on_an_empty_table() {
+        let (conn, _f) = open();
+        assert_eq!(latest(&conn).unwrap(), None);
+    }
+
+    #[test]
+    fn latest_is_the_highest_id_across_hosts() {
+        let (conn, _f) = open();
+        record(&conn, &row("web-1", Some("aaa111"), Some("bbb222"))).unwrap();
+        record(&conn, &row("db-1", Some("ccc333"), Some("ddd444"))).unwrap();
+        let newest = latest(&conn).unwrap().expect("two rows were recorded");
+        assert_eq!(newest.host, "db-1");
+        assert_eq!(newest.hash_after.as_deref(), Some("ddd444"));
+    }
+
+    #[test]
+    fn latest_sees_a_rollback_row_as_newest() {
+        let (conn, _f) = open();
+        record(&conn, &row("web-1", Some("aaa111"), Some("bbb222"))).unwrap();
+        let mut back = row("web-1", Some("bbb222"), Some("aaa111"));
+        back.action = "rollback".into();
+        record(&conn, &back).unwrap();
+        let newest = latest(&conn).unwrap().expect("two rows were recorded");
+        assert_eq!(newest.action, "rollback");
+    }
 }
