@@ -19,6 +19,7 @@ pub const EXPECTED: [(Case, Outcome); 4] = [
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Refusal {
+    GreenNotPass(Outcome),
     RedNotFail,
     CauseMismatch,
     CaseNotProven(Case),
@@ -37,6 +38,19 @@ pub struct Bundle {
     pub red_log: String,
     pub tools: BTreeMap<String, String>,
     pub cases: BTreeMap<Case, Outcome>,
+}
+
+/// Step 1 of prove: the green run on the unmodified target must pass.
+pub fn check_green(green: &Verdict) -> Result<(), Refusal> {
+    (green.outcome == Outcome::Pass)
+        .then_some(())
+        .ok_or(Refusal::GreenNotPass(green.outcome))
+}
+
+/// Steps 1 and 3 of prove, in order: a red run counts only after a green pass.
+pub fn check_runs(predicate: &str, green: &Verdict, red: &Verdict) -> Result<(), Refusal> {
+    check_green(green)?;
+    check_red(predicate, red)
 }
 
 pub fn check_red(predicate: &str, red: &Verdict) -> Result<(), Refusal> {
