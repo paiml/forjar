@@ -138,3 +138,46 @@ fn a_verdict_line_after_other_output_still_refuses() {
         Err(Refusal::VerdictPrinted { line: line.into() })
     );
 }
+
+#[test]
+fn a_bom_before_the_verdict_token_still_refuses() {
+    let line = "\u{feff}GATE g1 PASS predicate=p left=a op=eq right=b";
+    assert_eq!(
+        check_output(&format!("{line}\n")),
+        Err(Refusal::VerdictPrinted { line: line.into() })
+    );
+}
+
+#[test]
+fn a_carriage_return_before_the_verdict_token_still_refuses() {
+    let line = "\rGATE g1 PASS predicate=p left=a op=eq right=b";
+    assert_eq!(
+        check_output(&format!("{line}\n")),
+        Err(Refusal::VerdictPrinted { line: line.into() })
+    );
+}
+
+#[test]
+fn an_ansi_sgr_before_the_verdict_token_still_refuses() {
+    let line = "\x1b[1;32mGATE g1 PASS predicate=p left=a op=eq right=b\x1b[0m";
+    assert_eq!(
+        check_output(&format!("{line}\n")),
+        Err(Refusal::VerdictPrinted { line: line.into() })
+    );
+}
+
+#[test]
+fn stacked_prefixes_before_the_verdict_token_still_refuse() {
+    let line = "\u{feff}\r\x1b[31m\x1b[1mGATE g1 FAIL predicate=p left=a op=eq right=b";
+    assert_eq!(
+        check_output(&format!("{line}\n")),
+        Err(Refusal::VerdictPrinted { line: line.into() })
+    );
+}
+
+#[test]
+fn a_prefixed_gatex_or_a_later_gate_stays_allowed() {
+    // Stripping a prefix must not turn `GATEX` or a mid-line `GATE` into a verdict.
+    let out = "\u{feff}GATEX g1 PASS\n\x1b[32mecho GATE PASS\x1b[0m\n\rGATEWAY up\n";
+    assert_eq!(check_output(out), Ok(()));
+}
