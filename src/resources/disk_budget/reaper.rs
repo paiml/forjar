@@ -323,7 +323,7 @@ else FB_TIER=ok
 fi
 
 # A triggered pass that reclaimed nothing is the inertness signature (not for an unmeasured one).
-if fb_bytes_unm || [ "$FB_HALT" = "1" ]; then
+if fb_bytes_unm || [ "$FB_HALT" = "1" ] || [ "$FB_UNMEASURED" = "1" ]; then
   FB_HEALTH=unmeasured
 elif [ "$FB_TRIGGERED" = "1" ] && [ "$FB_RECLAIMED" -eq 0 ]; then
   FB_HEALTH=inert
