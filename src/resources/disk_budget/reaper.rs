@@ -32,8 +32,7 @@ fb_read_df() {{
   # POSIX `df -P` keeps the record on one line even for long device names.
   set -- $(df -P -k {p} 2>/dev/null | awk 'NR==2{{gsub(/%/,"",$5); print $5, $4, $2}}')
   # FAIL CLOSED: a figure that is not a plain integer (`-`, `abc`, empty) is NOT MEASURED, never `:-0` ("met").
-  # Bounds: Use% is 1 to 3 digits and at most 100; KB figures are at most 15 digits,
-  # so the arithmetic below cannot overflow. An out-of-range figure is NOT MEASURED too.
+  # Bounds: Use% <= 100, KB figures <= 15 digits, so the arithmetic cannot overflow.
   FB_USED_PCT="${{1-}}"
   FB_FREE_KB="${{2-}}"
   FB_TOTAL_KB="${{3-}}"
@@ -321,7 +320,7 @@ elif [ "$FB_USED_PCT" -ge "$FB_HIGH" ]; then FB_TIER=pressure
 else FB_TIER=ok
 fi
 
-# A triggered pass that reclaimed nothing is the inertness signature (not for an unmeasured one).
+# A triggered pass that reclaimed nothing is the inertness signature.
 if fb_bytes_unm || [ "$FB_HALT" = "1" ] || [ "$FB_UNMEASURED" = "1" ]; then
   FB_HEALTH=unmeasured
 elif [ "$FB_TRIGGERED" = "1" ] && [ "$FB_RECLAIMED" -eq 0 ]; then

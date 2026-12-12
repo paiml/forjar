@@ -73,7 +73,6 @@ fn a_first_read_unmeasured_then_valid_is_not_reported_met() {
     let root = tmp.path().join("src");
     let dead = mk_target(&root, "dead");
     let script = script_over(tmp.path(), &[("fixture", &root)]);
-    // Read 1 (start) is `-`; every read after it is 10%.
     let count = tmp.path().join("df-count");
     let body = format!(
         "{HEADER}\nn=$(cat '{c}' 2>/dev/null || echo 0); n=$((n+1)); echo $n > '{c}'; \
@@ -93,16 +92,14 @@ fn a_first_read_unmeasured_then_valid_is_not_reported_met() {
     assert_eq!(json["health"], "unmeasured", "{json}");
 }
 
-/// A valid START read under the watermark (10%) runs no rule. The FINAL read is
-/// unmeasured (`-`): the pass must still exit non-zero, report unmeasured, and delete
-/// nothing. Before the exit guard covered it, this exited 0.
+/// A valid START read under the watermark (10%) runs no rule; the FINAL read is `-`.
+/// The pass must still exit non-zero, report unmeasured, and delete nothing.
 #[test]
 fn a_valid_under_watermark_start_then_unmeasured_final_read_fails_closed() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path().join("src");
     let dead = mk_target(&root, "dead");
     let script = script_over(tmp.path(), &[("fixture", &root)]);
-    // Read 1 (start) is 10%; every read after it is `-`.
     let count = tmp.path().join("df-count");
     let body = format!(
         "{HEADER}\nn=$(cat '{c}' 2>/dev/null || echo 0); n=$((n+1)); echo $n > '{c}'; \
@@ -120,10 +117,9 @@ fn a_valid_under_watermark_start_then_unmeasured_final_read_fails_closed() {
     assert_eq!(json["health"], "unmeasured", "{json}");
 }
 
-/// A byte read that turns unmeasured AFTER the pass has started
-/// stops the candidate loop BEFORE any rm, and no later rule runs. The stub answers
-/// the first read (90% used) and prints `-` for every read after it. Each rule has
-/// idle dead targets; all of them must survive.
+/// A byte read that turns unmeasured AFTER the pass starts stops the candidate loop
+/// BEFORE any rm, and no later rule runs. The first read is 90% used, then `-`.
+/// Each rule has idle dead targets; all of them must survive.
 #[test]
 fn an_unmeasured_reread_mid_pass_deletes_nothing_and_runs_no_later_rule() {
     let tmp = tempfile::tempdir().unwrap();
