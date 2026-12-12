@@ -69,9 +69,8 @@ fn verdict(r: &Rendered) -> bool {
         }
 }
 
-/// Render `stdout` as a terminal shows it, under one reading: `skip` names the hidden
-/// bytes a sequence passes over (`None`: none is removed). A line feed inside a
-/// sequence ends the rendered line, unless `glue` drops it.
+/// Render `stdout` as a terminal shows it, under one reading: `skip` names the hidden bytes
+/// a sequence passes over (`None`: none is removed). A line feed in a sequence ends the line unless `glue`.
 fn render(stdout: &str, skip: Option<fn(char) -> bool>, glue: bool) -> Vec<Rendered> {
     let chars: Vec<char> = stdout.chars().collect();
     let mut out = Vec::new();
@@ -198,10 +197,8 @@ const HIDDEN: [(char, char); 17] = [
     ('\u{e0020}', '\u{e007f}'),
 ];
 
-/// A character a terminal may hide: a C0 control other than tab, or one in [`HIDDEN`].
-///
-/// Fail closed: each is deleted before the `GATE` test, so one placed inside the word
-/// cannot keep a verdict from being read.
+/// A C0 control other than tab, or one in [`HIDDEN`]: deleted before the `GATE` test,
+/// so one placed inside the word cannot keep a verdict from being read.
 fn is_hidden(c: char) -> bool {
     (c < ' ' && c != '\t') || HIDDEN.iter().any(|&(lo, hi)| (lo..=hi).contains(&c))
 }

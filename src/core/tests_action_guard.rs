@@ -393,7 +393,6 @@ const TAIL: &str = " g1 PASS predicate=p left=a op=eq right=b";
 
 #[test]
 fn c1_bidi_zero_width_and_invisible_characters_inside_gate_refuse() {
-    // Each is refused before, inside and after the word `GATE`; `caf` plus U+00E9 stays allowed.
     let all = "\u{80}\u{85}\u{9b}\u{9f}\u{ad}\u{34f}\u{61c}\u{115f}\u{1160}\u{17b4}\u{17b5}\
         \u{180b}\u{180d}\u{180e}\u{200b}\u{200c}\u{200d}\u{200e}\u{200f}\u{2028}\u{2029}\
         \u{2060}\u{2061}\u{2064}\u{202a}\u{202e}\u{2066}\u{206f}\u{fe00}\u{fe0f}\u{feff}\
@@ -441,7 +440,6 @@ fn escapes_and_hidden_bytes_splitting_the_word_refuse_unless_cancelled() {
 
 #[test]
 fn a_line_feed_inside_a_csi_breaks_the_line_before_the_verdict() {
-    // The verdict's piece is lines 1..=2: the feed inside the first CSI breaks the line.
     let out = format!("\x1b[0\nm\x1b[0\nmGATE{TAIL}\n");
     let line = format!("m\x1b[0\nmGATE{TAIL}");
     assert_eq!(check_output(&out), Err(Refusal::VerdictPrinted { line }));
