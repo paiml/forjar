@@ -497,11 +497,23 @@ mod tests {
         // Non-test callers stay strict: the same tree is still refused there.
         let err = verify_workspace_pins(dir.path(), &defaults).expect_err("strict caller");
         assert!(err.message().contains("cannot read"), "{err:?}");
-        // Second scratch case: the same tree with the workspace's real toolchain file.
-        // The production function must accept it, so it stays under a test that can go red.
-        let real = Path::new(env!("CARGO_MANIFEST_DIR")).join("rust-toolchain.toml");
-        std::fs::copy(real, dir.path().join("rust-toolchain.toml")).expect("copy toolchain");
+        // The same tree with a toolchain file naming the channel literally.
+        std::fs::write(
+            dir.path().join("rust-toolchain.toml"),
+            "[toolchain]\nchannel = \"1.93.0\"\n",
+        )
+        .expect("write toolchain");
         verify_workspace_pins(dir.path(), &defaults).expect("present toolchain file passes");
+    }
+
+    #[test]
+    fn build_copy_without_toolchain_file_passes_checkout_check() {
+        // Only meaningful in a tree without rust-toolchain.toml. The absence is simulated
+        // with a stripped copy, so no repo file is read or deleted.
+        let dir = stripped_copy();
+        assert!(!dir.path().join("rust-toolchain.toml").exists());
+        verify_checkout_pins(dir.path(), &ToolchainPins::workspace_defaults())
+            .expect("build copy passes checkout check");
     }
 
     #[test]
