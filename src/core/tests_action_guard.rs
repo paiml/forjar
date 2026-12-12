@@ -246,3 +246,55 @@ fn stray_escapes_before_the_verdict_token_still_refuse() {
         );
     }
 }
+
+/// Whether `check_output` refuses `line` as a verdict line on its own.
+fn refuses(line: &str) -> bool {
+    check_output(&format!("{line}\n")) == Err(Refusal::VerdictPrinted { line: line.into() })
+}
+
+#[test]
+fn del_is_hidden_so_a_gate_word_around_it_refuses() {
+    assert!(refuses("GA\x7fTE g1 PASS predicate=p left=a op=eq right=b"));
+    assert!(refuses("\x7fGATE g1 PASS predicate=p left=a op=eq right=b"));
+}
+
+#[test]
+fn every_c0_control_except_tab_is_hidden() {
+    // LF (0x0a) is left out: it ends the line, so `GA\nTE ...` is two lines and
+    // neither is a verdict line on origin/main.
+    for b in (0x00u8..=0x1f).filter(|&b| b != 0x09 && b != 0x0a) {
+        let line = format!("GA{}TE g1 PASS predicate=p left=a op=eq right=b", b as char);
+        assert!(refuses(&line), "byte {b:#04x} must be hidden: {line:?}");
+    }
+    for b in [0x01u8, 0x1f] {
+        let line = format!("GA{}TE g1 PASS predicate=p left=a op=eq right=b", b as char);
+        assert!(refuses(&line), "byte {b:#04x} must be hidden: {line:?}");
+    }
+}
+
+#[test]
+fn tab_is_visible_whitespace_and_not_hidden() {
+    assert_eq!(
+        check_output("GA\tTE g1 PASS predicate=p left=a op=eq right=b\n"),
+        Ok(())
+    );
+    assert_eq!(
+        check_output("a\tGATE g1 PASS predicate=p left=a op=eq right=b\n"),
+        Ok(())
+    );
+}
+
+#[test]
+fn a_hidden_byte_inside_the_word_is_deleted_before_the_gate_search() {
+    assert!(refuses("G\x07ATE g1 PASS predicate=p left=a op=eq right=b"));
+    assert!(refuses(
+        "GAT\u{feff}E g1 PASS predicate=p left=a op=eq right=b"
+    ));
+}
+
+#[test]
+fn hidden_bytes_without_gate_and_plain_gatex_stay_allowed() {
+    assert_eq!(check_output("\x7fhello\n"), Ok(()));
+    assert_eq!(check_output("\x07bell\n"), Ok(()));
+    assert_eq!(check_output("GATEX g1\n"), Ok(()));
+}
