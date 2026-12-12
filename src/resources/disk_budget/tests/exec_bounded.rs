@@ -34,6 +34,41 @@ fn a_pass_past_its_deadline_deletes_nothing() {
     );
 }
 
+/// FS-0992 item 3: a leading-zero pass budget (`08`) is refused with a message and the
+/// default is used. Before the fix, sh read `08` as octal and aborted the deadline
+/// arithmetic, so the pass never reached its `complete:` line.
+#[test]
+fn a_leading_zero_pass_budget_is_refused_with_a_message() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("root");
+    mk_target(&root, "dead");
+    let script = tmp.path().join("reaper.sh");
+    std::fs::write(
+        &script,
+        script_for(&root.to_string_lossy(), ReclaimKind::CargoTarget),
+    )
+    .unwrap();
+    let status = tmp.path().join("status.json");
+    let log = run_env(
+        &script,
+        &status,
+        &std::env::var("PATH").unwrap(),
+        &[("FORJAR_BUDGET_PASS_SECS", "08")],
+    );
+    assert!(
+        log.contains("FORJAR_BUDGET_PASS_SECS refused: '08'"),
+        "a leading-zero budget must print the refusal: {log}"
+    );
+    assert!(
+        !log.contains("arithmetic") && !log.contains("Illegal number"),
+        "the refusal must not be a shell arithmetic error: {log}"
+    );
+    assert!(
+        log.contains("complete:"),
+        "the pass must still run to its end: {log}"
+    );
+}
+
 /// Body of a `git` shim that answers like a clean, fully pushed worktree.
 pub(super) const FAST_GIT: &str = "case \"$3\" in\nrev-parse) case \"$4\" in --git-dir) echo .git ;; *) echo origin/main ;; esac ;;\nrev-list) echo 0 ;;\nesac\nexit 0";
 

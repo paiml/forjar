@@ -178,7 +178,7 @@ if [ "$FB_MET" != "1" ] && [ "$FB_DEADLINE_HIT" != "1" ] && fb_pass_over; then
   FB_UNMEASURED=1
   fb_log "rule {name}: pass deadline reached before this rule was scanned: NOT MEASURED"
 fi
-if [ "$FB_MET" != "1" ] && [ "$FB_UNREACH" != "1" ] && [ "$FB_OPEN_OK" = "1" ]; then
+if [ "$FB_MET" != "1" ] && [ "$FB_STOP" != "1" ] && [ "$FB_UNREACH" != "1" ] && [ "$FB_OPEN_OK" = "1" ]; then
   fb_log {log_msg}
   : >"$FB_CANDS"
   fb_pass_over || {finder} {args}{roots} >"$FB_CANDS" 2>/dev/null || true
@@ -193,6 +193,14 @@ if [ "$FB_MET" != "1" ] && [ "$FB_UNREACH" != "1" ] && [ "$FB_OPEN_OK" = "1" ]; 
   while IFS= read -r cand; do
     [ -n "$cand" ] || continue
     fb_read_df
+    # FS-0992 item 1: a re-read that is NOT MEASURED stops the pass BEFORE any rm. Not
+    # measured is never "met", so without this stop every remaining candidate is removed.
+    if fb_bytes_unm || fb_inodes_unm; then
+      FB_STOP=1
+      FB_UNMEASURED=1
+      fb_log "  re-read NOT MEASURED after the pass began: no further delete in {name}, no later rule runs"
+      break
+    fi
     if fb_met; then
       FB_MET=1
       break
@@ -297,7 +305,7 @@ FB_REACHI="$FB_WORK/reachi"
 : >"$FB_MAPS"; : >"$FB_MARKERS"; : >"$FB_UNMLOG"; : >"$FB_REACH"; : >"$FB_REACHI"
 # TERM and INT END the pass. The old trap only cleaned up and returned, so the script
 # ran on into the next rule after systemd had already asked it to stop.
-fb_cleanup() {{ [ -n "$FB_WORK" ] && rm -rf -- "$FB_WORK"; }}
+fb_cleanup() {{ [ -n "$FB_WORK" ] || return 0; rm -f -- "${{FB_WORK:?}}"/* 2>/dev/null; rmdir -- "$FB_WORK" 2>/dev/null; }}
 trap 'fb_cleanup' EXIT
 trap 'fb_cleanup; exit 143' TERM
 trap 'fb_cleanup; exit 130' INT
@@ -307,9 +315,14 @@ FB_REACH_UNM=0
 FB_IDLE_TO=0
 FB_DEADLINE_HIT=0
 FB_UNMEASURED=0
+FB_STOP=0
 # FS-0992: one wall-clock deadline for the whole pass, inside the unit's TimeoutStartSec.
 FB_PASS_SECS="${{FORJAR_BUDGET_PASS_SECS:-{pass_secs}}}"
-case "$FB_PASS_SECS" in ''|*[!0-9]*) FB_PASS_SECS={pass_secs} ;; esac
+case "$FB_PASS_SECS" in
+  '') FB_PASS_SECS={pass_secs} ;;
+  # A leading zero is refused too: sh reads `08` as octal and aborts the arithmetic below.
+  *[!0-9]*|0?*) echo "FORJAR_BUDGET_PASS_SECS refused: '$FB_PASS_SECS' is not a plain decimal number of seconds; using {pass_secs}" >&2; FB_PASS_SECS={pass_secs} ;;
+esac
 # Monotonic seconds for the pass deadline. `date` is not used: forjar's I8 purifier
 # rejects it as non-deterministic (DET002). /proc/uptime is monotonic, so an NTP step
 # cannot stretch or cut the pass.
@@ -417,8 +430,11 @@ fb_log "complete: ${{FB_USED_PCT}}% used, ${{FB_FREE_GB}}G free, inodes ${{FB_IU
 # nothing; a preview achieving nothing is the correct outcome, and failing it
 # would make `sh /usr/local/sbin/forjar-disk-budget-*.sh` exit 1 on every
 # healthy-but-over-watermark machine an operator inspected.
-if [ "$FB_DRY" != "1" ] && [ "$FB_TRIGGERED" = "1" ] && [ "$FB_MET_FINAL" != "1" ]; then
+if [ "$FB_DRY" != "1" ] && [ "$FB_TRIGGERED" = "1" ] && {{ [ "$FB_MET_FINAL" != "1" ] || [ "$FB_STOP" = "1" ]; }}; then
   # Name the budget that failed, so the two are never confused.
+  if [ "$FB_STOP" = "1" ]; then
+    fb_log "NOT MEASURED: a candidate re-read was unmeasured; the pass stopped before any further delete"
+  fi
   if fb_bytes_unm; then
     fb_log "FAILED: byte budget NOT MEASURED (df -k gave no integer percentage), target ${{FB_TARGET_USED}}% not claimed met"
   elif [ "$FB_USED_PCT" -gt "$FB_TARGET_USED" ]; then
