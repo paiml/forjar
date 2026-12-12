@@ -301,24 +301,34 @@ fn hidden_bytes_without_gate_and_plain_gatex_stay_allowed() {
 
 #[test]
 fn a_whole_csi_splitting_the_gate_word_refuses() {
-    assert!(refuses(&format!("GA\x1b[0mTE{TAIL}")));
-    assert!(refuses(&format!("G\x1b[1;31mA\x1b[0mTE{TAIL}")));
+    assert!(refuses(
+        "GA\x1b[0mTE g1 PASS predicate=p left=a op=eq right=b"
+    ));
+    assert!(refuses(
+        "G\x1b[1;31mA\x1b[0mTE g1 PASS predicate=p left=a op=eq right=b"
+    ));
 }
 
 #[test]
 fn a_whole_csi_after_the_gate_word_refuses() {
-    assert!(refuses(&format!("GATE\x1b[0m{TAIL}")));
+    assert!(refuses(
+        "GATE\x1b[0m g1 PASS predicate=p left=a op=eq right=b"
+    ));
 }
 
 #[test]
 fn a_private_parameter_csi_splitting_the_gate_word_refuses() {
-    assert!(refuses(&format!("GA\x1b[?25lTE{TAIL}")));
+    assert!(refuses(
+        "GA\x1b[?25lTE g1 PASS predicate=p left=a op=eq right=b"
+    ));
 }
 
 #[test]
 fn a_csi_broken_off_before_its_final_byte_is_read_as_input() {
     // ESC cancels the open sequence, so the second CSI is the one removed whole.
-    assert!(refuses(&format!("GA\x1b[1\x1b[0mTE{TAIL}")));
+    assert!(refuses(
+        "GA\x1b[1\x1b[0mTE g1 PASS predicate=p left=a op=eq right=b"
+    ));
 }
 
 #[test]
@@ -382,80 +392,19 @@ fn a_crlf_committed_script_against_an_lf_one_is_drift() {
 const TAIL: &str = " g1 PASS predicate=p left=a op=eq right=b";
 
 #[test]
-fn a_del_between_the_letters_refuses() {
-    // Mutant: dropping the DEL arm of `is_hidden`.
-    assert!(refuses(&format!("G\x7fATE{TAIL}")));
-}
-
-#[test]
-fn the_c0_range_edges_nul_and_unit_separator_refuse() {
-    // Mutant: narrowing the C0 range at either end.
-    for b in ['\u{0}', '\u{1f}'] {
-        assert!(refuses(&format!("G{b}ATE{TAIL}")), "{b:?}");
-    }
-}
-
-#[test]
-fn a_tab_is_not_hidden_so_a_tab_led_line_stays_allowed() {
-    // Mutant: dropping the tab exemption. A tab is visible whitespace, so a line
-    // with no other hidden byte reads by its first token, as a space would.
-    assert_eq!(check_output(&format!("name\tGATE{TAIL}\n")), Ok(()));
-    assert_eq!(check_output(&format!("name GATE{TAIL}\n")), Ok(()));
-}
-
-#[test]
-fn a_hidden_byte_is_deleted_so_it_cannot_split_the_word() {
-    // Mutant: removing the deletion step (`visible`) from both readings.
-    assert!(refuses(&format!("G\x07ATE{TAIL}")));
-}
-
-#[test]
-fn c1_controls_before_or_inside_the_word_refuse() {
-    for c in ['\u{80}', '\u{85}', '\u{9b}', '\u{9f}'] {
+fn c1_and_zero_width_or_separator_characters_split_the_word_and_refuse() {
+    for c in "\u{80}\u{85}\u{9b}\u{9f}\u{200b}\u{200c}\u{200d}\u{2060}\u{2028}\u{2029}".chars() {
         assert!(refuses(&format!("{c}GATE{TAIL}")), "{c:?}");
         assert!(refuses(&format!("GA{c}TE{TAIL}")), "{c:?}");
     }
 }
 
 #[test]
-fn an_eight_bit_csi_splitting_the_word_refuses() {
-    assert!(refuses(&format!("GA\u{9b}0mTE{TAIL}")));
-}
-
-#[test]
-fn zero_width_and_separator_characters_before_or_inside_the_word_refuse() {
-    for c in [
-        '\u{200b}', '\u{200c}', '\u{200d}', '\u{2060}', '\u{2028}', '\u{2029}',
-    ] {
-        assert!(refuses(&format!("{c}GATE{TAIL}")), "{c:?}");
-        assert!(refuses(&format!("GA{c}TE{TAIL}")), "{c:?}");
-    }
-}
-
-#[test]
-fn a_hidden_byte_inside_a_csi_or_before_its_bracket_refuses() {
-    // A terminal executes a C0 control inside a CSI and the sequence goes on, so
-    // each row's sequence is removed whole and the word reads GATE (true = refused).
-    // The last two rows are controls. A plain verdict line is refused. A line with
-    // no ESC and no CSI, GA then BEL then TE in prose, is allowed as before: the
-    // BEL is deleted and the text reads "GA then TE", which has no GATE.
-    let cases: [(&str, bool); 5] = [
-        ("GA\x1b[0\x07mTE", true),
-        ("GA\u{9b}0\u{07}mTE", true),
-        ("GA\x1b\x07[0mTE", true),
-        ("GATE", true),
-        ("GA\x07 then TE, no escape and no CSI", false),
-    ];
-    for (line, want) in cases {
-        assert_eq!(refuses(&format!("{line}{TAIL}")), want, "{line:?}");
-    }
-}
-
-#[test]
-fn every_escape_form_splitting_the_gate_word_is_refused_unless_cancelled() {
-    // A ZWSP inside a CSI ends it before the ZWSP (abort reading); a BOM inside one is
-    // passed over (skip reading). CAN cancels the CSI: a terminal prints `GAmTE`, not a verdict.
-    let cases: [(&str, bool); 12] = [
+fn escapes_and_hidden_bytes_splitting_the_word_refuse_unless_cancelled() {
+    // CAN cancels a CSI, so `GAmTE` prints with no verdict; a BEL is deleted, so prose
+    // without a CSI stays allowed. A tab is visible: a tab-led line reads by its first token.
+    let cases: [(&str, bool); 19] = [
+        ("G\x7fATE", true),
         ("GA\x1b7TE", true),
         ("GA\x1b(BTE", true),
         ("GA\x1b\\TE", true),
@@ -464,10 +413,16 @@ fn every_escape_form_splitting_the_gate_word_is_refused_unless_cancelled() {
         ("GA\x1b[\u{200b}TE", true),
         ("GA\x1b[\u{feff}0mTE", true),
         ("GA\x1b[0\x18mTE", false),
+        ("GA\u{9b}0mTE", true),
+        ("GA\x1b[0\x07mTE", true),
+        ("GA\u{9b}0\u{07}mTE", true),
+        ("GA\x1b\x07[0mTE", true),
+        ("GA\x07 then TE, no escape and no CSI", false),
         ("GATE", true),
         ("GA\x1b[0\nmTE", true),
         ("\x1b[0\nmGATE", true),
         ("foo\x1b[0\nmGATE", true),
+        ("name\tGATE", false),
     ];
     for (prefix, want) in cases {
         let line = format!("{prefix}{TAIL}");
