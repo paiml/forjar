@@ -97,6 +97,7 @@ mod run {
     use std::os::unix::fs::PermissionsExt;
     use std::path::Path;
     use std::time::{Duration, Instant};
+    use tempfile::Builder;
 
     const OK: &str = "echo 'GATE g PASS predicate=p left=1 op=le right=2'";
     const LONG: Duration = Duration::from_secs(60);
@@ -109,11 +110,11 @@ mod run {
         let p = d.join(name);
         std::fs::write(&p, format!("#!/bin/sh\n{body}\n")).unwrap();
         std::fs::set_permissions(&p, std::fs::Permissions::from_mode(mode)).unwrap();
-        let mut r = run_gate("g", &p, d, t);
+        let mut r = run_gate("g", Path::new(name), d, t);
         for _ in 0..20 {
             if r.reason == Some("verdict-unreadable") {
                 std::thread::sleep(Duration::from_millis(50));
-                r = run_gate("g", &p, d, t);
+                r = run_gate("g", Path::new(name), d, t);
             }
         }
         r
@@ -177,5 +178,14 @@ mod run {
         unmeasured_for(&sig, "script-signalled");
         let big = go(d.path(), "big.sh", &format!("{OK}; {BIG}"), 0o755, LONG);
         unmeasured_for(&big, "verdict-unreadable");
+    }
+    #[test]
+    fn relative_cwd_resolves_the_script() {
+        // A pid-named dir in the test cwd; removed on drop, even when an assert fails.
+        let pid = format!("gate-rel-{}-", std::process::id());
+        let d = Builder::new().prefix(&pid).tempdir_in(".").unwrap();
+        let rel = Path::new(d.path().file_name().unwrap());
+        let r = go(rel, "gate.sh", OK, 0o755, LONG);
+        assert_eq!((r.reason, r.verdict.exit_code()), (None, 0), "{r:?}");
     }
 }
