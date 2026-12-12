@@ -227,3 +227,50 @@ fn check_c4_a_changed_tool_digest_names_the_tool() {
     let msg = c4_stale(|c| _ = c.tools.insert("bashrs".into(), "zz".into()));
     assert_eq!(msg, "C4: proof is stale: tool bashrs changed");
 }
+
+fn tool_set(keys: &[&str]) -> BTreeMap<String, String> {
+    keys.iter().map(|&k| (k.into(), "d".into())).collect()
+}
+
+/// The refusal message for a bundle holding `keys`, or `None` when the tool set passes.
+fn tool_gap(keys: &[&str], measured: &[&str]) -> Option<String> {
+    check_tool_set(&tool_set(keys), measured)
+        .err()
+        .map(|e| e.into_message())
+}
+
+#[test]
+fn check_tool_set_the_core_three_pass_with_nothing_measured() {
+    assert_eq!(tool_gap(&["forjar", "bashrs", "pv"], &[]), None);
+}
+
+#[test]
+fn check_tool_set_a_measured_tool_with_a_digest_passes() {
+    assert_eq!(
+        tool_gap(&["forjar", "bashrs", "pv", "make"], &["make"]),
+        None
+    );
+}
+
+#[test]
+fn check_tool_set_a_missing_pv_is_named() {
+    let msg = tool_gap(&["forjar", "bashrs"], &[]);
+    assert_eq!(msg, Some("proof bundle has no digest for tool pv".into()));
+}
+
+#[test]
+fn check_tool_set_a_missing_measured_tool_is_named() {
+    let msg = tool_gap(&["forjar", "bashrs", "pv"], &["make"]);
+    assert_eq!(msg, Some("proof bundle has no digest for tool make".into()));
+}
+
+#[test]
+fn check_tool_set_the_first_measured_gap_wins() {
+    let msg = tool_gap(&["forjar", "bashrs", "pv"], &["make", "gcc"]);
+    assert_eq!(msg, Some("proof bundle has no digest for tool make".into()));
+}
+
+#[test]
+fn check_tool_set_extra_digests_are_allowed() {
+    assert_eq!(tool_gap(&["forjar", "bashrs", "pv", "zz"], &[]), None);
+}
