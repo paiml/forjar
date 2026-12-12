@@ -409,6 +409,11 @@ mod tests {
         // Non-test callers stay strict: the same tree is still refused there.
         let err = verify_workspace_pins(dir.path(), &defaults).expect_err("strict caller");
         assert!(err.message().contains("cannot read"), "{err:?}");
+        // Second scratch case: the same copy with a toolchain file at the workspace channel.
+        // The production function must accept it, so it stays under a test that can go red.
+        let toolchain = format!("[toolchain]\nchannel = \"{}\"\n", defaults.rust_channel);
+        std::fs::write(dir.path().join("rust-toolchain.toml"), toolchain).expect("write");
+        verify_workspace_pins(dir.path(), &defaults).expect("present toolchain file passes");
     }
 
     #[test]
