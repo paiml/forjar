@@ -293,4 +293,78 @@ fn test_fj009_state_query_no_path() {
     assert!(script.contains("UNMOUNTED"));
 }
 
+#[test]
+fn test_bind_fs_type_uses_mount_bind_flag() {
+    let mut r = make_mount_resource();
+    r.fs_type = Some("bind".to_string());
+    r.source = Some("/srv/cache".to_string());
+    r.path = Some("/mnt/bind-cache".to_string());
+    let script = apply_script(&r);
+    assert!(script.contains("mount --bind "), "{script}");
+    assert!(!script.contains("-t bind"), "{script}");
+    assert!(!script.contains("-t 'bind'"), "{script}");
+}
+
+#[test]
+fn test_ext4_fs_type_keeps_mount_t() {
+    let mut r = make_mount_resource();
+    r.fs_type = Some("ext4".to_string());
+    let script = apply_script(&r);
+    assert!(script.contains("mount -t 'ext4' -o"), "{script}");
+    assert!(!script.contains("--bind"), "{script}");
+}
+
+#[test]
+fn test_bind_fs_type_keeps_source_and_path() {
+    let mut r = make_mount_resource();
+    r.fs_type = Some("bind".to_string());
+    r.source = Some("/srv/cache".to_string());
+    r.path = Some("/mnt/bind-cache".to_string());
+    let script = apply_script(&r);
+    assert!(
+        script.contains("mount --bind -o 'ro,hard,intr' '/srv/cache' '/mnt/bind-cache'"),
+        "{script}"
+    );
+}
+
+#[test]
+fn test_bind_fstab_line_uses_none_type_with_bind_option() {
+    let mut r = make_mount_resource();
+    r.fs_type = Some("bind".to_string());
+    r.source = Some("/srv/cache".to_string());
+    r.path = Some("/mnt/bind-cache".to_string());
+    let script = apply_script(&r);
+    assert!(
+        script.contains("'/srv/cache /mnt/bind-cache none bind,ro,hard,intr 0 0'"),
+        "{script}"
+    );
+    assert!(!script.contains(" bind ro,hard,intr 0 0"), "{script}");
+}
+
+#[test]
+fn test_ext4_fstab_line_unchanged() {
+    let mut r = make_mount_resource();
+    r.fs_type = Some("ext4".to_string());
+    let script = apply_script(&r);
+    assert!(
+        script.contains("'192.168.1.1:/srv/nfs/export /mnt/lambda-raid ext4 ro,hard,intr 0 0'"),
+        "{script}"
+    );
+    assert!(!script.contains("none bind"), "{script}");
+}
+
+#[test]
+fn test_bind_fstab_line_empty_options() {
+    let mut r = make_mount_resource();
+    r.fs_type = Some("bind".to_string());
+    r.source = Some("/srv/cache".to_string());
+    r.path = Some("/mnt/bind-cache".to_string());
+    r.options = Some(String::new());
+    let script = apply_script(&r);
+    assert!(
+        script.contains("'/srv/cache /mnt/bind-cache none bind 0 0'"),
+        "{script}"
+    );
+}
+
 // --- FJ-132: Mount edge case tests ---
