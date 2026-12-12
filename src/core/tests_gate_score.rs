@@ -1,6 +1,6 @@
 //! Tests for the pure gate scorer (forjar#1924 slice 1).
 
-use super::gate_score::{score, GateInputs, GateScore, Input, INPUTS};
+use super::gate_score::{repo_total, score, GateInputs, GateScore, Input, RecordedGate, INPUTS};
 
 fn all(c: Option<u32>) -> GateInputs {
     GateInputs {
@@ -115,4 +115,49 @@ fn json_marks_every_input_measured_when_none_is_missing() {
     assert!(rows
         .iter()
         .all(|r| r["measured"] == true && r["value"] == 50));
+}
+
+fn live(score: u32) -> RecordedGate {
+    RecordedGate {
+        score: Some(score),
+        retired: false,
+    }
+}
+
+#[test]
+fn deleting_a_gate_does_not_raise_the_total() {
+    let before = repo_total(&[live(80), live(60)]);
+    assert_eq!(before, 70);
+    // The second gate is deleted but not retired: it stays in the denominator at 0.
+    let gone = RecordedGate {
+        score: None,
+        retired: false,
+    };
+    let after = repo_total(&[live(80), gone]);
+    assert_eq!(after, 40);
+    assert!(after <= before);
+}
+
+#[test]
+fn only_retirement_on_record_removes_a_gate_from_the_total() {
+    let retired = RecordedGate {
+        score: None,
+        retired: true,
+    };
+    assert_eq!(repo_total(&[live(80), retired]), 80);
+}
+
+#[test]
+fn total_is_the_floored_mean_of_live_gates() {
+    assert_eq!(repo_total(&[live(90), live(75), live(50)]), 71);
+}
+
+#[test]
+fn empty_or_all_retired_record_totals_zero() {
+    assert_eq!(repo_total(&[]), 0);
+    let retired = RecordedGate {
+        score: Some(100),
+        retired: true,
+    };
+    assert_eq!(repo_total(&[retired]), 0);
 }

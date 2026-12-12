@@ -106,3 +106,25 @@ pub fn score(inputs: &GateInputs) -> GateScore {
         not_measured,
     }
 }
+
+/// One gate in the record. `score` is `None` when the gate is no longer in the tree.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RecordedGate {
+    pub score: Option<u32>,
+    pub retired: bool,
+}
+
+/// Floored mean of the non-retired gates, a gate absent from the tree
+/// counting 0. Retirement on record is the only way a gate leaves the
+/// denominator, so deleting a gate can never raise the total. No gates: 0.
+pub fn repo_total(records: &[RecordedGate]) -> u32 {
+    let (sum, count) = records
+        .iter()
+        .filter(|r| !r.retired)
+        .fold((0, 0), |(s, n), r| (s + r.score.unwrap_or(0), n + 1));
+    if count == 0 {
+        0
+    } else {
+        sum / count
+    }
+}
