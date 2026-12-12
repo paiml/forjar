@@ -2,6 +2,10 @@
 
 use crate::core::shell_escape::sh_squote;
 
+/// systemd start timeout for the reaper unit, in seconds. The pass deadline
+/// (`reaper::PASS_DEADLINE_SECS`) must stay below it, so the pass ends itself first.
+pub(super) const UNIT_START_TIMEOUT_SECS: u64 = 1800;
+
 /// Oneshot service that runs one reclaim pass.
 ///
 /// Deliberately NOT `RemainAfterExit` and NOT `SuccessExitStatus=1`: the
@@ -16,6 +20,7 @@ use crate::core::shell_escape::sh_squote;
 /// deletes. Removing this line does not make anything safer, it makes every
 /// fleet reaper silently inert and the machines slide to 100%.
 pub(super) fn service_unit(script_path: &str, path: &str) -> String {
+    let start_min = UNIT_START_TIMEOUT_SECS / 60;
     format!(
         "[Unit]\n\
          Description=forjar disk budget reaper for {path}\n\
@@ -32,7 +37,7 @@ pub(super) fn service_unit(script_path: &str, path: &str) -> String {
          Nice=10\n\
          IOSchedulingClass=idle\n\
          # A wedged find/du must not hold the timer.\n\
-         TimeoutStartSec=30min\n\
+         TimeoutStartSec={start_min}min\n\
          StandardOutput=journal\n\
          StandardError=journal\n"
     )

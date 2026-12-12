@@ -6,7 +6,7 @@ use std::process::{Command, Stdio};
 // target is reclaimed; one whose cwd a live process holds is not; and with a
 // `timeout` that always times out, NOTHING is deleted.
 
-fn script_for(root: &str, kind: ReclaimKind) -> String {
+pub(super) fn script_for(root: &str, kind: ReclaimKind) -> String {
     let mut r = res();
     r.budget.reclaim = vec![ReclaimRule {
         name: "fixture".into(),
@@ -38,7 +38,7 @@ fn settle_exec(p: &std::path::Path) {
     panic!("{} still busy (ETXTBSY) after 5 s", p.display());
 }
 
-fn mk_target(root: &std::path::Path, name: &str) -> std::path::PathBuf {
+pub(super) fn mk_target(root: &std::path::Path, name: &str) -> std::path::PathBuf {
     let d = root.join(name);
     std::fs::create_dir_all(&d).unwrap();
     let m = d.join(".rustc_info.json");
@@ -73,6 +73,16 @@ fn wait_until_inside(child: &std::process::Child, dir: &std::path::Path) {
 }
 
 fn run(script: &std::path::Path, status: &std::path::Path, path: &str) -> String {
+    run_env(script, status, path, &[])
+}
+
+/// `run` with extra environment for the reaper (FS-0992 pass deadline, find timeout).
+pub(super) fn run_env(
+    script: &std::path::Path,
+    status: &std::path::Path,
+    path: &str,
+    env: &[(&str, &str)],
+) -> String {
     let dfdir = script.parent().unwrap().join("dfstub");
     std::fs::create_dir_all(&dfdir).unwrap();
     let df = dfdir.join("df");
@@ -88,6 +98,7 @@ fn run(script: &std::path::Path, status: &std::path::Path, path: &str) -> String
         .env("PATH", path)
         .env("FORJAR_BUDGET_EXECUTE", "1")
         .env("FORJAR_BUDGET_STATUS", status)
+        .envs(env.iter().copied())
         .output()
         .expect("run reaper");
     format!(

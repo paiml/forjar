@@ -17,6 +17,12 @@ use super::{detect, ttl};
 use crate::core::shell_escape::sh_squote;
 use crate::core::types::{DiskBudget, ReclaimRule};
 
+/// Wall-clock budget for one reaper pass, in seconds. It must stay below the
+/// unit's `TimeoutStartSec` (units.rs), so the pass ends itself with a NOT
+/// MEASURED line before systemd kills it mid-walk. Default for
+/// `FORJAR_BUDGET_PASS_SECS`.
+pub(super) const PASS_DEADLINE_SECS: u64 = 1500;
+
 /// Emit the `df`-reading preamble: current used-%, free bytes, free GiB.
 fn read_df(path: &str) -> String {
     let p = sh_squote(path);
@@ -124,11 +130,19 @@ fn rule_block(rule: &ReclaimRule) -> String {
 if [ "$FB_MET" != "1" ] && [ "$FB_OPEN_OK" != "1" ]; then
   fb_log "rule {name}: open-path scan not measured - nothing proven dead, deleting nothing"
 fi
+if [ "$FB_MET" != "1" ] && fb_pass_over; then
+  FB_UNMEASURED=1
+  fb_log "rule {name}: pass deadline reached before this rule was scanned: NOT MEASURED"
+fi
 if [ "$FB_MET" != "1" ] && [ "$FB_UNREACH" != "1" ] && [ "$FB_OPEN_OK" = "1" ]; then
   fb_log {log_msg}
-  {finder} {args}{roots} >"$FB_CANDS" 2>/dev/null || true
+  : >"$FB_CANDS"
+  fb_pass_over || {finder} {args}{roots} >"$FB_CANDS" 2>/dev/null || true
   if [ -s "$FB_UNMLOG" ]; then
     FB_UNMEASURED=1
+    # FS-0992: a walk that did not finish offers NO candidates. Its partial list is
+    # discarded, not deleted.
+    : >"$FB_CANDS"
     fb_log "  NOT MEASURED, no candidates from the unfinished walk: $(tr '\n' ';' <"$FB_UNMLOG")"
     : >"$FB_UNMLOG"
   fi
@@ -139,6 +153,8 @@ if [ "$FB_MET" != "1" ] && [ "$FB_UNREACH" != "1" ] && [ "$FB_OPEN_OK" = "1" ]; 
       FB_MET=1
       break
     fi
+    # FS-0992: the pass deadline is checked before every candidate's rm.
+    fb_pass_over && {{ FB_UNMEASURED=1; fb_log "  pass deadline reached: NOT MEASURED, no further candidates in {name}"; break; }}
     # forjar#667: ONE in-use check for every kind, before the idle check and the rm
     # (a finder that forgets its own copy used to delete a running build's dir).
     fb_in_use "$cand" && {{ fb_log "  keep (in use): $cand"; continue; }}
@@ -233,7 +249,18 @@ trap 'rm -f "$FB_REACH" "$FB_LEDGER" "$FB_WOULD" "$FB_CANDS" "$FB_OPEN" "$FB_PRO
 # Tag carries no square brackets: bashrs parses `[...]` inside the string
 # as a test expression (SC1140) and rejects the script.
 fb_log() {{ echo "{tag}: $*"; }}
+# FS-0992: without timeout(1) no walk can be bounded, so the pass stops before any
+# rule runs and deletes nothing.
+if ! command -v timeout >/dev/null 2>&1; then
+  fb_log "timeout(1) not on PATH: no bounded walk can run: NOT MEASURED, deleting nothing"
+  exit 1
+fi
 {df_reader}{prelude}{detectors}
+# FS-0992: one wall-clock deadline for the whole pass, inside the unit's TimeoutStartSec.
+# A value that is not a plain integer (or has a leading zero) is refused to the default.
+FB_PASS_SECS="${{FORJAR_BUDGET_PASS_SECS:-{pass_secs}}}"
+case "$FB_PASS_SECS" in ''|*[!0-9]*|0?*) FB_PASS_SECS={pass_secs} ;; esac
+FB_DEADLINE=$(( $(fb_now) + FB_PASS_SECS ))
 fb_read_df
 FB_USED_BEFORE="$FB_USED_PCT"
 FB_FREE_GB_BEFORE="$FB_FREE_GB"
@@ -310,6 +337,7 @@ exit 0
         df_reader = read_df(&budget.path),
         prelude = detect::prelude(),
         detectors = detect::all_detectors(),
+        pass_secs = PASS_DEADLINE_SECS,
     )
 }
 
