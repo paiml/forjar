@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use super::action_guard::{check_output, may_run, Refusal};
+use super::action_guard::{check_committed, check_output, may_run, Refusal};
 use super::gate_run::Outcome;
 
 fn ids(names: &[&str]) -> Vec<String> {
@@ -351,4 +351,40 @@ fn a_csi_without_gate_stays_allowed() {
 #[test]
 fn a_csi_before_gatex_refuses_because_the_word_still_holds_gate() {
     assert!(refuses("\x1b[1mGATEX g1"));
+}
+
+#[test]
+fn a_committed_script_equal_to_the_generated_bytes_is_allowed() {
+    assert_eq!(check_committed(b"echo a\n", b"echo a\n"), Ok(()));
+}
+
+#[test]
+fn a_committed_script_with_different_bytes_is_drift() {
+    assert_eq!(
+        check_committed(b"echo a\n", b"echo b\n"),
+        Err(Refusal::Drift)
+    );
+}
+
+#[test]
+fn a_committed_script_missing_its_trailing_newline_is_drift() {
+    assert_eq!(check_committed(b"echo a\n", b"echo a"), Err(Refusal::Drift));
+}
+
+#[test]
+fn an_empty_committed_script_against_a_generated_one_is_drift() {
+    assert_eq!(check_committed(b"echo a\n", b""), Err(Refusal::Drift));
+}
+
+#[test]
+fn two_empty_scripts_are_equal() {
+    assert_eq!(check_committed(b"", b""), Ok(()));
+}
+
+#[test]
+fn a_crlf_committed_script_against_an_lf_one_is_drift() {
+    assert_eq!(
+        check_committed(b"echo a\n", b"echo a\r\n"),
+        Err(Refusal::Drift)
+    );
 }

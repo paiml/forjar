@@ -18,6 +18,20 @@ pub enum Refusal {
     /// The action's output contains a `GATE ...` verdict line: only a gate may
     /// print one. `line` is the first such line.
     VerdictPrinted { line: String },
+    /// The committed script is not byte-for-byte the script generated from the
+    /// config.
+    Drift,
+}
+
+/// Refuse a committed script whose bytes differ from the generated script.
+///
+/// Compares the two byte slices exactly: no hashing, trimming or normalisation.
+pub fn check_committed(generated: &[u8], committed: &[u8]) -> Result<(), Refusal> {
+    if generated == committed {
+        Ok(())
+    } else {
+        Err(Refusal::Drift)
+    }
 }
 
 /// Refuse an action whose output prints a verdict line.
