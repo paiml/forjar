@@ -104,3 +104,123 @@ fn every_bounded_walk_returns_by_the_pass_deadline_with_not_measured() {
         );
     }
 }
+
+/// Run `body` under `sh` right after the reaper's shared prelude, so one helper is
+/// probed on its own. Returns the exit code and the combined output.
+fn probe(body: &str, env: &[(&str, &str)]) -> (i32, String) {
+    let script = format!("{}\n{body}\n", super::super::detect::prelude());
+    let out = std::process::Command::new("sh")
+        .arg("-c")
+        .arg(&script)
+        .envs(env.iter().copied())
+        .output()
+        .expect("sh");
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    (out.status.code().unwrap_or(-1), text)
+}
+
+/// A zero, leading-zero, non-numeric or 10+ digit find timeout falls back to the
+/// default; `timeout 0` would mean no limit at all.
+#[test]
+fn a_zero_or_oversized_find_timeout_falls_back_to_the_default() {
+    for v in ["0", "00", "007", "-5", "abc", "12345678901234567890"] {
+        let (_, out) = probe(
+            "echo \"$FB_FIND_TIMEOUT\"",
+            &[("FORJAR_BUDGET_FIND_TIMEOUT", v)],
+        );
+        assert_eq!(out.trim(), "120", "FIND_TIMEOUT={v}");
+    }
+    let (_, out) = probe(
+        "echo \"$FB_FIND_TIMEOUT\"",
+        &[("FORJAR_BUDGET_FIND_TIMEOUT", "30")],
+    );
+    assert_eq!(out.trim(), "30", "a valid timeout is kept");
+}
+
+/// A clock read that is not plain digits counts as pass over, so no walk or delete
+/// starts. Before the guard, `[ "" -ge N ]` returned 2, which read as "not over".
+#[test]
+fn pass_over_treats_an_unreadable_clock_as_over() {
+    let (rc, out) = probe(
+        "FB_DEADLINE=1500\n\
+         fb_now() { printf ''; }; fb_pass_over && echo OVER || echo UNDER\n\
+         fb_now() { echo abc; }; fb_pass_over && echo OVER || echo UNDER\n\
+         fb_now() { echo 12345678901; }; fb_pass_over && echo OVER || echo UNDER\n\
+         fb_now() { echo 1000; }; fb_pass_over && echo OVER || echo UNDER\n\
+         fb_now() { echo 2000; }; fb_pass_over && echo OVER || echo UNDER",
+        &[],
+    );
+    assert_eq!(rc, 0, "{out}");
+    assert_eq!(
+        out.lines().collect::<Vec<_>>(),
+        ["OVER", "OVER", "OVER", "UNDER", "OVER"]
+    );
+}
+
+/// With an unreadable clock every bounded walk answers 124 (NOT MEASURED) and the
+/// shell keeps running. Before the guard, `$(( ))` on an empty read was a syntax
+/// error that killed the shell.
+#[test]
+fn a_bounded_walk_with_an_unreadable_clock_answers_124() {
+    let (rc, out) = probe(
+        "FB_DEADLINE=1500; fb_now() { printf ''; }; fb_bounded true; echo \"rc=$?\"",
+        &[],
+    );
+    assert_eq!(rc, 0, "{out}");
+    assert!(out.contains("rc=124"), "{out}");
+}
+
+/// A clock that cannot be read when the deadline is set ends the pass NOT MEASURED
+/// before any rule runs, and nothing is deleted.
+#[test]
+fn an_unreadable_clock_at_pass_start_is_not_measured_and_deletes_nothing() {
+    let Some(real_awk) = ["/usr/bin/awk", "/bin/awk"]
+        .into_iter()
+        .find(|p| std::path::Path::new(p).exists())
+    else {
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("src");
+    let dead = mk_target(&root, "dead");
+    let script = reaper(tmp.path(), &root, ReclaimKind::CargoTarget);
+    // awk answers nothing for /proc/uptime; every other awk call passes through.
+    let body = format!("case \"$*\" in *uptime*) exit 0 ;; esac\nexec {real_awk} \"$@\"");
+    let awk = shim(&tmp.path().join("awk-shim"), "awk", &body);
+    let path = format!("{}:{}", awk.display(), std::env::var("PATH").unwrap());
+    let log = run_env(&script, &tmp.path().join("status.json"), &path, &[]);
+    assert!(log.contains("NOT MEASURED"), "{log}");
+    assert!(
+        !log.contains("start:"),
+        "no rule may run without a clock: {log}"
+    );
+    assert!(
+        dead.exists(),
+        "an unreadable clock must delete nothing: {log}"
+    );
+}
+
+/// A pass-seconds value of 10+ digits cannot overflow `$(( ))`; it falls back to the
+/// default deadline, so the pass still reclaims.
+#[test]
+fn an_oversized_pass_seconds_falls_back_to_the_default_deadline() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("src");
+    let dead = mk_target(&root, "dead");
+    let script = reaper(tmp.path(), &root, ReclaimKind::CargoTarget);
+    let env = [("FORJAR_BUDGET_PASS_SECS", "12345678901234567890")];
+    let path = std::env::var("PATH").unwrap();
+    let log = run_env(&script, &tmp.path().join("status.json"), &path, &env);
+    assert!(
+        log.contains("reclaimed"),
+        "the default deadline must apply: {log}"
+    );
+    assert!(
+        !dead.exists(),
+        "the default deadline must let the pass reclaim: {log}"
+    );
+}

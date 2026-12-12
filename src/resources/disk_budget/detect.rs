@@ -25,8 +25,10 @@ pub(super) fn prelude() -> String {
 # so every walk is bounded and deprioritised, and a walk that did not finish is
 # NOT MEASURED: it proves nothing dead and deletes nothing.
 FB_FIND_TIMEOUT="${FORJAR_BUDGET_FIND_TIMEOUT:-120}"
+# Only 1-9 digits without a leading zero are a timeout. 0 would reach timeout(1) as
+# "no limit", and 10+ digits would overflow $(( )); both fall back to the default.
 case "$FB_FIND_TIMEOUT" in
-  ''|*[!0-9]*) FB_FIND_TIMEOUT=120 ;;
+  ''|0*|*[!0-9]*|??????????*) FB_FIND_TIMEOUT=120 ;;
 esac
 FB_UNMEASURED=0
 FB_OPEN_OK=0
@@ -37,15 +39,23 @@ fb_live_slugs=""
 fb_now() { awk '{ print int($1) }' /proc/uptime; }
 # One clock for the whole pass. Once FB_DEADLINE is reached every remaining walk is
 # NOT MEASURED instead of running on into the unit's start timeout.
-fb_pass_over() { [ "$(fb_now)" -ge "$FB_DEADLINE" ]; }
+# A clock read that is not 1-9 plain digits is treated as over: the deadline cannot be
+# shown to be in the future, so no further walk or delete may start.
+fb_pass_over() {
+  fb_now_v=$(fb_now)
+  case "$fb_now_v" in ''|*[!0-9]*|??????????*) return 0 ;; esac
+  [ "$fb_now_v" -ge "$FB_DEADLINE" ]
+}
 
 # Run a command under timeout(1), nice and (when present) ionice. rc 124/137 =
 # timed out: the caller must treat that as not measured, never as "found none".
 fb_bounded() {
-  # FS-0992: every walk is clamped to what is left of the pass deadline. Past the
-  # deadline a walk is not started and answers 124, which every caller already
-  # treats as NOT MEASURED.
-  fb_left=$(( FB_DEADLINE - $(fb_now) ))
+  # Every walk is clamped to what is left of the pass deadline. Past the deadline,
+  # or with no readable clock, a walk is not started and answers 124, which every
+  # caller already treats as NOT MEASURED.
+  fb_now_v=$(fb_now)
+  case "$fb_now_v" in ''|*[!0-9]*|??????????*) return 124 ;; esac
+  fb_left=$(( FB_DEADLINE - fb_now_v ))
   if [ "$fb_left" -le 0 ]; then return 124; fi
   fb_limit=$FB_FIND_TIMEOUT
   if [ "$fb_left" -lt "$fb_limit" ]; then fb_limit=$fb_left; fi
@@ -54,8 +64,8 @@ fb_bounded() {
   else
     set -- nice -n 19 "$@"
   fi
-  # FS-0992: no timeout(1) means no bound, so the walk is NOT RUN (124, not
-  # measured), never run unbounded. The note goes to stderr: callers capture stdout.
+  # No timeout(1) means no bound, so the walk is NOT RUN (124, not measured), never
+  # run unbounded. The note goes to stderr: callers capture stdout.
   if command -v timeout >/dev/null 2>&1; then
     timeout -k 5 "$fb_limit" "$@"
   else

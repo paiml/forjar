@@ -260,7 +260,7 @@ fi
 # A value that is not a plain integer (or has a leading zero) is refused to the default.
 FB_PASS_SECS="${{FORJAR_BUDGET_PASS_SECS:-{pass_secs}}}"
 case "$FB_PASS_SECS" in ''|*[!0-9]*|0?*) FB_PASS_SECS={pass_secs} ;; esac
-FB_DEADLINE=$(( $(fb_now) + FB_PASS_SECS ))
+fb_clock=$(fb_now); case "$fb_clock" in ''|*[!0-9]*|??????????*) fb_log "clock unreadable: NOT MEASURED, deleting nothing"; exit 1 ;; esac; case "$FB_PASS_SECS" in ??????????*) FB_PASS_SECS={pass_secs} ;; esac; FB_DEADLINE=$(( fb_clock + FB_PASS_SECS ))
 fb_read_df
 FB_USED_BEFORE="$FB_USED_PCT"
 FB_FREE_GB_BEFORE="$FB_FREE_GB"
