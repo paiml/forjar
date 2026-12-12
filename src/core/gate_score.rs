@@ -125,16 +125,20 @@ pub fn rate_credit(bad: u32, runs: u32) -> Option<u32> {
 /// more rows than generated mutants. An unreadable report is passed as `None`
 /// to `GateInputs`. Otherwise the floored percentage killed.
 pub fn mutation_kill_credit(caught: &[bool], generated: u32) -> Option<u32> {
-    let _ = (caught, generated);
-    None
+    if caught.is_empty() || generated == 0 || caught.len() > generated as usize {
+        return None;
+    }
+    let killed = caught.iter().filter(|k| **k).count() as u64;
+    Some((killed * 100 / u64::from(generated)) as u32)
 }
 
 /// Run time credit, both in milliseconds. `None` (unmeasured) when the budget
 /// is missing or zero. At or under budget earns 100; over budget earns the
 /// floored `budget * 100 / elapsed`, so twice the budget earns 50.
 pub fn run_time_credit(elapsed_ms: u64, budget_ms: Option<u64>) -> Option<u32> {
-    let _ = (elapsed_ms, budget_ms);
-    None
+    let budget = budget_ms.filter(|b| *b > 0)?;
+    let ratio = u128::from(budget) * 100 / u128::from(elapsed_ms.max(1));
+    Some(ratio.min(100) as u32)
 }
 
 /// One gate in the record. `score` is `None` when the gate is no longer in the tree.
