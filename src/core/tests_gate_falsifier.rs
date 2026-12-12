@@ -78,8 +78,6 @@ fn falsifier_diff_marks_a_last_line_with_no_final_newline_on_both_sides() {
         diff_of("a\nb", "b", "B"),
         "@@ -2,1 +2,1 @@\n-b\n\\ No newline at end of file\n+B\n\\ No newline at end of file\n"
     );
-    // A trailing newline, a replaced line that is not last, or a line that is
-    // not the replaced one: no marker.
     assert_eq!(diff_of("a\nb\n", "b", "B"), "@@ -2,1 +2,1 @@\n-b\n+B\n");
     assert_eq!(diff_of("a\nb\nc", "b", "B"), "@@ -2,1 +2,1 @@\n-b\n+B\n");
     assert_eq!(diff_of("a\nb", "a", "A"), "@@ -1,1 +1,1 @@\n-a\n+A\n");
