@@ -5,7 +5,8 @@
 use crate::core::error::ForjarError;
 
 /// Claims read from the signing token. Owned, so a claim string with a JSON
-/// escape (`\"`, `é`) parses as text instead of failing a borrow.
+/// escape (an escaped quote, or a non-ASCII character spelt as a unicode escape)
+/// parses as text instead of failing a borrow.
 #[derive(Debug, Clone, serde::Deserialize)]
 pub struct Claims {
     pub audience: String,

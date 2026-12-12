@@ -23,10 +23,10 @@ fn verify_proof(bundle_path: &Path, token_path: Option<&Path>) -> Result<(), For
     // is read but is not claims JSON is malformed, and names its file.
     let token: Option<Claims> = match token_path {
         None => None,
-        Some(p) => match std::fs::read_to_string(p) {
+        Some(p) => match std::fs::read(p) {
             Err(_) => None,
-            Ok(t) => {
-                let claims = serde_json::from_str(&t).map_err(|e| {
+            Ok(bytes) => {
+                let claims = serde_json::from_slice(&bytes).map_err(|e| {
                     ForjarError::validation(format!(
                         "NOT VERIFIED: malformed token {}: {e}",
                         p.display()
