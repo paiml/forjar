@@ -167,15 +167,13 @@ fn cancels(c: char) -> bool {
     matches!(c, '\u{18}' | '\u{1a}' | '\u{1b}')
 }
 
-/// The characters a line keeps: tab (a visible separator) and U+0020..=U+007E. Every other
-/// character is deleted before the `GATE` test. Fail closed: a visible non-ASCII character
-/// inside the word is deleted too, so `G€ATE` is read as `GATE` and refused.
+/// The characters a line keeps: tab and U+0020..=U+007E. Fail closed: a visible non-ASCII
+/// character inside the word is deleted too, so `G€ATE` is read as `GATE` and refused.
 fn kept(c: char) -> bool {
     c == '\t' || ('\x20'..='\x7e').contains(&c)
 }
 
-/// Append `c` to the line's text if it is kept. A deleted control or non-ASCII character
-/// marks the line, so the line is read by containment.
+/// Append `c` to the text if kept; a deleted control or non-ASCII character marks the line.
 fn absorb(cur: &mut Rendered, c: char) {
     if kept(c) {
         cur.text.push(c);

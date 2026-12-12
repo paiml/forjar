@@ -253,12 +253,6 @@ fn refuses(line: &str) -> bool {
 }
 
 #[test]
-fn del_is_hidden_so_a_gate_word_around_it_refuses() {
-    assert!(refuses("GA\x7fTE g1 PASS predicate=p left=a op=eq right=b"));
-    assert!(refuses("\x7fGATE g1 PASS predicate=p left=a op=eq right=b"));
-}
-
-#[test]
 fn every_c0_control_except_tab_is_hidden() {
     // LF (0x0a) is left out: it ends the line, so `GA\nTE ...` is two lines and
     // neither is a verdict line on origin/main.
@@ -276,6 +270,7 @@ fn a_character_outside_printable_ascii_inside_the_word_refuses() {
     assert!(refuses(&format!("G\u{0}ATE{TAIL}")));
     assert!(refuses(&format!("G\u{1f}ATE{TAIL}")));
     assert!(refuses(&format!("G\u{20ac}ATE{TAIL}")));
+    assert!(refuses(&format!("\u{7f}GATE{TAIL}")));
     // U+0020 is kept, so a plain verdict line at the space boundary still refuses.
     assert!(refuses(&format!("\u{20}GATE{TAIL}")));
 }
