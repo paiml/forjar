@@ -1,4 +1,4 @@
-//! FS-0992 round 3: an unmeasured read fails closed, for bytes and for inodes, at the
+//! An unmeasured read fails closed, for bytes and for inodes, at the
 //! start of a pass and when a re-read turns unmeasured mid-pass.
 //! Split out of exec_inode.rs to keep each file under the 500-line cap.
 
@@ -81,7 +81,7 @@ fn run_with_byte_row(
     (log, out.status.success())
 }
 
-/// FS-0992 round 3: a byte read that is not a plain integer is NOT MEASURED. The
+/// A byte read that is not a plain integer is NOT MEASURED. The
 /// pass runs no rule, deletes nothing and exits non-zero, and the heartbeat stays
 /// valid JSON with null for the unmeasured figures. The old `${1:-0}` default read
 /// such a figure as 0% used, which is "met".
@@ -155,7 +155,7 @@ fn reaper_for(dir: &Path, rules: Vec<ReclaimRule>, inode_target: Option<u8>) -> 
     script
 }
 
-/// FS-0992 item 1: the byte read is 90% when the pass starts and `-` on the first
+/// The byte read is 90% when the pass starts and `-` on the first
 /// candidate's re-read. The pass must stop before any `rm`: all 50 idle candidates
 /// of the first rule survive, the pass exits non-zero, and the second rule never runs.
 #[test]
@@ -208,7 +208,7 @@ fn a_byte_read_that_turns_unmeasured_mid_pass_deletes_nothing() {
     );
 }
 
-/// FS-0992 item 1, inode figure: bytes are fine, inodes are 95% against a 92% target
+/// Bytes are fine, inodes are 95% against a 92% target
 /// at the start and `-` on the first re-read. The same stop applies: nothing is
 /// deleted and the pass exits non-zero.
 #[test]
@@ -248,7 +248,7 @@ fn an_inode_read_that_turns_unmeasured_mid_pass_deletes_nothing() {
     }
 }
 
-/// FS-0992 item 2: the exit trap removes the pass's own files and never runs
+/// The exit trap removes the pass's own files and never runs
 /// `rm -rf`. The text check is the one that fails if `rm -rf` is put back; the run
 /// checks that the work dir is gone afterwards.
 #[test]

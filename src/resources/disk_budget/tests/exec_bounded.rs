@@ -1,4 +1,4 @@
-//! FS-0992 round 2: bounded walks, the pass deadline and fail-closed finders.
+//! Bounded walks, the pass deadline and fail-closed finders.
 //! Split out of execution.rs to keep each file under the 500-line cap.
 
 use super::execution::{mk_target, run_env, script_for};
@@ -6,7 +6,7 @@ use super::*;
 use std::os::unix::fs::PermissionsExt;
 use std::process::Command;
 
-/// FS-0992: a pass whose deadline has already passed deletes nothing and says so.
+/// A pass whose deadline has already passed deletes nothing and says so.
 /// The `df` stub makes the target reachable, so without the deadline the dead
 /// sibling WOULD be removed and this test fails.
 #[test]
@@ -34,7 +34,7 @@ fn a_pass_past_its_deadline_deletes_nothing() {
     );
 }
 
-/// FS-0992 item 3: a leading-zero pass budget (`08`) is refused with a message and the
+/// A leading-zero pass budget (`08`) is refused with a message and the
 /// default is used. Before the fix, sh read `08` as octal and aborted the deadline
 /// arithmetic, so the pass never reached its `complete:` line.
 #[test]
@@ -115,7 +115,7 @@ pub(super) fn status_json(p: &std::path::Path) -> serde_json::Value {
         .unwrap_or_else(|e| panic!("heartbeat is not valid JSON ({e}): {text}"))
 }
 
-/// FS-0992 item 1: a git call that outlives the pass deadline is killed. The walk
+/// A git call that outlives the pass deadline is killed. The walk
 /// reports NOT MEASURED and the dead worktree stays. The marker is written only
 /// if the slow git runs to completion, so its absence proves the kill.
 #[test]
@@ -176,7 +176,7 @@ fn the_same_dead_worktree_with_a_fast_git_is_reclaimed() {
     );
 }
 
-/// FS-0992 item 2: with no timeout(1) on PATH every bounded command fails closed.
+/// With no timeout(1) on PATH every bounded command fails closed.
 /// No walk runs and nothing is deleted, and the log names the missing binary. A
 /// fast git shim keeps the walk itself runnable, so only the missing timeout can
 /// stop it.
@@ -223,7 +223,7 @@ fn without_timeout_on_path_no_walk_runs_and_nothing_is_deleted() {
     );
 }
 
-/// FS-0992 item 3: FORJAR_BUDGET_FIND_TIMEOUT=0 means "no limit" to GNU timeout.
+/// FORJAR_BUDGET_FIND_TIMEOUT=0 means "no limit" to GNU timeout.
 /// A zero, empty or non-digit value is refused to the default, and the refusal is
 /// printed. A recording timeout shim captures the value each bounded call uses.
 #[test]
@@ -287,7 +287,7 @@ fn mk_old_tree(root: &std::path::Path, name: &str) -> std::path::PathBuf {
     d
 }
 
-/// FS-0992 items 1 and 7: every finder returns by the pass deadline with NOT
+/// Every finder returns by the pass deadline with NOT
 /// MEASURED and deletes nothing. `find` and `git` shims sleep 15 s and then mark
 /// their own completion, so the marker's absence proves each call was killed.
 /// Glob and claude-scratchpad run no external command, so for them the deadline
@@ -353,7 +353,7 @@ fn every_finder_returns_by_the_pass_deadline_with_not_measured_and_deletes_nothi
     }
 }
 
-/// FS-0992 fail-closed: a `find` that fails outright (not a timeout) proves nothing
+/// A `find` that fails outright (not a timeout) proves nothing
 /// about idleness, so the candidate is kept. A find shim that exits 1 with no
 /// output must not read as "idle" and remove a live directory.
 #[test]
@@ -388,7 +388,7 @@ fn a_failing_idle_check_keeps_the_candidate() {
     );
 }
 
-/// FS-0992 item 2, on the helper itself. The generated reaper stops at its own
+/// item 2, on the helper itself. The generated reaper stops at its own
 /// guard before any rule runs, so the `fb_bounded` fallback is reached only by this
 /// direct call: with no timeout(1) on PATH the command must not run at all.
 #[test]

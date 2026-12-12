@@ -38,11 +38,13 @@ fb_read_df() {{
   FB_USED_PCT="${{1-}}"
   FB_FREE_KB="${{2-}}"
   FB_TOTAL_KB="${{3-}}"
-  case "$FB_USED_PCT" in ''|*[!0-9]*) FB_USED_PCT="" ;; esac
+  # Use% is 1-3 digits and at most 100; anything else is NOT MEASURED.
+  case "$FB_USED_PCT" in [0-9]|[0-9][0-9]|[0-9][0-9][0-9]) ;; *) FB_USED_PCT="" ;; esac
+  if [ -n "$FB_USED_PCT" ] && [ "$FB_USED_PCT" -gt 100 ]; then FB_USED_PCT=""; fi
   case "$FB_FREE_KB" in ''|*[!0-9]*) FB_FREE_KB="" ;; esac
   case "$FB_TOTAL_KB" in ''|*[!0-9]*) FB_TOTAL_KB="" ;; esac
   if [ -n "$FB_FREE_KB" ]; then FB_FREE_GB=$((FB_FREE_KB / 1024 / 1024)); else FB_FREE_GB=""; fi
-  # FS-0992: inodes are a second budget. `df -P -i` columns: Inodes IUsed IFree IUse%.
+  # Inodes are a second budget. `df -P -i` columns: Inodes IUsed IFree IUse%.
   set -- $(df -P -i {p} 2>/dev/null | awk 'NR==2{{gsub(/%/,"",$5); print $5, $3, $4, $2}}')
   # FAIL CLOSED: a value that is not a plain integer is NOT MEASURED, and NOT MEASURED
   # is the empty string. Never a `:-0` default: an unreadable inode count (btrfs
@@ -51,13 +53,13 @@ fb_read_df() {{
   FB_IUSED="${{2-}}"
   FB_IFREE="${{3-}}"
   FB_ITOTAL="${{4-}}"
-  case "$FB_IUSED_PCT" in ''|*[!0-9]*) FB_IUSED_PCT="" ;; esac
+  case "$FB_IUSED_PCT" in [0-9]|[0-9][0-9]|[0-9][0-9][0-9]) ;; *) FB_IUSED_PCT="" ;; esac
   case "$FB_IUSED" in ''|*[!0-9]*) FB_IUSED="" ;; esac
   case "$FB_IFREE" in ''|*[!0-9]*) FB_IFREE="" ;; esac
   case "$FB_ITOTAL" in ''|*[!0-9]*) FB_ITOTAL="" ;; esac
   if [ -n "$FB_IUSED_PCT" ] && [ "$FB_IUSED_PCT" -gt 100 ]; then FB_IUSED_PCT=""; fi
 }}
-# FS-0992 item 5: one candidate's inode count, bounded. A failed, timed-out or
+# One candidate's inode count, bounded. A failed, timed-out or
 # non-numeric du is NOT MEASURED (rc 1), never a yield of zero.
 fb_inodes_of() {{
   fb_ino_out=$(fb_bounded du -sx --inodes "$1" 2>/dev/null); fb_ino_rc=$?
@@ -121,7 +123,7 @@ const REACH_SUM: &str = r#" || continue
     sz=$(fb_bytes "$cand")
     [ -n "$sz" ] || FB_REACH_UNM=1
     printf '%s\t%s\n' "${sz:-0}" "$cand" >>"$FB_REACH"
-    # FS-0992 item 5: when the inode budget is over, the same candidate's inode
+    # When the inode budget is over, the same candidate's inode
     # yield is summed too. A failed or timed-out du is NOT MEASURED, never zero.
     if fb_inodes_over; then
       ino=$(fb_inodes_of "$cand") || FB_REACH_UNM=1
@@ -131,7 +133,7 @@ const REACH_SUM: &str = r#" || continue
 fi
 "#;
 
-/// FS-0992 item 6: the reach finder obeys the pass deadline like every other walk.
+/// The reach finder obeys the pass deadline like every other walk.
 /// Past the deadline it is not started, and the reach scan says NOT MEASURED.
 const REACH_DEADLINE: &str = r#"
   fb_pass_over && { FB_REACH_UNM=1; FB_DEADLINE_HIT=1; FB_UNMEASURED=1; : >"$FB_CANDS"; fb_log "reach scan: pass deadline reached before this rule was walked: NOT MEASURED"; }
@@ -184,7 +186,7 @@ if [ "$FB_MET" != "1" ] && [ "$FB_STOP" != "1" ] && [ "$FB_UNREACH" != "1" ] && 
   fb_pass_over || {finder} {args}{roots} >"$FB_CANDS" 2>/dev/null || true
   if [ -s "$FB_UNMLOG" ]; then
     FB_UNMEASURED=1
-    # FS-0992 item 1: a walk that did not finish offers NO candidates. Its partial
+    # A walk that did not finish offers NO candidates. Its partial
     # list is discarded, not deleted.
     : >"$FB_CANDS"
     fb_log "  NOT MEASURED, no candidates from the unfinished walk: $(tr '\n' ';' <"$FB_UNMLOG")"
@@ -193,7 +195,7 @@ if [ "$FB_MET" != "1" ] && [ "$FB_STOP" != "1" ] && [ "$FB_UNREACH" != "1" ] && 
   while IFS= read -r cand; do
     [ -n "$cand" ] || continue
     fb_read_df
-    # FS-0992 item 1: a re-read that is NOT MEASURED stops the pass BEFORE any rm. Not
+    # A re-read that is NOT MEASURED stops the pass BEFORE any rm. Not
     # measured is never "met", so without this stop every remaining candidate is removed.
     if fb_bytes_unm || fb_inodes_unm; then
       FB_STOP=1
@@ -269,7 +271,7 @@ set -u
 FB_TARGET_USED={target_used}
 FB_HIGH={high}
 FB_CRIT_GB={crit}
-# FS-0992: the inode budget is opt-in. Empty = byte-only, as before.
+# The inode budget is opt-in. Empty = byte-only, as before.
 FB_INODE_TARGET='{inode_target}'
 # DELETING IS THE OPT-IN, NOT THE DEFAULT.
 #
@@ -288,7 +290,7 @@ if [ "${{FORJAR_BUDGET_EXECUTE:-0}}" = "1" ]; then FB_DRY=0; fi
 if [ "${{FORJAR_BUDGET_DRY_RUN:-0}}" = "1" ]; then FB_DRY=1; fi
 if [ "$FB_DRY" = "1" ]; then FB_MODE=dry-run; else FB_MODE=execute; fi
 FB_STATUS="${{FORJAR_BUDGET_STATUS:-{status_json}}}"
-# FS-0992: every temp file lives in ONE work dir, never /tmp (R517). Only the EXIT
+# Every temp file lives in ONE work dir, never /tmp (R517). Only the EXIT
 # trap removes it.
 FB_WORK=$(mktemp -d "${{TMPDIR:-/run}}/forjar-disk-budget.XXXXXX") || exit 1
 FB_LEDGER="$FB_WORK/ledger"
@@ -316,7 +318,7 @@ FB_IDLE_TO=0
 FB_DEADLINE_HIT=0
 FB_UNMEASURED=0
 FB_STOP=0
-# FS-0992: one wall-clock deadline for the whole pass, inside the unit's TimeoutStartSec.
+# One wall-clock deadline for the whole pass, inside the unit's TimeoutStartSec.
 FB_PASS_SECS="${{FORJAR_BUDGET_PASS_SECS:-{pass_secs}}}"
 case "$FB_PASS_SECS" in
   '') FB_PASS_SECS={pass_secs} ;;
@@ -327,21 +329,24 @@ esac
 # rejects it as non-deterministic (DET002). /proc/uptime is monotonic, so an NTP step
 # cannot stretch or cut the pass.
 fb_now() {{ awk '{{ print int($1) }}' /proc/uptime; }}
-FB_DEADLINE=$(( $(fb_now) + FB_PASS_SECS ))
 
 # Tag carries no square brackets: bashrs parses `[...]` inside the string
 # as a test expression (SC1140) and rejects the script.
 fb_log() {{ echo "{tag}: $*"; }}
-# FS-0992: without timeout(1) no walk can be bounded, so the pass stops before any
-# rule runs and deletes nothing. Logged here, not only on stderr inside fb_bounded.
+# An unreadable clock is NOT MEASURED: the pass has no deadline, so no rule runs.
+FB_CLOCK0=$(fb_now)
+case "$FB_CLOCK0" in ''|*[!0-9]*) fb_log "clock NOT MEASURED: /proc/uptime unreadable, deleting nothing"; exit 1 ;; esac
+FB_DEADLINE=$(( FB_CLOCK0 + FB_PASS_SECS ))
+# Without timeout(1) no walk can be bounded, so the pass stops before any rule runs
+# and deletes nothing. Logged here, not only on stderr inside fb_bounded.
 if ! command -v timeout >/dev/null 2>&1; then
   fb_log "timeout(1) not on PATH: no bounded walk can run: NOT MEASURED, deleting nothing"
   exit 1
 fi
 {df_reader}{prelude}{detectors}
-# FS-0992: the stop rule. Bytes AND (when declared) inodes must be at target.
+# The stop rule. Bytes AND (when declared) inodes must be at target.
 fb_inodes_over() {{ [ -n "$FB_INODE_TARGET" ] && [ -n "$FB_IUSED_PCT" ] && [ "$FB_IUSED_PCT" -gt "$FB_INODE_TARGET" ]; }}
-# FS-0992 item 4: a declared inode target whose read (or total) is not measured. It is
+# A declared inode target whose read (or total) is not measured. It is
 # never "met", and it is never "under watermark".
 fb_inodes_unm() {{ [ -n "$FB_INODE_TARGET" ] && {{ [ -z "$FB_IUSED_PCT" ] || [ -z "$FB_ITOTAL" ]; }}; }}
 fb_bytes_unm() {{ [ -z "$FB_USED_PCT" ] || [ -z "$FB_FREE_KB" ] || [ -z "$FB_TOTAL_KB" ]; }}
@@ -362,14 +367,14 @@ else
     FB_UNMEASURED=1
     fb_log "byte budget NOT MEASURED: df -k gave Use%='${{FB_USED_PCT:-}}' free='${{FB_FREE_KB:-}}' total='${{FB_TOTAL_KB:-}}': no reclaim rule runs, nothing is deleted"
   elif fb_inodes_unm; then
-    # FS-0992 item 4: an unmeasured inode budget runs NO rule. The pass fails (exit 1).
+    # An unmeasured inode budget runs NO rule. The pass fails (exit 1).
     FB_UNMEASURED=1
     fb_log "inode budget NOT MEASURED: df -i gave IUse%='${{FB_IUSED_PCT:-}}' total='${{FB_ITOTAL:-}}' for a declared target of ${{FB_INODE_TARGET}}%: no reclaim rule runs, nothing is deleted"
   else
   fb_scan_open_paths
   # forjar#669: can freeing EVERY eligible candidate reach the target at all? If not,
   # sweeping the idle trees is a TTL sweep that fixes nothing and destroys warm caches.
-  # FS-0992 item 5/8: the reach test covers BOTH budgets. Bytes alone clamped the
+  # The reach test covers BOTH budgets. Bytes alone clamped the
   # inode need to 0 and never fired on an inode-only breach.
   : >"$FB_REACH"; : >"$FB_REACHI"
 {reach}  FB_REACH_BYTES=$(fb_sum_reach "$FB_REACH")

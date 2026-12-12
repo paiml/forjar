@@ -164,6 +164,29 @@ mod pin {
     }
 
     #[test]
+    fn a_tool_not_on_path_is_unmeasured_and_names_the_tool() {
+        let d = tempfile::tempdir().unwrap();
+        let why = observe_tool("nope-tool", Some(d.path().as_os_str())).expect_err("not on PATH");
+        let r = pin_check("g", "nope-tool", &"a".repeat(64), Err(&why)).expect("a verdict");
+        let want = "GATE g UNMEASURED reason=tool-unobservable:tool-not-found:nope-tool step=-";
+        assert_eq!(
+            (r.reason, r.verdict.line.as_str()),
+            (Some("tool-unobservable"), want)
+        );
+    }
+
+    #[test]
+    fn an_uppercase_observed_digest_of_the_same_bytes_passes() {
+        let d = tempfile::tempdir().unwrap();
+        file(d.path(), "tool", 0o755);
+        let seen = observe_tool("tool", Some(d.path().as_os_str())).expect("found");
+        let pinned = blake3::hash(BYTES).to_hex().to_string();
+        let upper = seen.digest.to_ascii_uppercase();
+        assert_ne!(upper, seen.digest);
+        assert!(pin_check("g", "tool", &pinned, Ok(&upper)).is_none());
+    }
+
+    #[test]
     fn every_refusal_names_the_tool_and_what_refused_it() {
         let (d, e) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         file(d.path(), "locked", 0o600);
@@ -214,6 +237,32 @@ mod pin {
             assert_eq!(
                 got, runs,
                 "{mode:o} {owner}:{group} euid={euid} groups={sup:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn may_exec_known_table() {
+        use super::super::gate_run::may_exec_known;
+        // mode, file uid, file gid, euid, egid, supplementary groups (None: unreadable), runs.
+        // Caller: euid 1000, egid 20, supplementary gid 80 (admin), file root:admin.
+        type Row = (u32, u32, u32, u32, u32, Option<&'static [u32]>, bool);
+        let rows: [Row; 6] = [
+            // Apple: groups unknown (None). The 80 membership is invisible here, so the file
+            // runs only when the group and other classes both grant execute.
+            (0o601, 0, 80, 1000, 20, None, false), // group class 0: refused
+            (0o611, 0, 80, 1000, 20, None, true),  // group and other both grant
+            (0o610, 0, 80, 1000, 20, None, false), // other class 0: refused
+            // Linux: groups read, so the group class decides.
+            (0o601, 0, 80, 1000, 20, Some(&[80]), false), // member: group class 0 denies
+            (0o611, 0, 80, 1000, 20, Some(&[80]), true),  // member: group class grants
+            (0o601, 0, 27, 1000, 20, Some(&[27]), false), // supplementary gid, group class 0
+        ];
+        for (mode, owner, group, euid, egid, groups, runs) in rows {
+            let got = may_exec_known(mode, owner, group, euid, egid, groups);
+            assert_eq!(
+                got, runs,
+                "{mode:o} {owner}:{group} euid={euid} egid={egid} groups={groups:?}"
             );
         }
     }

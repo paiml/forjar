@@ -236,7 +236,9 @@ pub struct Observed {
 /// errors, never a fall-through: a name the shell does not PATH-search (empty, `.`, `..`,
 /// `/`), PATH unset, a bad entry, a file the euid cannot run, unreadable bytes.
 pub fn observe_tool(tool: &str, path: Option<&OsStr>) -> Result<Observed, ForjarError> {
-    use nix::unistd::{getegid, geteuid, getgroups};
+    #[cfg(not(target_vendor = "apple"))]
+    use nix::unistd::getgroups;
+    use nix::unistd::{getegid, geteuid};
     use std::os::unix::ffi::OsStrExt;
     use std::os::unix::fs::MetadataExt;
     if matches!(tool, "" | "." | "..") || tool.contains('/') {
@@ -253,15 +255,28 @@ pub fn observe_tool(tool: &str, path: Option<&OsStr>) -> Result<Observed, Forjar
         return Err(unresolved(shown));
     }
     let (uid, gid) = (geteuid().as_raw(), getegid().as_raw());
-    let groups = getgroups().map_err(|_| unresolved("groups"))?;
-    let groups: Vec<u32> = groups.into_iter().map(|g| g.as_raw()).collect();
+    #[cfg(not(target_vendor = "apple"))]
+    let groups: Option<Vec<u32>> = {
+        let groups = getgroups().map_err(|_| unresolved("groups"))?;
+        Some(groups.into_iter().map(|g| g.as_raw()).collect())
+    };
+    // Apple targets: nix does not export getgroups there, so the groups are unknown (`None`).
+    #[cfg(target_vendor = "apple")]
+    let groups: Option<Vec<u32>> = None;
     for dir in dirs {
         let file = Path::new(OsStr::from_bytes(dir)).join(tool);
         let Ok(meta) = std::fs::metadata(&file) else {
             continue;
         };
         let unusable = || ForjarError::validation(format!("tool-unusable:{tool}"));
-        let runs = may_exec(meta.mode(), meta.uid(), meta.gid(), uid, gid, &groups);
+        let runs = may_exec_known(
+            meta.mode(),
+            meta.uid(),
+            meta.gid(),
+            uid,
+            gid,
+            groups.as_deref(),
+        );
         if !meta.is_file() || !runs {
             return Err(unusable());
         }
@@ -284,6 +299,25 @@ pub fn may_exec(mode: u32, owner: u32, group: u32, euid: u32, egid: u32, groups:
         0o001
     };
     mode & bits != 0
+}
+
+/// `may_exec` for a caller whose supplementary groups may be unreadable. `groups` is
+/// `None` when they could not be read (Apple targets) and `Some(list)` when they are known.
+/// With `None`, a file whose group is not the egid is judged by the group class only when
+/// the caller is a member, which cannot be told here. So it runs only when the group class
+/// and the other class both grant execute.
+pub fn may_exec_known(
+    mode: u32,
+    owner: u32,
+    group: u32,
+    euid: u32,
+    egid: u32,
+    groups: Option<&[u32]>,
+) -> bool {
+    if groups.is_none() && euid != 0 && owner != euid && group != egid {
+        return (mode & 0o011) == 0o011;
+    }
+    may_exec(mode, owner, group, euid, egid, groups.unwrap_or(&[]))
 }
 
 /// A pin is 64 lowercase hex characters.

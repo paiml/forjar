@@ -92,7 +92,7 @@ pub struct DiskBudgetSpec {
     #[serde(rename = "budget_critical_free_gb", default)]
     pub critical_free_gb: Option<u64>,
 
-    /// Optional INODE budget: used-% of inodes the pass must reach (FS-0992).
+    /// Optional INODE budget: used-% of inodes the pass must reach.
     /// Absent = byte-only, the behaviour every existing budget has.
     #[serde(rename = "budget_inode_target_pct", default)]
     pub inode_target_pct: Option<u8>,

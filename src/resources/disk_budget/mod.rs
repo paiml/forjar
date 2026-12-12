@@ -97,7 +97,7 @@ pub fn budget_of(resource: &Resource) -> Result<DiskBudget, String> {
             .unwrap_or(DEFAULT_SCHEDULE),
         resource.budget.reclaim.clone(),
     )?;
-    // FS-0992: the inode budget is opt-in and range-checked like the byte pair.
+    // The inode budget is opt-in and range-checked like the byte pair.
     if let Some(p) = resource.budget.inode_target_pct {
         if !(1..=99).contains(&p) {
             return Err(format!(

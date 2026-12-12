@@ -1,9 +1,9 @@
-//! FS-0992 round 1: the inode budget config and the pass-deadline and
+//! The inode budget config and the pass-deadline and
 //! signal-handling checks. Split out of tests.rs to keep it under the 500-line cap.
 
 use super::*;
 
-// --- FS-0992: inode budget, pass deadline, signal handling, one work dir ---
+// --- Inode budget, pass deadline, signal handling, one work dir ---
 
 fn with_inode_target(pct: u8) -> Resource {
     let mut r = res();
@@ -90,7 +90,7 @@ fn pass_deadline_stays_inside_the_unit_start_timeout() {
     assert!(super::detect::prelude().contains("FB_DEADLINE"));
 }
 
-// Walk clamping (FS-0992 item 7) is EXECUTED in tests/execution.rs
+// Walk clamping is EXECUTED in tests/execution.rs
 // (`every_finder_returns_by_the_pass_deadline_with_not_measured_and_deletes_nothing`);
 // the old string match on the prelude proved nothing about a running walk.
 

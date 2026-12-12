@@ -76,7 +76,7 @@ pub(super) fn run(script: &std::path::Path, status: &std::path::Path, path: &str
     run_env(script, status, path, &[])
 }
 
-/// `run` with extra environment for the reaper (FS-0992 pass deadline).
+/// `run` with extra environment for the reaper.
 pub(super) fn run_env(
     script: &std::path::Path,
     status: &std::path::Path,

@@ -96,7 +96,7 @@ fn claude_session_scan_reuses_the_single_proc_pass() {
 fn every_find_is_bounded_and_stays_on_the_filesystem() {
     let s = reaper_with_all_kinds();
     let bounded = shell_fn(&s, "fb_bounded");
-    assert!(bounded.contains("timeout -k 5 \"$FB_FIND_TIMEOUT\""));
+    assert!(bounded.contains("timeout -k 5 \"$fb_limit\""));
     assert!(bounded.contains("nice -n 19"));
     assert!(bounded.contains("ionice -c3"));
     // The override is validated: an integer >= 1, else refused to the default.

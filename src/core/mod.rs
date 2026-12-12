@@ -91,6 +91,8 @@ mod tests_action_decide;
 #[cfg(test)]
 mod tests_action_guard;
 #[cfg(test)]
+mod tests_action_guard_format;
+#[cfg(test)]
 mod tests_action_refusal;
 #[cfg(test)]
 mod tests_gate_comply;

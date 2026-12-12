@@ -1,4 +1,4 @@
-//! FS-0992 round 2: the inode budget end to end, through the generated reaper.
+//! The inode budget end to end, through the generated reaper.
 //! Split out of execution.rs to keep each file under the 500-line cap.
 
 use super::exec_bounded::{status_json, write_shim};
@@ -7,7 +7,7 @@ use super::*;
 use std::os::unix::fs::PermissionsExt;
 use std::process::Command;
 
-/// FS-0992: inodes alone can trigger a pass, and a failed pass names the inode budget.
+/// Inodes alone can trigger a pass, and a failed pass names the inode budget.
 /// Bytes are at 10% (below the trigger and the byte target); inodes are at 95%
 /// against a 92% target.
 #[test]
@@ -55,7 +55,7 @@ fn an_inode_only_breach_triggers_a_pass_and_is_named_when_it_fails() {
     );
 }
 
-// ---- FS-0992 round 2: every walk is bounded and every unmeasured input fails closed.
+// ---- Every walk is bounded and every unmeasured input fails closed.
 
 /// A reaper whose byte watermark is 85% and whose inode target is `target`, with
 /// one cargo-target reclaim rule over `root`.
@@ -121,7 +121,7 @@ fn run_with_inode_row_env(
     (log, out.status.success())
 }
 
-/// FS-0992 item 4: an inode read that is not a plain 0..100 integer is NOT
+/// An inode read that is not a plain 0..100 integer is NOT
 /// MEASURED. The pass claims nothing, deletes nothing and exits non-zero, and the
 /// heartbeat stays valid JSON with null for the unmeasured value.
 #[test]
@@ -154,7 +154,7 @@ fn an_unmeasured_inode_read_fails_closed_and_keeps_the_heartbeat_valid() {
     }
 }
 
-/// FS-0992 item 4, opt-in: with no inode target set, an unmeasured inode read is
+/// With no inode target set, an unmeasured inode read is
 /// not a failure (the budget is off), and the heartbeat is still valid JSON.
 #[test]
 fn an_unmeasured_inode_read_is_harmless_when_no_inode_target_is_set() {
@@ -170,7 +170,7 @@ fn an_unmeasured_inode_read_is_harmless_when_no_inode_target_is_set() {
     assert!(json["inode_target_pct"].is_null(), "{json}");
 }
 
-/// FS-0992 item 4, measured: 95% against a 92% target fails and names the inode
+/// 95% against a 92% target fails and names the inode
 /// budget; 50% is met. The heartbeat carries the measured value.
 #[test]
 fn a_measured_inode_read_is_checked_against_the_target() {
@@ -192,7 +192,7 @@ fn a_measured_inode_read_is_checked_against_the_target() {
     }
 }
 
-/// FS-0992 item 5: bytes are at 10% (no byte pass) and inodes at 95% against a
+/// Bytes are at 10% (no byte pass) and inodes at 95% against a
 /// 92% target, so 30 of 1000 inodes must go. One idle candidate frees about 21
 /// inodes, so the target cannot be reached and the pass must delete nothing. The
 /// byte-only reach test (forjar#669) would call this reachable.
@@ -222,7 +222,7 @@ fn an_inode_target_no_candidate_set_can_reach_deletes_nothing() {
     );
 }
 
-/// FS-0992 item 6: the reach scan runs under the pass deadline too. With the
+/// The reach scan runs under the pass deadline too. With the
 /// deadline already past, the reach scan says NOT MEASURED and deletes nothing.
 #[test]
 fn the_reach_scan_past_the_pass_deadline_says_not_measured() {
