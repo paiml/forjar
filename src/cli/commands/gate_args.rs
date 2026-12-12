@@ -8,6 +8,25 @@ use std::path::PathBuf;
 pub enum GateCmd {
     /// Verify a proof bundle against its signing token (never exits 0 yet)
     VerifyProof(VerifyProofArgs),
+    /// Report each gate's comply rules (C1); exit 0 pass, 1 fail, 2 nothing evaluated
+    Comply(ComplyArgs),
+}
+
+/// Flags for `forjar gate comply`.
+#[derive(Args, Debug)]
+pub struct ComplyArgs {
+    /// The gate to report on
+    #[arg(conflicts_with = "all")]
+    pub gate: Option<String>,
+    /// Report every gate in the config
+    #[arg(long, conflicts_with = "gate")]
+    pub all: bool,
+    /// Path to forjar.yaml
+    #[arg(short, long, default_value = "forjar.yaml")]
+    pub file: PathBuf,
+    /// Output as JSON
+    #[arg(long)]
+    pub json: bool,
 }
 
 /// Flags for `forjar gate verify-proof`.

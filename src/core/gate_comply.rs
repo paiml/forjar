@@ -95,3 +95,45 @@ pub fn exit_code(results: &[Result<(), &'static str>]) -> i32 {
         0
     }
 }
+
+/// One line of a `gate comply` report: a gate, the rule checked, and the result.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Row {
+    pub gate: String,
+    pub rule: &'static str,
+    pub result: Result<(), String>,
+}
+
+/// The `gate comply` report for `config`: one row per gate, or only `only`.
+/// An `only` id that is not a gate is an error that names it.
+pub fn report(config: &ForjarConfig, only: Option<&str>) -> Result<Vec<Row>, ForjarError> {
+    if let Some(id) = only {
+        if !config
+            .resources
+            .get(id)
+            .is_some_and(|r| r.resource_type == ResourceType::Gate)
+        {
+            return Err(ForjarError::validation(format!("no gate named '{id}'")));
+        }
+    }
+    Ok(check_c1_all(config)
+        .into_iter()
+        .filter(|(id, _)| only.is_none_or(|o| o == id.as_str()))
+        .map(|(gate, r)| Row {
+            gate,
+            rule: "C1",
+            result: r.map_err(str::to_string),
+        })
+        .collect())
+}
+
+/// Exit code for a report: 2 if it evaluated nothing, 1 if any row failed, else 0.
+pub fn report_exit_code(rows: &[Row]) -> i32 {
+    if rows.is_empty() {
+        2
+    } else if rows.iter().any(|r| r.result.is_err()) {
+        1
+    } else {
+        0
+    }
+}
