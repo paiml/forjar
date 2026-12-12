@@ -132,6 +132,28 @@ pub fn mutation_kill_credit(caught: &[bool], generated: u32) -> Option<u32> {
     Some((killed * 100 / u64::from(generated)) as u32)
 }
 
+/// Falsifier strength credit. `contract` lists the falsifiers the gate declares
+/// (N); `bundle` holds `(name, killed)` for each falsifier in the proof bundle.
+/// The denominator is always N: a contract falsifier missing from the bundle
+/// counts as not killed, and a bundle entry absent from the contract is ignored.
+/// `None` (unmeasured) when the contract is empty or no contract falsifier
+/// appears in the bundle. Otherwise the floored percentage of contract
+/// falsifiers killed. A present but unkilled falsifier gives `Some(0)`, measured.
+pub fn falsifier_strength_credit(contract: &[&str], bundle: &[(&str, bool)]) -> Option<u32> {
+    let present = contract
+        .iter()
+        .filter(|id| bundle.iter().any(|(b, _)| b == *id))
+        .count();
+    if present == 0 {
+        return None;
+    }
+    let killed = contract
+        .iter()
+        .filter(|id| bundle.iter().any(|(b, k)| b == *id && *k))
+        .count();
+    Some((killed as u64 * 100 / contract.len() as u64) as u32)
+}
+
 /// Run time credit, both in milliseconds. `None` (unmeasured) when the budget
 /// is missing or zero. At or under budget earns 100; over budget earns the
 /// floored `budget * 100 / elapsed`, so twice the budget earns 50.
