@@ -93,38 +93,89 @@ if [ -z "$json" ]; then
   exit 2
 fi
 
-printf '%s' "$json" | python3 -c '
-import json, re, sys
+# BASH, NOT AN INTERPRETER. Bash cannot validate JSON, so this reads the comply
+# output as a token stream and never parses it whole. Unparseable JSON with no
+# matching check entry lands on the `no check named` exit 1 at the bottom, never
+# on a 0.
+#
+# Tokens are every JSON string (escapes included, so a brace, colon or comma
+# inside a message cannot move the structure) and the characters [ ] { } : ,.
+# Numbers, true, false and null are skipped; the comma after each keeps the
+# key/value pairing intact. Nesting is tracked on a stack, so a check is an
+# object directly inside the array under the top-level "checks" key, and its
+# name, status and message are read whatever order its fields come in.
+tokens="$(grep -oE '"([^"\\]|\\.)*"|[][{}:,]' <<<"$json" || true)"
+re_finding='^[[:space:]]*([0-9]+)[[:space:]]+finding'
+stk_kind=()
+stk_label=()
+prev2=""
+prev1=""
+name=""
+status=""
+msg=""
 
-want = sys.argv[1]
-raw = sys.stdin.read()
-i = raw.find("{")
-if i < 0:
-    sys.exit("comply-count: no JSON object in comply output")
-try:
-    d = json.loads(raw[i:])
-except Exception as e:
-    sys.exit("comply-count: comply output does not parse: %s" % e)
+# True while the innermost open object is a check: the top-level object, the
+# "checks" array, then the check object itself.
+in_check() {
+  [ "${#stk_kind[@]}" -eq 3 ] &&
+    [ "${stk_kind[0]}" = "{" ] && [ "${stk_kind[1]}" = "[" ] &&
+    [ "${stk_label[1]}" = "checks" ] && [ "${stk_kind[2]}" = "{" ]
+}
 
-for c in d.get("checks", []) or []:
-    name = str(c.get("name", ""))
-    if not name.startswith(want + ":"):
-        continue
-    status = str(c.get("status", "")).lower()
-    msg = str(c.get("message", ""))
-    if status == "pass":
-        print(0)
-        sys.exit(0)
-    # "44 finding(s) — ORPHAN-ROADMAP 24, …". The leading integer is the count
-    # the check itself reports; this script never recounts it from the sample,
-    # which is truncated to a handful of lines.
-    m = re.match(r"\s*(\d+)\s+finding", msg)
-    if m:
-        print(int(m.group(1)))
-        sys.exit(0)
-    sys.exit("comply-count: %s reports %s but its message carries no finding count: %.120s"
-             % (want, status, msg))
+while IFS= read -r tok; do
+  case "$tok" in
+    "{" | "[")
+      if [ "$tok" = "{" ] && [ "${#stk_kind[@]}" -eq 2 ]; then
+        name=""
+        status=""
+        msg=""
+      fi
+      label=""
+      if [ "$prev1" = ":" ] && [ "${prev2:0:1}" = '"' ]; then
+        label="${prev2:1:${#prev2}-2}"
+      fi
+      stk_kind+=("$tok")
+      stk_label+=("$label")
+      ;;
+    "}" | "]")
+      if [ "$tok" = "}" ] && in_check; then
+        # The first check whose name starts with "<id>:" decides, as it did
+        # under the interpreter: a pass is 0, a finding count is its leading
+        # integer, anything else is unmeasurable.
+        if [[ "$name" == "${want}:"* ]]; then
+          if [ "${status,,}" = "pass" ]; then
+            echo 0
+            exit 0
+          fi
+          # "44 finding(s) — ORPHAN-ROADMAP 24, …". The leading integer is the
+          # count the check itself reports; this script never recounts it from
+          # the sample, which is truncated to a handful of lines.
+          if [[ "$msg" =~ $re_finding ]]; then
+            echo $((10#${BASH_REMATCH[1]}))
+            exit 0
+          fi
+          echo "comply-count: ${want} reports ${status} but its message carries no finding count: ${msg:0:120}" >&2
+          exit 1
+        fi
+      fi
+      if [ "${#stk_kind[@]}" -gt 0 ]; then
+        unset "stk_kind[${#stk_kind[@]}-1]" "stk_label[${#stk_label[@]}-1]"
+      fi
+      ;;
+    '"'*)
+      if [ "$prev1" = ":" ] && [ "${prev2:0:1}" = '"' ] && in_check; then
+        val="${tok:1:${#tok}-2}"
+        case "${prev2:1:${#prev2}-2}" in
+          name) name="$val" ;;
+          status) status="$val" ;;
+          message) msg="$val" ;;
+        esac
+      fi
+      ;;
+  esac
+  prev2="$prev1"
+  prev1="$tok"
+done <<<"$tokens"
 
-sys.exit("comply-count: no check named %s in the comply roster — the id has rotted, "
-         "and a rotted id must not read as zero findings" % want)
-' "$want"
+echo "comply-count: no check named ${want} in the comply roster — the id has rotted, and a rotted id must not read as zero findings" >&2
+exit 1
