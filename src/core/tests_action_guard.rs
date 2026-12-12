@@ -301,34 +301,24 @@ fn hidden_bytes_without_gate_and_plain_gatex_stay_allowed() {
 
 #[test]
 fn a_whole_csi_splitting_the_gate_word_refuses() {
-    assert!(refuses(
-        "GA\x1b[0mTE g1 PASS predicate=p left=a op=eq right=b"
-    ));
-    assert!(refuses(
-        "G\x1b[1;31mA\x1b[0mTE g1 PASS predicate=p left=a op=eq right=b"
-    ));
+    assert!(refuses(&format!("GA\x1b[0mTE{TAIL}")));
+    assert!(refuses(&format!("G\x1b[1;31mA\x1b[0mTE{TAIL}")));
 }
 
 #[test]
 fn a_whole_csi_after_the_gate_word_refuses() {
-    assert!(refuses(
-        "GATE\x1b[0m g1 PASS predicate=p left=a op=eq right=b"
-    ));
+    assert!(refuses(&format!("GATE\x1b[0m{TAIL}")));
 }
 
 #[test]
 fn a_private_parameter_csi_splitting_the_gate_word_refuses() {
-    assert!(refuses(
-        "GA\x1b[?25lTE g1 PASS predicate=p left=a op=eq right=b"
-    ));
+    assert!(refuses(&format!("GA\x1b[?25lTE{TAIL}")));
 }
 
 #[test]
 fn a_csi_broken_off_before_its_final_byte_is_read_as_input() {
     // ESC cancels the open sequence, so the second CSI is the one removed whole.
-    assert!(refuses(
-        "GA\x1b[1\x1b[0mTE g1 PASS predicate=p left=a op=eq right=b"
-    ));
+    assert!(refuses(&format!("GA\x1b[1\x1b[0mTE{TAIL}")));
 }
 
 #[test]
@@ -450,23 +440,14 @@ fn a_hidden_byte_inside_a_csi_or_before_its_bracket_refuses() {
     // no ESC and no CSI, GA then BEL then TE in prose, is allowed as before: the
     // BEL is deleted and the text reads "GA then TE", which has no GATE.
     let cases: [(&str, bool); 5] = [
-        (
-            "GA\x1b[0\x07mTE g1 PASS predicate=p left=a op=eq right=b",
-            true,
-        ),
-        (
-            "GA\u{9b}0\u{07}mTE g1 PASS predicate=p left=a op=eq right=b",
-            true,
-        ),
-        (
-            "GA\x1b\x07[0mTE g1 PASS predicate=p left=a op=eq right=b",
-            true,
-        ),
-        ("GATE g1 PASS predicate=p left=a op=eq right=b", true),
+        ("GA\x1b[0\x07mTE", true),
+        ("GA\u{9b}0\u{07}mTE", true),
+        ("GA\x1b\x07[0mTE", true),
+        ("GATE", true),
         ("GA\x07 then TE, no escape and no CSI", false),
     ];
     for (line, want) in cases {
-        assert_eq!(refuses(line), want, "{line:?}");
+        assert_eq!(refuses(&format!("{line}{TAIL}")), want, "{line:?}");
     }
 }
 
@@ -474,7 +455,7 @@ fn a_hidden_byte_inside_a_csi_or_before_its_bracket_refuses() {
 fn every_escape_form_splitting_the_gate_word_is_refused_unless_cancelled() {
     // A ZWSP inside a CSI ends it before the ZWSP (abort reading); a BOM inside one is
     // passed over (skip reading). CAN cancels the CSI: a terminal prints `GAmTE`, not a verdict.
-    let cases: [(&str, bool); 9] = [
+    let cases: [(&str, bool); 12] = [
         ("GA\x1b7TE", true),
         ("GA\x1b(BTE", true),
         ("GA\x1b\\TE", true),
@@ -484,6 +465,9 @@ fn every_escape_form_splitting_the_gate_word_is_refused_unless_cancelled() {
         ("GA\x1b[\u{feff}0mTE", true),
         ("GA\x1b[0\x18mTE", false),
         ("GATE", true),
+        ("GA\x1b[0\nmTE", true),
+        ("\x1b[0\nmGATE", true),
+        ("foo\x1b[0\nmGATE", true),
     ];
     for (prefix, want) in cases {
         let line = format!("{prefix}{TAIL}");

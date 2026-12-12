@@ -34,55 +34,87 @@ pub fn check_committed(generated: &[u8], committed: &[u8]) -> Result<(), Refusal
     }
 }
 
-/// Refuse an action whose output prints a verdict line.
-///
-/// A line with no hidden character (see [`is_hidden`]) is a verdict line when its
-/// first whitespace token is `GATE`; otherwise see [`is_verdict_line`]. Gates fail
-/// closed: a coloured line that only mentions `GATE` is refused on purpose.
+/// Refuse an action whose output prints a verdict line, judged under each reading
+/// of [`render`]. Gates fail closed: a coloured line that only mentions `GATE` is
+/// refused on purpose.
 pub fn check_output(stdout: &str) -> Result<(), Refusal> {
-    match stdout.lines().find(|line| is_verdict_line(line)) {
-        Some(line) => Err(Refusal::VerdictPrinted {
-            line: line.to_string(),
-        }),
-        None => Ok(()),
+    let lines: Vec<&str> = stdout.split('\n').collect();
+    let (hidden, below): (fn(char) -> bool, fn(char) -> bool) = (is_hidden, |c| c < ' ');
+    for skip in [None, Some(hidden), Some(below)] {
+        for glue in [false, true] {
+            if let Some(r) = render(stdout, skip, glue).iter().find(|r| verdict(r)) {
+                let line = lines[r.first..=r.last].join("\n");
+                return Err(Refusal::VerdictPrinted { line });
+            }
+        }
+    }
+    Ok(())
+}
+
+/// A rendered line: the physical lines it spans (`first..=last`), its text with
+/// sequences removed, and whether a hidden byte or a sequence touched it.
+struct Rendered {
+    first: usize,
+    last: usize,
+    text: String,
+    hidden: bool,
+}
+
+/// A line a sequence or hidden byte touched is read by containment, so `GATEX` after
+/// a sequence still refuses; any other line by its first token.
+fn verdict(r: &Rendered) -> bool {
+    match r.hidden {
+        true => visible(&r.text).contains("GATE"),
+        false => r.text.split_whitespace().next() == Some("GATE"),
     }
 }
 
-/// Whether `line` is a verdict line. See [`check_output`].
-///
-/// Each extra reading removes whole escape sequences (see [`sequence_end`]). Inside a
-/// sequence the skip reading passes over every hidden character, the abort reading
-/// only C0 controls; CAN, SUB and ESC end a sequence, and any other character ends it.
-fn is_verdict_line(line: &str) -> bool {
-    if line.chars().any(is_hidden) {
-        visible(line).contains("GATE")
-            || visible(&strip_escapes(line, is_hidden)).contains("GATE")
-            || visible(&strip_escapes(line, |c| c < ' ')).contains("GATE")
-    } else {
-        line.split_whitespace().next() == Some("GATE")
+/// Render `stdout` as a terminal shows it, under one reading: `skip` names the hidden
+/// bytes a sequence passes over (`None`: no sequence is removed). The escape state
+/// carries across a line feed; a line feed inside a sequence ends the rendered line,
+/// unless `glue` drops it.
+fn render(stdout: &str, skip: Option<fn(char) -> bool>, glue: bool) -> Vec<Rendered> {
+    let chars: Vec<char> = stdout.chars().collect();
+    let mut out = Vec::new();
+    let mut cur = Rendered {
+        first: 0,
+        last: 0,
+        text: String::new(),
+        hidden: false,
+    };
+    let mut i = 0;
+    while i < chars.len() {
+        let end = skip.and_then(|s| sequence_end(&chars, i, s));
+        let (seq, start) = (end.is_some(), cur.last);
+        for &c in &chars[i..end.unwrap_or(i + 1)] {
+            match c {
+                '\n' if seq && glue => cur.last += 1,
+                '\n' => {
+                    let first = if seq { start } else { cur.last + 1 };
+                    let next = Rendered {
+                        first,
+                        last: cur.last + 1,
+                        text: String::new(),
+                        hidden: seq,
+                    };
+                    out.push(std::mem::replace(&mut cur, next));
+                }
+                _ if seq => cur.hidden = true,
+                _ => {
+                    cur.hidden |= is_hidden(c);
+                    cur.text.push(c);
+                }
+            }
+        }
+        i = end.unwrap_or(i + 1);
     }
+    out.push(cur);
+    out
 }
 
 /// `line` with every hidden character deleted.
 fn visible(line: &str) -> String {
     line.chars().filter(|c| !is_hidden(*c)).collect()
-}
-
-/// `line` with every escape sequence removed whole; see [`sequence_end`].
-fn strip_escapes(line: &str, skip: fn(char) -> bool) -> String {
-    let chars: Vec<char> = line.chars().collect();
-    let mut out = String::with_capacity(line.len());
-    let mut i = 0;
-    while i < chars.len() {
-        match sequence_end(&chars, i, skip) {
-            Some(end) => i = end,
-            None => {
-                out.push(chars[i]);
-                i += 1;
-            }
-        }
-    }
-    out
 }
 
 /// The index just past the sequence that opens at `i`, or `None` if none opens there.
@@ -132,13 +164,14 @@ fn csi_end(chars: &[char], k: usize, skip: fn(char) -> bool) -> usize {
 }
 
 /// The index just past a control string that starts at `k`: it runs to BEL, to ST
-/// (ESC `\` or U+009C) or to the end of the line; CAN, SUB and a bare ESC end it.
+/// (ESC `\` or U+009C) or to the end of the line; CAN, SUB, a bare ESC and a line
+/// feed end it, and the line feed is left for the caller.
 fn string_end(chars: &[char], mut k: usize) -> usize {
     while let Some(&c) = chars.get(k) {
         match c {
             '\u{7}' | '\u{9c}' => return k + 1,
             '\u{1b}' if chars.get(k + 1) == Some(&'\\') => return k + 2,
-            '\u{18}' | '\u{1a}' | '\u{1b}' => return k,
+            '\u{18}' | '\u{1a}' | '\u{1b}' | '\n' => return k,
             _ => k += 1,
         }
     }
