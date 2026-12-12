@@ -16,7 +16,7 @@ pub enum Refusal {
     /// The first guarding gate, in `depends_on` order, that did not read PASS.
     Blocked { gate: String, outcome: Outcome },
     /// The action's output contains a `GATE ...` verdict line: only a gate may
-    /// print one. `line` is the first such line.
+    /// print one. `line` is the first such verdict, joined across any line feed.
     VerdictPrinted { line: String },
     /// The committed script is not byte-for-byte the script generated from the
     /// config.
@@ -34,9 +34,8 @@ pub fn check_committed(generated: &[u8], committed: &[u8]) -> Result<(), Refusal
     }
 }
 
-/// Refuse an action whose output prints a verdict line, judged under each reading
-/// of [`render`]. Gates fail closed: a coloured line that only mentions `GATE` is
-/// refused on purpose.
+/// Refuse output that prints a verdict line, judged under each reading of [`render`].
+/// Fail closed: a coloured line that only mentions `GATE` is refused on purpose.
 pub fn check_output(stdout: &str) -> Result<(), Refusal> {
     let lines: Vec<&str> = stdout.split('\n').collect();
     let (hidden, below): (fn(char) -> bool, fn(char) -> bool) = (is_hidden, |c| c < ' ');
@@ -51,8 +50,7 @@ pub fn check_output(stdout: &str) -> Result<(), Refusal> {
     Ok(())
 }
 
-/// A rendered line: the physical lines it spans (`first..=last`), its text with
-/// sequences removed, and whether a hidden byte or a sequence touched it.
+/// A rendered line: its physical lines (`first..=last`), its text, and whether a sequence or hidden byte touched it.
 struct Rendered {
     first: usize,
     last: usize,
@@ -60,8 +58,7 @@ struct Rendered {
     hidden: bool,
 }
 
-/// A line a sequence or hidden byte touched is read by containment, so `GATEX` after
-/// a sequence still refuses; any other line by its first token.
+/// A line a sequence or hidden byte touched is read by containment; others by first token.
 fn verdict(r: &Rendered) -> bool {
     match r.hidden {
         true => visible(&r.text).contains("GATE"),
@@ -70,9 +67,8 @@ fn verdict(r: &Rendered) -> bool {
 }
 
 /// Render `stdout` as a terminal shows it, under one reading: `skip` names the hidden
-/// bytes a sequence passes over (`None`: no sequence is removed). The escape state
-/// carries across a line feed; a line feed inside a sequence ends the rendered line,
-/// unless `glue` drops it.
+/// bytes a sequence passes over (`None`: none is removed). A line feed inside a
+/// sequence ends the rendered line, unless `glue` drops it.
 fn render(stdout: &str, skip: Option<fn(char) -> bool>, glue: bool) -> Vec<Rendered> {
     let chars: Vec<char> = stdout.chars().collect();
     let mut out = Vec::new();
@@ -117,10 +113,9 @@ fn visible(line: &str) -> String {
     line.chars().filter(|c| !is_hidden(*c)).collect()
 }
 
-/// The index just past the sequence that opens at `i`, or `None` if none opens there.
-/// ESC, intermediates 0x20..=0x2f, one final 0x30..=0x7e; final `[` opens a CSI body,
-/// final P X ] ^ _ a string. U+009B opens a CSI body; U+0090, U+0098, U+009D..=U+009F
-/// open a string; any other C1 control is removed alone.
+/// The index just past the sequence opening at `i`, or `None`. ESC, 0x20..=0x2f
+/// intermediates, one 0x30..=0x7e final; `[` opens a CSI body, `P X ] ^ _` a string.
+/// U+009B opens CSI; U+0090, U+0098, U+009D..=U+009F open a string; other C1 is removed alone.
 fn sequence_end(chars: &[char], i: usize, skip: fn(char) -> bool) -> Option<usize> {
     Some(match chars[i] {
         '\u{1b}' => escape_end(chars, i + 1, skip),
@@ -131,8 +126,7 @@ fn sequence_end(chars: &[char], i: usize, skip: fn(char) -> bool) -> Option<usiz
     })
 }
 
-/// Where a sequence body starting at `k` stops: bytes `skip` names and
-/// 0x20..=`top` are passed over; a cancelling or other character stops it.
+/// Where a sequence body at `k` stops: `skip` bytes and 0x20..=`top` pass; others stop it.
 fn body_end(chars: &[char], mut k: usize, skip: fn(char) -> bool, top: char) -> usize {
     while let Some(&c) = chars.get(k) {
         if cancels(c) || !(skip(c) || ('\x20'..=top).contains(&c)) {
@@ -163,9 +157,8 @@ fn csi_end(chars: &[char], k: usize, skip: fn(char) -> bool) -> usize {
     }
 }
 
-/// The index just past a control string that starts at `k`: it runs to BEL, to ST
-/// (ESC `\` or U+009C) or to the end of the line; CAN, SUB, a bare ESC and a line
-/// feed end it, and the line feed is left for the caller.
+/// The index just past a control string at `k`: it runs to BEL, to ST (ESC `\` or U+009C)
+/// or to the line end; CAN, SUB, a bare ESC and a line feed end it, the feed left over.
 fn string_end(chars: &[char], mut k: usize) -> usize {
     while let Some(&c) = chars.get(k) {
         match c {
@@ -183,18 +176,27 @@ fn cancels(c: char) -> bool {
     matches!(c, '\u{18}' | '\u{1a}' | '\u{1b}')
 }
 
-/// A character a terminal may hide: a BOM, DEL, a C0 control other than tab, a
-/// C1 control (U+0080..=U+009F, which includes the 8-bit CSI U+009B), a zero-width
-/// character (U+200B..=U+200D, U+2060), or a line or paragraph separator (U+2028,
-/// U+2029). ESC, CR and every 7-bit CSI byte are covered by the C0 range.
+/// Inclusive ranges checked by [`is_hidden`]: DEL, C1 (U+009B is the 8-bit CSI), the
+/// invisible marks, zero-width and bidi format characters, separators and the BOM.
+const HIDDEN: [(char, char); 10] = [
+    ('\u{7f}', '\u{7f}'),
+    ('\u{80}', '\u{9f}'),
+    ('\u{34f}', '\u{34f}'),
+    ('\u{61c}', '\u{61c}'),
+    ('\u{180e}', '\u{180e}'),
+    ('\u{200b}', '\u{200f}'),
+    ('\u{202a}', '\u{202e}'),
+    ('\u{2028}', '\u{2029}'),
+    ('\u{2060}', '\u{206f}'),
+    ('\u{feff}', '\u{feff}'),
+];
+
+/// A character a terminal may hide: a C0 control other than tab, or one in [`HIDDEN`].
 ///
-/// Fail closed: every such character is deleted before the `GATE` test, so one
-/// placed before or between the letters cannot keep a verdict from being read.
+/// Fail closed: each is deleted before the `GATE` test, so one placed inside the word
+/// cannot keep a verdict from being read.
 fn is_hidden(c: char) -> bool {
-    let c1 = ('\u{80}'..='\u{9f}').contains(&c);
-    let zero_width = ('\u{200b}'..='\u{200d}').contains(&c) || c == '\u{2060}';
-    let separator = c == '\u{2028}' || c == '\u{2029}';
-    c == '\u{feff}' || c == '\u{7f}' || (c < ' ' && c != '\t') || c1 || zero_width || separator
+    (c < ' ' && c != '\t') || HIDDEN.iter().any(|&(lo, hi)| (lo..=hi).contains(&c))
 }
 
 /// Decide whether an action with `depends_on` may run. Only entries in `gates`

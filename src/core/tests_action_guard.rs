@@ -400,9 +400,20 @@ fn c1_and_zero_width_or_separator_characters_split_the_word_and_refuse() {
 }
 
 #[test]
+fn zero_width_and_bidi_format_characters_inside_gate_refuse() {
+    for c in [
+        '\u{34f}', '\u{61c}', '\u{180e}', '\u{200e}', '\u{200f}', '\u{2061}', '\u{2064}',
+        '\u{202a}', '\u{202e}', '\u{2066}', '\u{206f}',
+    ] {
+        assert!(refuses(&format!("G{c}ATE{TAIL}")), "{c:?}");
+    }
+    assert!(refuses(&format!("GATE{TAIL}")));
+    assert_eq!(check_output("caf\u{e9} ok\n"), Ok(()));
+}
+
+#[test]
 fn escapes_and_hidden_bytes_splitting_the_word_refuse_unless_cancelled() {
-    // CAN cancels a CSI, so `GAmTE` prints with no verdict; a BEL is deleted, so prose
-    // without a CSI stays allowed. A tab is visible: a tab-led line reads by its first token.
+    // CAN cancels a CSI (`GAmTE` prints, no verdict); a BEL is deleted; a tab is visible.
     let cases: [(&str, bool); 19] = [
         ("G\x7fATE", true),
         ("GA\x1b7TE", true),
