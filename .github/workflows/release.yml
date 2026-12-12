@@ -339,10 +339,23 @@ jobs:
         run: |
           case "${{ matrix.target }}" in
             *-musl)
-              if command -v apt-get &>/dev/null; then
+              # Use an installed musl-gcc when present. Install musl-tools only when
+              # sudo works here: the clean-room runners refuse it ("no new privileges").
+              if ! command -v musl-gcc &>/dev/null && command -v apt-get &>/dev/null \
+                && sudo -n true 2>/dev/null; then
                 sudo apt-get -o DPkg::Lock::Timeout=600 update -qq
                 sudo apt-get -o DPkg::Lock::Timeout=600 install -y -qq musl-tools >/dev/null
               fi
+              # The native x86_64 musl build compiles C (vendored openssl) with musl-gcc.
+              # The aarch64 musl leg builds through cross's container and does not need it.
+              case "${{ matrix.target }}" in
+                x86_64-*)
+                  if ! command -v musl-gcc &>/dev/null; then
+                    echo "::error::musl-gcc not found on this runner. Install the musl-tools package on the runner; sudo is refused for this job, so the step cannot install it."
+                    exit 1
+                  fi
+                  ;;
+              esac
               ;;
           esac
           case "${{ matrix.target }}" in
