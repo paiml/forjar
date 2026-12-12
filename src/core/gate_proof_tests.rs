@@ -77,6 +77,17 @@ fn a_red_run_counts_only_after_a_green_pass() {
 }
 
 #[test]
+fn a_non_pass_green_is_refused_before_a_wrong_cause_red_is_judged() {
+    let other = red(Some(1), OTHER);
+    let fail = red(Some(1), RED);
+    let refused = Err(Refusal::GreenNotPass(Outcome::Fail));
+    assert_eq!(check_runs("p", &fail, &other), refused);
+    let typo = red(Some(127), "");
+    let unmeasured = Err(Refusal::GreenNotPass(Outcome::Unmeasured));
+    assert_eq!(check_runs("p", &typo, &other), unmeasured);
+}
+
+#[test]
 fn every_case_is_pinned_and_each_flip_is_refused() {
     assert_eq!(EXPECTED, PINNED.map(|(c, o, _)| (c, o)));
     assert_eq!(base().check_cases(), Ok(()));
