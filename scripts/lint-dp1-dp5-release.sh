@@ -481,6 +481,38 @@ check_repo() {
     fi
   fi
 
+  # 13. forjar#2094: a build leg with no archive must fail; checksums must require one archive
+  #     for every build-matrix target and name each missing one; a cargo metadata pipeline in a
+  #     build leg must run under pipefail, so a failed listing fails the leg.
+  gaps=$(awk '
+    /^  [A-Za-z0-9_-]+:[[:space:]]*$/ { job = $1; sub(/:$/, "", job) }
+    job == "build-binaries" && /^[[:space:]]*-[[:space:]]+target:[[:space:]]/ { want[$3] = 1; ntargets++ }
+    job == "build-binaries" && /if-no-files-found:[[:space:]]*error([[:space:]]|$)/ { upload_ok = 1 }
+    job == "checksums" && /for t in / {
+      line = $0
+      sub(/.*for t in /, "", line)
+      sub(/;.*/, "", line)
+      n = split(line, arr, /[[:space:]]+/)
+      for (i = 1; i <= n; i++) if (arr[i] != "") listed[arr[i]] = 1
+    }
+    END {
+      if (!upload_ok) print "upload-without-if-no-files-found"
+      if (ntargets == 0) print "no-build-matrix-targets"
+      for (t in want) if (!(t in listed)) print "checksums-missing-" t
+    }
+  ' <<< "${stripped}")
+  if [ -n "${gaps}" ]; then
+    fail_msg "forjar#2094: release.yml must fail a leg with no archive and require one archive per build target (${gaps//$'\n'/, })"
+  fi
+  # extract_run_lines emits one record per command line, so pipefail is matched job-wide.
+  if awk -F '\t' '
+    $1 == "build-binaries" && $2 ~ /cargo metadata/ && $2 ~ /\|/ { piped = 1 }
+    $1 == "build-binaries" && $2 ~ /pipefail/ { pf = 1 }
+    END { exit(piped && !pf ? 0 : 1) }
+  ' <<< "${run_lines}"; then
+    fail_msg "forjar#2094: a build-binaries step pipes cargo metadata without pipefail, so a failed listing passes the leg"
+  fi
+
   if [ "${_CHECK_FAILS}" -gt 0 ]; then
     printf 'DP1-DP5 GUARD FAIL (%s finding(s); scanned %s workflow(s), release.yml %s lines)\n' \
       "${_CHECK_FAILS}" "${wf_count}" "${rel_lines}" >&2
@@ -573,6 +605,42 @@ jobs:
           [ "$state" = "prerelease=false draft=false" ] || exit 1
           latest="$(gh api "repos/${{ github.repository }}/releases/latest" --jq '.tag_name')"
           [ "$latest" = "$RELEASE_TAG" ] || exit 1
+  build-binaries:
+    needs: [verify, create-release]
+    strategy:
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-gnu
+          - target: aarch64-apple-darwin
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - name: Discover binary names
+        id: bins
+        run: |
+          set -euo pipefail
+          BINS=$(cargo metadata --format-version 1 --no-deps | jq -r '.packages[].name')
+          [ -n "$BINS" ] || { echo "::error::no binaries"; exit 1; }
+          echo "names=$BINS" >> "$GITHUB_OUTPUT"
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: binaries-${{ matrix.target }}
+          path: out/*.tar.gz
+          if-no-files-found: error
+  checksums:
+    needs: [verify, build-binaries]
+    runs-on: [self-hosted, clean-room, X64, release]
+    steps:
+      - name: Require one archive per build target
+        env:
+          VERSION: ${{ needs.verify.outputs.version }}
+        run: |
+          set -euo pipefail
+          missing=0
+          for t in x86_64-unknown-linux-gnu aarch64-apple-darwin; do
+            compgen -G "*-${VERSION}-${t}.tar.gz" >/dev/null || { echo "::error::no archive for build target $t"; missing=1; }
+          done
+          [ "$missing" -eq 0 ]
 YAML
   cat > "${dir}/.github/workflows/binary-release.yml" <<'YAML'
 name: Binary Release
@@ -850,6 +918,23 @@ run_self_test() {
   write_good_fixture "${d}"
   sed -i '/^          bash scripts\/lint-dp1-dp5-release\.sh$/d' "${d}/${rel}"
   st_expect_rc "gh1757_guard_step_removed" 1 "${d}"
+
+  # 24-26. forjar#2094: a leg with no archive, a checksums list missing a target, and an
+  #        unpiped cargo metadata listing must each FAIL.
+  d="${base}/upload_no_fail_on_empty"
+  write_good_fixture "${d}"
+  sed -i '/if-no-files-found: error/d' "${d}/${rel}"
+  st_expect_rc "gh2094_upload_without_if_no_files_found" 1 "${d}"
+
+  d="${base}/checksums_misses_target"
+  write_good_fixture "${d}"
+  sed -i 's/ aarch64-apple-darwin; do/; do/' "${d}/${rel}"
+  st_expect_rc "gh2094_checksums_misses_a_build_target" 1 "${d}"
+
+  d="${base}/metadata_pipe_no_pipefail"
+  write_good_fixture "${d}"
+  sed -i '/^          set -euo pipefail$/d' "${d}/${rel}"
+  st_expect_rc "gh2094_metadata_pipe_without_pipefail" 1 "${d}"
 
   printf 'lint-dp1-dp5-release --self-test: %s case(s), %s failure(s)\n' "${_ST_CASES}" "${_ST_FAILS}"
   [ "${_ST_FAILS}" -eq 0 ]
