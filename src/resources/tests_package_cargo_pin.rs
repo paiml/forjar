@@ -95,7 +95,8 @@ fn staged_readback_refuses_a_wrong_version() {
 }
 
 /// Path install (`source:`) pinned to 3.48.0. The staged binary reports `staged`, the installed one `reported`.
-fn run_path_pinned(reported: &str, staged: &str) -> (bool, String) {
+/// The fixture does NOT pre-create `cargo-home/bin`: the arm must create it itself.
+fn run_path_pinned(reported: &str, staged: &str) -> (bool, String, PathBuf, TempDir) {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     let fake_bin = root.join("fakebin");
@@ -105,7 +106,6 @@ fn run_path_pinned(reported: &str, staged: &str) -> (bool, String) {
         &FAKE_INSTALL.replace("REPORTED", reported),
     );
     let cargo_home = root.join("cargo-home");
-    std::fs::create_dir_all(cargo_home.join("bin")).unwrap();
     let mut r = make_apt_resource(&["pmat"]);
     r.provider = Some("cargo".to_string());
     r.version = Some("3.48.0".to_string());
@@ -122,20 +122,23 @@ fn run_path_pinned(reported: &str, staged: &str) -> (bool, String) {
     (
         out.status.success(),
         String::from_utf8_lossy(&out.stderr).into_owned(),
+        cargo_home,
+        dir,
     )
 }
 
 #[test]
 fn path_install_readback_refuses_a_wrong_version() {
     // Staged binary reports 3.47.1: refuse before anything is placed.
-    let (ok, err) = run_path_pinned("x 3.48.0", "x 3.47.1");
+    let (ok, err, ..) = run_path_pinned("x 3.48.0", "x 3.47.1");
     assert!(!ok && err.contains("reports the pinned version"), "{err}");
     // Staged right, installed copy reports 3.47.1: refuse at the installed-side readback.
-    let (ok, err) = run_path_pinned("x 3.47.1", "x 3.48.0");
+    let (ok, err, ..) = run_path_pinned("x 3.47.1", "x 3.48.0");
     assert!(!ok && err.contains("reports the pinned version"), "{err}");
-    // Both report 3.48.0: converges.
-    let (ok, err) = run_path_pinned("x 3.48.0", "x 3.48.0");
+    // Both report 3.48.0: converges, and the arm created the bin dir it installs into.
+    let (ok, err, cargo_home, _dir) = run_path_pinned("x 3.48.0", "x 3.48.0");
     assert!(ok, "{err}");
+    assert!(cargo_home.join("bin/pmat").is_file(), "{err}");
 }
 
 #[test]

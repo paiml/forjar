@@ -156,6 +156,7 @@ pub(crate) fn apply_cargo_present(resource: &Resource) -> String {
                         "_STAGING=$(mktemp -d /tmp/forjar-cargo.XXXXXX)\n\
                          cargo install --force --locked --root \"$_STAGING\" --path {}{features_arg}\n\
                          {staged}\n\
+                         mkdir -p \"$_CARGO_BIN\"\n\
                          _fj_install_bins \"$_STAGING/bin\" \"$_CARGO_BIN\"\n\
                          {installed}\n\
                          _fj_register \"$_STAGING/.crates.toml\"\n\
