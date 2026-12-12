@@ -472,9 +472,8 @@ fn a_hidden_byte_inside_a_csi_or_before_its_bracket_refuses() {
 
 #[test]
 fn every_escape_form_splitting_the_gate_word_is_refused_unless_cancelled() {
-    // Rows: (prefix, refused). A ZWSP inside a CSI ends it before the ZWSP (abort
-    // reading); a BOM inside one is passed over (skip reading). CAN cancels the CSI,
-    // so a terminal prints `GAmTE`, which is not a verdict: the row pins CAN as a cancel.
+    // A ZWSP inside a CSI ends it before the ZWSP (abort reading); a BOM inside one is
+    // passed over (skip reading). CAN cancels the CSI: a terminal prints `GAmTE`, not a verdict.
     let cases: [(&str, bool); 9] = [
         ("GA\x1b7TE", true),
         ("GA\x1b(BTE", true),

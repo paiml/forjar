@@ -37,11 +37,8 @@ pub fn check_committed(generated: &[u8], committed: &[u8]) -> Result<(), Refusal
 /// Refuse an action whose output prints a verdict line.
 ///
 /// A line with no hidden character (see [`is_hidden`]) is a verdict line when its
-/// first whitespace token is `GATE`. A line that has one is a verdict line when
-/// `GATE` appears in one of three readings, each with the hidden characters
-/// deleted: the line as written, or the line with its escape sequences removed
-/// whole (see [`is_verdict_line`]). Gates fail closed, so a coloured line that only
-/// mentions `GATE` is refused on purpose.
+/// first whitespace token is `GATE`; otherwise see [`is_verdict_line`]. Gates fail
+/// closed: a coloured line that only mentions `GATE` is refused on purpose.
 pub fn check_output(stdout: &str) -> Result<(), Refusal> {
     match stdout.lines().find(|line| is_verdict_line(line)) {
         Some(line) => Err(Refusal::VerdictPrinted {
@@ -71,8 +68,7 @@ fn visible(line: &str) -> String {
     line.chars().filter(|c| !is_hidden(*c)).collect()
 }
 
-/// `line` with every escape sequence removed whole, where `skip` names the characters
-/// a sequence may pass over. See [`is_verdict_line`].
+/// `line` with every escape sequence removed whole; see [`sequence_end`].
 fn strip_escapes(line: &str, skip: fn(char) -> bool) -> String {
     let chars: Vec<char> = line.chars().collect();
     let mut out = String::with_capacity(line.len());
@@ -90,10 +86,9 @@ fn strip_escapes(line: &str, skip: fn(char) -> bool) -> String {
 }
 
 /// The index just past the sequence that opens at `i`, or `None` if none opens there.
-///
-/// ESC, intermediates 0x20..=0x2f, then one final 0x30..=0x7e; a final `[` opens a
-/// CSI body, a final P X ] ^ _ a string. U+009B opens a CSI body, U+0090, U+0098 and
-/// U+009D..=U+009F open a string, and any other C1 control is removed alone.
+/// ESC, intermediates 0x20..=0x2f, one final 0x30..=0x7e; final `[` opens a CSI body,
+/// final P X ] ^ _ a string. U+009B opens a CSI body; U+0090, U+0098, U+009D..=U+009F
+/// open a string; any other C1 control is removed alone.
 fn sequence_end(chars: &[char], i: usize, skip: fn(char) -> bool) -> Option<usize> {
     Some(match chars[i] {
         '\u{1b}' => escape_end(chars, i + 1, skip),
@@ -127,8 +122,7 @@ fn escape_end(chars: &[char], k: usize, skip: fn(char) -> bool) -> usize {
     }
 }
 
-/// The index just past a CSI body that starts at `k`: parameter and intermediate
-/// bytes are passed over, then one final byte 0x40..=0x7e.
+/// The index just past a CSI body starting at `k`: then one final byte 0x40..=0x7e.
 fn csi_end(chars: &[char], k: usize, skip: fn(char) -> bool) -> usize {
     let end = body_end(chars, k, skip, '\x3f');
     match chars.get(end) {
