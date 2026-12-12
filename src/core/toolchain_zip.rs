@@ -283,7 +283,7 @@ mod tests_pins;
 
 #[cfg(test)]
 mod tests {
-    use super::tests_pins::verify_checkout_pins;
+    use super::tests_pins::{stripped_copy, verify_checkout_pins};
     use super::*;
     use crate::core::error::ErrorClass;
     use std::io::Read;
@@ -306,13 +306,17 @@ mod tests {
         assert_eq!(err.class(), ErrorClass::Validation, "{ctx}: {err:?}");
     }
 
-    fn check_mutated_pin(mutate: impl FnOnce(&mut ToolchainPins), ctx: &str) {
+    /// The build copy always has a toolchain file: each mutant fails for its own reason.
+    fn check_mutated_pin(mutate: impl FnOnce(&mut ToolchainPins), reason: &str) {
+        let dir = stripped_copy();
+        let real = Path::new(env!("CARGO_MANIFEST_DIR")).join("rust-toolchain.toml");
+        let toolchain = std::fs::read_to_string(real)
+            .unwrap_or_else(|_| "[toolchain]\nchannel = \"1.93.0\"\n".into());
+        std::fs::write(dir.path().join("rust-toolchain.toml"), toolchain).expect("write");
         let mut pins = ToolchainPins::workspace_defaults();
         mutate(&mut pins);
-        assert_val_err(
-            verify_workspace_pins(Path::new(env!("CARGO_MANIFEST_DIR")), &pins),
-            ctx,
-        );
+        let err = verify_workspace_pins(dir.path(), &pins).expect_err(reason);
+        assert!(err.message().contains(reason), "{reason}: {err:?}");
     }
 
     #[test]
@@ -372,12 +376,12 @@ mod tests {
 
     #[test]
     fn toolchain_pin_verification_rejects_mismatches_and_missing_crates() {
-        check_mutated_pin(|p| p.rust_msrv = "1.70.0".into(), "msrv");
+        check_mutated_pin(|p| p.rust_msrv = "1.70.0".into(), "rust-version");
         check_mutated_pin(|p| p.rust_channel = "1.80.0".into(), "channel");
-        check_mutated_pin(|p| p.crate_pins[0].version = "0.0.1".into(), "lockfile pin");
+        check_mutated_pin(|p| p.crate_pins[0].version = "0.0.1".into(), "pinned");
         let bad_target = vec!["wasm32-unknown-unknown".into()];
-        check_mutated_pin(|p| p.targets = bad_target, "target");
-        check_mutated_pin(|p| p.zig_version.clear(), "empty zig");
+        check_mutated_pin(|p| p.targets = bad_target, "unsupported");
+        check_mutated_pin(|p| p.zig_version.clear(), "non-empty");
         let defs = ToolchainPins::workspace_defaults();
         let res = verify_workspace_pins(Path::new("/nonexistent/w07"), &defs);
         assert_val_err(res, "missing dir");

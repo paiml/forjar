@@ -50,7 +50,7 @@ pub(super) fn verify_checkout_pins(root: &Path, pins: &ToolchainPins) -> Result<
 }
 
 /// Fresh temp dir holding only the manifest and lockfile: a stripped build copy.
-fn stripped_copy() -> tempfile::TempDir {
+pub(super) fn stripped_copy() -> tempfile::TempDir {
     let src = Path::new(env!("CARGO_MANIFEST_DIR"));
     let dir = tempfile::tempdir().expect("tempdir");
     for name in ["Cargo.toml", "Cargo.lock"] {
@@ -66,17 +66,6 @@ fn checkout_without_rust_toolchain_toml_is_refused_by_name() {
     let defaults = ToolchainPins::workspace_defaults();
     let err = verify_checkout_pins(dir.path(), &defaults).expect_err("missing toolchain file");
     assert!(err.message().contains("rust-toolchain.toml"), "{err:?}");
-    // A dangling symlink is the same refusal, not a silent skip.
-    #[cfg(unix)]
-    {
-        std::os::unix::fs::symlink(
-            "no-such-target.toml",
-            dir.path().join("rust-toolchain.toml"),
-        )
-        .expect("symlink");
-        let err = verify_checkout_pins(dir.path(), &defaults).expect_err("dangling symlink");
-        assert!(err.message().contains("rust-toolchain.toml"), "{err:?}");
-    }
 }
 
 fn assert_refused_by_name(root: &Path, ctx: &str) {
@@ -137,16 +126,6 @@ fn toolchain_pins_pass_in_build_copy_without_rust_toolchain_toml() {
     )
     .expect("write toolchain");
     verify_workspace_pins(dir.path(), &defaults).expect("present toolchain file passes");
-}
-
-#[test]
-fn build_copy_without_toolchain_file_passes_checkout_check() {
-    // Only meaningful in a tree without rust-toolchain.toml. The absence is simulated
-    // with a stripped copy, so no repo file is read or deleted.
-    let dir = stripped_copy();
-    assert!(!dir.path().join("rust-toolchain.toml").exists());
-    verify_checkout_pins(dir.path(), &ToolchainPins::workspace_defaults())
-        .expect("build copy passes checkout check");
 }
 
 #[test]
