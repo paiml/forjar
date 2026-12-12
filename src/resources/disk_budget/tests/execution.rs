@@ -263,3 +263,80 @@ fn every_reclaim_kind_runs_the_in_use_check_in_the_loop() {
         );
     }
 }
+
+/// A `git` call in the worktree finder that runs past the walk limit is NOT
+/// MEASURED: the worktree it was asked about must survive, even though a git that
+/// answered in time would have called it clean and abandoned.
+#[test]
+fn a_git_call_past_the_walk_limit_deletes_nothing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("src");
+    let wt = root.join("wt");
+    std::fs::create_dir_all(&wt).unwrap();
+    std::fs::write(wt.join(".git"), "gitdir: /nonexistent\n").unwrap();
+    let f = wt.join("old.txt");
+    std::fs::write(&f, "x").unwrap();
+    let old = Command::new("touch")
+        .args(["-d", "2 days ago"])
+        .arg(&f)
+        .status()
+        .unwrap();
+    assert!(old.success());
+    // Every git call answers after 5 s: `status` outlasts the 1 s walk limit, and the
+    // other calls would say "clean, upstream, nothing ahead" if they were read.
+    let stub = tmp.path().join("gitstub");
+    std::fs::create_dir_all(&stub).unwrap();
+    let git = stub.join("git");
+    std::fs::write(
+        &git,
+        "#!/bin/sh\ncase \"$*\" in\n  *status*) exec sleep 5 ;;\n  *upstream*) echo origin/main ;;\n  *rev-list*) echo 0 ;;\nesac\nexit 0\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&git, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let script = tmp.path().join("wt-reaper.sh");
+    std::fs::write(
+        &script,
+        script_for(&root.to_string_lossy(), ReclaimKind::AbandonedWorktree),
+    )
+    .unwrap();
+    let path = format!("{}:{}", stub.display(), std::env::var("PATH").unwrap());
+    let log = run_env(
+        &script,
+        &tmp.path().join("status.json"),
+        &path,
+        &[("FORJAR_BUDGET_FIND_TIMEOUT", "1")],
+    );
+    assert!(log.contains("not finished"), "{log}");
+    assert!(
+        wt.exists(),
+        "a git call past the limit must delete nothing: {log}"
+    );
+}
+
+/// A `find` that fails without a hit (an unreadable directory) has not shown the
+/// target idle: the target must survive, and a readable one with the same age goes.
+#[test]
+fn a_failed_idle_find_keeps_the_target() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("src");
+    let dead = mk_target(&root, "dead");
+    let stub = tmp.path().join("findstub");
+    std::fs::create_dir_all(&stub).unwrap();
+    let find = stub.join("find");
+    std::fs::write(
+        &find,
+        "#!/bin/sh\nfor a in \"$@\"; do [ \"$a\" = -mmin ] && exit 1; done\nexec /usr/bin/find \"$@\"\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&find, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let script = tmp.path().join("glob-reaper.sh");
+    let glob = format!("{}/*", root.display());
+    std::fs::write(&script, script_for(&glob, ReclaimKind::Glob)).unwrap();
+    let path = format!("{}:{}", stub.display(), std::env::var("PATH").unwrap());
+    let log = run(&script, &tmp.path().join("status.json"), &path);
+    assert!(
+        dead.exists(),
+        "a target whose idle find failed must be kept: {log}"
+    );
+    assert!(!log.contains("reclaimed"), "{log}");
+}

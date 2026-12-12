@@ -89,6 +89,9 @@ fb_is_idle() {
     fb_log "  idle check timed out after ${FB_FIND_TIMEOUT}s, NOT MEASURED, keeping: $1"
     return 1
   fi
+  # A find that failed for any other reason (unreadable dir) proves nothing
+  # about idleness, so the path is kept, never removed.
+  [ "$fb_rc" -eq 0 ] || return 1
   [ -z "$fb_hit" ]
 }
 
@@ -342,19 +345,30 @@ fb_find_abandoned_worktree() {
       # A linked worktree has a .git FILE ("gitdir: ..."), not a directory;
       # never offer the primary checkout as a candidate.
       [ -f "$d/.git" ] || continue
+      # Stop at the pass deadline; what is not walked is NOT MEASURED.
+      if fb_pass_over; then echo "worktree walk of $root not finished (pass deadline)" >>"$FB_UNMLOG"; break; fi
       fb_in_use "$d" && continue
-      git -C "$d" rev-parse --git-dir >/dev/null 2>&1 || continue
+      # Every git call is bounded. A call that timed out is NOT MEASURED
+      # (its partial answer is never read as "clean"); any other git error keeps
+      # the worktree (fail closed).
+      fb_bounded git -C "$d" rev-parse --git-dir >/dev/null 2>&1; fb_rc=$?
+      if fb_timed_out "$fb_rc"; then echo "git over $d not finished (walk limit or pass deadline)" >>"$FB_UNMLOG"; break; fi
+      [ "$fb_rc" -eq 0 ] || continue
       # Dirty tree (tracked or untracked) => keep. Hoisted out of the `[ -n ... ]`
       # test: bashrs SEC002 cannot see the quoting on `$d` through the nested
       # quotes of a command substitution inside a test.
-      dirty=$(git -C "$d" status --porcelain 2>/dev/null)
+      dirty=$(fb_bounded git -C "$d" status --porcelain 2>/dev/null); fb_rc=$?
+      if fb_timed_out "$fb_rc"; then echo "git status of $d not finished (walk limit or pass deadline)" >>"$FB_UNMLOG"; break; fi
+      [ "$fb_rc" -eq 0 ] || continue
       [ -n "$dirty" ] && continue
       # No upstream => unpushed work => keep. Fails closed on git error.
-      up=$(git -C "$d" rev-parse --abbrev-ref '@{upstream}' 2>/dev/null) || continue
-      [ -n "$up" ] || continue
+      up=$(fb_bounded git -C "$d" rev-parse --abbrev-ref '@{upstream}' 2>/dev/null); fb_rc=$?
+      if fb_timed_out "$fb_rc"; then echo "git upstream of $d not finished (walk limit or pass deadline)" >>"$FB_UNMLOG"; break; fi
+      [ "$fb_rc" -eq 0 ] && [ -n "$up" ] || continue
       range="$up..HEAD"
-      ahead=$(git -C "$d" rev-list --count "$range" 2>/dev/null) || continue
-      [ "$ahead" = "0" ] || continue
+      ahead=$(fb_bounded git -C "$d" rev-list --count "$range" 2>/dev/null); fb_rc=$?
+      if fb_timed_out "$fb_rc"; then echo "git rev-list of $d not finished (walk limit or pass deadline)" >>"$FB_UNMLOG"; break; fi
+      [ "$fb_rc" -eq 0 ] && [ "$ahead" = "0" ] || continue
       fb_stamp "$d"
     done
   done | sort -n | cut -f2-
