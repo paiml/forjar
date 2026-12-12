@@ -38,9 +38,14 @@ pub fn is_excluded_secret_path(path: &Path) -> bool {
     if in_secret_dir {
         return true;
     }
-    let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
-        return false;
-    };
+    // A non-UTF-8 name must still reach the checks below. Lossy decoding turns
+    // each invalid byte into U+FFFD; every secret token is ASCII, so dropping
+    // the leading replacement characters leaves `.pem`, `id_rsa`, `.env`, etc.
+    let lossy = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let name = lossy.trim_start_matches('\u{FFFD}');
     if SECRET_FILES.contains(&name) {
         return true;
     }
@@ -51,8 +56,7 @@ pub fn is_excluded_secret_path(path: &Path) -> bool {
         return true;
     }
     path.extension()
-        .and_then(|e| e.to_str())
-        .is_some_and(|e| SECRET_EXTENSIONS.contains(&e))
+        .is_some_and(|e| SECRET_EXTENSIONS.iter().any(|x| e == *x))
 }
 
 #[cfg(test)]
@@ -115,5 +119,21 @@ mod tests {
             "project/.ssh/known_hosts"
         )));
         assert!(!is_excluded_secret_path(Path::new("project/ssh")));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn excludes_non_utf8_key_names() {
+        use std::ffi::OsStr;
+        use std::os::unix::ffi::OsStrExt;
+        use std::path::PathBuf;
+        // Invalid UTF-8 in the file name must not skip the name, prefix or
+        // extension checks.
+        let names: [&[u8]; 4] = [b"\xff.pem", b"\xffid_rsa", b"\xff.env", b"\xff.p12"];
+        for raw in names {
+            let mut p = PathBuf::from("/srv/tls");
+            p.push(OsStr::from_bytes(raw));
+            assert!(is_excluded_secret_path(&p), "expected excluded: {p:?}");
+        }
     }
 }
