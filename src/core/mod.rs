@@ -17,6 +17,7 @@ pub mod executor;
 pub mod gate_comply;
 pub mod gate_comply_c3;
 pub mod gate_comply_c6;
+pub mod gate_depends;
 pub mod gate_drift;
 pub mod gate_falsifier;
 pub mod gate_proof;
@@ -90,6 +91,8 @@ mod tests_gate_comply;
 mod tests_gate_comply_c3;
 #[cfg(test)]
 mod tests_gate_comply_c6;
+#[cfg(test)]
+mod tests_gate_depends;
 #[cfg(test)]
 mod tests_gate_drift;
 #[cfg(test)]
