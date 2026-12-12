@@ -111,7 +111,7 @@ fn sequence_end(chars: &[char], i: usize, skip: fn(char) -> bool) -> Option<usiz
     Some(match chars[i] {
         '\u{1b}' => escape_end(chars, i + 1, skip),
         '\u{9b}' => csi_end(chars, i + 1, skip),
-        '\u{90}' | '\u{98}' | '\u{9d}' | '\u{9e}' | '\u{9f}' => string_end(chars, i + 1),
+        '\u{90}' | '\u{98}' | '\u{9d}' | '\u{9e}' | '\u{9f}' => string_end(chars, i + 1, chars[i]),
         '\u{80}'..='\u{9f}' => i + 1,
         _ => return None,
     })
@@ -133,7 +133,7 @@ fn escape_end(chars: &[char], k: usize, skip: fn(char) -> bool) -> usize {
     let end = body_end(chars, k, skip, '\x2f');
     match chars.get(end) {
         Some(&'[') => csi_end(chars, end + 1, skip),
-        Some(&('P' | 'X' | ']' | '^' | '_')) => string_end(chars, end + 1),
+        Some(&(c @ ('P' | 'X' | ']' | '^' | '_'))) => string_end(chars, end + 1, c),
         Some(&c) if ('\x30'..='\x7e').contains(&c) => end + 1,
         _ => end,
     }
@@ -148,12 +148,14 @@ fn csi_end(chars: &[char], k: usize, skip: fn(char) -> bool) -> usize {
     }
 }
 
-/// The index just past a control string at `k`: it runs to BEL or ST (ESC `\` or U+009C).
-/// CAN, SUB and a bare ESC abort it; a line feed is part of it. Never ended: one past `len`.
-fn string_end(chars: &[char], mut k: usize) -> usize {
+/// The index just past a control string at `k`, opened by `open`. OSC (`]`, U+009D) ends at
+/// BEL or ST; DCS, SOS, PM and APC end only at ST (ESC `\` or U+009C). CAN, SUB and a bare
+/// ESC abort it; a line feed is part of it. Never ended: one past `len`.
+fn string_end(chars: &[char], mut k: usize, open: char) -> usize {
     while let Some(&c) = chars.get(k) {
         match c {
-            '\u{7}' | '\u{9c}' => return k + 1,
+            '\u{9c}' => return k + 1,
+            '\u{7}' if matches!(open, ']' | '\u{9d}') => return k + 1,
             '\u{1b}' if chars.get(k + 1) == Some(&'\\') => return k + 2,
             '\u{18}' | '\u{1a}' | '\u{1b}' => return k,
             _ => k += 1,

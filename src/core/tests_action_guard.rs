@@ -263,16 +263,6 @@ fn every_c0_control_except_tab_is_hidden() {
 }
 
 #[test]
-fn a_character_outside_printable_ascii_inside_the_word_refuses() {
-    // Fail closed: all but U+0020..=U+007E is deleted, so `G€ATE` reads as `GATE`. U+0020 is kept.
-    assert!(refuses(&format!("G\u{e0100}ATE{TAIL}")));
-    assert!(refuses(&format!("G\u{3164}ATE{TAIL}")));
-    assert!(refuses(&format!("G\u{0}ATE{TAIL}")));
-    assert!(refuses(&format!("G\u{20ac}ATE{TAIL}")));
-    assert!(refuses(&format!("\u{20}GATE{TAIL}")));
-}
-
-#[test]
 fn tab_is_visible_whitespace_and_not_hidden() {
     assert_eq!(
         check_output("GA\tTE g1 PASS predicate=p left=a op=eq right=b\n"),
@@ -392,10 +382,13 @@ fn a_crlf_committed_script_against_an_lf_one_is_drift() {
 const TAIL: &str = " g1 PASS predicate=p left=a op=eq right=b";
 
 #[test]
-fn c1_bidi_zero_width_and_invisible_characters_inside_gate_refuse() {
-    let all = "\u{80}\u{85}\u{9b}\u{9f}\u{ad}\u{34f}\u{61c}\u{115f}\u{1160}\u{17b4}\u{17b5}\u{180b}\
+fn hidden_and_non_ascii_characters_inside_gate_refuse() {
+    // Fail closed: all but tab and U+0020..=U+007E is deleted, so `G€ATE` reads as `GATE`.
+    let all =
+        "\u{80}\u{85}\u{9b}\u{9f}\u{ad}\u{34f}\u{61c}\u{115f}\u{1160}\u{17b4}\u{17b5}\u{180b}\
         \u{180d}\u{180e}\u{200b}\u{200c}\u{200d}\u{200e}\u{200f}\u{2028}\u{2029}\u{2060}\u{2061}\
-        \u{2064}\u{202a}\u{202e}\u{2066}\u{206f}\u{fe00}\u{fe0f}\u{feff}\u{e0001}\u{e0020}\u{e007f}";
+        \u{2064}\u{202a}\u{202e}\u{2066}\u{206f}\u{fe00}\u{fe0f}\u{feff}\u{e0001}\u{e0020}\u{e007f}\
+        \u{e0100}\u{3164}\u{20ac}";
     for c in all.chars() {
         assert!(refuses(&format!("{c}GATE{TAIL}")), "{c:?}");
         assert!(refuses(&format!("G{c}ATE{TAIL}")), "{c:?}");
@@ -407,7 +400,14 @@ fn c1_bidi_zero_width_and_invisible_characters_inside_gate_refuse() {
 #[test]
 fn escapes_and_hidden_bytes_splitting_the_word_refuse_unless_cancelled() {
     // CAN cancels a CSI (`GAmTE` prints, no verdict); a BEL is deleted; a tab is visible.
-    let cases: [(&str, bool); 23] = [
+    // Rows 1-4: BEL ends OSC only, so the BEL inside DCS, SOS, PM and APC leaves the string open.
+    let cases: &[(&str, bool)] = &[
+        ("GA\x1bP\x07X\x1b\\TE", true),
+        ("GA\x1b^\x07X\x1b\\TE", true),
+        ("GA\x1b_\x07Q\x1b\\TE", true),
+        ("GA\u{98}\x07X\u{9c}TE", true),
+        ("\x1b]0;t\x07ok", false),
+        (" GATE", true),
         ("G\x7fATE", true),
         ("GA\x1b7TE", true),
         ("GA\x1b(BTE", true),
@@ -422,17 +422,15 @@ fn escapes_and_hidden_bytes_splitting_the_word_refuse_unless_cancelled() {
         ("GA\u{9b}0\u{07}mTE", true),
         ("GA\x1b\x07[0mTE", true),
         ("GA\x07 then TE, no escape and no CSI", false),
-        ("GATE", true),
         ("GA\x1b[0\nmTE", true),
         ("\x1b[0\nmGATE", true),
         ("foo\x1b[0\nmGATE", true),
-        ("name\tGATE", false),
         ("GA\x1b]0\n\x07TE", true),
         ("GA\x1b]0\n\x1b\\TE", true),
         ("GA\x1b]0\x18TE", true),
         ("GA\x1b]0;", true),
     ];
-    for (prefix, want) in cases {
+    for &(prefix, want) in cases {
         assert_eq!(refuses(&format!("{prefix}{TAIL}")), want, "{prefix:?}");
     }
 }
