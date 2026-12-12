@@ -24,6 +24,30 @@ pub fn check_c1(r: &Resource) -> Result<(), &'static str> {
     }
 }
 
+/// C2: the committed script is byte-for-byte a fresh generation of it.
+/// `committed` is `None` when the script is absent. On a difference the error
+/// names the 1-based first line that differs; a line present on only one side
+/// counts as differing.
+pub fn check_c2(committed: Option<&str>, fresh: &str) -> Result<(), ForjarError> {
+    let Some(committed) = committed else {
+        return Err(ForjarError::validation("C2: committed script is absent"));
+    };
+    let mut a = committed.split_inclusive('\n');
+    let mut b = fresh.split_inclusive('\n');
+    for line in 1usize.. {
+        match (a.next(), b.next()) {
+            (None, None) => return Ok(()),
+            (x, y) if x == y => {}
+            _ => {
+                return Err(ForjarError::validation(format!(
+                    "C2: committed script differs from a fresh generation at line {line}"
+                )));
+            }
+        }
+    }
+    unreachable!("the range is unbounded")
+}
+
 /// C5: every `action` resource names at least one gate in `depends_on`. A
 /// non-action is not checked. The first offender in file order is named.
 pub fn check_c5(config: &ForjarConfig) -> Result<(), ForjarError> {

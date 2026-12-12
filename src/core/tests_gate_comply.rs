@@ -1,6 +1,6 @@
 //! Tests for `gate comply`, slice 1 (forjar#1901): rule C1 and the exit code.
 
-use super::gate_comply::{check_c1, check_c5, exit_code};
+use super::gate_comply::{check_c1, check_c2, check_c5, exit_code};
 use crate::core::types::{ForjarConfig, Resource};
 
 fn res(yaml: &str) -> Resource {
@@ -85,4 +85,50 @@ fn exit_code_is_zero_only_when_every_result_passes() {
 #[test]
 fn an_empty_run_is_exit_2_not_a_pass() {
     assert_eq!(exit_code(&[]), 2);
+}
+
+#[test]
+fn c2_passes_when_the_committed_script_equals_a_fresh_generation() {
+    assert_eq!(check_c2(Some("a\nb\n"), "a\nb\n"), Ok(()));
+}
+
+#[test]
+fn c2_names_the_first_differing_line() {
+    assert_eq!(
+        check_c2(Some("a\nb\nc\n"), "a\nX\nc\n")
+            .unwrap_err()
+            .to_string(),
+        "C2: committed script differs from a fresh generation at line 2"
+    );
+}
+
+#[test]
+fn c2_catches_a_length_only_difference_in_either_direction() {
+    let extra_in_fresh = check_c2(Some("a\nb\n"), "a\nb\nc\n")
+        .unwrap_err()
+        .to_string();
+    let extra_in_committed = check_c2(Some("a\nb\nc\n"), "a\nb\n")
+        .unwrap_err()
+        .to_string();
+    assert_eq!(
+        extra_in_fresh,
+        "C2: committed script differs from a fresh generation at line 3"
+    );
+    assert_eq!(extra_in_committed, extra_in_fresh);
+}
+
+#[test]
+fn c2_treats_a_missing_final_newline_as_a_difference() {
+    assert_eq!(
+        check_c2(Some("a\n"), "a").unwrap_err().to_string(),
+        "C2: committed script differs from a fresh generation at line 1"
+    );
+}
+
+#[test]
+fn c2_fails_when_the_committed_script_is_absent() {
+    assert_eq!(
+        check_c2(None, "a\n").unwrap_err().to_string(),
+        "C2: committed script is absent"
+    );
 }
