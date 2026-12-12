@@ -16,9 +16,8 @@ pub enum Refusal {
     NoGate,
     /// The first guarding gate, in `depends_on` order, that did not read PASS.
     Blocked { gate: String, outcome: Outcome },
-    /// The action's output holds a line that prints a `GATE ...` verdict, or a
-    /// line this check cannot read as a terminal would. Only a gate may print a
-    /// verdict. `line` is the first refused line, as the output holds it.
+    /// The output prints a `GATE ...` verdict, or holds a line this check cannot
+    /// read. `line` is the first such line, as the output holds it.
     VerdictPrinted { line: String },
     /// The committed script is not byte-for-byte the script generated from the
     /// config.
@@ -36,11 +35,8 @@ pub fn check_committed(generated: &[u8], committed: &[u8]) -> Result<(), Refusal
     }
 }
 
-/// Refuse output with a verdict line; fail closed.
-///
-/// Each line is judged on its own, since no allowed sequence spans a line feed.
-/// Only two escape shapes are read, see [`sequence`]. Any other escape, C1
-/// character, bidi control or unterminated sequence refuses its line.
+/// Refuse output with a verdict line; fail closed. Each line is judged alone:
+/// no allowed sequence spans a line feed.
 pub fn check_output(stdout: &str) -> Result<(), Refusal> {
     for line in stdout.split('\n') {
         let refused = match show(line) {
@@ -54,15 +50,13 @@ pub fn check_output(stdout: &str) -> Result<(), Refusal> {
     Ok(())
 }
 
-/// What a terminal shows of one line: the kept text, and whether a byte was hidden.
 #[derive(Default)]
 struct Shown {
     text: String,
     hidden: bool,
 }
 
-/// The text a terminal shows for `line`, or `None` when the line holds a shape
-/// this check does not read.
+/// `None` when the line holds a shape this check does not read.
 fn show(line: &str) -> Option<Shown> {
     let mut shown = Shown::default();
     let mut chars = line.chars();
@@ -80,10 +74,8 @@ fn show(line: &str) -> Option<Shown> {
     Some(shown)
 }
 
-/// Consume the sequence that follows an ESC, or fail. Two shapes are allowed:
-/// CSI is `[`, parameter bytes 0x30..=0x3f, intermediate bytes 0x20..=0x2f, then one
-/// final byte 0x40..=0x7e. OSC is `]`, then text up to BEL or ESC `\`. Anything
-/// else, including a sequence cut off by the end of the line, fails.
+/// The only two shapes read after an ESC: CSI (`[`) and OSC (`]`). Anything else,
+/// or a sequence cut off by the end of the line, fails.
 fn sequence(chars: &mut Chars<'_>) -> Option<()> {
     match chars.next()? {
         '[' => csi(chars),
@@ -92,7 +84,6 @@ fn sequence(chars: &mut Chars<'_>) -> Option<()> {
     }
 }
 
-/// A CSI body: parameter bytes, then intermediate bytes, then one final byte.
 fn csi(chars: &mut Chars<'_>) -> Option<()> {
     let mut intermediates = false;
     loop {

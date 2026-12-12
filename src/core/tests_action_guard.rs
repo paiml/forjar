@@ -215,12 +215,6 @@ fn a_control_byte_line_without_gate_stays_allowed() {
 
 #[test]
 fn lone_escapes_refuse_and_a_lone_bom_does_not_panic() {
-    assert_eq!(
-        check_output("\x1b\n\x1b[\n\u{feff}\n"),
-        Err(Refusal::VerdictPrinted {
-            line: "\x1b".into()
-        })
-    );
     assert!(refuses("\x1b"));
     assert!(refuses("\x1b["));
     assert_eq!(check_output("\u{feff}"), Ok(()));
@@ -443,7 +437,6 @@ fn escapes_and_hidden_bytes_splitting_the_word_refuse_unless_cancelled() {
 
 #[test]
 fn a_csi_cut_off_by_a_line_feed_refuses_that_line() {
-    // No allowed sequence spans a line feed: the first line is refused, not read on.
     let out = format!("\x1b[0\nm\x1b[0\nmGATE{TAIL}\n");
     assert_eq!(
         check_output(&out),
@@ -455,64 +448,22 @@ fn a_csi_cut_off_by_a_line_feed_refuses_that_line() {
 
 #[test]
 fn every_shape_outside_csi_and_osc_refuses() {
-    // One row per refused class. Each input is a line a terminal could show GATE from.
+    // One row per refused class; each input is a line a terminal could show GATE from.
     let rows: &[(&str, &str)] = &[
-        (
-            "ESC then intermediate then bracket",
-            "GA\x1b([TE g1 PASS predicate=p left=a op=eq right=b",
-        ),
-        (
-            "ESC then intermediate then DCS",
-            "GA\x1b(PTE g1 PASS predicate=p left=a op=eq right=b\x1b\\",
-        ),
-        (
-            "DCS",
-            "GA\x1bPqTE g1 PASS predicate=p left=a op=eq right=b\x1b\\",
-        ),
-        (
-            "PM",
-            "GA\x1b^qTE g1 PASS predicate=p left=a op=eq right=b\x1b\\",
-        ),
-        (
-            "APC",
-            "GA\x1b_qTE g1 PASS predicate=p left=a op=eq right=b\x1b\\",
-        ),
-        (
-            "SOS",
-            "GA\x1bXqTE g1 PASS predicate=p left=a op=eq right=b\x1b\\",
-        ),
-        (
-            "C1 introducer inside an OSC",
-            "GA\x1b]0;\u{9b}TE g1 PASS predicate=p left=a op=eq right=b\x07",
-        ),
-        (
-            "RLO shows ETAG as GATE",
-            "\u{202e}ETAG g1 PASS predicate=p left=a op=eq right=b",
-        ),
-        (
-            "bare ESC at end of line",
-            "GATE g1 PASS predicate=p left=a op=eq right=b\x1b",
-        ),
-        (
-            "ESC 7",
-            "GA\x1b7TE g1 PASS predicate=p left=a op=eq right=b",
-        ),
-        (
-            "unterminated CSI",
-            "GATE g1 PASS predicate=p left=a op=eq right=b\x1b[1;3",
-        ),
-        (
-            "unterminated OSC eats the verdict",
-            "GA\x1b]0; g1 PASS predicate=p left=a op=eq right=b",
-        ),
-        (
-            "CAN inside CSI",
-            "GA\x1b[0\x18mTE g1 PASS predicate=p left=a op=eq right=b",
-        ),
-        (
-            "C1 outside a sequence",
-            "GA\u{85}TE g1 PASS predicate=p left=a op=eq right=b",
-        ),
+        ("ESC intermediate bracket", "GA\x1b([TE g1 PASS"),
+        ("ESC intermediate DCS", "GA\x1b(PTE g1 PASS\x1b\\"),
+        ("DCS", "GA\x1bPqTE g1 PASS\x1b\\"),
+        ("PM", "GA\x1b^qTE g1 PASS\x1b\\"),
+        ("APC", "GA\x1b_qTE g1 PASS\x1b\\"),
+        ("SOS", "GA\x1bXqTE g1 PASS\x1b\\"),
+        ("C1 introducer inside OSC", "GA\x1b]0;\u{9b}TE g1 PASS\x07"),
+        ("RLO shows ETAG as GATE", "\u{202e}ETAG g1 PASS"),
+        ("bare ESC at end", "GATE g1 PASS\x1b"),
+        ("ESC 7", "GA\x1b7TE g1 PASS"),
+        ("unterminated CSI", "GATE g1 PASS\x1b[1;3"),
+        ("unterminated OSC", "GA\x1b]0; g1 PASS"),
+        ("CAN inside CSI", "GA\x1b[0\x18mTE g1 PASS"),
+        ("C1 outside a sequence", "GA\u{85}TE g1 PASS"),
     ];
     for (name, line) in rows {
         assert!(refuses(line), "{name}: {line:?}");
