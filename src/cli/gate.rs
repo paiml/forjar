@@ -1,5 +1,6 @@
 //! `forjar gate verify-proof` (#2033). Fails closed: every path returns an error
-//! starting `NOT VERIFIED`, since the claims and freshness checks are not wired.
+//! starting `NOT VERIFIED`. The claim checks decide; the freshness check is not
+//! wired, so a fully matching token still does not verify.
 
 use super::commands::GateCmd;
 use crate::core::error::ForjarError;
@@ -10,7 +11,13 @@ use std::path::Path;
 
 pub(crate) fn dispatch_gate(cmd: GateCmd) -> Result<(), ForjarError> {
     match cmd {
-        GateCmd::VerifyProof(a) => verify_proof(&a.bundle, a.token.as_deref()),
+        GateCmd::VerifyProof(a) => verify_proof(
+            &a.bundle,
+            a.token.as_deref(),
+            &a.repository,
+            &a.workflow,
+            &a.git_ref,
+        ),
         GateCmd::Comply(a) => comply(a.gate.as_deref(), a.all, &a.file, a.json),
     }
 }
@@ -62,7 +69,13 @@ fn row_json(r: &Row) -> serde_json::Value {
     })
 }
 
-fn verify_proof(bundle_path: &Path, token_path: Option<&Path>) -> Result<(), ForjarError> {
+fn verify_proof(
+    bundle_path: &Path,
+    token_path: Option<&Path>,
+    repository: &str,
+    workflow: &str,
+    git_ref: &str,
+) -> Result<(), ForjarError> {
     let shown = bundle_path.display();
     let text = std::fs::read_to_string(bundle_path)
         .map_err(|e| ForjarError::other(format!("cannot read bundle {shown}: {e}")))?;
@@ -85,13 +98,15 @@ fn verify_proof(bundle_path: &Path, token_path: Option<&Path>) -> Result<(), For
             }
         },
     };
-    // The expected repository, workflow and ref are not configured yet.
+    // The expected repository, workflow and ref come from the flags. A flag left
+    // out is empty, so only an empty claim matches it; check_signed refuses any
+    // missing or mismatched claim before the freshness step can run.
     let digest = bundle.digest();
     let expect = Expect {
         digest: &digest,
-        repository: "",
-        workflow: "",
-        default_ref: "",
+        repository,
+        workflow,
+        default_ref: git_ref,
     };
     let reason = match check_signed(token.as_ref(), &expect) {
         Ok(()) => "claims and freshness checks are not wired yet".to_string(),
