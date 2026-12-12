@@ -14,6 +14,7 @@ pub mod cron_source;
 pub mod ephemeral;
 pub mod error;
 pub mod executor;
+pub mod gate_comply;
 pub mod gate_proof;
 pub mod gate_run;
 pub mod gate_score;
@@ -77,6 +78,8 @@ pub mod strutil;
 pub mod task;
 #[cfg(test)]
 mod tests_action_guard;
+#[cfg(test)]
+mod tests_gate_comply;
 #[cfg(test)]
 mod tests_gate_run;
 #[cfg(test)]
