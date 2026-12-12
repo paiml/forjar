@@ -290,8 +290,15 @@ pub fn state_query_script(resource: &Resource) -> String {
     format!(
         "set -u\n\
          set -- $(df -P -k {p} 2>/dev/null | awk 'NR==2{{gsub(/%/,\"\",$5); print $5, $4}}')\n\
-         USED=\"${{1:-0}}\"; FREEGB=$((${{2:-0}} / 1024 / 1024))\n\
-         if [ \"$FREEGB\" -lt {crit} ]; then echo 'disk_budget_tier=critical'\n\
+         # FAIL CLOSED, as the reaper does: a figure that is not a plain integer is\n\
+         # UNMEASURED, never 0 (0 read as ok). Use% is 0-100; Available is KB, a\n\
+         # negative figure is 0, and at most 15 digits are accepted.\n\
+         USED=$(awk -v v=\"${{1-}}\" 'BEGIN{{if (v ~ /^[0-9]+$/ && length(v) <= 3 && v + 0 <= 100) printf \"%d\", v}}')\n\
+         FREEKB=$(awk -v v=\"${{2-}}\" 'BEGIN{{neg = (substr(v, 1, 1) == \"-\"); if (neg) v = substr(v, 2); if (v ~ /^[0-9]+$/ && length(v) <= 15) printf \"%d\", (neg ? 0 : v)}}')\n\
+         FREEGB=\"\"\n\
+         if [ -n \"$FREEKB\" ]; then FREEGB=$((FREEKB / 1024 / 1024)); fi\n\
+         if [ -z \"$USED\" ] || [ -z \"$FREEGB\" ]; then echo 'disk_budget_tier=unmeasured'\n\
+         elif [ \"$FREEGB\" -lt {crit} ]; then echo 'disk_budget_tier=critical'\n\
          elif [ \"$USED\" -ge {high} ]; then echo 'disk_budget_tier=pressure'\n\
          else echo 'disk_budget_tier=ok'; fi\n\
          echo \"disk_budget_installed=$([ -f {scr} ] && echo yes || echo no)\"\n\
