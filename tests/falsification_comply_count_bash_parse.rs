@@ -79,6 +79,27 @@ fn the_first_matching_check_decides() {
     assert_eq!((code, out.as_str()), (0, "3\n"), "stderr: {err}");
 }
 
+const TOO_LONG: &str = r#"{"checks":[{"name":"CB-2110: x","status":"fail","message":"18446744073709551616 findings"}]}"#;
+const FIFTEEN_DIGITS: &str =
+    r#"{"checks":[{"name":"CB-2110: x","status":"fail","message":"999999999999999 findings"}]}"#;
+
+#[test]
+fn a_count_too_long_to_read_is_refused_not_wrapped() {
+    let (code, out, err) = run(TOO_LONG, "CB-2110");
+    assert_eq!((code, out.as_str()), (1, ""), "stderr: {err}");
+    assert!(err.contains("too long"), "stderr: {err}");
+}
+
+#[test]
+fn a_fifteen_digit_count_is_printed_as_written() {
+    let (code, out, err) = run(FIFTEEN_DIGITS, "CB-2110");
+    assert_eq!(
+        (code, out.as_str()),
+        (0, "999999999999999\n"),
+        "stderr: {err}"
+    );
+}
+
 #[test]
 fn the_script_contains_no_python() {
     assert!(

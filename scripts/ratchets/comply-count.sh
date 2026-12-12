@@ -151,7 +151,20 @@ while IFS= read -r tok; do
           # count the check itself reports; this script never recounts it from
           # the sample, which is truncated to a handful of lines.
           if [[ "$msg" =~ $re_finding ]]; then
-            echo $((10#${BASH_REMATCH[1]}))
+            # Printed as captured, never through bash arithmetic: `$((…))` is
+            # intmax_t, so a count past 2^63 wrapped to a wrong number (or 0).
+            # Leading zeros are not part of the count ("007" is 7). Anything
+            # longer than 15 digits is refused, never printed.
+            digits="${BASH_REMATCH[1]}"
+            digits="${digits#"${digits%%[!0]*}"}"
+            if [ -z "$digits" ]; then
+              digits=0
+            fi
+            if [ "${#digits}" -gt 15 ]; then
+              echo "comply-count: ${want} reports a finding count too long to read: ${msg:0:40}" >&2
+              exit 1
+            fi
+            echo "$digits"
             exit 0
           fi
           echo "comply-count: ${want} reports ${status} but its message carries no finding count: ${msg:0:120}" >&2
