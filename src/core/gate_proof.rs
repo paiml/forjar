@@ -64,6 +64,44 @@ pub fn check_red(predicate: &str, red: &Verdict) -> Result<(), Refusal> {
         .ok_or(Refusal::CauseMismatch)
 }
 
+/// The current hashes and tool digests that a bundle must match to be fresh.
+pub struct Current {
+    pub contract_commit: String,
+    pub script_hash: String,
+    pub falsifier_target_hash: String,
+    pub tools: BTreeMap<String, String>,
+}
+
+/// Why a bundle is stale: a named hash field, or a tool missing on either side or with a different digest.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Stale {
+    Field(&'static str),
+    Tool(String),
+}
+
+/// Freshness: the bundle's hashes must equal the current ones. Fields are checked first, then tools
+/// over the union of both key sets in ascending key order; the first mismatch is returned.
+pub fn check_fresh(bundle: &Bundle, now: &Current) -> Result<(), Stale> {
+    if bundle.contract_commit != now.contract_commit {
+        return Err(Stale::Field("contract_commit"));
+    }
+    if bundle.script_hash != now.script_hash {
+        return Err(Stale::Field("script_hash"));
+    }
+    if bundle.falsifier_target_hash != now.falsifier_target_hash {
+        return Err(Stale::Field("falsifier_target_hash"));
+    }
+    let mut names: Vec<&String> = bundle.tools.keys().chain(now.tools.keys()).collect();
+    names.sort();
+    names.dedup();
+    for name in names {
+        if bundle.tools.get(name) != now.tools.get(name) {
+            return Err(Stale::Tool(name.clone()));
+        }
+    }
+    Ok(())
+}
+
 impl Bundle {
     pub fn check_cases(&self) -> Result<(), Refusal> {
         for (case, expected) in EXPECTED {
