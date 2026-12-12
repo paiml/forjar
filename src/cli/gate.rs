@@ -38,7 +38,7 @@ fn comply_rows(gate: Option<&str>, all: bool, file: &Path) -> Result<Vec<Row>, S
     if gate.is_none() && !all {
         return Err("name a gate or pass --all".to_string());
     }
-    let config = crate::core::parser::parse_and_validate(file)?;
+    let config = crate::core::parser::parse_config_file(file)?;
     let rows = report(&config, gate).map_err(|e| e.message().to_string())?;
     if rows.is_empty() {
         return Err("no gates to evaluate".to_string());
