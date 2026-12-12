@@ -79,7 +79,7 @@ fn run_reaper(
 
 const HEADER: &str = "echo 'Filesystem 1024-blocks Used Available Capacity Mounted on'";
 
-/// FS-0992: a byte read that is not a plain integer is NOT MEASURED. The pass runs
+/// A byte read that is not a plain integer is NOT MEASURED. The pass runs
 /// no rule, deletes nothing and exits non-zero, and the heartbeat stays valid JSON
 /// with null for the unmeasured figures. The old `${1:-0}` default read such a
 /// figure as 0% used, which is "met".
@@ -120,7 +120,7 @@ fn an_unmeasured_byte_read_fails_closed_and_keeps_the_heartbeat_valid() {
     }
 }
 
-/// FS-0992 review: a byte read that turns unmeasured AFTER the pass has started
+/// A byte read that turns unmeasured AFTER the pass has started
 /// stops the candidate loop BEFORE any rm, and no later rule runs. The stub answers
 /// the first read (90% used) and prints `-` for every read after it. Each rule has
 /// idle dead targets; all of them must survive.
