@@ -499,10 +499,12 @@ check_repo() {
       if (!upload_ok) print "upload-without-if-no-files-found"
       if (ntargets == 0) print "no-build-matrix-targets"
       for (t in want) if (!(t in listed)) print "checksums-missing-" t
+      # Reverse (forjar#2098): a listed target with no build-matrix leg is a stale list.
+      for (t in listed) if (!(t in want)) print "checksums-unknown-" t
     }
   ' <<< "${stripped}")
   if [ -n "${gaps}" ]; then
-    fail_msg "forjar#2094: release.yml must fail a leg with no archive and require one archive per build target (${gaps//$'\n'/, })"
+    fail_msg "forjar#2094: release.yml must fail a leg with no archive and require one archive per build target, both ways (${gaps//$'\n'/, })"
   fi
   # extract_run_lines emits one record per command line, so pipefail is matched job-wide.
   if awk -F '\t' '
@@ -511,6 +513,20 @@ check_repo() {
     END { exit(piped && !pf ? 0 : 1) }
   ' <<< "${run_lines}"; then
     fail_msg "forjar#2094: a build-binaries step pipes cargo metadata without pipefail, so a failed listing passes the leg"
+  fi
+
+  # 14. forjar#2098: the verify job's bincheck step sets has_binaries, which gates build,
+  #     checksums and dist. It must run under pipefail so a failed cargo metadata fails the
+  #     step, and must reject an empty or non-numeric count instead of reading it as false.
+  if ! awk '
+    /^      - / { in_bc = 0 }
+    /^        id: bincheck[[:space:]]*$/ { in_bc = 1; next }
+    in_bc && /set -euo pipefail/ { pf = 1 }
+    in_bc && /case "\$HAS_BINS" in/ { cs = 1 }
+    in_bc && /^[[:space:]]*\047\047\|\*\[!0-9\]\*\)/ { guard = 1 }
+    END { exit((pf && cs && guard) ? 0 : 1) }
+  ' <<< "${stripped}"; then
+    fail_msg "forjar#2098: release.yml bincheck step must run under set -euo pipefail and reject an empty or non-numeric binary count"
   fi
 
   if [ "${_CHECK_FAILS}" -gt 0 ]; then
@@ -559,6 +575,19 @@ jobs:
           else
             exit 1
           fi
+      - name: Detect binary targets
+        id: bincheck
+        run: |
+          set -euo pipefail
+          HAS_BINS=$(cargo metadata --format-version 1 --no-deps \
+            | jq '[.packages[].targets[] | select(.kind[] == "bin")] | length')
+          case "$HAS_BINS" in
+            ''|*[!0-9]*)
+              echo "::error::cannot read a binary target count (got '$HAS_BINS')"
+              exit 1
+              ;;
+          esac
+          echo "has_binaries=$( [ "$HAS_BINS" -gt 0 ] && echo true || echo false )" >> "$GITHUB_OUTPUT"
       - name: Verify main ancestry and clean-room CI provenance
         run: |
           TAG_SHA=$(git rev-parse --verify "refs/tags/${RELEASE_TAG}^{commit}")
@@ -935,6 +964,23 @@ run_self_test() {
   write_good_fixture "${d}"
   sed -i '/^          set -euo pipefail$/d' "${d}/${rel}"
   st_expect_rc "gh2094_metadata_pipe_without_pipefail" 1 "${d}"
+
+  # 27-29. forjar#2098: a matrix target dropped while checksums still lists it (reverse of
+  #        check 13), a bincheck step without pipefail, and one without the empty/number guard.
+  d="${base}/matrix_drops_target"
+  write_good_fixture "${d}"
+  sed -i '/- target: aarch64-apple-darwin$/d' "${d}/${rel}"
+  st_expect_rc "gh2098_checksums_lists_target_absent_from_matrix" 1 "${d}"
+
+  d="${base}/bincheck_no_pipefail"
+  write_good_fixture "${d}"
+  sed -i '/id: bincheck/,/has_binaries=/{/set -euo pipefail/d}' "${d}/${rel}"
+  st_expect_rc "gh2098_bincheck_without_pipefail" 1 "${d}"
+
+  d="${base}/bincheck_no_guard"
+  write_good_fixture "${d}"
+  sed -i '/case "\$HAS_BINS" in/,/esac/d' "${d}/${rel}"
+  st_expect_rc "gh2098_bincheck_without_empty_guard" 1 "${d}"
 
   printf 'lint-dp1-dp5-release --self-test: %s case(s), %s failure(s)\n' "${_ST_CASES}" "${_ST_FAILS}"
   [ "${_ST_FAILS}" -eq 0 ]

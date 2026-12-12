@@ -139,8 +139,17 @@ jobs:
       - name: Detect binary targets
         id: bincheck
         run: |
+          # forjar#2098: a failed cargo metadata fails this step (pipefail), and an empty or
+          # non-numeric count fails it too: it must not read as has_binaries=false.
+          set -euo pipefail
           HAS_BINS=$(cargo metadata --format-version 1 --no-deps \
             | jq '[.packages[].targets[] | select(.kind[] == "bin")] | length')
+          case "$HAS_BINS" in
+            ''|*[!0-9]*)
+              echo "::error::cannot read a binary target count (got '$HAS_BINS')"
+              exit 1
+              ;;
+          esac
           echo "has_binaries=$( [ "$HAS_BINS" -gt 0 ] && echo true || echo false )" >> "$GITHUB_OUTPUT"
           echo "Binary targets found: $HAS_BINS"
 
