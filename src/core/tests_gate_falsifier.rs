@@ -2,17 +2,18 @@
 
 use super::gate_falsifier::apply_falsifier;
 
+fn ok(target: &str, old: &str, new: &str) -> String {
+    apply_falsifier(target, old, new).unwrap()
+}
+
 fn err_of(target: &str, old: &str, new: &str) -> String {
     apply_falsifier(target, old, new).unwrap_err().to_string()
 }
 
 #[test]
 fn replaces_one_line_and_keeps_the_newline_shape() {
-    assert_eq!(
-        apply_falsifier("a\nb\nc\n", "b", "B"),
-        Ok("a\nB\nc\n".to_string())
-    );
-    assert_eq!(apply_falsifier("a\nb", "b", "B"), Ok("a\nB".to_string()));
+    assert_eq!(ok("a\nb\nc\n", "b", "B"), "a\nB\nc\n");
+    assert_eq!(ok("a\nb", "b", "B"), "a\nB");
 }
 
 #[test]
@@ -41,22 +42,16 @@ fn an_empty_old_line_is_rejected() {
 
 #[test]
 fn old_line_is_a_literal_not_a_pattern() {
-    assert_eq!(
-        apply_falsifier("a*\naaa\n", "a*", "Z"),
-        Ok("Z\naaa\n".to_string())
-    );
+    assert_eq!(ok("a*\naaa\n", "a*", "Z"), "Z\naaa\n");
     assert!(err_of("aaa\n", "a*", "Z").contains("does not apply"));
 }
 
 #[test]
 fn quotes_and_equals_signs_match_verbatim() {
-    assert_eq!(
-        apply_falsifier("x = \"1\"\n", "x = \"1\"", "x = \"2\""),
-        Ok("x = \"2\"\n".to_string())
-    );
+    assert_eq!(ok("x = \"1\"\n", "x = \"1\"", "x = \"2\""), "x = \"2\"\n");
 }
 
 #[test]
 fn an_empty_new_line_blanks_the_match() {
-    assert_eq!(apply_falsifier("a\nb\n", "b", ""), Ok("a\n\n".to_string()));
+    assert_eq!(ok("a\nb\n", "b", ""), "a\n\n");
 }
