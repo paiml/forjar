@@ -20,6 +20,30 @@ pub fn check_c1(r: &Resource) -> Result<(), &'static str> {
     }
 }
 
+/// C2: the committed script is byte-for-byte a fresh generation of it.
+/// `committed` is `None` when the script is absent. On a difference the error
+/// names the 1-based first line that differs; a line present on only one side
+/// counts as differing.
+pub fn check_c2(committed: Option<&str>, fresh: &str) -> Result<(), String> {
+    let Some(committed) = committed else {
+        return Err("C2: committed script is absent".to_string());
+    };
+    let mut a = committed.split_inclusive('\n');
+    let mut b = fresh.split_inclusive('\n');
+    for line in 1usize.. {
+        match (a.next(), b.next()) {
+            (None, None) => return Ok(()),
+            (x, y) if x == y => {}
+            _ => {
+                return Err(format!(
+                    "C2: committed script differs from a fresh generation at line {line}"
+                ));
+            }
+        }
+    }
+    unreachable!("the range is unbounded")
+}
+
 /// Exit code for a run over `results` (one per gate and rule): 1 if any rule
 /// failed, 2 if there are no results (an empty run is not a pass), else 0.
 pub fn exit_code(results: &[Result<(), &'static str>]) -> i32 {
