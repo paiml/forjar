@@ -32,18 +32,35 @@ FB_UNMEASURED=0
 FB_OPEN_OK=0
 fb_live_slugs=""
 
+# Monotonic seconds. `date` is not used: forjar's I8 purifier rejects it (DET002).
+# /proc/uptime does not step with NTP, so the pass deadline cannot be stretched.
+fb_now() { awk '{ print int($1) }' /proc/uptime; }
+# One clock for the whole pass. Once FB_DEADLINE is reached every remaining walk is
+# NOT MEASURED instead of running on into the unit's start timeout.
+fb_pass_over() { [ "$(fb_now)" -ge "$FB_DEADLINE" ]; }
+
 # Run a command under timeout(1), nice and (when present) ionice. rc 124/137 =
 # timed out: the caller must treat that as not measured, never as "found none".
 fb_bounded() {
+  # FS-0992: every walk is clamped to what is left of the pass deadline. Past the
+  # deadline a walk is not started and answers 124, which every caller already
+  # treats as NOT MEASURED.
+  fb_left=$(( FB_DEADLINE - $(fb_now) ))
+  if [ "$fb_left" -le 0 ]; then return 124; fi
+  fb_limit=$FB_FIND_TIMEOUT
+  if [ "$fb_left" -lt "$fb_limit" ]; then fb_limit=$fb_left; fi
   if command -v ionice >/dev/null 2>&1; then
     set -- ionice -c3 nice -n 19 "$@"
   else
     set -- nice -n 19 "$@"
   fi
+  # FS-0992: no timeout(1) means no bound, so the walk is NOT RUN (124, not
+  # measured), never run unbounded. The note goes to stderr: callers capture stdout.
   if command -v timeout >/dev/null 2>&1; then
-    timeout -k 5 "$FB_FIND_TIMEOUT" "$@"
+    timeout -k 5 "$fb_limit" "$@"
   else
-    "$@"
+    echo "fb_bounded: no timeout(1) on PATH, walk not run: NOT MEASURED" >&2
+    return 124
   fi
 }
 

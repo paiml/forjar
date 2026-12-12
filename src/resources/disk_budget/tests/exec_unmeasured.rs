@@ -91,6 +91,16 @@ fn an_unmeasured_byte_read_fails_closed_and_keeps_the_heartbeat_valid() {
         // btrfs reports `-` in the Capacity column while the sizes are real.
         ("/dev/stub 4096 409 3687 - /", "btrfs dash use-percent"),
         ("", "no data row"),
+        // All digits, so it passed the integer check, but no shell arithmetic can
+        // compare it. Use% is bounded to 1 to 3 digits and at most 100.
+        (
+            "/dev/stub 4096 409 3687 99999999999999999999% /",
+            "20-digit use-percent",
+        ),
+        (
+            "/dev/stub 4096 409 9999999999999999 9% /",
+            "16-digit free figure",
+        ),
     ];
     for (row, label) in rows {
         let tmp = tempfile::tempdir().unwrap();
@@ -155,4 +165,38 @@ fn an_unmeasured_reread_mid_pass_deletes_nothing_and_runs_no_later_rule() {
     }
     assert_eq!(json["used_pct_before"], 90, "{json}");
     assert!(json["used_pct_after"].is_null(), "{json}");
+}
+
+/// A halted pass whose FINAL read is a valid integer (90%, `-`, 10%) must
+/// still report the heartbeat as unmeasured: the tier and health are not
+/// "ok"/"effective", and the target is not claimed met, so the pass exits non-zero.
+#[test]
+fn a_halted_pass_reports_unmeasured_even_when_the_final_read_is_valid() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (a, b) = (tmp.path().join("a"), tmp.path().join("b"));
+    let targets: Vec<_> = (0..50)
+        .map(|i| mk_target(&a, &format!("dead{i:02}")))
+        .chain((0..5).map(|i| mk_target(&b, &format!("dead{i:02}"))))
+        .collect();
+    // Read 1 (start): 90%. Read 2 (first candidate re-read): `-`. Read 3+ (final): 10%.
+    let count = tmp.path().join("df-count");
+    let body = format!(
+        "{HEADER}\nn=$(cat '{c}' 2>/dev/null || echo 0); n=$((n+1)); echo $n > '{c}'; \
+         if [ \"$n\" -eq 1 ]; then echo '/dev/stub 4 3 1 90% /'; \
+         elif [ \"$n\" -eq 2 ]; then echo '/dev/stub 4 3 1 - /'; \
+         else echo '/dev/stub 4 3 1 10% /'; fi",
+        c = count.display()
+    );
+    let dfdir = df_stub(tmp.path(), &body);
+    let script = script_over(tmp.path(), &[("first", &a), ("second", &b)]);
+    let (log, ok, json) = run_reaper(&script, &dfdir);
+    assert!(!ok, "a halted pass must exit non-zero: {log}");
+    assert!(log.contains("mid-pass"), "the halt must fire: {log}");
+    assert!(!log.contains("rule second: scanning"), "{log}");
+    for d in &targets {
+        assert!(d.exists(), "must delete nothing: {} {log}", d.display());
+    }
+    assert_eq!(json["tier"], "unmeasured", "{json}");
+    assert_eq!(json["health"], "unmeasured", "{json}");
+    assert_eq!(json["target_met"], 0, "{json}");
 }
