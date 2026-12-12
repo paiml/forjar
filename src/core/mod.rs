@@ -1,6 +1,7 @@
 //! Core infrastructure logic — types, parsing, resolution, planning, execution.
 
 pub mod action_guard;
+pub mod action_refusal;
 pub mod ami_bake_plan;
 pub mod cis_ubuntu_pack;
 pub mod codegen;
@@ -85,6 +86,8 @@ pub mod strutil;
 pub mod task;
 #[cfg(test)]
 mod tests_action_guard;
+#[cfg(test)]
+mod tests_action_refusal;
 #[cfg(test)]
 mod tests_gate_comply;
 #[cfg(test)]
