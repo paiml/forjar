@@ -5,7 +5,15 @@
 //! any difference is drift. The comparison is exact: no trimming, no newline
 //! normalization, no case folding.
 
+use super::gate_run::{forjar_unmeasured, Verdict};
+
 /// Returns `true` when the regenerated script differs from the committed one.
 pub fn is_drift(regenerated: &[u8], committed: &[u8]) -> bool {
     regenerated != committed
+}
+
+/// The UNMEASURED verdict for gate `id` when its committed script has drifted;
+/// `None` when the regenerated and committed bytes are equal.
+pub fn drift_verdict(id: &str, regenerated: &[u8], committed: &[u8]) -> Option<Verdict> {
+    is_drift(regenerated, committed).then(|| forjar_unmeasured(id, "script-drift").verdict)
 }

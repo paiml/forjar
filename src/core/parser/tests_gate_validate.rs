@@ -117,6 +117,15 @@ fn foreign_fields_are_refused_by_name() {
 }
 
 #[test]
+fn completion_check_body_is_refused_by_name() {
+    let errs = gate("contract: c.yaml\nscript: s.sh\ncompletion_check: echo done");
+    assert_eq!(
+        errs,
+        ["resource 'g' (gate): carries fields that belong to another kind: completion_check"]
+    );
+}
+
+#[test]
 fn contract_is_found_beside_the_config_not_in_the_working_directory() {
     assert!(load("c.yaml", &[("c.yaml", "id: g\nextra: [1]\n")])
         .1
