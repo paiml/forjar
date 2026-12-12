@@ -85,24 +85,42 @@ const HEADER: &str = "echo 'Filesystem 1024-blocks Used Available Capacity Mount
 /// figure as 0% used, which is "met".
 #[test]
 fn an_unmeasured_byte_read_fails_closed_and_keeps_the_heartbeat_valid() {
-    let rows = [
-        ("/dev/stub - - - - /", "dash"),
-        ("/dev/stub 4096 abc 3687 abc /", "abc"),
+    // Each figure is cleared on its own: a row can leave Use% unmeasured while the
+    // free bytes are still a valid integer. Expected per row, in heartbeat order:
+    // used before, used after, free GB before, free GB after (`None` is null).
+    let (n, z, nine): (Option<u64>, Option<u64>, Option<u64>) = (None, Some(0), Some(9));
+    let rows: [(&str, &str, [Option<u64>; 4]); 6] = [
+        ("/dev/stub - - - - /", "dash", [n, n, n, n]),
+        // Free bytes are 3687 KB: a valid integer, so free GB is 0, not null.
+        ("/dev/stub 4096 abc 3687 abc /", "abc", [n, n, z, z]),
         // btrfs reports `-` in the Capacity column while the sizes are real.
-        ("/dev/stub 4096 409 3687 - /", "btrfs dash use-percent"),
-        ("", "no data row"),
+        (
+            "/dev/stub 4096 409 3687 - /",
+            "btrfs dash use-percent",
+            [n, n, z, z],
+        ),
+        ("", "no data row", [n, n, n, n]),
         // All digits, so it passed the integer check, but no shell arithmetic can
         // compare it. Use% is bounded to 1 to 3 digits and at most 100.
         (
             "/dev/stub 4096 409 3687 99999999999999999999% /",
             "20-digit use-percent",
+            [n, n, z, z],
         ),
+        // Use% 9 is measured; the 16-digit free figure is not, so free GB is null.
         (
             "/dev/stub 4096 409 9999999999999999 9% /",
             "16-digit free figure",
+            [nine, nine, n, n],
         ),
     ];
-    for (row, label) in rows {
+    let keys = [
+        "used_pct_before",
+        "used_pct_after",
+        "free_gb_before",
+        "free_gb_after",
+    ];
+    for (row, label, want) in rows {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path().join("src");
         let dead = mk_target(&root, "dead");
@@ -117,17 +135,42 @@ fn an_unmeasured_byte_read_fails_closed_and_keeps_the_heartbeat_valid() {
         assert!(!ok, "{label}: must exit non-zero: {log}");
         assert!(log.contains("byte budget NOT MEASURED"), "{label}: {log}");
         assert!(dead.exists(), "{label}: must delete nothing: {log}");
-        for key in [
-            "used_pct_before",
-            "used_pct_after",
-            "free_gb_before",
-            "free_gb_after",
-        ] {
-            assert!(json[key].is_null(), "{label}: {key} must be null: {json}");
+        for (key, expected) in keys.iter().zip(want) {
+            match expected {
+                Some(v) => assert_eq!(json[key].as_u64(), Some(v), "{label}: {key}: {json}"),
+                None => assert!(json[key].is_null(), "{label}: {key} must be null: {json}"),
+            }
         }
         assert_eq!(json["tier"], "unmeasured", "{label}: {json}");
         assert_eq!(json["target_met"], 0, "{label}: {json}");
     }
+}
+
+/// The FIRST read is unmeasured (`-` as Use%) and every later read is valid
+/// (10%). No rule runs, so the pass must still fail: it is not "met", whatever the
+/// final read says. Red before the fix, where the final read set target_met 1.
+#[test]
+fn a_first_read_unmeasured_then_valid_is_not_reported_met() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("src");
+    let dead = mk_target(&root, "dead");
+    let script = script_over(tmp.path(), &[("fixture", &root)]);
+    // Read 1 (start) is `-`; every read after it is 10%.
+    let count = tmp.path().join("df-count");
+    let body = format!(
+        "{HEADER}\nn=$(cat '{c}' 2>/dev/null || echo 0); n=$((n+1)); echo $n > '{c}'; \
+         if [ \"$n\" -eq 1 ]; then echo '/dev/stub 4096 409 3687 - /'; \
+         else echo '/dev/stub 4096 409 3687 10% /'; fi",
+        c = count.display()
+    );
+    let dfdir = df_stub(tmp.path(), &body);
+    let (log, ok, json) = run_reaper(&script, &dfdir);
+    assert!(!ok, "an unmeasured start must exit non-zero: {log}");
+    assert!(log.contains("byte budget NOT MEASURED"), "{log}");
+    assert!(dead.exists(), "must delete nothing: {log}");
+    assert_eq!(json["target_met"], 0, "{json}");
+    assert_eq!(json["tier"], "unmeasured", "{json}");
+    assert_eq!(json["health"], "unmeasured", "{json}");
 }
 
 /// A byte read that turns unmeasured AFTER the pass has started
