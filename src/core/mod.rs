@@ -15,8 +15,10 @@ pub mod ephemeral;
 pub mod error;
 pub mod executor;
 pub mod gate_comply;
+pub mod gate_comply_c3;
 pub mod gate_comply_c6;
 pub mod gate_depends;
+pub mod gate_drift;
 pub mod gate_falsifier;
 pub mod gate_proof;
 pub mod gate_run;
@@ -59,6 +61,7 @@ pub mod quality_gate;
 pub mod rdf;
 pub mod recipe;
 pub mod remediate;
+pub mod replay_count;
 pub mod resolver;
 pub mod rollout;
 pub mod rulebook_template;
@@ -85,9 +88,13 @@ mod tests_action_guard;
 #[cfg(test)]
 mod tests_gate_comply;
 #[cfg(test)]
+mod tests_gate_comply_c3;
+#[cfg(test)]
 mod tests_gate_comply_c6;
 #[cfg(test)]
 mod tests_gate_depends;
+#[cfg(test)]
+mod tests_gate_drift;
 #[cfg(test)]
 mod tests_gate_falsifier;
 #[cfg(test)]
@@ -96,6 +103,8 @@ mod tests_gate_run;
 mod tests_gate_score;
 #[cfg(test)]
 mod tests_gate_token;
+#[cfg(test)]
+mod tests_replay_count;
 #[cfg(test)]
 mod tests_webhook_http;
 #[cfg(test)]

@@ -24,6 +24,18 @@ pub fn check_c1(r: &Resource) -> Result<(), &'static str> {
     }
 }
 
+/// C1 over every gate in `config`, as `(id, result)` pairs. `resources` is an
+/// `IndexMap`, so pairs come in file order. Non-gate resources are skipped.
+/// Pure: no I/O.
+pub fn check_c1_all(config: &ForjarConfig) -> Vec<(String, Result<(), &'static str>)> {
+    config
+        .resources
+        .iter()
+        .filter(|(_, r)| r.resource_type == ResourceType::Gate)
+        .map(|(id, r)| (id.clone(), check_c1(r)))
+        .collect()
+}
+
 /// C2: the committed script is byte-for-byte a fresh generation of it.
 /// `committed` is `None` when the script is absent. On a difference the error
 /// names the 1-based first line that differs; a line present on only one side

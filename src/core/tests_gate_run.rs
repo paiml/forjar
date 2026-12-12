@@ -1,7 +1,7 @@
 //! Fail-closed cases for reading a gate verdict. Each planted fault must read
 //! UNMEASURED (exit 2); only a well-formed agreeing verdict may PASS.
 
-use super::gate_run::{read_verdict, Outcome, Verdict};
+use super::gate_run::{params_unsupported, read_verdict, run_timeout, Outcome, Verdict};
 
 const PASS: &str = "GATE g PASS predicate=p left=1 op=le right=8000";
 const FAIL: &str = "GATE g FAIL predicate=p left=9000 op=le right=8000";
@@ -90,6 +90,34 @@ fn malformed_lines_are_unmeasured() {
 #[test]
 fn non_utf8_output_is_unmeasured() {
     unmeasured(&read_verdict("g", Some(0), b"\xff\n"), "verdict-malformed");
+}
+
+#[test]
+fn run_timeout_adds_one_second_per_step_and_a_30_second_base() {
+    use std::time::Duration;
+    assert_eq!(run_timeout(&[]), Duration::from_secs(30));
+    assert_eq!(run_timeout(&[10]), Duration::from_secs(41));
+    assert_eq!(run_timeout(&[10, 5]), Duration::from_secs(47));
+    assert_eq!(run_timeout(&[0]), Duration::from_secs(31));
+}
+
+#[test]
+fn run_timeout_saturates_instead_of_panicking() {
+    let t = run_timeout(&[u64::MAX]);
+    assert!(t >= std::time::Duration::from_secs(u64::MAX / 2), "{t:?}");
+}
+
+#[test]
+fn params_unsupported_is_unmeasured_only_when_params_are_present() {
+    let r = params_unsupported("g", true).expect("params present: a verdict");
+    assert_eq!(r.verdict.outcome, Outcome::Unmeasured);
+    assert_eq!(r.verdict.exit_code(), 2);
+    assert_eq!(
+        r.verdict.line,
+        "GATE g UNMEASURED reason=params-unsupported step=-"
+    );
+    assert_eq!(r.reason, Some("params-unsupported"));
+    assert!(params_unsupported("g", false).is_none());
 }
 
 mod run {

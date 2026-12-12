@@ -51,9 +51,17 @@ fi
 
 cargo build --release >&2
 
-target="$(cargo metadata --format-version 1 --no-deps | python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])')"
-bin="${target}/release/forjar"
-if [ ! -x "$bin" ]; then
+# Pure bash, no interpreter: capture the metadata first (no pipe, so a failed
+# `cargo metadata` still fails the script under pipefail), then take the quoted
+# value of the "target_directory" key from the captured text.
+meta="$(cargo metadata --format-version 1 --no-deps)"
+target_re='"target_directory"[[:space:]]*:[[:space:]]*"([^"]*)"'
+target=""
+if [[ "$meta" =~ $target_re ]]; then
+  target="${BASH_REMATCH[1]}"
+fi
+bin="${target:-<target_directory missing>}/release/forjar"
+if [ -z "$target" ] || [ ! -x "$bin" ]; then
   echo "no release binary at ${bin} after 'cargo build --release'" >&2
   exit 1
 fi

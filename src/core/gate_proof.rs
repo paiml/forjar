@@ -117,6 +117,22 @@ pub fn check_c4(proof: Option<&Bundle>, now: &Current) -> Result<(), ForjarError
     })
 }
 
+/// Tool coverage of a proof bundle: the measured tools in order, then forjar, bashrs and pv, must
+/// each have a digest. Presence only; extra digests are allowed. The first absent name is refused.
+pub fn check_tool_set(
+    tools: &BTreeMap<String, String>,
+    measured: &[&str],
+) -> Result<(), ForjarError> {
+    for name in measured.iter().copied().chain(["forjar", "bashrs", "pv"]) {
+        if !tools.contains_key(name) {
+            return Err(ForjarError::validation(format!(
+                "proof bundle has no digest for tool {name}"
+            )));
+        }
+    }
+    Ok(())
+}
+
 impl Bundle {
     pub fn check_cases(&self) -> Result<(), Refusal> {
         for (case, expected) in EXPECTED {

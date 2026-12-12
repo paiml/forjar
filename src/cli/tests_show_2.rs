@@ -228,4 +228,50 @@ mod tests {
             _ => panic!("expected Template"),
         }
     }
+
+    // forjar#2011: `explain` resolves `data:` sources before templates, as `show` does.
+    fn explain_data_fixture(dir: &Path, content: &str) -> PathBuf {
+        let file = dir.join("forjar.yaml");
+        let target = dir.join("f");
+        let yaml = format!(
+            r#"
+version: "1.0"
+name: explain-data
+machines:
+  m1:
+    hostname: m1
+    addr: 127.0.0.1
+resources:
+  f:
+    type: file
+    machine: m1
+    path: {}
+    content: "{}"
+data:
+  x:
+    type: command
+    value: "echo hi"
+"#,
+            target.display(),
+            content
+        );
+        std::fs::write(&file, yaml).unwrap();
+        file
+    }
+
+    #[test]
+    fn test_fj2011_explain_resolves_data_sources() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = explain_data_fixture(dir.path(), "v={{data.x}}");
+        cmd_explain(&file, "f", false).unwrap();
+        cmd_explain(&file, "f", true).unwrap();
+    }
+
+    #[test]
+    fn test_fj2011_explain_without_data_refs_unchanged() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = explain_data_fixture(dir.path(), "plain");
+        cmd_explain(&file, "f", false).unwrap();
+        cmd_explain(&file, "f", true).unwrap();
+    }
 }
