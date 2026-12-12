@@ -50,6 +50,33 @@ fn only_a_fail_for_the_named_predicate_counts() {
 }
 
 #[test]
+fn no_green_pass_means_no_proof_run() {
+    let pass = red(Some(0), "GATE g PASS predicate=p left=1 op=eq right=1\n");
+    assert_eq!(check_green(&pass), Ok(()));
+    let fail = red(Some(1), RED);
+    let typo = red(Some(127), "");
+    assert_eq!(
+        check_green(&fail),
+        Err(Refusal::GreenNotPass(Outcome::Fail))
+    );
+    assert_eq!(
+        check_green(&typo),
+        Err(Refusal::GreenNotPass(Outcome::Unmeasured))
+    );
+}
+
+#[test]
+fn a_red_run_counts_only_after_a_green_pass() {
+    let pass = red(Some(0), "GATE g PASS predicate=p left=1 op=eq right=1\n");
+    assert_eq!(check_runs("p", &pass, &red(Some(1), RED)), Ok(()));
+    let other = red(Some(1), OTHER);
+    assert_eq!(check_runs("p", &pass, &other), Err(Refusal::CauseMismatch));
+    let fail = red(Some(1), RED);
+    let refused = Err(Refusal::GreenNotPass(Outcome::Fail));
+    assert_eq!(check_runs("p", &fail, &red(Some(1), RED)), refused);
+}
+
+#[test]
 fn every_case_is_pinned_and_each_flip_is_refused() {
     assert_eq!(EXPECTED, PINNED.map(|(c, o, _)| (c, o)));
     assert_eq!(base().check_cases(), Ok(()));
