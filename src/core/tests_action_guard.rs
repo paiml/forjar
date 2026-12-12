@@ -298,3 +298,57 @@ fn hidden_bytes_without_gate_and_plain_gatex_stay_allowed() {
     assert_eq!(check_output("\x07bell\n"), Ok(()));
     assert_eq!(check_output("GATEX g1\n"), Ok(()));
 }
+
+#[test]
+fn a_whole_csi_splitting_the_gate_word_refuses() {
+    assert!(refuses(
+        "GA\x1b[0mTE g1 PASS predicate=p left=a op=eq right=b"
+    ));
+    assert!(refuses(
+        "G\x1b[1;31mA\x1b[0mTE g1 PASS predicate=p left=a op=eq right=b"
+    ));
+}
+
+#[test]
+fn a_whole_csi_after_the_gate_word_refuses() {
+    assert!(refuses(
+        "GATE\x1b[0m g1 PASS predicate=p left=a op=eq right=b"
+    ));
+}
+
+#[test]
+fn a_private_parameter_csi_splitting_the_gate_word_refuses() {
+    assert!(refuses(
+        "GA\x1b[?25lTE g1 PASS predicate=p left=a op=eq right=b"
+    ));
+}
+
+#[test]
+fn a_csi_broken_off_before_its_final_byte_is_read_as_input() {
+    // ESC cancels the open sequence, so the second CSI is the one removed whole.
+    assert!(refuses(
+        "GA\x1b[1\x1b[0mTE g1 PASS predicate=p left=a op=eq right=b"
+    ));
+}
+
+#[test]
+fn an_odd_csi_inside_the_word_does_not_panic() {
+    let _ = check_output("GAT\x1b[31E g1\n");
+}
+
+#[test]
+fn a_csi_truncated_at_the_end_of_a_line_is_removed_to_its_end() {
+    assert!(refuses("GATE\x1b[31"));
+    assert_eq!(check_output("GA\x1b[31\n"), Ok(()));
+}
+
+#[test]
+fn a_csi_without_gate_stays_allowed() {
+    assert_eq!(check_output("hello \x1b[0m world\n"), Ok(()));
+    assert_eq!(check_output("\x1b[1m hello\n"), Ok(()));
+}
+
+#[test]
+fn a_csi_before_gatex_refuses_because_the_word_still_holds_gate() {
+    assert!(refuses("\x1b[1mGATEX g1"));
+}
