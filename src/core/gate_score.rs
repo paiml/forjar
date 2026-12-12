@@ -107,6 +107,17 @@ pub fn score(inputs: &GateInputs) -> GateScore {
     }
 }
 
+/// Credit for a count of bad runs out of runs; the caller passes the flake
+/// count or the UNMEASURED count over the last 50 runs. `None` when `runs`
+/// is 0 or `bad` exceeds `runs` (unmeasured input). Otherwise the floored
+/// percentage of good runs, `(runs - bad) * 100 / runs`, in 0..=100.
+pub fn rate_credit(bad: u32, runs: u32) -> Option<u32> {
+    if runs == 0 || bad > runs {
+        return None;
+    }
+    Some(((runs - bad) as u64 * 100 / runs as u64) as u32)
+}
+
 /// One gate in the record. `score` is `None` when the gate is no longer in the tree.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RecordedGate {

@@ -1,6 +1,8 @@
 //! Tests for the pure gate scorer (forjar#1924 slice 1).
 
-use super::gate_score::{repo_total, score, GateInputs, GateScore, Input, RecordedGate, INPUTS};
+use super::gate_score::{
+    rate_credit, repo_total, score, GateInputs, GateScore, Input, RecordedGate, INPUTS,
+};
 
 fn all(c: Option<u32>) -> GateInputs {
     GateInputs {
@@ -180,4 +182,32 @@ fn out_of_range_score_mixed_with_absent_gate_is_clamped() {
         retired: false,
     };
     assert_eq!(repo_total(&[live(200), absent, live(50)]), 50);
+}
+
+#[test]
+fn rate_credit_is_the_floored_percentage_of_good_runs() {
+    assert_eq!(rate_credit(0, 50), Some(100));
+    assert_eq!(rate_credit(50, 50), Some(0));
+    assert_eq!(rate_credit(1, 50), Some(98));
+    assert_eq!(rate_credit(25, 50), Some(50));
+    assert_eq!(rate_credit(1, 3), Some(66));
+    assert_eq!(rate_credit(u32::MAX, u32::MAX), Some(0));
+    assert_eq!(rate_credit(0, u32::MAX), Some(100));
+}
+
+#[test]
+fn rate_credit_is_none_for_zero_runs_or_bad_above_runs() {
+    assert_eq!(rate_credit(0, 0), None);
+    assert_eq!(rate_credit(51, 50), None);
+}
+
+#[test]
+fn rate_credit_feeds_flake_credit_into_score() {
+    // Flake credit 50; every other input at 100:
+    // 45*100 + 20*100 + 15*50 + 10*100 + 10*100 = 9250, floored /100 = 92.
+    let flake = rate_credit(25, 50);
+    assert_eq!(flake, Some(50));
+    let g = score(&with(all(Some(100)), Input::FlakeCredit, flake));
+    assert_eq!(g.score, 92);
+    assert!(g.not_measured.is_empty());
 }
