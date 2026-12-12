@@ -2,18 +2,9 @@
 
 use crate::core::error::ForjarError;
 
-/// Replaces the one line of `target` equal to `old_line` with `new_line`.
-/// Lines split on `'\n'` (a trailing newline is kept; `\r` belongs to its line).
-/// Matching is exact: no trim, pattern or case folding.
-///
-/// # Errors
-///
-/// Fails when `old_line` is empty or does not match exactly one line.
-pub fn apply_falsifier(
-    target: &str,
-    old_line: &str,
-    new_line: &str,
-) -> Result<String, ForjarError> {
+/// Splits `target` into lines and finds the index of the one line equal to
+/// `old_line`. Fails when `old_line` is empty or matches zero or several lines.
+fn locate<'a>(target: &'a str, old_line: &str) -> Result<(Vec<&'a str>, usize), ForjarError> {
     if old_line.is_empty() {
         return Err(ForjarError::validation("falsifier old line is empty"));
     }
@@ -28,14 +19,45 @@ pub fn apply_falsifier(
         [] => Err(ForjarError::validation(
             "falsifier does not apply: line not found",
         )),
-        [at] => {
-            let mut out = lines;
-            out[*at] = new_line;
-            Ok(out.join("\n"))
-        }
+        [at] => Ok((lines, *at)),
         many => Err(ForjarError::validation(format!(
             "falsifier ambiguous: {} matches",
             many.len()
         ))),
     }
+}
+
+/// Replaces the one line of `target` equal to `old_line` with `new_line`.
+/// Lines split on `'\n'` (a trailing newline is kept; `\r` belongs to its line).
+/// Matching is exact: no trim, pattern or case folding.
+///
+/// # Errors
+///
+/// Fails when `old_line` is empty or does not match exactly one line.
+pub fn apply_falsifier(
+    target: &str,
+    old_line: &str,
+    new_line: &str,
+) -> Result<String, ForjarError> {
+    let (mut lines, at) = locate(target, old_line)?;
+    lines[at] = new_line;
+    Ok(lines.join("\n"))
+}
+
+/// Unified diff of the one line that `apply_falsifier` replaces: a hunk header
+/// naming its 1-based line number, then the `-old` and `+new` lines. An
+/// identical replacement changes nothing, so its diff is empty.
+///
+/// # Errors
+///
+/// Fails exactly when [`apply_falsifier`] does, and then carries no diff text.
+pub fn falsifier_diff(target: &str, old_line: &str, new_line: &str) -> Result<String, ForjarError> {
+    let (_, at) = locate(target, old_line)?;
+    if old_line == new_line {
+        return Ok(String::new());
+    }
+    Ok(format!(
+        "@@ -{n},1 +{n},1 @@\n-{old_line}\n+{new_line}\n",
+        n = at + 1
+    ))
 }
