@@ -192,3 +192,38 @@ fn a_tool_missing_on_either_side_or_with_another_digest_is_stale() {
     });
     assert_eq!(both, bashrs);
 }
+
+fn c4_stale(edit: fn(&mut Current)) -> String {
+    let mut c = current();
+    edit(&mut c);
+    check_c4(Some(&base()), &c).unwrap_err().into_message()
+}
+
+#[test]
+fn check_c4_a_fresh_proof_passes() {
+    assert_eq!(check_c4(Some(&base()), &current()), Ok(()));
+}
+
+#[test]
+fn check_c4_no_proof_is_refused() {
+    let err = check_c4(None, &current()).unwrap_err();
+    assert!(err.message().starts_with("C4: no proof"));
+}
+
+#[test]
+fn check_c4_a_moved_contract_commit_names_the_field() {
+    let msg = c4_stale(|c| c.contract_commit = "c2".into());
+    assert_eq!(msg, "C4: proof is stale: contract_commit changed");
+}
+
+#[test]
+fn check_c4_a_moved_falsifier_target_names_the_field() {
+    let msg = c4_stale(|c| c.falsifier_target_hash = "f2".into());
+    assert_eq!(msg, "C4: proof is stale: falsifier_target_hash changed");
+}
+
+#[test]
+fn check_c4_a_changed_tool_digest_names_the_tool() {
+    let msg = c4_stale(|c| _ = c.tools.insert("bashrs".into(), "zz".into()));
+    assert_eq!(msg, "C4: proof is stale: tool bashrs changed");
+}
