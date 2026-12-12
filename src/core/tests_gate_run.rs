@@ -143,14 +143,45 @@ mod run {
         assert!(dead.is_some(), "{pid} alive");
     }
     #[test]
-    fn pass_script_missing_and_not_executable() {
+    fn pass_script_is_read() {
         let d = tempfile::tempdir().unwrap();
         let r = go(d.path(), "ok.sh", OK, 0o755, Duration::MAX);
         assert_eq!((r.reason, r.verdict.exit_code()), (None, 0), "{r:?}");
+    }
+    #[test]
+    fn script_missing_is_unmeasured() {
+        let d = tempfile::tempdir().unwrap();
         let miss = run_gate("g", &d.path().join("nope.sh"), d.path(), LONG);
         unmeasured_for(&miss, "script-missing");
+    }
+    #[test]
+    fn script_not_executable_is_unmeasured() {
+        let d = tempfile::tempdir().unwrap();
         let nx = go(d.path(), "nx.sh", OK, 0o644, LONG);
         unmeasured_for(&nx, "script-not-executable");
+    }
+    #[test]
+    fn killed_by_signal_is_unmeasured() {
+        let d = tempfile::tempdir().unwrap();
+        let sig = go(d.path(), "sig.sh", KILL, 0o755, LONG);
+        unmeasured_for(&sig, "script-signalled");
+    }
+    #[test]
+    fn changed_input_is_read_on_the_next_run() {
+        // The script reads `input` on every run; the second run must see the new value.
+        let d = tempfile::tempdir().unwrap();
+        let body = format!(
+            "read -r v < input; if [ \"$v\" -le 8000 ]; then echo '{}'; else echo '{}'; exit 1; fi",
+            super::PASS,
+            super::FAIL
+        );
+        std::fs::write(d.path().join("input"), "1\n").unwrap();
+        let first = go(d.path(), "in.sh", &body, 0o755, LONG);
+        assert_eq!(first.verdict.line, super::PASS, "{first:?}");
+        std::fs::write(d.path().join("input"), "9000\n").unwrap();
+        let second = run_gate("g", Path::new("in.sh"), d.path(), LONG);
+        assert_eq!(second.verdict.line, super::FAIL, "{second:?}");
+        assert_eq!(second.verdict.exit_code(), 1);
     }
     #[test]
     fn timeout_kills_the_script() {
