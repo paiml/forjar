@@ -13,6 +13,7 @@ pub mod cron_source;
 pub mod ephemeral;
 pub mod error;
 pub mod executor;
+pub mod gate_proof;
 pub mod gate_run;
 pub mod gate_score;
 pub mod gitenv;
