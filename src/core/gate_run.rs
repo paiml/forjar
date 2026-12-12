@@ -256,13 +256,13 @@ pub fn observe_tool(tool: &str, path: Option<&OsStr>) -> Result<Observed, Forjar
     }
     let (uid, gid) = (geteuid().as_raw(), getegid().as_raw());
     #[cfg(not(target_vendor = "apple"))]
-    let groups = getgroups().map_err(|_| unresolved("groups"))?;
-    #[cfg(not(target_vendor = "apple"))]
-    let groups: Vec<u32> = groups.into_iter().map(|g| g.as_raw()).collect();
-    // Apple targets: nix does not export getgroups there, so the list stays empty and
-    // `may_exec_known` refuses any group other than the egid it cannot verify.
+    let groups: Option<Vec<u32>> = {
+        let groups = getgroups().map_err(|_| unresolved("groups"))?;
+        Some(groups.into_iter().map(|g| g.as_raw()).collect())
+    };
+    // Apple targets: nix does not export getgroups there, so the groups are unknown (`None`).
     #[cfg(target_vendor = "apple")]
-    let groups: Vec<u32> = Vec::new();
+    let groups: Option<Vec<u32>> = None;
     for dir in dirs {
         let file = Path::new(OsStr::from_bytes(dir)).join(tool);
         let Ok(meta) = std::fs::metadata(&file) else {
@@ -275,8 +275,7 @@ pub fn observe_tool(tool: &str, path: Option<&OsStr>) -> Result<Observed, Forjar
             meta.gid(),
             uid,
             gid,
-            &groups,
-            !cfg!(target_vendor = "apple"),
+            groups.as_deref(),
         );
         if !meta.is_file() || !runs {
             return Err(unusable());
@@ -302,23 +301,23 @@ pub fn may_exec(mode: u32, owner: u32, group: u32, euid: u32, egid: u32, groups:
     mode & bits != 0
 }
 
-/// `may_exec` for a caller whose supplementary groups may be unreadable (`groups_known`
-/// false, on Apple targets). A file whose group is not the egid is judged by the group
-/// class only when the caller is a member, which cannot be told here. So it runs only
-/// when the group class and the other class both grant execute.
+/// `may_exec` for a caller whose supplementary groups may be unreadable. `groups` is
+/// `None` when they could not be read (Apple targets) and `Some(list)` when they are known.
+/// With `None`, a file whose group is not the egid is judged by the group class only when
+/// the caller is a member, which cannot be told here. So it runs only when the group class
+/// and the other class both grant execute.
 pub fn may_exec_known(
     mode: u32,
     owner: u32,
     group: u32,
     euid: u32,
     egid: u32,
-    groups: &[u32],
-    groups_known: bool,
+    groups: Option<&[u32]>,
 ) -> bool {
-    if !groups_known && euid != 0 && owner != euid && group != egid {
+    if groups.is_none() && euid != 0 && owner != euid && group != egid {
         return (mode & 0o011) == 0o011;
     }
-    may_exec(mode, owner, group, euid, egid, groups)
+    may_exec(mode, owner, group, euid, egid, groups.unwrap_or(&[]))
 }
 
 /// A pin is 64 lowercase hex characters.
