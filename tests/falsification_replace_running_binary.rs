@@ -126,10 +126,18 @@ fn cargo_provider_replaces_a_running_binary() {
     let bin = cargo_home.join("bin");
     fs::create_dir_all(&bin).expect("cargo bin");
 
+    // The cached build must report the pin it is cached under: the install's
+    // readback refuses a binary whose first `--version` line lacks `toolx 1.0.0`.
+    // `cat --version` cannot, so stage a stub that prints exactly that line.
+    use std::os::unix::fs::PermissionsExt;
+    let stub = dir.join("toolx-stub");
+    fs::write(&stub, "#!/bin/sh\nprintf 'toolx 1.0.0\\n'\n").expect("write stub");
+    fs::set_permissions(&stub, fs::Permissions::from_mode(0o755)).expect("chmod stub");
+
     let cache_key = format!("toolx-1.0.0-{}", arch());
     let cache_bin = dir.join("cache").join(&cache_key).join("bin");
     fs::create_dir_all(&cache_bin).expect("cache bin");
-    fs::copy(NEW_BIN, cache_bin.join("toolx")).expect("stage cache binary");
+    fs::copy(&stub, cache_bin.join("toolx")).expect("stage cache binary");
     fs::write(
         dir.join("cache").join(&cache_key).join(".crates.toml"),
         "[v1]\n\"toolx 1.0.0 (registry+https://github.com/rust-lang/crates.io-index)\" = [\"toolx\"]\n",
@@ -155,7 +163,7 @@ fn cargo_provider_replaces_a_running_binary() {
     );
     assert_eq!(
         size_of(&dest),
-        size_of(Path::new(NEW_BIN)),
+        size_of(&stub),
         "the resource reported success without replacing the binary.\n{}",
         describe(&out)
     );
