@@ -65,12 +65,28 @@ fn gate_comply_index_empty_gate_matching_empty_entry_is_exit_2() {
 
 #[test]
 fn gate_comply_index_whitespace_identities_are_exit_2() {
+    // Blank HEAD trips the HEAD guard first, so it reports HEAD, not the index.
     let r = check_comply_index(Some("  "), "  ", "g1", &gates(&["g1"]));
+    let msg = r.as_ref().unwrap_err().to_string();
+    assert!(msg.contains("HEAD commit is empty"), "{msg}");
+    assert_eq!(index_exit_code(&r), 2);
+    // Blank index with a real HEAD reaches the index guard.
+    let r = check_comply_index(Some("  "), "abc", "g1", &gates(&["g1"]));
     let msg = r.as_ref().unwrap_err().to_string();
     assert!(msg.contains("index absent"), "{msg}");
     assert_eq!(index_exit_code(&r), 2);
     let r = check_comply_index(Some("abc"), "abc", " ", &gates(&[" "]));
     assert!(r.is_err());
+    assert_eq!(index_exit_code(&r), 2);
+}
+
+#[test]
+fn gate_comply_index_blank_gate_id_is_exit_2() {
+    // Gate list is clean, so only the blank-gate guard can name the gate
+    // as blank. Without it this input falls through to "gate absent".
+    let r = check_comply_index(Some("abc"), "abc", "", &gates(&["g1"]));
+    let msg = r.as_ref().unwrap_err().to_string();
+    assert!(msg.contains("gate id is empty or blank"), "{msg}");
     assert_eq!(index_exit_code(&r), 2);
 }
 
