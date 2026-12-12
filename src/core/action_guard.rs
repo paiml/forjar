@@ -38,10 +38,10 @@ pub fn check_committed(generated: &[u8], committed: &[u8]) -> Result<(), Refusal
 ///
 /// A line with no hidden character (see [`is_hidden`]) is a verdict line when its
 /// first whitespace token is `GATE`. A line that has one is a verdict line when
-/// `GATE` appears in either reading, each with the hidden characters deleted: the
-/// line as written, or the line with every complete CSI sequence removed whole
-/// first. Gates fail closed, so a coloured line that only mentions `GATE` is
-/// refused on purpose.
+/// `GATE` appears in one of three readings, each with the hidden characters
+/// deleted: the line as written, or the line with its escape sequences removed
+/// whole (see [`is_verdict_line`]). Gates fail closed, so a coloured line that only
+/// mentions `GATE` is refused on purpose.
 pub fn check_output(stdout: &str) -> Result<(), Refusal> {
     match stdout.lines().find(|line| is_verdict_line(line)) {
         Some(line) => Err(Refusal::VerdictPrinted {
@@ -52,9 +52,21 @@ pub fn check_output(stdout: &str) -> Result<(), Refusal> {
 }
 
 /// Whether `line` is a verdict line. See [`check_output`].
+///
+/// Escape sequences follow ECMA-48. ESC, intermediates 0x20..=0x2f, then one final
+/// 0x30..=0x7e; a final `[` opens a CSI body (parameters 0x30..=0x3f, intermediates,
+/// one final 0x40..=0x7e), and the 8-bit CSI U+009B starts the same body. A final
+/// P X ] ^ _, or the 8-bit U+0090, U+0098, U+009D, U+009E, U+009F, opens a control
+/// string that runs to BEL, to ST (ESC `\` or U+009C), or to the end of the line.
+/// Any other C1 control is one removed character. A CAN, SUB or ESC inside a
+/// sequence ends it before itself. Two readings pass over characters inside a
+/// sequence: every hidden character (the skip reading), and only the C0 controls
+/// (the abort reading). Any other character ends the sequence before itself.
 fn is_verdict_line(line: &str) -> bool {
     if line.chars().any(is_hidden) {
-        visible(line).contains("GATE") || visible(&strip_csi(line)).contains("GATE")
+        visible(line).contains("GATE")
+            || visible(&strip_escapes(line, is_hidden)).contains("GATE")
+            || visible(&strip_escapes(line, |c| c < ' ')).contains("GATE")
     } else {
         line.split_whitespace().next() == Some("GATE")
     }
@@ -65,21 +77,14 @@ fn visible(line: &str) -> String {
     line.chars().filter(|c| !is_hidden(*c)).collect()
 }
 
-/// `line` with every CSI sequence removed whole: ESC `[` or the 8-bit CSI U+009B,
-/// then parameter bytes 0x30..=0x3f, intermediate bytes 0x20..=0x2f, and one final
-/// byte 0x40..=0x7e. A hidden character inside the sequence, or between ESC and `[`,
-/// is skipped and the sequence goes on: a terminal executes a C0 control there and
-/// the sequence continues. ESC, CAN and SUB end the sequence instead, since a
-/// terminal cancels the open sequence on them, and they are read as ordinary input.
-/// A sequence cut off by the end of the line is removed to the end of the line.
-/// Any other character ends the sequence before itself, and it is read as ordinary
-/// input.
-fn strip_csi(line: &str) -> String {
+/// `line` with every escape sequence removed whole, where `skip` names the characters
+/// a sequence may pass over. See [`is_verdict_line`].
+fn strip_escapes(line: &str, skip: fn(char) -> bool) -> String {
     let chars: Vec<char> = line.chars().collect();
     let mut out = String::with_capacity(line.len());
     let mut i = 0;
     while i < chars.len() {
-        match csi_end(&chars, i) {
+        match sequence_end(&chars, i, skip) {
             Some(end) => i = end,
             None => {
                 out.push(chars[i]);
@@ -90,32 +95,48 @@ fn strip_csi(line: &str) -> String {
     out
 }
 
-/// The index just past the CSI sequence that opens at `i`, or `None` if no CSI
-/// opens there. See [`strip_csi`].
-fn csi_end(chars: &[char], i: usize) -> Option<usize> {
-    let body = match chars[i] {
-        '\u{9b}' => i + 1,
-        '\u{1b}' => {
-            let bracket = skip_hidden(chars, i + 1);
-            if chars.get(bracket) != Some(&'[') {
-                return None;
-            }
-            bracket + 1
-        }
+/// The index just past the sequence that opens at `i`, or `None` if none opens there.
+fn sequence_end(chars: &[char], i: usize, skip: fn(char) -> bool) -> Option<usize> {
+    let k = i + 1;
+    Some(match chars[i] {
+        '\u{1b}' => escape_end(chars, k, skip),
+        '\u{9b}' => csi_end(chars, k, skip),
+        '\u{90}' | '\u{98}' | '\u{9d}' | '\u{9e}' | '\u{9f}' => string_end(chars, k),
+        '\u{80}'..='\u{9f}' => k,
         _ => return None,
-    };
-    Some(csi_body_end(chars, body))
+    })
 }
 
-/// The index just past a CSI body that starts at `k`: hidden, parameter and
-/// intermediate characters are skipped, then one final byte is consumed. A
-/// cancelling character or any other character ends the body before itself.
-fn csi_body_end(chars: &[char], mut k: usize) -> usize {
+/// The index just past an escape sequence whose ESC is at `k - 1`: intermediates,
+/// then one final byte. A final `[` opens a CSI body; P X ] ^ _ open a control string.
+fn escape_end(chars: &[char], mut k: usize, skip: fn(char) -> bool) -> usize {
     while let Some(&c) = chars.get(k) {
-        if cancels_csi(c) {
+        if cancels(c) {
             return k;
         }
-        if is_hidden(c) || ('\x20'..='\x3f').contains(&c) {
+        if skip(c) || ('\x20'..='\x2f').contains(&c) {
+            k += 1;
+        } else if ('\x30'..='\x7e').contains(&c) {
+            return match c {
+                '[' => csi_end(chars, k + 1, skip),
+                'P' | 'X' | ']' | '^' | '_' => string_end(chars, k + 1),
+                _ => k + 1,
+            };
+        } else {
+            return k;
+        }
+    }
+    k
+}
+
+/// The index just past a CSI body that starts at `k`: parameter, intermediate and
+/// skipped characters, then one final byte 0x40..=0x7e.
+fn csi_end(chars: &[char], mut k: usize, skip: fn(char) -> bool) -> usize {
+    while let Some(&c) = chars.get(k) {
+        if cancels(c) {
+            return k;
+        }
+        if skip(c) || ('\x20'..='\x3f').contains(&c) {
             k += 1;
         } else if ('\x40'..='\x7e').contains(&c) {
             return k + 1;
@@ -126,17 +147,24 @@ fn csi_body_end(chars: &[char], mut k: usize) -> usize {
     k
 }
 
-/// The first index at or after `k` that is neither hidden nor a cancelling
-/// character. Used to skip the hidden bytes between ESC and `[`.
-fn skip_hidden(chars: &[char], mut k: usize) -> usize {
-    while k < chars.len() && is_hidden(chars[k]) && !cancels_csi(chars[k]) {
-        k += 1;
+/// The index just past a control string that starts at `k`: it runs to BEL, to ST
+/// (ESC `\` or U+009C), or to the end of the line. CAN, SUB and a bare ESC end it
+/// before themselves.
+fn string_end(chars: &[char], mut k: usize) -> usize {
+    while let Some(&c) = chars.get(k) {
+        match c {
+            '\u{7}' | '\u{9c}' => return k + 1,
+            '\u{18}' | '\u{1a}' => return k,
+            '\u{1b}' if chars.get(k + 1) == Some(&'\\') => return k + 2,
+            '\u{1b}' => return k,
+            _ => k += 1,
+        }
     }
     k
 }
 
-/// Whether `c` cancels an open CSI sequence: CAN, SUB and ESC.
-fn cancels_csi(c: char) -> bool {
+/// Whether `c` cancels an open sequence: CAN, SUB and ESC.
+fn cancels(c: char) -> bool {
     matches!(c, '\u{18}' | '\u{1a}' | '\u{1b}')
 }
 

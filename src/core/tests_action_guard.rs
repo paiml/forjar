@@ -469,3 +469,28 @@ fn a_hidden_byte_inside_a_csi_or_before_its_bracket_refuses() {
         assert_eq!(refuses(line), want, "{line:?}");
     }
 }
+
+#[test]
+fn every_escape_form_splitting_the_gate_word_is_refused_unless_cancelled() {
+    // Each row is a prefix and whether `prefix + TAIL` must be refused. ESC 7, ESC ( B
+    // and ESC \ are two-byte or three-byte sequences; ESC ] is an OSC string ended by
+    // BEL; the 8-bit OSC ends at U+009C. A ZWSP inside a CSI ends the CSI before the
+    // ZWSP (the abort reading), leaving `GATE`. A BOM inside a CSI is passed over (the
+    // skip reading). CAN cancels the open CSI, so a terminal prints `GAmTE`, which is
+    // not a verdict: the row pins CAN as a cancel, not a skip.
+    let cases: [(&str, bool); 9] = [
+        ("GA\x1b7TE", true),
+        ("GA\x1b(BTE", true),
+        ("GA\x1b\\TE", true),
+        ("GA\x1b]0;x\x07TE", true),
+        ("GA\u{9d}0;x\u{9c}TE", true),
+        ("GA\x1b[\u{200b}TE", true),
+        ("GA\x1b[\u{feff}0mTE", true),
+        ("GA\x1b[0\x18mTE", false),
+        ("GATE", true),
+    ];
+    for (prefix, want) in cases {
+        let line = format!("{prefix}{TAIL}");
+        assert_eq!(refuses(&line), want, "{line:?}");
+    }
+}
