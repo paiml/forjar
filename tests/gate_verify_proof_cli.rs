@@ -257,6 +257,23 @@ fn audience_that_is_not_the_digest_is_refused() {
     );
 }
 
+/// With no expectation flags the expected repository is empty, so a token that
+/// carries a real repository claim is refused at the repository check.
+#[test]
+fn real_repository_claim_without_flags_is_refused_as_not_the_expected_repository() {
+    let dir = tempfile::tempdir().unwrap();
+    let token = claims_token(&digest(), REPO, WF, REF);
+    let b = fixture(dir.path(), "bundle.json", BUNDLE);
+    let t = fixture(dir.path(), "token.json", &token);
+    let out = verify(&b, Some(&t));
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success(), "{err}");
+    assert!(
+        err.contains("NOT VERIFIED: token repository is not the expected repository"),
+        "{err}"
+    );
+}
+
 #[test]
 fn other_repository_is_refused_as_not_the_expected_repository() {
     let token = claims_token(&digest(), "other/repo", WF, REF);
