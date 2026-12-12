@@ -282,3 +282,52 @@ fn check_tool_set_the_first_measured_gap_wins() {
 fn check_tool_set_extra_digests_are_allowed() {
     assert_eq!(tool_gap(&["forjar", "bashrs", "pv", "zz"], &[]), None);
 }
+
+/// The refusal message for `bundle` checked against `expected`, or `None` when it is accepted.
+/// The digest is the bundle's own unless `digest` overrides it.
+fn bundle_gap(gate: &str, expected: &str, digest: Option<&str>) -> Option<String> {
+    let bundle = Bundle {
+        gate: gate.into(),
+        ..base()
+    };
+    let own = bundle.digest();
+    check_bundle_digest(&bundle, digest.unwrap_or(own.as_str()), expected)
+        .err()
+        .map(|e| e.into_message())
+}
+
+#[test]
+fn bundle_for_the_expected_gate_with_its_digest_is_accepted() {
+    assert_eq!(bundle_gap("g", "g", None), None);
+}
+
+#[test]
+fn bundle_for_another_gate_is_refused_even_when_self_consistent() {
+    let msg = bundle_gap("g2", "g1", None).unwrap();
+    assert!(msg.contains("g2") && msg.contains("g1"), "{msg}");
+}
+
+#[test]
+fn bundle_with_an_empty_gate_id_is_refused() {
+    let msg = bundle_gap("", "g", None).unwrap();
+    assert!(msg.contains("empty"), "{msg}");
+}
+
+#[test]
+fn an_empty_expected_gate_id_is_refused() {
+    let msg = bundle_gap("g", "", None).unwrap();
+    assert!(msg.contains("empty"), "{msg}");
+}
+
+#[test]
+fn gate_ids_differing_in_case_or_whitespace_are_refused() {
+    for gate in ["G", "g ", " g"] {
+        let msg = bundle_gap(gate, "g", None).unwrap();
+        assert!(msg.contains(gate), "{msg}");
+    }
+}
+
+#[test]
+fn a_wrong_digest_is_refused_for_the_matching_gate() {
+    assert!(bundle_gap("g", "g", Some("0")).is_some());
+}
