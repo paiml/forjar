@@ -55,6 +55,17 @@ cargo build --release >&2
 # `cargo metadata` still fails the script under pipefail), then take the quoted
 # value of the "target_directory" key from the captured text.
 meta="$(cargo metadata --format-version 1 --no-deps)"
+# #2017: the regex below takes the FIRST match anywhere in the text, and a
+# nested key of the same name can come before the top-level one. Count the
+# key: more than one occurrence and the top-level one cannot be told apart,
+# so refuse rather than guess.
+key='"target_directory"'
+stripped="${meta//"$key"/}"
+occurrences=$(( (${#meta} - ${#stripped}) / ${#key} ))
+if [ "$occurrences" -gt 1 ]; then
+  echo "\"target_directory\" appears ${occurrences} times in cargo metadata; refusing to guess which one is top-level" >&2
+  exit 1
+fi
 target_re='"target_directory"[[:space:]]*:[[:space:]]*"([^"]*)"'
 target=""
 if [[ "$meta" =~ $target_re ]]; then
