@@ -111,6 +111,13 @@ fn tree_with_only_cargo_config_and_no_toolchain_file_is_refused() {
 }
 
 #[test]
+fn tree_with_a_file_named_dot_cargo_is_refused_by_name() {
+    let dir = stripped_copy();
+    std::fs::write(dir.path().join(".cargo"), "x").expect("write");
+    assert_refused_by_name(dir.path(), "regular file named .cargo");
+}
+
+#[test]
 fn toolchain_pins_pass_in_build_copy_without_rust_toolchain_toml() {
     let dir = stripped_copy();
     assert!(!dir.path().join("rust-toolchain.toml").exists());
