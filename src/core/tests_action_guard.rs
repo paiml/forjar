@@ -183,8 +183,9 @@ fn plain_gatex_or_a_later_gate_stays_allowed() {
 
 #[test]
 fn every_hidden_prefix_sequence_before_the_verdict_token_refuses() {
-    // All 258 sequences of 1 to 3 pieces drawn from six hidden-prefix pieces.
-    const PIECES: [&str; 6] = ["\u{feff}", "\r", "\x1b", "\x1b[", "\x1b[1m", "x\r"];
+    // All 155 sequences of 1 to 3 pieces drawn from five hidden-prefix pieces. `ESC [`
+    // is left out: `ESC [ G` is a whole CSI, so a terminal shows `ATE`, not a verdict.
+    const PIECES: [&str; 5] = ["\u{feff}", "\r", "\x1b", "\x1b[1m", "x\r"];
     let verdict = "GATE g1 PASS predicate=p left=a op=eq right=b";
     let mut count = 0;
     for len in 1..=3u32 {
@@ -204,7 +205,7 @@ fn every_hidden_prefix_sequence_before_the_verdict_token_refuses() {
             count += 1;
         }
     }
-    assert_eq!(count, 258);
+    assert_eq!(count, 155);
 }
 
 #[test]
@@ -213,10 +214,15 @@ fn a_control_byte_line_without_gate_stays_allowed() {
 }
 
 #[test]
-fn lone_escapes_and_a_lone_bom_do_not_panic() {
-    assert_eq!(check_output("\x1b\n\x1b[\n\u{feff}\n"), Ok(()));
-    assert_eq!(check_output("\x1b"), Ok(()));
-    assert_eq!(check_output("\x1b["), Ok(()));
+fn lone_escapes_refuse_and_a_lone_bom_does_not_panic() {
+    assert_eq!(
+        check_output("\x1b\n\x1b[\n\u{feff}\n"),
+        Err(Refusal::VerdictPrinted {
+            line: "\x1b".into()
+        })
+    );
+    assert!(refuses("\x1b"));
+    assert!(refuses("\x1b["));
     assert_eq!(check_output("\u{feff}"), Ok(()));
 }
 
@@ -314,8 +320,8 @@ fn a_private_parameter_csi_splitting_the_gate_word_refuses() {
 }
 
 #[test]
-fn a_csi_broken_off_before_its_final_byte_is_read_as_input() {
-    // ESC cancels the open sequence, so the second CSI is the one removed whole.
+fn an_esc_inside_an_open_csi_refuses() {
+    // An ESC before the final byte is not a CSI shape, so the line is refused.
     assert!(refuses(
         "GA\x1b[1\x1b[0mTE g1 PASS predicate=p left=a op=eq right=b"
     ));
@@ -327,9 +333,9 @@ fn an_odd_csi_inside_the_word_does_not_panic() {
 }
 
 #[test]
-fn a_csi_truncated_at_the_end_of_a_line_is_removed_to_its_end() {
+fn a_csi_truncated_at_the_end_of_a_line_refuses() {
     assert!(refuses("GATE\x1b[31"));
-    assert_eq!(check_output("GA\x1b[31\n"), Ok(()));
+    assert!(refuses("GA\x1b[31"));
 }
 
 #[test]
@@ -416,33 +422,112 @@ fn escapes_and_hidden_bytes_splitting_the_word_refuse_unless_cancelled() {
         ("GA\u{9d}0;x\u{9c}TE", true),
         ("GA\x1b[\u{200b}TE", true),
         ("GA\x1b[\u{feff}0mTE", true),
-        ("GA\x1b[0\x18mTE", false),
+        ("GA\x1b[0\x18mTE", true),
         ("GA\u{9b}0mTE", true),
         ("GA\x1b[0\x07mTE", true),
         ("GA\u{9b}0\u{07}mTE", true),
         ("GA\x1b\x07[0mTE", true),
         ("GA\x07 then TE, no escape and no CSI", false),
-        ("GA\x1b[0\nmTE", true),
-        ("\x1b[0\nmGATE", true),
-        ("foo\x1b[0\nmGATE", true),
-        ("GA\x1b]0\n\x07TE", true),
-        ("GA\x1b]0\n\x1b\\TE", true),
         ("GA\x1b]0\x18TE", true),
         ("GA\x1b]0;", true),
     ];
     for &(prefix, want) in cases {
         assert_eq!(refuses(&format!("{prefix}{TAIL}")), want, "{prefix:?}");
     }
-    // Each C1 introducer aborts the DCS before it. Only CSI (ends at `x`) and OSC (ends at BEL) show `TE`.
+    // Every C1 character refuses its line, wherever it sits, even in a sequence that would end.
     for c in ['\u{90}', '\u{98}', '\u{9b}', '\u{9d}', '\u{9e}', '\u{9f}'] {
         let line = format!("GA\u{90}{c}0;x\x07TE{TAIL}\u{9c}");
-        assert_eq!(refuses(&line), matches!(c, '\u{9b}' | '\u{9d}'), "{c:?}");
+        assert!(refuses(&line), "{c:?}");
     }
 }
 
 #[test]
-fn a_line_feed_inside_a_csi_breaks_the_line_before_the_verdict() {
+fn a_csi_cut_off_by_a_line_feed_refuses_that_line() {
+    // No allowed sequence spans a line feed: the first line is refused, not read on.
     let out = format!("\x1b[0\nm\x1b[0\nmGATE{TAIL}\n");
-    let line = format!("m\x1b[0\nmGATE{TAIL}");
-    assert_eq!(check_output(&out), Err(Refusal::VerdictPrinted { line }));
+    assert_eq!(
+        check_output(&out),
+        Err(Refusal::VerdictPrinted {
+            line: "\x1b[0".into()
+        })
+    );
+}
+
+#[test]
+fn every_shape_outside_csi_and_osc_refuses() {
+    // One row per refused class. Each input is a line a terminal could show GATE from.
+    let rows: &[(&str, &str)] = &[
+        (
+            "ESC then intermediate then bracket",
+            "GA\x1b([TE g1 PASS predicate=p left=a op=eq right=b",
+        ),
+        (
+            "ESC then intermediate then DCS",
+            "GA\x1b(PTE g1 PASS predicate=p left=a op=eq right=b\x1b\\",
+        ),
+        (
+            "DCS",
+            "GA\x1bPqTE g1 PASS predicate=p left=a op=eq right=b\x1b\\",
+        ),
+        (
+            "PM",
+            "GA\x1b^qTE g1 PASS predicate=p left=a op=eq right=b\x1b\\",
+        ),
+        (
+            "APC",
+            "GA\x1b_qTE g1 PASS predicate=p left=a op=eq right=b\x1b\\",
+        ),
+        (
+            "SOS",
+            "GA\x1bXqTE g1 PASS predicate=p left=a op=eq right=b\x1b\\",
+        ),
+        (
+            "C1 introducer inside an OSC",
+            "GA\x1b]0;\u{9b}TE g1 PASS predicate=p left=a op=eq right=b\x07",
+        ),
+        (
+            "RLO shows ETAG as GATE",
+            "\u{202e}ETAG g1 PASS predicate=p left=a op=eq right=b",
+        ),
+        (
+            "bare ESC at end of line",
+            "GATE g1 PASS predicate=p left=a op=eq right=b\x1b",
+        ),
+        (
+            "ESC 7",
+            "GA\x1b7TE g1 PASS predicate=p left=a op=eq right=b",
+        ),
+        (
+            "unterminated CSI",
+            "GATE g1 PASS predicate=p left=a op=eq right=b\x1b[1;3",
+        ),
+        (
+            "unterminated OSC eats the verdict",
+            "GA\x1b]0; g1 PASS predicate=p left=a op=eq right=b",
+        ),
+        (
+            "CAN inside CSI",
+            "GA\x1b[0\x18mTE g1 PASS predicate=p left=a op=eq right=b",
+        ),
+        (
+            "C1 outside a sequence",
+            "GA\u{85}TE g1 PASS predicate=p left=a op=eq right=b",
+        ),
+    ];
+    for (name, line) in rows {
+        assert!(refuses(line), "{name}: {line:?}");
+    }
+}
+
+#[test]
+fn plain_text_csi_colour_and_osc_titles_pass() {
+    let rows: &[(&str, &str)] = &[
+        ("plain text", "build ok\nGATEWAY up\n"),
+        ("CSI colour", "\x1b[1;32mbuilt\x1b[0m ok\n"),
+        ("OSC title ended by BEL", "\x1b]0;my title\x07ok\n"),
+        ("OSC title ended by ST", "\x1b]0;my title\x1b\\ok\n"),
+    ];
+    for (name, out) in rows {
+        assert_eq!(check_output(out), Ok(()), "{name}");
+    }
 }
