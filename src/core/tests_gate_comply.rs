@@ -1,6 +1,8 @@
 //! Tests for `gate comply`, slice 1 (forjar#1901): rule C1 and the exit code.
 
-use super::gate_comply::{check_c1, check_c1_all, check_c2, check_c5, exit_code};
+use super::gate_comply::{
+    check_c1, check_c1_all, check_c2, check_c5, exit_code, report, report_exit_code, Outcome, Row,
+};
 use crate::core::types::{ForjarConfig, Resource};
 
 fn res(yaml: &str) -> Resource {
@@ -173,6 +175,46 @@ fn check_c1_all_with_one_passing_gate_exits_0() {
     let cfg = config("{g: {type: gate, contract: c.yaml, script: s.sh}}");
     let rs: Vec<_> = check_c1_all(&cfg).into_iter().map(|(_, r)| r).collect();
     assert_eq!(exit_code(&rs), 0);
+}
+
+#[test]
+fn report_adds_a_c2_row_beside_each_gates_c1_row_and_c2_is_never_a_pass() {
+    let cfg = config(
+        "{g1: {type: gate, contract: c.yaml, script: s.sh}, g2: {type: gate, script: s.sh}}",
+    );
+    let rows = report(&cfg, None).unwrap();
+    let shape: Vec<(&str, &str)> = rows.iter().map(|r| (r.gate.as_str(), r.rule)).collect();
+    assert_eq!(
+        shape,
+        vec![("g1", "C1"), ("g1", "C2"), ("g2", "C1"), ("g2", "C2")]
+    );
+    for r in rows.iter().filter(|r| r.rule == "C2") {
+        assert!(
+            matches!(&r.outcome, Outcome::NotMeasured(why) if why.contains("no fresh-generation source")),
+            "{r:?}"
+        );
+    }
+}
+
+#[test]
+fn a_gate_that_passes_c1_is_not_a_pass_overall() {
+    let cfg = config("{g: {type: gate, contract: c.yaml, script: s.sh}}");
+    let rows = report(&cfg, Some("g")).unwrap();
+    assert_eq!(rows[0].outcome, Outcome::Pass);
+    assert_eq!(report_exit_code(&rows), 2);
+}
+
+#[test]
+fn a_measured_fail_beats_an_unmeasured_row_and_exits_1() {
+    let row = |rule, outcome| Row {
+        gate: "g".to_string(),
+        rule,
+        outcome,
+    };
+    let fail = row("C1", Outcome::Fail("no contract".to_string()));
+    let unmeasured = row("C2", Outcome::NotMeasured("no generator"));
+    assert_eq!(report_exit_code(&[unmeasured.clone(), fail]), 1);
+    assert_eq!(report_exit_code(&[unmeasured]), 2);
 }
 
 #[test]
