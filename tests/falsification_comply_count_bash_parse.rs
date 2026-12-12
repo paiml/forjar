@@ -11,6 +11,11 @@ const SCRIPT: &str = include_str!("../scripts/ratchets/comply-count.sh");
 
 /// Runs the script for `id` in a temp repo root whose `pmat` prints `json`.
 fn run(json: &str, id: &str) -> (i32, String, String) {
+    run_with_env(json, id, &[])
+}
+
+/// As `run`, with `env` set on top of the helper's own environment.
+fn run_with_env(json: &str, id: &str, env: &[(&str, &str)]) -> (i32, String, String) {
     let dir = tempfile::tempdir().expect("tempdir");
     let root = dir.path();
     let ratchets = root.join("scripts/ratchets");
@@ -34,7 +39,8 @@ fn run(json: &str, id: &str) -> (i32, String, String) {
         .current_dir(root)
         .env("PATH", path)
         .env("COMPLY_JSON", json)
-        .env_remove("COMPLY_COUNT_ACTIVE");
+        .env_remove("COMPLY_COUNT_ACTIVE")
+        .envs(env.iter().copied());
     let out = cmd.output().expect("run comply-count");
     let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
     let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
@@ -98,6 +104,14 @@ fn a_fifteen_digit_count_is_printed_as_written() {
         (0, "999999999999999\n"),
         "stderr: {err}"
     );
+}
+
+#[test]
+fn a_fullwidth_digit_count_is_refused_under_a_utf8_locale() {
+    let json = r#"{"checks":[{"name":"CB-2110: x","status":"fail","message":"４４ findings"}]}"#;
+    let (code, out, err) = run_with_env(json, "CB-2110", &[("LC_ALL", "en_US.UTF-8")]);
+    assert_eq!((code, out.as_str()), (1, ""), "stderr: {err}");
+    assert!(err.contains("no finding count"), "stderr: {err}");
 }
 
 #[test]

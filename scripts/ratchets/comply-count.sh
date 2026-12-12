@@ -12,6 +12,9 @@
 # number can tell them apart. A rotted check id would print 0 and read as
 # perfection, so an id the roster does not carry is a FAILED measurement.
 set -euo pipefail
+# The digit range in the finding-count regex must be ASCII: under a UTF-8 locale
+# [0-9] matches fullwidth or Arabic-Indic digits, and those are not counts.
+export LC_ALL=C
 
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 
