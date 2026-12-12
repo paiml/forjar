@@ -134,10 +134,11 @@ fn absent_toolchain_file_still_checks_msrv_and_lockfile() {
     msrv.rust_msrv = "1.70.0".into();
     let mut lock = ToolchainPins::workspace_defaults();
     lock.crate_pins[0].version = "0.0.1".into();
-    for pins in [msrv, lock] {
+    for (pins, want) in [(msrv, "rust-version"), (lock, "pinned")] {
         let dir = stripped_copy();
-        let err = verify_repo_pins(dir.path(), &pins).expect_err("must not skip msrv/lockfile");
+        let err = verify_checkout_pins(dir.path(), &pins).expect_err("must not skip msrv/lockfile");
         assert_eq!(err.class(), ErrorClass::Validation, "{err:?}");
+        assert!(err.message().contains(want), "{err:?}");
     }
 }
 
