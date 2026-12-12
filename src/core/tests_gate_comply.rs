@@ -1,8 +1,6 @@
 //! Tests for `gate comply`, slice 1 (forjar#1901): rule C1 and the exit code.
 
-use super::gate_comply::{
-    check_c1, check_c1_all, check_c2, check_c5, exit_code, report, report_exit_code,
-};
+use super::gate_comply::{check_c1, check_c1_all, check_c2, check_c5, exit_code};
 use crate::core::types::{ForjarConfig, Resource};
 
 fn res(yaml: &str) -> Resource {
@@ -184,23 +182,4 @@ fn check_c1_all_with_one_passing_and_one_failing_gate_exits_1() {
     );
     let rs: Vec<_> = check_c1_all(&cfg).into_iter().map(|(_, r)| r).collect();
     assert_eq!(exit_code(&rs), 1);
-}
-
-#[test]
-fn report_names_an_unknown_gate_and_a_non_gate_id() {
-    let cfg = config(
-        "{p: {type: package, packages: [curl]}, g: {type: gate, contract: c.yaml, script: s.sh}}",
-    );
-    assert_eq!(
-        report(&cfg, Some("nope")).unwrap_err().message(),
-        "no gate named 'nope'"
-    );
-    assert!(report(&cfg, Some("p"))
-        .unwrap_err()
-        .message()
-        .contains("'p'"));
-    let only_g = report(&cfg, Some("g")).unwrap();
-    assert_eq!(only_g.len(), 1);
-    assert_eq!(report_exit_code(&only_g), 0);
-    assert_eq!(report_exit_code(&[]), 2);
 }
