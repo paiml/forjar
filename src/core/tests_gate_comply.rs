@@ -1,6 +1,6 @@
 //! Tests for `gate comply`, slice 1 (forjar#1901): rule C1 and the exit code.
 
-use super::gate_comply::{check_c1, check_c2, check_c5, exit_code};
+use super::gate_comply::{check_c1, check_c1_all, check_c2, check_c5, exit_code};
 use crate::core::types::{ForjarConfig, Resource};
 
 fn res(yaml: &str) -> Resource {
@@ -131,4 +131,55 @@ fn c2_fails_when_the_committed_script_is_absent() {
         check_c2(None, "a\n").unwrap_err().to_string(),
         "C2: committed script is absent"
     );
+}
+
+#[test]
+fn check_c1_all_maps_c1_over_each_gate_in_file_order_and_skips_the_rest() {
+    let cfg = config(
+        "{g1: {type: gate, contract: c.yaml, script: s.sh}, p: {type: package, packages: [curl]}, g2: {type: gate, script: s.sh}}",
+    );
+    assert_eq!(
+        check_c1_all(&cfg),
+        vec![
+            ("g1".to_string(), Ok(())),
+            (
+                "g2".to_string(),
+                Err("no contract; name exactly one contract file")
+            ),
+        ]
+    );
+}
+
+#[test]
+fn check_c1_all_reports_a_contract_list_as_that_gates_error() {
+    let cfg = config("{g: {type: gate, contract: [a.yaml, b.yaml], script: s.sh}}");
+    assert_eq!(
+        check_c1_all(&cfg),
+        vec![("g".to_string(), Err("contract is a list; name exactly one"))]
+    );
+}
+
+#[test]
+fn check_c1_all_on_a_config_with_no_gate_is_empty_and_exits_2() {
+    let cfg = config("{p: {type: package, packages: [curl]}}");
+    let results = check_c1_all(&cfg);
+    assert!(results.is_empty());
+    let rs: Vec<_> = results.iter().map(|(_, r)| *r).collect();
+    assert_eq!(exit_code(&rs), 2);
+}
+
+#[test]
+fn check_c1_all_with_one_passing_gate_exits_0() {
+    let cfg = config("{g: {type: gate, contract: c.yaml, script: s.sh}}");
+    let rs: Vec<_> = check_c1_all(&cfg).into_iter().map(|(_, r)| r).collect();
+    assert_eq!(exit_code(&rs), 0);
+}
+
+#[test]
+fn check_c1_all_with_one_passing_and_one_failing_gate_exits_1() {
+    let cfg = config(
+        "{g1: {type: gate, contract: c.yaml, script: s.sh}, g2: {type: gate, script: s.sh}}",
+    );
+    let rs: Vec<_> = check_c1_all(&cfg).into_iter().map(|(_, r)| r).collect();
+    assert_eq!(exit_code(&rs), 1);
 }
