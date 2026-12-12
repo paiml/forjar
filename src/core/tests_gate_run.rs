@@ -120,6 +120,105 @@ fn params_unsupported_is_unmeasured_only_when_params_are_present() {
     assert!(params_unsupported("g", false).is_none());
 }
 
+mod pin {
+    use super::super::gate_run::{observe_tool, pin_check};
+    use crate::core::error::ForjarError;
+    use std::ffi::OsStr;
+    use std::os::unix::fs::PermissionsExt;
+    use std::path::{Path, PathBuf};
+
+    const BYTES: &[u8] = b"pinned bytes";
+
+    /// Writes `BYTES` as `name` with `mode`; returns its path.
+    fn file(dir: &Path, name: &str, mode: u32) -> PathBuf {
+        let p = dir.join(name);
+        std::fs::write(&p, BYTES).unwrap();
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(mode)).unwrap();
+        p
+    }
+
+    #[test]
+    fn matching_digest_passes_and_the_lookup_returns_the_absolute_file() {
+        let d = tempfile::tempdir().unwrap();
+        let want = file(d.path(), "tool", 0o755);
+        let seen = observe_tool("tool", Some(d.path().as_os_str())).expect("found");
+        assert_eq!((&seen.path, seen.path.is_absolute()), (&want, true));
+        let pinned = blake3::hash(BYTES).to_hex().to_string();
+        assert!(pin_check("g", "tool", &pinned, Ok(&seen.digest)).is_none());
+    }
+
+    #[test]
+    fn a_pin_that_differs_is_malformed_or_unobservable_and_is_unmeasured() {
+        let (p, seen) = ("a".repeat(64), "a".repeat(63) + "b");
+        let r = pin_check("g", "bashrs", &p, Ok(&seen)).expect("a verdict");
+        assert_eq!(r.reason, Some("tool-digest-mismatch"));
+        assert!(r.verdict.line.contains(&format!("bashrs:{p}:{seen}")));
+        for bad in [String::new(), "a".repeat(63), "A".repeat(64)] {
+            let r = pin_check("g", "bashrs", &bad, Ok(&seen)).expect("a verdict");
+            assert_eq!(r.reason, Some("pin-malformed"), "{bad:?}");
+        }
+        let why = ForjarError::validation("tool-not-found:bashrs");
+        let r = pin_check("g", "bashrs", &p, Err(&why)).expect("a verdict");
+        let want = "GATE g UNMEASURED reason=tool-unobservable:tool-not-found:bashrs step=-";
+        assert_eq!(r.verdict.line, want);
+    }
+
+    #[test]
+    fn every_refusal_names_the_tool_and_what_refused_it() {
+        let (d, e) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        file(d.path(), "locked", 0o600);
+        file(e.path(), "locked", 0o755);
+        std::fs::create_dir(d.path().join("bin")).unwrap();
+        file(&d.path().join("bin"), "tool", 0o755); // `bin/tool` exists, yet is refused
+        let both = std::env::join_paths([d.path(), e.path()]).unwrap();
+        let (one, both) = (d.path().to_str().unwrap(), both.to_str().unwrap());
+        for (tool, path, want) in [
+            ("bin/tool", Some(one), "tool-unsearchable:bin/tool"),
+            ("", Some(one), "tool-unsearchable:"),
+            (".", Some(one), "tool-unsearchable:."),
+            ("..", Some(one), "tool-unsearchable:.."),
+            ("sh", None, "path-unresolvable:sh:unset"),
+            ("sh", Some(""), "path-unresolvable:sh:empty"),
+            ("sh", Some(":/usr/bin"), "path-unresolvable:sh:empty"),
+            ("sh", Some("/usr/bin:"), "path-unresolvable:sh:empty"),
+            ("sh", Some("bin:/usr/bin"), "path-unresolvable:sh:bin"),
+            ("sh", Some("/usr/bin:./bin"), "path-unresolvable:sh:./bin"),
+            ("nope", Some(one), "tool-not-found:nope"),
+            ("locked", Some(one), "tool-unusable:locked"),
+            // The first entry holds an unrunnable file: the lookup stops there.
+            ("locked", Some(both), "tool-unusable:locked"),
+        ] {
+            let got = observe_tool(tool, path.map(OsStr::new)).map_err(ForjarError::into_message);
+            assert_eq!(got, Err(want.to_string()), "{tool} {path:?}");
+        }
+    }
+
+    #[test]
+    fn may_exec_table() {
+        use super::super::gate_run::may_exec;
+        // mode, file uid, file gid, euid, egid, supplementary groups, runs
+        type Row = (u32, u32, u32, u32, u32, &'static [u32], bool);
+        let rows: [Row; 9] = [
+            (0o100, 1000, 0, 1000, 1000, &[], true),  // owner x
+            (0o010, 1000, 0, 1000, 1000, &[], false), // owner match: group bits do not apply
+            (0o010, 0, 1000, 1000, 1000, &[], true),  // group x via egid
+            (0o010, 0, 27, 1000, 1000, &[27], true),  // group x via a supplementary gid
+            (0o705, 0, 27, 1000, 1000, &[27], false), // group class wins: its bits are 0
+            (0o001, 0, 0, 1000, 1000, &[], true),     // other x
+            (0o644, 1000, 1000, 0, 0, &[], false),    // root, no x bit
+            (0o001, 1000, 1000, 0, 0, &[], true),     // root, any x bit
+            (0o005, 1000, 0, 1000, 1000, &[], false), // owner match: other bits do not apply
+        ];
+        for (mode, owner, group, euid, egid, sup, runs) in rows {
+            let got = may_exec(mode, owner, group, euid, egid, sup);
+            assert_eq!(
+                got, runs,
+                "{mode:o} {owner}:{group} euid={euid} groups={sup:?}"
+            );
+        }
+    }
+}
+
 mod run {
     use super::super::gate_run::{run_gate, GateRun};
     use std::os::unix::fs::PermissionsExt;

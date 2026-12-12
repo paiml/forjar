@@ -142,7 +142,7 @@ ureq = { version = "3.4", features = ["platform-verifier"] }
 # #992: the timeout path signals a process group by syscall (killpg), not through an
 # external `kill` binary. `unsafe` is forbidden here, so the safe wrapper is used.
 [target.'cfg(unix)'.dependencies]
-nix = { version = "0.31", default-features = false, features = ["signal"] }
+nix = { version = "0.31", default-features = false, features = ["signal", "user"] }
 
 [build-dependencies]
 forjar-contracts = { path = "crates/forjar-contracts", version = "=0.31.3" }

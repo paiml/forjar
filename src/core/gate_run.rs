@@ -3,9 +3,12 @@
 //! Fail closed: everything except a well-formed verdict line that agrees with
 //! the exit code is UNMEASURED. A gate that could not decide never reads as PASS.
 
-use std::path::Path;
+use std::ffi::OsStr;
+use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdout, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
+
+use crate::core::error::ForjarError;
 
 /// The three verdicts; the exit code of `forjar` follows `exit_code`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -220,4 +223,96 @@ pub fn run_timeout(step_timeouts_s: &[u64]) -> Duration {
 /// A gate whose spec carries params cannot run yet: its verdict is UNMEASURED.
 pub fn params_unsupported(id: &str, has_params: bool) -> Option<GateRun> {
     has_params.then(|| forjar_unmeasured(id, "params-unsupported"))
+}
+
+/// The file the shell runs (absolute: the runner spawns it) and its lowercase BLAKE3 hex.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Observed {
+    pub path: PathBuf,
+    pub digest: String,
+}
+
+/// Resolve `tool` on `path` as the shell does and digest the file found. Refusals are
+/// errors, never a fall-through: a name the shell does not PATH-search (empty, `.`, `..`,
+/// `/`), PATH unset, a bad entry, a file the euid cannot run, unreadable bytes.
+pub fn observe_tool(tool: &str, path: Option<&OsStr>) -> Result<Observed, ForjarError> {
+    use nix::unistd::{getegid, geteuid, getgroups};
+    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::fs::MetadataExt;
+    if matches!(tool, "" | "." | "..") || tool.contains('/') {
+        return Err(ForjarError::validation(format!("tool-unsearchable:{tool}")));
+    }
+    let unresolved = |why: &str| ForjarError::validation(format!("path-unresolvable:{tool}:{why}"));
+    let Some(path) = path else {
+        return Err(unresolved("unset"));
+    };
+    let dirs: Vec<&[u8]> = path.as_bytes().split(|&b| b == b':').collect();
+    if let Some(bad) = dirs.iter().find(|d| d.first() != Some(&b'/')) {
+        let entry = String::from_utf8_lossy(bad);
+        let shown: &str = if entry.is_empty() { "empty" } else { &entry };
+        return Err(unresolved(shown));
+    }
+    let (uid, gid) = (geteuid().as_raw(), getegid().as_raw());
+    let groups = getgroups().map_err(|_| unresolved("groups"))?;
+    let groups: Vec<u32> = groups.into_iter().map(|g| g.as_raw()).collect();
+    for dir in dirs {
+        let file = Path::new(OsStr::from_bytes(dir)).join(tool);
+        let Ok(meta) = std::fs::metadata(&file) else {
+            continue;
+        };
+        let unusable = || ForjarError::validation(format!("tool-unusable:{tool}"));
+        let runs = may_exec(meta.mode(), meta.uid(), meta.gid(), uid, gid, &groups);
+        if !meta.is_file() || !runs {
+            return Err(unusable());
+        }
+        let bytes = std::fs::read(&file).map_err(|_| unusable())?;
+        let digest = blake3::hash(&bytes).to_hex().to_string();
+        return Ok(Observed { path: file, digest });
+    }
+    Err(ForjarError::validation(format!("tool-not-found:{tool}")))
+}
+
+/// Root: any execute bit. Else the owner, group (egid or a supplementary gid) or other class.
+pub fn may_exec(mode: u32, owner: u32, group: u32, euid: u32, egid: u32, groups: &[u32]) -> bool {
+    let bits = if euid == 0 {
+        0o111
+    } else if owner == euid {
+        0o100
+    } else if group == egid || groups.contains(&group) {
+        0o010
+    } else {
+        0o001
+    };
+    mode & bits != 0
+}
+
+/// A pin is 64 lowercase hex characters.
+fn is_pin(pin: &str) -> bool {
+    pin.len() == 64 && pin.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// Pin comparison before a gate script runs (forjar#2041). `None`: the digest is
+/// pinned and the script may run. `Some`: UNMEASURED; the script must not start.
+/// A refused lookup (`observe_tool`'s error) is UNMEASURED too.
+pub fn pin_check(
+    id: &str,
+    tool: &str,
+    expected: &str,
+    observed: Result<&str, &ForjarError>,
+) -> Option<GateRun> {
+    let refuse = |reason: &'static str, detail: String| GateRun {
+        verdict: Verdict::unmeasured(id, &format!("{reason}:{detail}")),
+        reason: Some(reason),
+    };
+    if !is_pin(expected) {
+        return Some(refuse("pin-malformed", tool.to_string()));
+    }
+    match observed {
+        Ok(seen) if seen.eq_ignore_ascii_case(expected) => None,
+        Ok(seen) => Some(refuse(
+            "tool-digest-mismatch",
+            format!("{tool}:{expected}:{seen}"),
+        )),
+        Err(why) => Some(refuse("tool-unobservable", why.message().to_string())),
+    }
 }
