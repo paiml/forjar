@@ -100,6 +100,8 @@ fn a_first_read_unmeasured_then_valid_is_not_reported_met() {
     let (log, ok, json) = run_reaper(&script, &dfdir);
     assert!(!ok, "an unmeasured start must exit non-zero: {log}");
     assert!(log.contains("byte budget NOT MEASURED"), "{log}");
+    assert!(log.contains("FAILED: byte budget NOT MEASURED"), "{log}");
+    assert!(!log.contains("still"), "{log}");
     assert!(dead.exists(), "must delete nothing: {log}");
     assert_eq!(json["target_met"], 0, "{json}");
     assert_eq!(json["tier"], "unmeasured", "{json}");

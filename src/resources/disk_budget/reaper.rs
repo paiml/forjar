@@ -323,7 +323,7 @@ else FB_TIER=ok
 fi
 
 # A triggered pass that reclaimed nothing is the inertness signature (not for an unmeasured one).
-if fb_bytes_unm || [ "$FB_HALT" = "1" ]; then
+if fb_bytes_unm || [ "$FB_HALT" = "1" ] || [ "$FB_UNMEASURED" = "1" ]; then
   FB_HEALTH=unmeasured
 elif [ "$FB_TRIGGERED" = "1" ] && [ "$FB_RECLAIMED" -eq 0 ]; then
   FB_HEALTH=inert
@@ -358,7 +358,7 @@ fb_log "complete: ${{FB_USED_PCT}}% used, ${{FB_FREE_GB}}G free, unmeasured=$FB_
 # would make `sh /usr/local/sbin/forjar-disk-budget-*.sh` exit 1 on every
 # healthy-but-over-watermark machine an operator inspected.
 if [ "$FB_DRY" != "1" ] && [ "$FB_TRIGGERED" = "1" ] && [ "$FB_MET_FINAL" != "1" ]; then
-  if fb_bytes_unm || [ "$FB_HALT" = "1" ]; then
+  if fb_bytes_unm || [ "$FB_HALT" = "1" ] || [ "$FB_UNMEASURED" = "1" ]; then
     fb_log "FAILED: byte budget NOT MEASURED (df -k gave no integer percentage), target ${{FB_TARGET_USED}}% not claimed met"
   else
     fb_log "FAILED: still ${{FB_USED_PCT}}% used after reclaim; budget target ${{FB_TARGET_USED}}% not met"
