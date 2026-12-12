@@ -7,6 +7,7 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::core::action_guard::{may_run, Refusal};
+use crate::core::error::ForjarError;
 use crate::core::types::{ForjarConfig, Resource, ResourceType};
 use serde_yaml_ng::Value;
 
@@ -25,7 +26,7 @@ pub fn check_c1(r: &Resource) -> Result<(), &'static str> {
 
 /// C5: every `action` resource names at least one gate in `depends_on`. A
 /// non-action is not checked. The first offender in file order is named.
-pub fn check_c5(config: &ForjarConfig) -> Result<(), String> {
+pub fn check_c5(config: &ForjarConfig) -> Result<(), ForjarError> {
     let gates: HashSet<String> = config
         .resources
         .iter()
@@ -39,9 +40,9 @@ pub fn check_c5(config: &ForjarConfig) -> Result<(), String> {
         // Only "no gate among depends_on" breaks C5; a guarding gate passes
         // whatever its verdict, so the verdict map is empty here.
         if let Err(Refusal::NoGate) = may_run(&r.depends_on, &gates, &HashMap::new()) {
-            return Err(format!(
+            return Err(ForjarError::validation(format!(
                 "C5: action '{id}' has no gate in depends_on; name at least one gate"
-            ));
+            )));
         }
     }
     Ok(())
