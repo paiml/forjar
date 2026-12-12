@@ -119,6 +119,33 @@ pub fn check_c4(proof: Option<&Bundle>, now: &Current) -> Result<(), ForjarError
     })
 }
 
+/// Gate binding: a bundle is accepted only for the gate it was made for, and only with its own
+/// digest. Ids compare exactly (no trimming or case folding); an empty id is refused.
+pub fn check_bundle_digest(
+    bundle: &Bundle,
+    digest: &str,
+    expected_gate: &str,
+) -> Result<(), ForjarError> {
+    if bundle.gate.is_empty() {
+        return Err(ForjarError::validation("proof bundle gate id is empty"));
+    }
+    if expected_gate.is_empty() {
+        return Err(ForjarError::validation("expected gate id is empty"));
+    }
+    if bundle.gate != expected_gate {
+        return Err(ForjarError::validation(format!(
+            "proof bundle is for gate {}, expected gate {}",
+            bundle.gate, expected_gate
+        )));
+    }
+    if bundle.digest() != digest {
+        return Err(ForjarError::validation(
+            "proof bundle digest does not match",
+        ));
+    }
+    Ok(())
+}
+
 /// Tool coverage of a proof bundle: the measured tools in order, then forjar, bashrs and pv, must
 /// each have a digest. Presence only; extra digests are allowed. The first absent name is refused.
 pub fn check_tool_set(
