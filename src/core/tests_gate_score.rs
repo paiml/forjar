@@ -1,7 +1,8 @@
 //! Tests for the pure gate scorer (forjar#1924 slice 1).
 
 use super::gate_score::{
-    rate_credit, repo_total, score, GateInputs, GateScore, Input, RecordedGate, INPUTS,
+    mutation_kill_credit, rate_credit, repo_total, run_time_credit, score, GateInputs, GateScore,
+    Input, RecordedGate, INPUTS,
 };
 
 fn all(c: Option<u32>) -> GateInputs {
@@ -210,4 +211,99 @@ fn rate_credit_feeds_flake_credit_into_score() {
     let g = score(&with(all(Some(100)), Input::FlakeCredit, flake));
     assert_eq!(g.score, 92);
     assert!(g.not_measured.is_empty());
+}
+
+#[test]
+fn mutation_kill_credit_is_the_floored_share_of_generated_mutants() {
+    assert_eq!(mutation_kill_credit(&[true, false, true], 3), Some(66));
+    assert_eq!(mutation_kill_credit(&[true, false], 2), Some(50));
+    // All killed and none killed are the boundaries.
+    assert_eq!(mutation_kill_credit(&[true; 4], 4), Some(100));
+    assert_eq!(mutation_kill_credit(&[false; 4], 4), Some(0));
+}
+
+#[test]
+fn mutation_kill_credit_is_none_for_empty_or_impossible_reports() {
+    assert_eq!(mutation_kill_credit(&[], 5), None);
+    assert_eq!(mutation_kill_credit(&[true], 0), None);
+    assert_eq!(mutation_kill_credit(&[true, true, true], 2), None);
+}
+
+#[test]
+fn mutation_kill_credit_moves_only_its_weighted_share() {
+    // 1 of 2 killed: credit 50, so 45 * 50 = 2250 of 4500; score 77.
+    let g = score(&with(
+        all(Some(100)),
+        Input::MutationKill,
+        mutation_kill_credit(&[true, false], 2),
+    ));
+    assert_eq!(g.score, 77);
+    check_rows(&g, Input::MutationKill, true, 50, 100);
+}
+
+#[test]
+fn empty_mutation_report_is_not_measured_and_never_full_credit() {
+    let g = score(&with(
+        all(Some(100)),
+        Input::MutationKill,
+        mutation_kill_credit(&[], 5),
+    ));
+    assert_eq!(g.score, 55);
+    assert_eq!(g.not_measured, [Input::MutationKill]);
+    check_rows(&g, Input::MutationKill, false, 0, 100);
+}
+
+#[test]
+fn deleting_a_mutant_from_the_report_cannot_raise_the_credit() {
+    // 2 of 4 generated killed. A missing row still counts in the denominator.
+    let report = [true, false, true, false];
+    let before = mutation_kill_credit(&report, 4).unwrap();
+    assert_eq!(before, 50);
+    for i in 0..report.len() {
+        let mut less = report.to_vec();
+        less.remove(i);
+        let after = mutation_kill_credit(&less, 4).unwrap();
+        assert!(after <= before, "removing row {i} gave {after} > {before}");
+    }
+}
+
+#[test]
+fn run_time_credit_is_full_at_or_under_budget_and_less_over() {
+    assert_eq!(run_time_credit(100, Some(100)), Some(100));
+    assert_eq!(run_time_credit(50, Some(100)), Some(100));
+    assert_eq!(run_time_credit(0, Some(100)), Some(100));
+    assert_eq!(run_time_credit(101, Some(100)), Some(99));
+    assert_eq!(run_time_credit(200, Some(100)), Some(50));
+    assert_eq!(run_time_credit(u64::MAX, Some(u64::MAX)), Some(100));
+}
+
+#[test]
+fn run_time_credit_is_none_for_missing_or_zero_budget() {
+    assert_eq!(run_time_credit(10, None), None);
+    assert_eq!(run_time_credit(10, Some(0)), None);
+    assert_eq!(run_time_credit(0, Some(0)), None);
+}
+
+#[test]
+fn run_time_credit_moves_only_its_weighted_share() {
+    // Twice the budget: credit 50, so 10 * 50 = 500 of 1000; score 95.
+    let g = score(&with(
+        all(Some(100)),
+        Input::RunTimeCredit,
+        run_time_credit(200, Some(100)),
+    ));
+    assert_eq!(g.score, 95);
+    check_rows(&g, Input::RunTimeCredit, true, 50, 100);
+}
+
+#[test]
+fn missing_run_time_budget_is_not_measured() {
+    let g = score(&with(
+        all(Some(100)),
+        Input::RunTimeCredit,
+        run_time_credit(10, None),
+    ));
+    assert_eq!(g.score, 90);
+    assert_eq!(g.not_measured, [Input::RunTimeCredit]);
+    check_rows(&g, Input::RunTimeCredit, false, 0, 100);
 }
