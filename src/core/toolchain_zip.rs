@@ -335,9 +335,26 @@ mod tests {
         }
     }
 
-    /// `.git` marks a normal checkout; a build tree has none, so only it may skip the toolchain file.
+    /// A dangling symlink is present; only `NotFound` counts as absent.
+    fn entry_present(path: &Path) -> bool {
+        match std::fs::symlink_metadata(path) {
+            Ok(_) => true,
+            Err(e) => e.kind() != std::io::ErrorKind::NotFound,
+        }
+    }
+
+    /// Only a tree with none of these entries is a build copy that may skip the channel pin.
     fn verify_checkout_pins(root: &Path, pins: &ToolchainPins) -> Result<(), ForjarError> {
-        if root.join(".git").exists() {
+        const STRICT_ENTRIES: [&str; 4] = [
+            ".git",
+            "rust-toolchain.toml",
+            "rust-toolchain",
+            ".cargo/config.toml",
+        ];
+        if STRICT_ENTRIES
+            .iter()
+            .any(|name| entry_present(&root.join(name)))
+        {
             verify_workspace_pins(root, pins)
         } else {
             verify_repo_pins(root, pins)
@@ -427,6 +444,48 @@ mod tests {
             let err = verify_checkout_pins(dir.path(), &defaults).expect_err("dangling symlink");
             assert!(err.message().contains("rust-toolchain.toml"), "{err:?}");
         }
+    }
+
+    fn assert_refused_by_name(root: &Path, ctx: &str) {
+        let err = verify_checkout_pins(root, &ToolchainPins::workspace_defaults()).expect_err(ctx);
+        assert!(
+            err.message().contains("rust-toolchain.toml"),
+            "{ctx}: {err:?}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn tree_without_git_and_with_dangling_toolchain_symlink_is_refused_by_name() {
+        let dir = stripped_copy();
+        std::os::unix::fs::symlink(
+            "no-such-target.toml",
+            dir.path().join("rust-toolchain.toml"),
+        )
+        .expect("symlink");
+        assert_refused_by_name(dir.path(), "dangling symlink");
+    }
+
+    #[test]
+    fn tree_without_git_and_with_only_bare_rust_toolchain_file_is_refused() {
+        let dir = stripped_copy();
+        std::fs::write(dir.path().join("rust-toolchain"), "1.93.0\n").expect("write");
+        assert_refused_by_name(dir.path(), "bare rust-toolchain");
+    }
+
+    #[test]
+    fn tree_with_none_of_the_four_toolchain_entries_passes_relaxed_check() {
+        let dir = stripped_copy();
+        verify_checkout_pins(dir.path(), &ToolchainPins::workspace_defaults())
+            .expect("build copy: msrv and lockfile pass");
+    }
+
+    #[test]
+    fn tree_with_only_cargo_config_and_no_toolchain_file_is_refused() {
+        let dir = stripped_copy();
+        std::fs::create_dir(dir.path().join(".cargo")).expect("mkdir");
+        std::fs::write(dir.path().join(".cargo/config.toml"), "[build]\n").expect("write");
+        assert_refused_by_name(dir.path(), "cargo config only");
     }
 
     #[test]
