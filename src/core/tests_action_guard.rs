@@ -266,10 +266,18 @@ fn every_c0_control_except_tab_is_hidden() {
         let line = format!("GA{}TE g1 PASS predicate=p left=a op=eq right=b", b as char);
         assert!(refuses(&line), "byte {b:#04x} must be hidden: {line:?}");
     }
-    for b in [0x01u8, 0x1f] {
-        let line = format!("GA{}TE g1 PASS predicate=p left=a op=eq right=b", b as char);
-        assert!(refuses(&line), "byte {b:#04x} must be hidden: {line:?}");
-    }
+}
+
+#[test]
+fn a_character_outside_printable_ascii_inside_the_word_refuses() {
+    // Fail closed: everything outside U+0020..=U+007E is deleted, so `G€ATE` reads as `GATE`.
+    assert!(refuses(&format!("G\u{e0100}ATE{TAIL}")));
+    assert!(refuses(&format!("G\u{3164}ATE{TAIL}")));
+    assert!(refuses(&format!("G\u{0}ATE{TAIL}")));
+    assert!(refuses(&format!("G\u{1f}ATE{TAIL}")));
+    assert!(refuses(&format!("G\u{20ac}ATE{TAIL}")));
+    // U+0020 is kept, so a plain verdict line at the space boundary still refuses.
+    assert!(refuses(&format!("\u{20}GATE{TAIL}")));
 }
 
 #[test]

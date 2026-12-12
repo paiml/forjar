@@ -38,8 +38,8 @@ pub fn check_committed(generated: &[u8], committed: &[u8]) -> Result<(), Refusal
 /// Fail closed: a coloured line that only mentions `GATE` is refused on purpose.
 pub fn check_output(stdout: &str) -> Result<(), Refusal> {
     let lines: Vec<&str> = stdout.split('\n').collect();
-    let (hidden, below): (fn(char) -> bool, fn(char) -> bool) = (is_hidden, |c| c < ' ');
-    for skip in [None, Some(hidden), Some(below)] {
+    let (dropped, below): (fn(char) -> bool, fn(char) -> bool) = (|c| !kept(c), |c| c < ' ');
+    for skip in [None, Some(dropped), Some(below)] {
         for glue in [false, true] {
             if let Some(r) = render(stdout, skip, glue).iter().find(|r| verdict(r)) {
                 let line = lines[r.first..=r.last].join("\n");
@@ -50,7 +50,7 @@ pub fn check_output(stdout: &str) -> Result<(), Refusal> {
     Ok(())
 }
 
-/// A rendered line: its physical lines (`first..=last`), its text, whether a sequence or hidden byte touched it, and whether it opens a control string that never ends.
+/// A rendered line: its physical lines (`first..=last`), its kept text, whether a sequence or a dropped character touched it, and whether it opens a control string that never ends.
 #[derive(Default)]
 struct Rendered {
     first: usize,
@@ -60,11 +60,11 @@ struct Rendered {
     open: bool,
 }
 
-/// A line a sequence or hidden byte touched is read by containment; others by first token. An open string is a verdict.
+/// A line a sequence or a dropped character touched is read by containment; others by first token. An open string is a verdict.
 fn verdict(r: &Rendered) -> bool {
     r.open
         || match r.hidden {
-            true => visible(&r.text).contains("GATE"),
+            true => r.text.contains("GATE"),
             false => r.text.split_whitespace().next() == Some("GATE"),
         }
 }
@@ -95,21 +95,13 @@ fn render(stdout: &str, skip: Option<fn(char) -> bool>, glue: bool) -> Vec<Rende
                     out.push(std::mem::replace(&mut cur, next));
                 }
                 _ if seq => cur.hidden = true,
-                _ => {
-                    cur.hidden |= is_hidden(c);
-                    cur.text.push(c);
-                }
+                _ => absorb(&mut cur, c),
             }
         }
         i = end.unwrap_or(i + 1);
     }
     out.push(cur);
     out
-}
-
-/// `line` with every hidden character deleted.
-fn visible(line: &str) -> String {
-    line.chars().filter(|c| !is_hidden(*c)).collect()
 }
 
 /// The index just past the sequence opening at `i`, or `None`. ESC, 0x20..=0x2f
@@ -175,32 +167,21 @@ fn cancels(c: char) -> bool {
     matches!(c, '\u{18}' | '\u{1a}' | '\u{1b}')
 }
 
-/// Inclusive ranges checked by [`is_hidden`]: DEL, C1 (U+009B is the 8-bit CSI), the
-/// invisible marks, zero-width and bidi format characters, separators, the BOM, variation selectors, tags.
-const HIDDEN: [(char, char); 17] = [
-    ('\u{7f}', '\u{7f}'),
-    ('\u{80}', '\u{9f}'),
-    ('\u{ad}', '\u{ad}'),
-    ('\u{34f}', '\u{34f}'),
-    ('\u{61c}', '\u{61c}'),
-    ('\u{115f}', '\u{1160}'),
-    ('\u{17b4}', '\u{17b5}'),
-    ('\u{180b}', '\u{180d}'),
-    ('\u{180e}', '\u{180e}'),
-    ('\u{200b}', '\u{200f}'),
-    ('\u{202a}', '\u{202e}'),
-    ('\u{2028}', '\u{2029}'),
-    ('\u{2060}', '\u{206f}'),
-    ('\u{feff}', '\u{feff}'),
-    ('\u{fe00}', '\u{fe0f}'),
-    ('\u{e0001}', '\u{e0001}'),
-    ('\u{e0020}', '\u{e007f}'),
-];
+/// The characters a line keeps: tab (a visible separator) and U+0020..=U+007E. Every other
+/// character is deleted before the `GATE` test. Fail closed: a visible non-ASCII character
+/// inside the word is deleted too, so `G€ATE` is read as `GATE` and refused.
+fn kept(c: char) -> bool {
+    c == '\t' || ('\x20'..='\x7e').contains(&c)
+}
 
-/// A C0 control other than tab, or one in [`HIDDEN`]: deleted before the `GATE` test,
-/// so one placed inside the word cannot keep a verdict from being read.
-fn is_hidden(c: char) -> bool {
-    (c < ' ' && c != '\t') || HIDDEN.iter().any(|&(lo, hi)| (lo..=hi).contains(&c))
+/// Append `c` to the line's text if it is kept. A deleted control or non-ASCII character
+/// marks the line, so the line is read by containment.
+fn absorb(cur: &mut Rendered, c: char) {
+    if kept(c) {
+        cur.text.push(c);
+    } else {
+        cur.hidden |= c < ' ' || c > '~';
+    }
 }
 
 /// Decide whether an action with `depends_on` may run. Only entries in `gates`
