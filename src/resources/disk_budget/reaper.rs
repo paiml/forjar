@@ -149,7 +149,7 @@ if [ "$FB_MET" != "1" ] && [ "$FB_UNREACH" != "1" ] && [ "$FB_HALT" != "1" ] && 
   fb_pass_over || {finder} {args}{roots} >"$FB_CANDS" 2>/dev/null || true
   if [ -s "$FB_UNMLOG" ]; then
     FB_UNMEASURED=1
-    # A walk that did not finish offers NO candidates. Its partial list is
+    # FS-0992: a walk that did not finish offers NO candidates. Its partial list is
     # discarded, not deleted.
     : >"$FB_CANDS"
     fb_log "  NOT MEASURED, no candidates from the unfinished walk: $(tr '\n' ';' <"$FB_UNMLOG")"
@@ -169,7 +169,7 @@ if [ "$FB_MET" != "1" ] && [ "$FB_UNREACH" != "1" ] && [ "$FB_HALT" != "1" ] && 
       FB_MET=1
       break
     fi
-    # The pass deadline is checked before every candidate's rm.
+    # FS-0992: the pass deadline is checked before every candidate's rm.
     fb_pass_over && {{ FB_UNMEASURED=1; fb_log "  pass deadline reached: NOT MEASURED, no further candidates in {name}"; break; }}
     # forjar#667: ONE in-use check for every kind, before the idle check and the rm
     # (a finder that forgets its own copy used to delete a running build's dir).
@@ -267,14 +267,14 @@ trap 'rm -f "$FB_REACH" "$FB_LEDGER" "$FB_WOULD" "$FB_CANDS" "$FB_OPEN" "$FB_PRO
 # Tag carries no square brackets: bashrs parses `[...]` inside the string
 # as a test expression (SC1140) and rejects the script.
 fb_log() {{ echo "{tag}: $*"; }}
-# Without timeout(1) no walk can be bounded, so the pass stops before any
+# FS-0992: without timeout(1) no walk can be bounded, so the pass stops before any
 # rule runs and deletes nothing.
 if ! command -v timeout >/dev/null 2>&1; then
   fb_log "timeout(1) not on PATH: no bounded walk can run: NOT MEASURED, deleting nothing"
   exit 1
 fi
 {df_reader}{prelude}{detectors}
-# One wall-clock deadline for the whole pass, inside the unit's TimeoutStartSec.
+# FS-0992: one wall-clock deadline for the whole pass, inside the unit's TimeoutStartSec.
 # A value that is not a plain integer (or has a leading zero) is refused to the default.
 FB_PASS_SECS="${{FORJAR_BUDGET_PASS_SECS:-{pass_secs}}}"
 case "$FB_PASS_SECS" in ''|*[!0-9]*|0?*) FB_PASS_SECS={pass_secs} ;; esac
@@ -310,9 +310,8 @@ else
 fb_read_df
 FB_RECLAIMED=$(awk '{{s+=$1}} END{{printf "%.0f", s}}' "$FB_LEDGER" 2>/dev/null || echo 0)
 FB_WOULD_BYTES=$(awk '{{s+=$1}} END{{printf "%.0f", s}}' "$FB_WOULD" 2>/dev/null || echo 0)
-# A pass with an unmeasured figure is never "met", even when the final read happens to be a
-# plain integer: FB_HALT=1 (a mid-pass re-read was unmeasured) or FB_UNMEASURED=1 (the start
-# read, the deadline or an unfinished walk). The pass stopped measuring part-way through.
+# An unmeasured figure is never "met", even when the final read is a plain integer: FB_HALT=1
+# (a mid-pass re-read) or FB_UNMEASURED=1 (start read, deadline or unfinished walk) says so.
 FB_MET_FINAL=0
 if fb_met && [ "$FB_HALT" != "1" ] && [ "$FB_UNMEASURED" != "1" ]; then FB_MET_FINAL=1; fi
 
@@ -357,7 +356,7 @@ fb_log "complete: ${{FB_USED_PCT}}% used, ${{FB_FREE_GB}}G free, unmeasured=$FB_
 # nothing; a preview achieving nothing is the correct outcome, and failing it
 # would make `sh /usr/local/sbin/forjar-disk-budget-*.sh` exit 1 on every
 # healthy-but-over-watermark machine an operator inspected.
-if [ "$FB_DRY" != "1" ] && [ "$FB_TRIGGERED" = "1" ] && [ "$FB_MET_FINAL" != "1" ]; then
+if [ "$FB_DRY" != "1" ] && [ "$FB_MET_FINAL" != "1" ] && {{ [ "$FB_TRIGGERED" = "1" ] || fb_bytes_unm; }}; then
   if fb_bytes_unm || [ "$FB_HALT" = "1" ] || [ "$FB_UNMEASURED" = "1" ]; then
     fb_log "FAILED: byte budget NOT MEASURED (df -k gave no integer percentage), target ${{FB_TARGET_USED}}% not claimed met"
   else

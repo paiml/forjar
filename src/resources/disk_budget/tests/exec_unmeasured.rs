@@ -1,25 +1,10 @@
 //! Byte-budget fail-closed: a `df -P -k` figure that is not an integer is NOT
-//! MEASURED. Nothing is deleted, the pass exits non-zero, and the heartbeat stays
-//! valid JSON with null for the unmeasured figures.
+//! MEASURED: nothing is deleted, the pass exits non-zero, the heartbeat says so.
 
+use super::execution::mk_target;
 use super::*;
 use std::os::unix::fs::PermissionsExt;
 use std::process::Command;
-
-/// A reclaimable cargo target dir whose marker is two days old.
-fn mk_target(root: &std::path::Path, name: &str) -> std::path::PathBuf {
-    let d = root.join(name);
-    std::fs::create_dir_all(&d).unwrap();
-    let m = d.join(".rustc_info.json");
-    std::fs::write(&m, "{}").unwrap();
-    assert!(Command::new("touch")
-        .args(["-d", "2 days ago"])
-        .arg(&m)
-        .status()
-        .unwrap()
-        .success());
-    d
-}
 
 /// Write a `df` stub running `body` and return its directory, to put first on PATH.
 fn df_stub(dir: &std::path::Path, body: &str) -> std::path::PathBuf {
@@ -102,6 +87,33 @@ fn a_first_read_unmeasured_then_valid_is_not_reported_met() {
     assert!(log.contains("byte budget NOT MEASURED"), "{log}");
     assert!(log.contains("FAILED: byte budget NOT MEASURED"), "{log}");
     assert!(!log.contains("still"), "{log}");
+    assert!(dead.exists(), "must delete nothing: {log}");
+    assert_eq!(json["target_met"], 0, "{json}");
+    assert_eq!(json["tier"], "unmeasured", "{json}");
+    assert_eq!(json["health"], "unmeasured", "{json}");
+}
+
+/// A valid START read under the watermark (10%) runs no rule. The FINAL read is
+/// unmeasured (`-`): the pass must still exit non-zero, report unmeasured, and delete
+/// nothing. Before the exit guard covered it, this exited 0.
+#[test]
+fn a_valid_under_watermark_start_then_unmeasured_final_read_fails_closed() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("src");
+    let dead = mk_target(&root, "dead");
+    let script = script_over(tmp.path(), &[("fixture", &root)]);
+    // Read 1 (start) is 10%; every read after it is `-`.
+    let count = tmp.path().join("df-count");
+    let body = format!(
+        "{HEADER}\nn=$(cat '{c}' 2>/dev/null || echo 0); n=$((n+1)); echo $n > '{c}'; \
+         if [ \"$n\" -eq 1 ]; then echo '/dev/stub 4096 409 3687 10% /'; \
+         else echo '/dev/stub 4096 409 3687 - /'; fi",
+        c = count.display()
+    );
+    let dfdir = df_stub(tmp.path(), &body);
+    let (log, ok, json) = run_reaper(&script, &dfdir);
+    assert!(!ok, "an unmeasured final read must exit non-zero: {log}");
+    assert!(log.contains("FAILED: byte budget NOT MEASURED"), "{log}");
     assert!(dead.exists(), "must delete nothing: {log}");
     assert_eq!(json["target_met"], 0, "{json}");
     assert_eq!(json["tier"], "unmeasured", "{json}");
