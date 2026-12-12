@@ -80,6 +80,20 @@ fn missing_target_directory_fails_and_names_the_binary_path() {
     assert!(stderr.contains("/release/forjar"), "stderr: {stderr}");
 }
 
+/// A nested `target_directory` placed before the top-level key must not be
+/// read as the top-level value: the script refuses rather than guess. The
+/// nested value points at an executable, so a script that takes the first
+/// match prints it and exits 0.
+#[test]
+fn refuses_nested_target_directory_before_the_top_level_one() {
+    let metadata = r#"{"packages":[{"metadata":{"target_directory":"{TGT}"}}],"target_directory":"/nonexistent/top-level"}"#;
+    let (out, _) = run_binary_sh("nested", metadata);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success(), "expected failure");
+    assert!(out.stdout.is_empty(), "printed: {:?}", out.stdout);
+    assert!(stderr.contains("target_directory"), "stderr: {stderr}");
+}
+
 #[test]
 fn binary_sh_contains_no_python3() {
     assert!(!BINARY_SH.contains("python3"));
