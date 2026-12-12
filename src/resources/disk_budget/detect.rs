@@ -35,6 +35,12 @@ fb_live_slugs=""
 # Run a command under timeout(1), nice and (when present) ionice. rc 124/137 =
 # timed out: the caller must treat that as not measured, never as "found none".
 fb_bounded() {
+  # FS-0992: every walk is clamped to what is left of the pass deadline. Past the
+  # deadline a walk is not started and answers 124, which every caller already
+  # treats as NOT MEASURED.
+  fb_left=$(( FB_DEADLINE - $(fb_now) ))
+  if [ "$fb_left" -le 0 ]; then return 124; fi
+  if [ "$fb_left" -lt "$FB_FIND_TIMEOUT" ]; then FB_FIND_TIMEOUT=$fb_left; fi
   if command -v ionice >/dev/null 2>&1; then
     set -- ionice -c3 nice -n 19 "$@"
   else
@@ -46,6 +52,10 @@ fb_bounded() {
     "$@"
   fi
 }
+
+# One clock for the whole pass. Once FB_DEADLINE is gone the rules stop, and
+# every remaining walk is NOT MEASURED instead of running on into the unit timeout.
+fb_pass_over() { [ "$(fb_now)" -ge "$FB_DEADLINE" ]; }
 
 fb_timed_out() { [ "$1" = "124" ] || [ "$1" = "137" ]; }
 
@@ -254,7 +264,7 @@ fb_find_cargo_target() {
     if fb_timed_out "$fb_rc"; then
       # Runs in the pipeline subshell and stdout is the candidate list, so the
       # note goes to a file the rule block reads back.
-      echo "find over $root timed out after ${FB_FIND_TIMEOUT}s" >>"$FB_UNMLOG"
+      echo "find over $root not finished (walk limit ${FB_FIND_TIMEOUT}s or pass deadline)" >>"$FB_UNMLOG"
       continue
     fi
     sed -e 's|/[^/]*$||' "$FB_MARKERS" | sort -u |

@@ -140,6 +140,8 @@ pub(crate) const RESOURCE_FIELDS: &[&str] = &[
     "budget_high_watermark_pct",
     "budget_target_free_pct",
     "budget_critical_free_gb",
+    // FS-0992: opt-in inode budget (absent = byte-only)
+    "budget_inode_target_pct",
     "budget_schedule",
     "budget_reclaim",
     // FJ-037: backup_sync

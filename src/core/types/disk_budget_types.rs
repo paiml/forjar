@@ -92,6 +92,11 @@ pub struct DiskBudgetSpec {
     #[serde(rename = "budget_critical_free_gb", default)]
     pub critical_free_gb: Option<u64>,
 
+    /// Optional INODE budget: used-% of inodes the pass must reach (FS-0992).
+    /// Absent = byte-only, the behaviour every existing budget has.
+    #[serde(rename = "budget_inode_target_pct", default)]
+    pub inode_target_pct: Option<u8>,
+
     /// systemd `OnCalendar` cadence for the reaper (default "hourly").
     #[serde(rename = "budget_schedule", default)]
     pub schedule: Option<String>,
@@ -222,6 +227,8 @@ pub struct DiskBudget {
     pub schedule: String,
     /// Ordered reclaim rules.
     pub reclaim: Vec<ReclaimRule>,
+    /// Used-% of inodes the pass must reach, when the inode budget is declared.
+    pub inode_target_pct: Option<u8>,
 }
 
 impl DiskBudget {
@@ -264,6 +271,7 @@ impl DiskBudget {
             critical_free_gb,
             schedule: schedule.to_string(),
             reclaim,
+            inode_target_pct: None,
         })
     }
 

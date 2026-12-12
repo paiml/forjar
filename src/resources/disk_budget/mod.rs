@@ -76,7 +76,7 @@ pub fn budget_of(resource: &Resource) -> Result<DiskBudget, String> {
         .path
         .as_deref()
         .ok_or_else(|| "disk_budget requires `path` (the filesystem to budget)".to_string())?;
-    let budget = DiskBudget::new(
+    let mut budget = DiskBudget::new(
         path,
         resource
             .budget
@@ -97,6 +97,15 @@ pub fn budget_of(resource: &Resource) -> Result<DiskBudget, String> {
             .unwrap_or(DEFAULT_SCHEDULE),
         resource.budget.reclaim.clone(),
     )?;
+    // FS-0992: the inode budget is opt-in and range-checked like the byte pair.
+    if let Some(p) = resource.budget.inode_target_pct {
+        if !(1..=99).contains(&p) {
+            return Err(format!(
+                "disk_budget inode_target_pct must be in 1..=99, got {p}"
+            ));
+        }
+        budget.inode_target_pct = Some(p);
+    }
     for rule in &budget.reclaim {
         ttl::validate_rule(rule).map_err(|e| e.to_string())?;
     }
