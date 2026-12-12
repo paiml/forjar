@@ -41,11 +41,22 @@ impl HostMetrics {
     }
 }
 
-/// Thresholds for a host's metrics. No config reads them yet; plan, apply and `forjar check` do not check them (follow-up work).
+/// Thresholds for a host's metrics, from the `policy.metrics_*` keys. An unset key never breaches.
+/// Apply checks them (M23d); plan and `forjar check` do not yet (follow-up work).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Thresholds {
     pub max_apply_duration_s: f64,
     pub max_drift: u32,
+}
+
+impl Thresholds {
+    /// The thresholds the policy keys set. An unset key becomes the value that never breaches.
+    pub fn from_policy(max_apply_duration_s: Option<f64>, max_drift: Option<u32>) -> Self {
+        Self {
+            max_apply_duration_s: max_apply_duration_s.unwrap_or(f64::INFINITY),
+            max_drift: max_drift.unwrap_or(u32::MAX),
+        }
+    }
 }
 
 /// Prometheus text exposition for one host.
@@ -225,6 +236,25 @@ forjar_last_success_timestamp_seconds{host=\"intel\"} 1764576000\n";
         let b = breaches(&host(180.0, true, 0), &t);
         assert_eq!(b.len(), 1, "planted 3x apply not flagged: {b:?}");
         assert!(b[0].contains("apply 180.0s > 120.0s"));
+    }
+
+    #[test]
+    fn unset_policy_thresholds_never_breach() {
+        let t = Thresholds::from_policy(None, None);
+        assert!(breaches(&host(1.0e9, true, u32::MAX - 1), &t).is_empty());
+    }
+
+    #[test]
+    fn set_policy_thresholds_breach_only_when_exceeded() {
+        let t = Thresholds::from_policy(Some(120.0), Some(2));
+        assert_eq!(t.max_apply_duration_s, 120.0);
+        assert_eq!(t.max_drift, 2);
+        assert!(
+            breaches(&host(120.0, true, 2), &t).is_empty(),
+            "at the limit flagged"
+        );
+        assert_eq!(breaches(&host(120.5, true, 2), &t).len(), 1);
+        assert_eq!(breaches(&host(120.0, true, 3), &t).len(), 1);
     }
 
     #[test]

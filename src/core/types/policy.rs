@@ -88,6 +88,14 @@ pub struct Policy {
     /// Unset: no metric files are written.
     #[serde(default)]
     pub metrics_dir: Option<String>,
+
+    /// M23d: an apply slower than this many seconds is warned on stderr. Unset: no duration threshold.
+    #[serde(default)]
+    pub metrics_max_apply_duration_s: Option<f64>,
+
+    /// M23d: drift findings above this count are warned on stderr. Unset: no drift threshold.
+    #[serde(default)]
+    pub metrics_max_drift: Option<u32>,
 }
 
 /// FJ-225: Notification hooks configuration.
@@ -129,6 +137,8 @@ impl Default for Policy {
             notify: NotifyConfig::default(),
             logs: LogRetention::default(),
             metrics_dir: None,
+            metrics_max_apply_duration_s: None,
+            metrics_max_drift: None,
         }
     }
 }

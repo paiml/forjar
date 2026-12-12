@@ -21,6 +21,10 @@ pub(super) fn write_host_metric_files(
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
+    let thresholds = host_metrics::Thresholds::from_policy(
+        config.policy.metrics_max_apply_duration_s,
+        config.policy.metrics_max_drift,
+    );
     for r in results {
         // One finding per observable: count each drifted resource once.
         let mut seen = std::collections::HashSet::new();
@@ -37,6 +41,10 @@ pub(super) fn write_host_metric_files(
             now,
             host_metrics::last_success_of(dir, &r.machine),
         );
+        // M23d: a breached policy threshold is a warning; the apply result and exit code stand.
+        for line in host_metrics::breaches(&m, &thresholds) {
+            eprintln!("Warning: metric threshold breached: {line}");
+        }
         if let Err(e) = host_metrics::write_metric_file(dir, &m) {
             eprintln!("Warning: host metric file not written (apply result kept): {e}");
         }
