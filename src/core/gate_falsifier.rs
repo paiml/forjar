@@ -45,8 +45,10 @@ pub fn apply_falsifier(
 }
 
 /// Unified diff of the one line that `apply_falsifier` replaces: a hunk header
-/// naming its 1-based line number, then the `-old` and `+new` lines. An
-/// identical replacement changes nothing, so its diff is empty.
+/// naming its 1-based line number and the row count on each side, then one
+/// `-` row per old row and one `+` row per new row. A multi-line `new_line`
+/// yields one `+` row per line. An identical replacement changes nothing, so
+/// its diff is empty.
 ///
 /// # Errors
 ///
@@ -56,8 +58,18 @@ pub fn falsifier_diff(target: &str, old_line: &str, new_line: &str) -> Result<St
     if old_line == new_line {
         return Ok(String::new());
     }
-    Ok(format!(
-        "@@ -{n},1 +{n},1 @@\n-{old_line}\n+{new_line}\n",
-        n = at + 1
-    ))
+    let old_rows: Vec<&str> = old_line.split('\n').collect();
+    let new_rows: Vec<&str> = new_line.split('\n').collect();
+    let start = at + 1;
+    let header = format!(
+        "@@ -{start},{} +{start},{} @@\n",
+        old_rows.len(),
+        new_rows.len()
+    );
+    let removed = old_rows.iter().map(|row| format!("-{row}\n"));
+    let added = new_rows.iter().map(|row| format!("+{row}\n"));
+    Ok(std::iter::once(header)
+        .chain(removed)
+        .chain(added)
+        .collect())
 }
