@@ -31,11 +31,20 @@ fn read_df(path: &str) -> String {
 fb_read_df() {{
   # POSIX `df -P` keeps the record on one line even for long device names.
   set -- $(df -P -k {p} 2>/dev/null | awk 'NR==2{{gsub(/%/,"",$5); print $5, $4, $2}}')
-  FB_USED_PCT="${{1:-0}}"
-  FB_FREE_KB="${{2:-0}}"
-  FB_TOTAL_KB="${{3:-0}}"
-  FB_FREE_GB=$((FB_FREE_KB / 1024 / 1024))
+  # FAIL CLOSED: a figure that is not a plain integer (`-`, `abc`, empty) is NOT MEASURED, never `:-0` ("met").
+  # Bounds: Use% is 1 to 3 digits and at most 100; KB figures are at most 15 digits,
+  # so the arithmetic below cannot overflow. An out-of-range figure is NOT MEASURED too.
+  FB_USED_PCT="${{1-}}"
+  FB_FREE_KB="${{2-}}"
+  FB_TOTAL_KB="${{3-}}"
+  case "$FB_USED_PCT" in ''|*[!0-9]*|????*) FB_USED_PCT="" ;; esac
+  if [ -n "$FB_USED_PCT" ] && [ "$FB_USED_PCT" -gt 100 ]; then FB_USED_PCT=""; fi
+  case "$FB_FREE_KB" in ''|*[!0-9]*|????????????????*) FB_FREE_KB="" ;; esac
+  case "$FB_TOTAL_KB" in ''|*[!0-9]*|????????????????*) FB_TOTAL_KB="" ;; esac
+  if [ -n "$FB_FREE_KB" ]; then FB_FREE_GB=$((FB_FREE_KB / 1024 / 1024)); else FB_FREE_GB=""; fi
 }}
+fb_bytes_unm() {{ [ -z "$FB_USED_PCT" ] || [ -z "$FB_FREE_KB" ] || [ -z "$FB_TOTAL_KB" ]; }}
+fb_met() {{ ! fb_bytes_unm && [ "$FB_USED_PCT" -le "$FB_TARGET_USED" ]; }}
 "#
     )
 }
@@ -134,13 +143,13 @@ if [ "$FB_MET" != "1" ] && fb_pass_over; then
   FB_UNMEASURED=1
   fb_log "rule {name}: pass deadline reached before this rule was scanned: NOT MEASURED"
 fi
-if [ "$FB_MET" != "1" ] && [ "$FB_UNREACH" != "1" ] && [ "$FB_OPEN_OK" = "1" ]; then
+if [ "$FB_MET" != "1" ] && [ "$FB_UNREACH" != "1" ] && [ "$FB_HALT" != "1" ] && [ "$FB_OPEN_OK" = "1" ]; then
   fb_log {log_msg}
   : >"$FB_CANDS"
   fb_pass_over || {finder} {args}{roots} >"$FB_CANDS" 2>/dev/null || true
   if [ -s "$FB_UNMLOG" ]; then
     FB_UNMEASURED=1
-    # FS-0992: a walk that did not finish offers NO candidates. Its partial list is
+    # A walk that did not finish offers NO candidates. Its partial list is
     # discarded, not deleted.
     : >"$FB_CANDS"
     fb_log "  NOT MEASURED, no candidates from the unfinished walk: $(tr '\n' ';' <"$FB_UNMLOG")"
@@ -149,11 +158,18 @@ if [ "$FB_MET" != "1" ] && [ "$FB_UNREACH" != "1" ] && [ "$FB_OPEN_OK" = "1" ]; 
   while IFS= read -r cand; do
     [ -n "$cand" ] || continue
     fb_read_df
+    # FAIL CLOSED mid-pass: an unmeasured re-read stops BEFORE any rm; no later rule runs.
+    if fb_bytes_unm; then
+      FB_UNMEASURED=1
+      FB_HALT=1
+      fb_log "  byte budget NOT MEASURED mid-pass: nothing further is deleted in {name}"
+      break
+    fi
     if [ "$FB_USED_PCT" -le "$FB_TARGET_USED" ]; then
       FB_MET=1
       break
     fi
-    # FS-0992: the pass deadline is checked before every candidate's rm.
+    # The pass deadline is checked before every candidate's rm.
     fb_pass_over && {{ FB_UNMEASURED=1; fb_log "  pass deadline reached: NOT MEASURED, no further candidates in {name}"; break; }}
     # forjar#667: ONE in-use check for every kind, before the idle check and the rm
     # (a finder that forgets its own copy used to delete a running build's dir).
@@ -243,20 +259,22 @@ FB_MET=0
 FB_UNREACH=0
 FB_REACH_UNM=0
 FB_IDLE_TO=0
+FB_HALT=0
+FB_UNMEASURED=0
 FB_REACH=$(mktemp) || exit 1
 trap 'rm -f "$FB_REACH" "$FB_LEDGER" "$FB_WOULD" "$FB_CANDS" "$FB_OPEN" "$FB_PROCRAW" "$FB_MAPS" "$FB_MARKERS" "$FB_UNMLOG"' EXIT INT TERM
 
 # Tag carries no square brackets: bashrs parses `[...]` inside the string
 # as a test expression (SC1140) and rejects the script.
 fb_log() {{ echo "{tag}: $*"; }}
-# FS-0992: without timeout(1) no walk can be bounded, so the pass stops before any
+# Without timeout(1) no walk can be bounded, so the pass stops before any
 # rule runs and deletes nothing.
 if ! command -v timeout >/dev/null 2>&1; then
   fb_log "timeout(1) not on PATH: no bounded walk can run: NOT MEASURED, deleting nothing"
   exit 1
 fi
 {df_reader}{prelude}{detectors}
-# FS-0992: one wall-clock deadline for the whole pass, inside the unit's TimeoutStartSec.
+# One wall-clock deadline for the whole pass, inside the unit's TimeoutStartSec.
 # A value that is not a plain integer (or has a leading zero) is refused to the default.
 FB_PASS_SECS="${{FORJAR_BUDGET_PASS_SECS:-{pass_secs}}}"
 case "$FB_PASS_SECS" in ''|*[!0-9]*|0?*) FB_PASS_SECS={pass_secs} ;; esac
@@ -266,7 +284,12 @@ FB_USED_BEFORE="$FB_USED_PCT"
 FB_FREE_GB_BEFORE="$FB_FREE_GB"
 fb_log "start: {path_q} at ${{FB_USED_PCT}}% used, ${{FB_FREE_GB}}G free (trigger ${{FB_HIGH}}%, target ${{FB_TARGET_USED}}%) mode=$FB_MODE"
 
-if [ "$FB_USED_PCT" -lt "$FB_HIGH" ]; then
+if fb_bytes_unm; then
+  # FAIL CLOSED: never "under watermark" or "met"; no rule runs, the pass exits 1.
+  FB_TRIGGERED=1
+  FB_UNMEASURED=1
+  fb_log "byte budget NOT MEASURED: df -k gave Use%='${{FB_USED_PCT:-}}' free='${{FB_FREE_KB:-}}' total='${{FB_TOTAL_KB:-}}': no reclaim rule runs, nothing is deleted"
+elif [ "$FB_USED_PCT" -lt "$FB_HIGH" ]; then
   fb_log "under watermark - no reclaim needed"
   FB_TRIGGERED=0
 else
@@ -287,16 +310,22 @@ else
 fb_read_df
 FB_RECLAIMED=$(awk '{{s+=$1}} END{{printf "%.0f", s}}' "$FB_LEDGER" 2>/dev/null || echo 0)
 FB_WOULD_BYTES=$(awk '{{s+=$1}} END{{printf "%.0f", s}}' "$FB_WOULD" 2>/dev/null || echo 0)
+# A pass with an unmeasured figure is never "met", even when the final read happens to be a
+# plain integer: FB_HALT=1 (a mid-pass re-read was unmeasured) or FB_UNMEASURED=1 (the start
+# read, the deadline or an unfinished walk). The pass stopped measuring part-way through.
 FB_MET_FINAL=0
-[ "$FB_USED_PCT" -le "$FB_TARGET_USED" ] && FB_MET_FINAL=1
+if fb_met && [ "$FB_HALT" != "1" ] && [ "$FB_UNMEASURED" != "1" ]; then FB_MET_FINAL=1; fi
 
-if [ "$FB_FREE_GB" -lt "$FB_CRIT_GB" ]; then FB_TIER=critical
+if fb_bytes_unm || [ "$FB_HALT" = "1" ] || [ "$FB_UNMEASURED" = "1" ]; then FB_TIER=unmeasured
+elif [ "$FB_FREE_GB" -lt "$FB_CRIT_GB" ]; then FB_TIER=critical
 elif [ "$FB_USED_PCT" -ge "$FB_HIGH" ]; then FB_TIER=pressure
 else FB_TIER=ok
 fi
 
-# A triggered pass that reclaimed nothing is the inertness signature.
-if [ "$FB_TRIGGERED" = "1" ] && [ "$FB_RECLAIMED" -eq 0 ]; then
+# A triggered pass that reclaimed nothing is the inertness signature (not for an unmeasured one).
+if fb_bytes_unm || [ "$FB_HALT" = "1" ]; then
+  FB_HEALTH=unmeasured
+elif [ "$FB_TRIGGERED" = "1" ] && [ "$FB_RECLAIMED" -eq 0 ]; then
   FB_HEALTH=inert
 elif [ "$FB_TRIGGERED" = "1" ]; then
   FB_HEALTH=effective
@@ -311,7 +340,7 @@ fi
 # machine's own health record, which is the thing drift trusts.
 if [ "$FB_DRY" != "1" ]; then
 cat >"$FB_STATUS" <<EOF
-{{"path":"{path_json}","used_pct_before":$FB_USED_BEFORE,"used_pct_after":$FB_USED_PCT,"free_gb_before":$FB_FREE_GB_BEFORE,"free_gb_after":$FB_FREE_GB,"reclaimed_bytes":$FB_RECLAIMED,"triggered":$FB_TRIGGERED,"target_met":$FB_MET_FINAL,"tier":"$FB_TIER","health":"$FB_HEALTH","dry_run":0}}
+{{"path":"{path_json}","used_pct_before":${{FB_USED_BEFORE:-null}},"used_pct_after":${{FB_USED_PCT:-null}},"free_gb_before":${{FB_FREE_GB_BEFORE:-null}},"free_gb_after":${{FB_FREE_GB:-null}},"reclaimed_bytes":$FB_RECLAIMED,"triggered":$FB_TRIGGERED,"target_met":$FB_MET_FINAL,"tier":"$FB_TIER","health":"$FB_HEALTH","dry_run":0}}
 EOF
 else
   fb_log "preview: heartbeat not written; would reclaim ${{FB_WOULD_BYTES}} bytes"
@@ -329,7 +358,11 @@ fb_log "complete: ${{FB_USED_PCT}}% used, ${{FB_FREE_GB}}G free, unmeasured=$FB_
 # would make `sh /usr/local/sbin/forjar-disk-budget-*.sh` exit 1 on every
 # healthy-but-over-watermark machine an operator inspected.
 if [ "$FB_DRY" != "1" ] && [ "$FB_TRIGGERED" = "1" ] && [ "$FB_MET_FINAL" != "1" ]; then
-  fb_log "FAILED: still ${{FB_USED_PCT}}% used after reclaim; budget target ${{FB_TARGET_USED}}% not met"
+  if fb_bytes_unm || [ "$FB_HALT" = "1" ]; then
+    fb_log "FAILED: byte budget NOT MEASURED (df -k gave no integer percentage), target ${{FB_TARGET_USED}}% not claimed met"
+  else
+    fb_log "FAILED: still ${{FB_USED_PCT}}% used after reclaim; budget target ${{FB_TARGET_USED}}% not met"
+  fi
   exit 1
 fi
 exit 0
