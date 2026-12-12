@@ -15,7 +15,9 @@ fn config(resources: &str) -> ForjarConfig {
 
 #[test]
 fn an_action_with_no_gate_fails_c5_and_names_it() {
-    let err = check_c5(&config("{a: {type: action}}")).unwrap_err();
+    let err = check_c5(&config("{a: {type: action}}"))
+        .unwrap_err()
+        .to_string();
     assert!(err.starts_with("C5"), "{err}");
     assert!(err.contains("'a'"), "{err}");
 }
@@ -31,7 +33,7 @@ fn an_action_guarded_by_a_gate_passes_c5() {
 #[test]
 fn an_action_whose_depends_on_names_only_a_non_gate_fails_c5() {
     let cfg = config("{p: {type: package, packages: [curl]}, a: {type: action, depends_on: [p]}}");
-    let err = check_c5(&cfg).unwrap_err();
+    let err = check_c5(&cfg).unwrap_err().to_string();
     assert!(err.starts_with("C5") && err.contains("'a'"), "{err}");
 }
 
