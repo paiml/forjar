@@ -1,7 +1,52 @@
-//! Tests for `gate comply` rule C3 (forjar#1901): one predicate and an unmeasured case.
+//! Tests for `gate comply` rule C3 (forjar#1901): one predicate, an unmeasured case,
+//! and allowlisted measure steps.
 
-use super::gate_comply_c3::check_c3;
+use std::collections::HashMap;
+
+use super::gate_comply_c3::{check_c3, check_c3_step};
 use super::gate_proof::Case;
+
+fn pv_allowlist() -> HashMap<&'static str, HashMap<&'static str, Vec<&'static str>>> {
+    HashMap::from([("pv", HashMap::from([("check", vec!["--strict"])]))])
+}
+
+fn step_err(raw_shell: bool, binary: &str, subcommand: &str, flags: &[&str]) -> String {
+    let allowlist = pv_allowlist();
+    let err = check_c3_step(raw_shell, binary, subcommand, flags, &allowlist)
+        .unwrap_err()
+        .to_string();
+    assert!(err.starts_with("C3:"), "{err}");
+    err
+}
+
+#[test]
+fn allowlisted_binary_subcommand_and_flag_passes() {
+    let allowlist = pv_allowlist();
+    assert_eq!(
+        check_c3_step(false, "pv", "check", &["--strict"], &allowlist),
+        Ok(())
+    );
+}
+
+#[test]
+fn raw_shell_step_is_rejected() {
+    assert!(step_err(true, "", "", &[]).contains("raw shell"));
+}
+
+#[test]
+fn binary_absent_from_the_allowlist_is_rejected() {
+    assert!(step_err(false, "curl", "get", &[]).contains("curl"));
+}
+
+#[test]
+fn subcommand_not_permitted_for_the_binary_is_rejected() {
+    assert!(step_err(false, "pv", "run", &[]).contains("'run'"));
+}
+
+#[test]
+fn flag_not_permitted_for_the_subcommand_is_rejected() {
+    assert!(step_err(false, "pv", "check", &["--force"]).contains("'--force'"));
+}
 
 fn err_of(predicates: usize, cases: &[Case]) -> String {
     let err = check_c3(predicates, cases).unwrap_err().to_string();
