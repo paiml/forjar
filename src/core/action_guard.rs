@@ -5,6 +5,7 @@
 //! with no gate among its dependencies never runs.
 
 use std::collections::{HashMap, HashSet};
+use std::str::Chars;
 
 use super::gate_run::Outcome;
 
@@ -15,8 +16,7 @@ pub enum Refusal {
     NoGate,
     /// The first guarding gate, in `depends_on` order, that did not read PASS.
     Blocked { gate: String, outcome: Outcome },
-    /// The action's output contains a `GATE ...` verdict line: only a gate may
-    /// print one. `line` is the first such line.
+    /// A `GATE ...` verdict line, or a shape this check cannot read; `line` is the first.
     VerdictPrinted { line: String },
     /// The committed script is not byte-for-byte the script generated from the
     /// config.
@@ -34,61 +34,101 @@ pub fn check_committed(generated: &[u8], committed: &[u8]) -> Result<(), Refusal
     }
 }
 
-/// Refuse an action whose output prints a verdict line.
-///
-/// A line with no BOM, DEL or C0 control character (tab excepted) is a verdict
-/// line when its first whitespace token is `GATE`. A line that has any of them
-/// is a verdict line when `GATE` appears in either reading, each with the hidden
-/// characters deleted: the line as written, or the line with every complete CSI
-/// sequence removed whole first. Gates fail closed, so a coloured line that only
-/// mentions `GATE` is refused on purpose.
+/// Refuse output with a verdict line; fail closed. Lines are judged alone.
 pub fn check_output(stdout: &str) -> Result<(), Refusal> {
-    match stdout.lines().find(|line| is_verdict_line(line)) {
-        Some(line) => Err(Refusal::VerdictPrinted {
-            line: line.to_string(),
-        }),
-        None => Ok(()),
-    }
-}
-
-/// Whether `line` is a verdict line. See [`check_output`].
-fn is_verdict_line(line: &str) -> bool {
-    if line.chars().any(is_hidden) {
-        visible(line).contains("GATE") || visible(&strip_csi(line)).contains("GATE")
-    } else {
-        line.split_whitespace().next() == Some("GATE")
-    }
-}
-
-/// `line` with every hidden character deleted.
-fn visible(line: &str) -> String {
-    line.chars().filter(|c| !is_hidden(*c)).collect()
-}
-
-/// `line` with every CSI sequence removed whole: ESC `[`, parameter bytes
-/// 0x30..=0x3f, intermediate bytes 0x20..=0x2f, one final byte 0x40..=0x7e. A
-/// sequence cut off by the end of the line is removed to the end of the line. A
-/// sequence broken off by another character before its final byte is dropped up
-/// to that character, which is then read as ordinary input.
-fn strip_csi(line: &str) -> String {
-    let mut out = String::with_capacity(line.len());
-    let mut chars = line.chars().peekable();
-    while let Some(c) = chars.next() {
-        if c == '\u{1b}' && chars.next_if_eq(&'[').is_some() {
-            while chars.next_if(|p| ('\x30'..='\x3f').contains(p)).is_some() {}
-            while chars.next_if(|p| ('\x20'..='\x2f').contains(p)).is_some() {}
-            chars.next_if(|f| ('\x40'..='\x7e').contains(f));
-        } else {
-            out.push(c);
+    for line in stdout.split('\n') {
+        let refused = match show(line) {
+            None => true,
+            Some(shown) => verdict(&shown),
+        };
+        if refused {
+            return Err(Refusal::VerdictPrinted { line: line.into() });
         }
     }
-    out
+    Ok(())
 }
 
-/// A character a terminal may hide: a BOM, DEL, or a C0 control other than tab.
-/// ESC, CR and every CSI byte are covered by the C0 range.
-fn is_hidden(c: char) -> bool {
-    c == '\u{feff}' || c == '\u{7f}' || (c < ' ' && c != '\t')
+#[derive(Default)]
+struct Shown {
+    text: String,
+    hidden: bool,
+}
+
+/// `None` when the line holds a shape this check does not read.
+fn show(line: &str) -> Option<Shown> {
+    let mut shown = Shown::default();
+    let mut chars = line.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '\u{1b}' => {
+                sequence(&mut chars)?;
+                shown.hidden = true;
+            }
+            c if forbidden(c) => return None,
+            c if kept(c) => shown.text.push(c),
+            _ => shown.hidden = true,
+        }
+    }
+    Some(shown)
+}
+
+/// The only two shapes read after an ESC: CSI (`[`) and OSC (`]`). Anything else,
+/// or a sequence cut off by the end of the line, fails. Only SGR is read as a CSI.
+fn sequence(chars: &mut Chars<'_>) -> Option<()> {
+    match chars.next()? {
+        '[' => csi(chars),
+        ']' => osc(chars),
+        _ => None,
+    }
+}
+
+/// A CSI is read only when its final byte is `m` (SGR); every other final byte fails.
+fn csi(chars: &mut Chars<'_>) -> Option<()> {
+    let mut intermediates = false;
+    loop {
+        match chars.next()? {
+            '\x30'..='\x3f' if !intermediates => {}
+            '\x20'..='\x2f' => intermediates = true,
+            'm' => return Some(()),
+            _ => return None,
+        }
+    }
+}
+
+/// An OSC body: text up to BEL, or up to ESC `\`. CAN, SUB and forbidden characters fail.
+fn osc(chars: &mut Chars<'_>) -> Option<()> {
+    loop {
+        match chars.next()? {
+            '\u{7}' => return Some(()),
+            '\u{1b}' => return (chars.next()? == '\\').then_some(()),
+            '\u{18}' | '\u{1a}' => return None,
+            c if forbidden(c) => return None,
+            _ => {}
+        }
+    }
+}
+
+/// A line a hidden byte touched is read by containment; a line with none by its first token.
+fn verdict(shown: &Shown) -> bool {
+    if shown.hidden {
+        shown.text.contains("GATE")
+    } else {
+        shown.text.split_whitespace().next() == Some("GATE")
+    }
+}
+
+/// Tab and U+0020..=U+007E are kept. Fail closed: `G€ATE` is read as `GATE` and refused.
+fn kept(c: char) -> bool {
+    c == '\t' || ('\x20'..='\x7e').contains(&c)
+}
+
+/// C1 controls and bidi controls: never valid in output, so their line is refused.
+fn forbidden(c: char) -> bool {
+    matches!(c, '\u{80}'..='\u{9f}')
+        || matches!(
+            c,
+            '\u{61c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'
+        )
 }
 
 /// Decide whether an action with `depends_on` may run. Only entries in `gates`
