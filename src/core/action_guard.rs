@@ -50,20 +50,23 @@ pub fn check_output(stdout: &str) -> Result<(), Refusal> {
     Ok(())
 }
 
-/// A rendered line: its physical lines (`first..=last`), its text, and whether a sequence or hidden byte touched it.
+/// A rendered line: its physical lines (`first..=last`), its text, whether a sequence or hidden byte touched it, and whether it opens a control string that never ends.
+#[derive(Default)]
 struct Rendered {
     first: usize,
     last: usize,
     text: String,
     hidden: bool,
+    open: bool,
 }
 
-/// A line a sequence or hidden byte touched is read by containment; others by first token.
+/// A line a sequence or hidden byte touched is read by containment; others by first token. An open string is a verdict.
 fn verdict(r: &Rendered) -> bool {
-    match r.hidden {
-        true => visible(&r.text).contains("GATE"),
-        false => r.text.split_whitespace().next() == Some("GATE"),
-    }
+    r.open
+        || match r.hidden {
+            true => visible(&r.text).contains("GATE"),
+            false => r.text.split_whitespace().next() == Some("GATE"),
+        }
 }
 
 /// Render `stdout` as a terminal shows it, under one reading: `skip` names the hidden
@@ -72,15 +75,12 @@ fn verdict(r: &Rendered) -> bool {
 fn render(stdout: &str, skip: Option<fn(char) -> bool>, glue: bool) -> Vec<Rendered> {
     let chars: Vec<char> = stdout.chars().collect();
     let mut out = Vec::new();
-    let mut cur = Rendered {
-        first: 0,
-        last: 0,
-        text: String::new(),
-        hidden: false,
-    };
+    let mut cur = Rendered::default();
     let mut i = 0;
     while i < chars.len() {
-        let end = skip.and_then(|s| sequence_end(&chars, i, s));
+        let found = skip.and_then(|s| sequence_end(&chars, i, s));
+        cur.open |= found.is_some_and(|e| e > chars.len());
+        let end = found.map(|e| e.min(chars.len()));
         let (seq, start) = (end.is_some(), cur.last);
         for &c in &chars[i..end.unwrap_or(i + 1)] {
             match c {
@@ -90,8 +90,8 @@ fn render(stdout: &str, skip: Option<fn(char) -> bool>, glue: bool) -> Vec<Rende
                     let next = Rendered {
                         first,
                         last: cur.last + 1,
-                        text: String::new(),
                         hidden: seq,
+                        ..Default::default()
                     };
                     out.push(std::mem::replace(&mut cur, next));
                 }
@@ -157,18 +157,18 @@ fn csi_end(chars: &[char], k: usize, skip: fn(char) -> bool) -> usize {
     }
 }
 
-/// The index just past a control string at `k`: it runs to BEL, to ST (ESC `\` or U+009C)
-/// or to the line end; CAN, SUB, a bare ESC and a line feed end it, the feed left over.
+/// The index just past a control string at `k`: it runs to BEL or ST (ESC `\` or U+009C).
+/// CAN, SUB and a bare ESC abort it; a line feed is part of it. Never ended: one past `len`.
 fn string_end(chars: &[char], mut k: usize) -> usize {
     while let Some(&c) = chars.get(k) {
         match c {
             '\u{7}' | '\u{9c}' => return k + 1,
             '\u{1b}' if chars.get(k + 1) == Some(&'\\') => return k + 2,
-            '\u{18}' | '\u{1a}' | '\u{1b}' | '\n' => return k,
+            '\u{18}' | '\u{1a}' | '\u{1b}' => return k,
             _ => k += 1,
         }
     }
-    k
+    k + 1
 }
 
 /// Whether `c` cancels an open sequence: CAN, SUB and ESC.
@@ -177,18 +177,25 @@ fn cancels(c: char) -> bool {
 }
 
 /// Inclusive ranges checked by [`is_hidden`]: DEL, C1 (U+009B is the 8-bit CSI), the
-/// invisible marks, zero-width and bidi format characters, separators and the BOM.
-const HIDDEN: [(char, char); 10] = [
+/// invisible marks, zero-width and bidi format characters, separators, the BOM, variation selectors, tags.
+const HIDDEN: [(char, char); 17] = [
     ('\u{7f}', '\u{7f}'),
     ('\u{80}', '\u{9f}'),
+    ('\u{ad}', '\u{ad}'),
     ('\u{34f}', '\u{34f}'),
     ('\u{61c}', '\u{61c}'),
+    ('\u{115f}', '\u{1160}'),
+    ('\u{17b4}', '\u{17b5}'),
+    ('\u{180b}', '\u{180d}'),
     ('\u{180e}', '\u{180e}'),
     ('\u{200b}', '\u{200f}'),
     ('\u{202a}', '\u{202e}'),
     ('\u{2028}', '\u{2029}'),
     ('\u{2060}', '\u{206f}'),
     ('\u{feff}', '\u{feff}'),
+    ('\u{fe00}', '\u{fe0f}'),
+    ('\u{e0001}', '\u{e0001}'),
+    ('\u{e0020}', '\u{e007f}'),
 ];
 
 /// A character a terminal may hide: a C0 control other than tab, or one in [`HIDDEN`].
