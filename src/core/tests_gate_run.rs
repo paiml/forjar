@@ -2,7 +2,8 @@
 //! UNMEASURED (exit 2); only a well-formed agreeing verdict may PASS.
 
 use super::gate_run::{
-    params_unsupported, pin_check, read_verdict, run_gate_pinned, run_timeout, Outcome, Verdict,
+    observe_tool, params_unsupported, pin_check, read_verdict, run_gate_pinned, run_timeout,
+    Outcome, Verdict,
 };
 
 const PASS: &str = "GATE g PASS predicate=p left=1 op=le right=8000";
@@ -302,30 +303,59 @@ fn upper_case_observed_digest_of_the_same_bytes_passes() {
     assert!(pin_check("g", "bashrs", &p, Ok(&seen)).is_none());
 }
 
-#[test]
-fn a_broken_pin_never_starts_the_script_and_a_held_pin_does() {
+/// A script that writes `started` before it prints a PASS verdict.
+fn marking_script(dir: &std::path::Path) -> std::path::PathBuf {
     use std::os::unix::fs::PermissionsExt;
-    let d = tempfile::tempdir().unwrap();
-    let script = d.path().join("gate.sh");
+    let script = dir.join("gate.sh");
     let body = "#!/bin/sh\ntouch started\necho 'GATE g PASS predicate=p left=1 op=le right=2'\n";
     std::fs::write(&script, body).unwrap();
     std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let p = pin();
-    let seen = "b".repeat(64);
+    script
+}
+
+#[test]
+fn a_broken_pin_never_starts_the_script_and_a_held_pin_does() {
+    let d = tempfile::tempdir().unwrap();
+    let script = marking_script(d.path());
+    // `sh` is on every PATH: its real digest is the held pin; one digit off is the broken one.
+    let held_pin = observe_tool("sh").expect("sh on PATH");
+    let first = if held_pin.starts_with('a') { "b" } else { "a" };
+    let broken_pin = first.to_string() + &held_pin[1..];
     let timeout = std::time::Duration::from_secs(20);
-    let broken = run_gate_pinned("g", "bashrs", &p, Ok(&seen), &script, d.path(), timeout);
+    let broken = run_gate_pinned("g", "sh", &broken_pin, &script, d.path(), timeout);
     assert_eq!(broken.reason, Some("tool-digest-mismatch"), "{broken:?}");
     let started = d.path().join("started");
     assert!(!started.exists(), "the script ran on a broken pin");
-    let mut held = run_gate_pinned("g", "bashrs", &p, Ok(&p), &script, d.path(), timeout);
+    let mut held = run_gate_pinned("g", "sh", &held_pin, &script, d.path(), timeout);
     for _ in 0..20 {
         // ETXTBSY: a sibling fork still holds the freshly written script.
         if held.reason != Some("verdict-unreadable") {
             break;
         }
         std::thread::sleep(std::time::Duration::from_millis(50));
-        held = run_gate_pinned("g", "bashrs", &p, Ok(&p), &script, d.path(), timeout);
+        held = run_gate_pinned("g", "sh", &held_pin, &script, d.path(), timeout);
     }
     assert_eq!(held.reason, None, "{held:?}");
     assert!(started.exists(), "a held pin must let the script run");
+}
+
+#[test]
+fn a_tool_not_on_path_never_starts_the_script() {
+    let d = tempfile::tempdir().unwrap();
+    let script = marking_script(d.path());
+    let timeout = std::time::Duration::from_secs(20);
+    let gone = run_gate_pinned(
+        "g",
+        "forjar-no-such-tool",
+        &pin(),
+        &script,
+        d.path(),
+        timeout,
+    );
+    assert_eq!(gone.reason, Some("tool-not-found"), "{gone:?}");
+    assert!(gone.verdict.line.contains("forjar-no-such-tool"));
+    assert!(
+        !d.path().join("started").exists(),
+        "the script ran without its tool"
+    );
 }

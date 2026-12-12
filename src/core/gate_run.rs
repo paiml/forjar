@@ -165,7 +165,8 @@ fn wait_or_kill(child: &mut Child, timeout: Duration) -> Result<ExitStatus, &'st
 }
 
 /// Run gate `id`'s `script` in `cwd`; on `timeout` kill its group. Failures are UNMEASURED.
-pub fn run_gate(id: &str, script: &Path, cwd: &Path, timeout: Duration) -> GateRun {
+/// Only `run_gate_pinned` calls this: nothing runs a script without its pin check.
+pub(super) fn run_gate(id: &str, script: &Path, cwd: &Path, timeout: Duration) -> GateRun {
     use std::os::unix::process::{CommandExt, ExitStatusExt};
     // The child chdirs into `cwd` before exec: the program path must be absolute.
     let Ok(script) = std::path::absolute(cwd.join(script)) else {
@@ -249,16 +250,33 @@ pub fn pin_check(
     }
 }
 
-/// Run gate `id`'s `script` only when its tool pin holds (forjar#2041). A broken
-/// pin is UNMEASURED and the script never starts.
+/// BLAKE3 hex digest of the first executable `tool` on `PATH`, the form the
+/// `.b3` sidecars use. Not found or unreadable: `Err`.
+pub(super) fn observe_tool(tool: &str) -> std::io::Result<String> {
+    use std::os::unix::fs::PermissionsExt;
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let found = std::env::split_paths(&path)
+        .map(|dir| dir.join(tool))
+        .find(|p| {
+            std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+        })
+        .ok_or(std::io::ErrorKind::NotFound)?;
+    Ok(blake3::hash(&std::fs::read(found)?).to_hex().to_string())
+}
+
+/// Run gate `id`'s `script` only when the digest of `tool` on `PATH` is `expected`
+/// (forjar#2041). The digest is observed here, not supplied by the caller. A
+/// broken pin, a missing tool or a malformed pin is UNMEASURED and the script
+/// never starts. This is the only runner of a gate script.
 pub fn run_gate_pinned(
     id: &str,
     tool: &str,
     expected: &str,
-    observed: Result<&str, std::io::Error>,
     script: &Path,
     cwd: &Path,
     timeout: Duration,
 ) -> GateRun {
+    let seen = observe_tool(tool);
+    let observed = seen.as_deref().map_err(|e| std::io::Error::from(e.kind()));
     pin_check(id, tool, expected, observed).unwrap_or_else(|| run_gate(id, script, cwd, timeout))
 }
