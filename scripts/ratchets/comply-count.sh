@@ -101,11 +101,20 @@ if [ "$(wc -c <"$tmp")" -ne "$(tr -d '\000' <"$tmp" | wc -c)" ]; then
   echo "comply-count: NUL byte in pmat output" >&2
   exit 1
 fi
+# Raw control bytes are refused anywhere in the output, before tokenising, so a
+# byte the token pattern would drop as whitespace (vertical tab, form feed) is
+# still refused. Tab, line feed and carriage return are JSON whitespace.
+if LC_ALL=C grep -q $'[\x01-\x08\x0b\x0c\x0e-\x1f]' "$tmp"; then
+  echo "comply-count: raw control byte in pmat output — refusing" >&2
+  exit 1
+fi
 json="$(<"$tmp")"
 
 # WHAT IS READ, AND WHAT IS NOT. This is a token stream, not a parser.
-# Refused anywhere in the output: a raw control byte (below 0x20, a line feed
-# included), and a bare token that is not a JSON number, true, false or null.
+# Refused anywhere in the output: a raw control byte other than tab, line feed and
+# carriage return (0x01-0x08, 0x0b, 0x0c, 0x0e-0x1f), a line feed inside a string,
+# and a bare token that is not a JSON number, true, false or null. Tab, line feed
+# and carriage return are JSON whitespace between tokens.
 # Within the first check whose name is the id, name, status and message are read
 # from their string values; an escaped name or status is refused, and a status
 # must be pass, fail or warn. NOT checked: brackets, commas and colons are not

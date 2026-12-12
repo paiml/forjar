@@ -59,6 +59,27 @@ fn a_raw_control_byte_inside_a_string_is_refused() {
     }
 }
 
+/// Each row: a label and JSON holding a raw vertical tab or form feed outside any
+/// string. Whitespace is tab, line feed and carriage return only, so these bytes
+/// are refused rather than dropped as whitespace.
+const CONTROL_BYTE_OUTSIDE_A_STRING: [(&str, &str); 6] = [
+    ("0x0b after the closing brace", "{\"checks\":[{\"name\":\"CB-2110: x\",\"status\":\"fail\",\"message\":\"3 findings\"}]}\u{b}"),
+    ("0x0c after the closing brace", "{\"checks\":[{\"name\":\"CB-2110: x\",\"status\":\"fail\",\"message\":\"3 findings\"}]}\u{c}"),
+    ("0x0b before the first key", "{\u{b}\"checks\":[{\"name\":\"CB-2110: x\",\"status\":\"fail\",\"message\":\"3 findings\"}]}"),
+    ("0x0c before the first key", "{\u{c}\"checks\":[{\"name\":\"CB-2110: x\",\"status\":\"fail\",\"message\":\"3 findings\"}]}"),
+    ("0x0b between two members", "{\"checks\":[{\"name\":\"CB-2110: x\",\"status\":\"fail\",\u{b}\"message\":\"3 findings\"}]}"),
+    ("0x0c between two members", "{\"checks\":[{\"name\":\"CB-2110: x\",\"status\":\"fail\",\u{c}\"message\":\"3 findings\"}]}"),
+];
+
+#[test]
+fn a_vertical_tab_or_form_feed_outside_a_string_is_refused() {
+    for (label, json) in CONTROL_BYTE_OUTSIDE_A_STRING {
+        let (code, out, err) = run(json, "CB-2110");
+        assert_eq!((code, out.as_str()), (1, ""), "{label}: stderr: {err}");
+        assert!(err.contains("control byte"), "{label}: stderr: {err}");
+    }
+}
+
 /// Each row: a label and JSON holding a bare word a strict parser refuses.
 const BARE_WORD: [(&str, &str); 3] = [
     (
