@@ -41,11 +41,22 @@ impl HostMetrics {
     }
 }
 
-/// Thresholds for a host's metrics. No config reads them yet; plan, apply and `forjar check` do not check them (follow-up work).
+/// Thresholds for a host's metrics, from the `policy.metrics_*` keys. An unset key never breaches.
+/// Apply checks them (M23d); plan and `forjar check` do not yet (follow-up work).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Thresholds {
     pub max_apply_duration_s: f64,
     pub max_drift: u32,
+}
+
+impl Thresholds {
+    /// The thresholds the policy keys set. An unset key becomes the value that never breaches.
+    pub fn from_policy(max_apply_duration_s: Option<f64>, max_drift: Option<u32>) -> Self {
+        Self {
+            max_apply_duration_s: max_apply_duration_s.unwrap_or(f64::INFINITY),
+            max_drift: max_drift.unwrap_or(u32::MAX),
+        }
+    }
 }
 
 /// Prometheus text exposition for one host.
@@ -98,12 +109,10 @@ pub fn write_metric_file(dir: &Path, m: &HostMetrics) -> Result<PathBuf, String>
     Ok(dst)
 }
 
-/// One line per breach; empty when the host is within every threshold.
+/// One line per breach of a configured threshold; empty when the host is within every threshold.
+/// A failed apply is not a threshold, so it never breaches here: the apply exit code reports it.
 pub fn breaches(m: &HostMetrics, t: &Thresholds) -> Vec<String> {
     let mut out = Vec::new();
-    if !m.last_apply_ok {
-        out.push(format!("{}: last apply failed", m.host));
-    }
     if m.apply_duration_s > t.max_apply_duration_s {
         out.push(format!(
             "{}: apply {:.1}s > {:.1}s",
@@ -228,12 +237,35 @@ forjar_last_success_timestamp_seconds{host=\"intel\"} 1764576000\n";
     }
 
     #[test]
-    fn failed_apply_and_drift_each_breach() {
+    fn unset_policy_thresholds_never_breach() {
+        let t = Thresholds::from_policy(None, None);
+        assert!(breaches(&host(1.0e9, true, u32::MAX - 1), &t).is_empty());
+        assert!(
+            breaches(&host(1.0e9, false, u32::MAX - 1), &t).is_empty(),
+            "a failed apply with no thresholds set is not a breach"
+        );
+    }
+
+    #[test]
+    fn set_policy_thresholds_breach_only_when_exceeded() {
+        let t = Thresholds::from_policy(Some(120.0), Some(2));
+        assert_eq!(t.max_apply_duration_s, 120.0);
+        assert_eq!(t.max_drift, 2);
+        assert!(
+            breaches(&host(120.0, true, 2), &t).is_empty(),
+            "at the limit flagged"
+        );
+        assert_eq!(breaches(&host(120.5, true, 2), &t).len(), 1);
+        assert_eq!(breaches(&host(120.0, true, 3), &t).len(), 1);
+    }
+
+    #[test]
+    fn drift_breaches_and_a_failed_apply_alone_does_not() {
         let t = Thresholds {
             max_apply_duration_s: 120.0,
             max_drift: 2,
         };
-        assert_eq!(breaches(&host(1.0, false, 0), &t).len(), 1);
+        assert!(breaches(&host(1.0, false, 0), &t).is_empty());
         assert_eq!(breaches(&host(1.0, true, 5), &t).len(), 1);
     }
 }
