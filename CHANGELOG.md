@@ -10,7 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.35.0] - 2026-12-12
 
-Minor release cut from `main` after v1.34.3. It cites the 287 pull requests merged to `main` since v1.34.3, by PR number. A PR that was reverted is cited once, in the revert note under Changed.
+Minor release cut from `main` after v1.34.3. It cites the 288 pull requests merged to `main` since v1.34.3, by PR number. A PR that was reverted is cited once, in the revert note under Changed.
 
 ### Added
 - `action` resource type: schema and validate rules (slice 1) (#1933).
@@ -35,7 +35,7 @@ Minor release cut from `main` after v1.34.3. It cites the 287 pull requests merg
 - CI gate blockers are build/test, lockfile and lint, with heavy rows on main only (#1592); the falsification and guard tests are pinned to that shape (#1609, #1619).
 - Internal tooling: a model registry entry (#1591); dogfood PR-window scans no longer rescan with jq or fork git repeatedly (#1743).
 - Reverts that undid merged work (#1606, #1664, #1737, #1820, #1821, #1828) are not listed separately. The PRs they undid (#1549, #1652, #1733, #1819, #1825, #1815, #1816) were re-landed or superseded in the entries above; the M03 and M08 work was re-landed in the merge-queue entries above.
-- Documentation: README rewritten around provable IaC and loop engineering (#1705); FJ-SERVERLESS-001 and FJ-USF-001 specs (#1576, #1577, #1745); contributing note on the roadmap ticket for gate T (#1823); roadmap aliases (#1741, #1773); host_metrics claims matched to code (#1569); surface audit rows for pool (#1922).
+- Documentation: README rewritten around provable IaC and loop engineering (#1705); FJ-SERVERLESS-001 and FJ-USF-001 specs (#1576, #1577, #1745); contributing note on the roadmap ticket for gate T (#1823); roadmap aliases (#1741, #1773); host_metrics claims matched to code (#1569); surface audit rows for pool (#1922); changelog PR citations (#1949).
 - Tests and file-health splits, no behaviour change: direct unit tests, pins and dogfood counts (#1353, #1357, #1360, #1361, #1365, #1480, #1481, #1482, #1491, #1502, #1503, #1504, #1505, #1506, #1644, #1668, #1673, #1674, #1677, #1678, #1679, #1681, #1683, #1686, #1688, #1691, #1692, #1697, #1700, #1708, #1709, #1715, #1719, #1721, #1725, #1731, #1767, #1850, #1863); drift count machine-filter and dedupe tests (#1941); file-health split of apt-version tests (#1704); the running-binary guard test stages a version-reporting cargo fixture (#1948).
 
 ### Fixed
