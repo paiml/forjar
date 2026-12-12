@@ -10,7 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.35.0] - 2026-12-12
 
-Minor release cut from `main` after v1.34.3. It cites the 338 pull requests merged to `main` since v1.34.3, by PR number. A PR that was reverted is cited once, in the revert note under Changed.
+Minor release cut from `main` after v1.34.3. It cites the 340 pull requests merged to `main` since v1.34.3, by PR number. A PR that was reverted is cited once, in the revert note under Changed.
 
 ### Added
 - `action` resource type: schema and validate rules (slice 1) (#1933).
@@ -36,7 +36,7 @@ Minor release cut from `main` after v1.34.3. It cites the 338 pull requests merg
 - Dependencies: serde_json 1.0.157 for RUSTSEC-2026-0649 and -0650 (#1784); rustix 1.1.6 for RUSTSEC-2026-0486 (#1587).
 - Dependencies: serde, serde_core and serde_derive 1.0.230 (1.0.229 is yanked) (#1943).
 - Dev and test builds: `debug = 0` and `incremental = false`, with slimmer streaming buffers, cut compile and fixture memory (#1779).
-- Release and CI: one three-state verdict for the PR gate (#1548); PR-event jobs routed to their own runner set (#1670); release jobs carry their own runner label (#1651) and the release and signing clean-room checks are restored (#1666); DP-1 and DP-5 provenance enforced at release, `nightly.yml` retired, and the GitHub release published with `--latest` (#1753, #1762); R32 red-main refuse guard and continuous binary release spec (#1746, #1729); PR-level Gate Verdict no longer writes to `main` HEAD (#1818).
+- Release and CI: one three-state verdict for the PR gate (#1548); PR-event jobs routed to their own runner set (#1670); release jobs carry their own runner label (#1651) and the release and signing CI checks are restored (#1666); the changelog wording of that entry is plain (#2058); DP-1 and DP-5 provenance enforced at release, `nightly.yml` retired, and the GitHub release published with `--latest` (#1753, #1762); R32 red-main refuse guard and continuous binary release spec (#1746, #1729); PR-level Gate Verdict no longer writes to `main` HEAD (#1818).
 - CI gate blockers are build/test, lockfile and lint, with heavy rows on main only (#1592); the falsification and guard tests are pinned to that shape (#1609, #1619).
 - Internal tooling: a model registry entry (#1591); dogfood PR-window scans no longer rescan with jq or fork git repeatedly (#1743); dogfood `binary.sh` and `comply-count` no longer need python3 (#2013, #2015, #2020).
 - Reverts that undid merged work (#1606, #1664, #1737, #1820, #1821, #1828) are not listed separately. The PRs they undid (#1549, #1652, #1733, #1819, #1825, #1815, #1816) were re-landed or superseded in the entries above; the M03 and M08 work was re-landed in the merge-queue entries above.
@@ -50,7 +50,7 @@ Minor release cut from `main` after v1.34.3. It cites the 338 pull requests merg
 - Merge-queue model: M09 freshness comes only from a clean post-clear snapshot (#1835); M05 trace wire names are stabilised and the ChecksPending re-run is tested (#1847); the CLI leaves are bucketed and the error sites are typed (#1756).
 - Destroy and undo: a multi-machine resource is destroyed on every machine (#1574); undo destroys only where the resource is gone (#1572); a machine whose lock lost the resource does not hold it (#1615, #1645); undo refuses an unreadable generation lock (#1614) and verifies `.b3` seals before the first destroy (#1623).
 - Cargo: a pinned version is read back before convergence, including the path-install arm (#1932, #1939).
-- Gate: the script resolves against an absolute directory, so a relative cwd works (#1940); a red main gate cut and dogfood guards unstuck (#1626, #1727, #1760); a failed run, check-run or failed-log read is unmeasured, not infra; a docker stopped-apply test asserts the fail-closed script (#1662).
+- Gate: the script resolves against an absolute directory, so a relative cwd works (#1940); a red main gate cut and dogfood guards unstuck (#1626, #1727, #1760); a failed run, check-run or failed-log read is unmeasured, not infra; a docker stopped-apply test asserts the fail-closed script (#1662); a lookup for the file a pinned tool resolves to, following PATH execute permission for the process's user and groups, is added; no `gate run` verb calls it yet (#2054).
 - Import: file ids are unique and include the parent directory (#1531, #1536); service resources carry a name (#1530); cron lines split on any run of spaces or tabs (#1533); removed dpkg packages are not imported (#1535); an unknown `--scan` type is an error (#1534); the imported cron command is quoted (#1532); only installed packages are scanned (#1529).
 - Shell quoting: user values are one shell word (#1545); service names are escaped (#1544); `usermod` is not emitted with nothing to change (#1540); `wasm_bundle` quotes paths and groups and honours `state: absent` (#1519, #1520, #1521, #1643); `task` `bash -c` commands are quoted (#1625).
 - Mount and network: `absent` removes only the exact fstab mount point (#1523); `check` of an unmounted state matches apply (#1539); network absent state and ufw rows (#1522); `fs_type: bind` uses `mount --bind` (#2004).
