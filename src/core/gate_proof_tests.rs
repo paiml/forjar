@@ -3,6 +3,13 @@ use crate::core::gate_run::{read_verdict, Outcome};
 
 const RED: &str = "GATE g FAIL predicate=p left=1 op=eq right=2\n";
 const OTHER: &str = "GATE g FAIL predicate=other left=1 op=eq right=2\n";
+/// Literal (case, expected, flipped) rows: never derived from EXPECTED or base().
+const PINNED: [(Case, Outcome, Outcome); 4] = [
+    (Case::Pass, Outcome::Pass, Outcome::Fail),
+    (Case::Fail, Outcome::Fail, Outcome::Pass),
+    (Case::Unmeasured, Outcome::Unmeasured, Outcome::Pass),
+    (Case::Falsifier, Outcome::Fail, Outcome::Unmeasured),
+];
 
 fn red(code: Option<i32>, stdout: &str) -> Verdict {
     read_verdict("g", code, stdout.as_bytes())
@@ -23,23 +30,17 @@ fn base() -> Bundle {
         green_log: "green".into(),
         red_log: "red".into(),
         tools: tools(&[("forjar", "aa"), ("bashrs", "bb")]),
-        cases: EXPECTED.into_iter().collect(),
+        cases: PINNED.map(|(c, o, _)| (c, o)).into_iter().collect(),
     }
 }
 
 #[test]
 fn only_a_fail_for_the_named_predicate_counts() {
     assert_eq!(check_red("p", &red(Some(1), RED)), Ok(()));
-    assert_eq!(
-        check_red("p", &red(Some(1), OTHER)),
-        Err(Refusal::CauseMismatch)
-    );
+    let other = red(Some(1), OTHER);
+    assert_eq!(check_red("p", &other), Err(Refusal::CauseMismatch));
     let prefix = red(Some(1), "GATE g FAIL predicate=p1 left=1 op=eq right=2\n");
     assert_eq!(check_red("p", &prefix), Err(Refusal::CauseMismatch));
-}
-
-#[test]
-fn a_typo_a_missing_tool_or_a_green_run_does_not_count() {
     let typo = red(Some(127), "");
     let missing = red(Some(1), "bash: bashrs: command not found\n");
     let green = red(Some(0), "GATE g PASS predicate=p left=1 op=eq right=1\n");
@@ -49,21 +50,22 @@ fn a_typo_a_missing_tool_or_a_green_run_does_not_count() {
 }
 
 #[test]
-fn every_case_must_be_present_with_its_expected_outcome() {
+fn every_case_is_pinned_and_each_flip_is_refused() {
+    assert_eq!(EXPECTED, PINNED.map(|(c, o, _)| (c, o)));
     assert_eq!(base().check_cases(), Ok(()));
-    for (case, _) in EXPECTED {
-        let mut b = base();
-        b.cases.remove(&case);
-        assert_eq!(b.check_cases(), Err(Refusal::CaseNotProven(case)));
+    for (case, expected, actual) in PINNED {
+        let mut gone = base();
+        gone.cases.remove(&case);
+        assert_eq!(gone.check_cases(), Err(Refusal::CaseNotProven(case)));
+        let mut flipped = base();
+        flipped.cases.insert(case, actual);
+        let refused = Err(Refusal::CaseOutcome(case, expected, actual));
+        assert_eq!(flipped.check_cases(), refused);
     }
-    let mut b = base();
-    b.cases.insert(Case::Falsifier, Outcome::Pass);
-    let refused = Err(Refusal::CaseNotProven(Case::Falsifier));
-    assert_eq!(b.check_cases(), refused);
 }
 
 #[test]
-fn a_changed_byte_in_any_field_changes_the_digest() {
+fn a_changed_byte_or_a_moved_boundary_changes_the_digest() {
     let before = base().digest();
     let mutations: [fn(&mut Bundle); 12] = [
         |b| b.gate.push('x'),
@@ -84,10 +86,6 @@ fn a_changed_byte_in_any_field_changes_the_digest() {
         mutate(&mut b);
         assert_ne!(b.digest(), before);
     }
-}
-
-#[test]
-fn a_moved_boundary_changes_the_digest() {
     let (mut a, mut b) = (base(), base());
     (a.gate, a.predicate) = ("ab".into(), "c".into());
     (b.gate, b.predicate) = ("a".into(), "bc".into());

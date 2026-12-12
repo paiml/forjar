@@ -22,6 +22,7 @@ pub enum Refusal {
     RedNotFail,
     CauseMismatch,
     CaseNotProven(Case),
+    CaseOutcome(Case, Outcome, Outcome),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -51,9 +52,10 @@ pub fn check_red(predicate: &str, red: &Verdict) -> Result<(), Refusal> {
 
 impl Bundle {
     pub fn check_cases(&self) -> Result<(), Refusal> {
-        for (case, want) in EXPECTED {
-            if self.cases.get(&case) != Some(&want) {
-                return Err(Refusal::CaseNotProven(case));
+        for (case, expected) in EXPECTED {
+            let actual = *self.cases.get(&case).ok_or(Refusal::CaseNotProven(case))?;
+            if actual != expected {
+                return Err(Refusal::CaseOutcome(case, expected, actual));
             }
         }
         Ok(())
