@@ -8,6 +8,59 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 
+## [1.35.0] - 2026-12-12
+
+Minor release cut from `main` after v1.34.3. It carries the 283 non-merge commits merged since v1.34.3. Numbers are PR numbers. Commits that were reverted and re-landed are listed once, under the PR that shipped them.
+
+### Added
+- `action` resource type: schema and validate rules (slice 1) (#1933).
+- `gate` resource type: schema and validate rules, refusing foreign fields, an id mismatch and a missing contract (#1911, #1916); a gate script verdict read that fails closed (#1920); `run_gate` spawns the gate script, and a timeout kills its process group (#1929); a pure per-gate scorer (#1934); the GATE-FLOW-001 manifest, runners, falsifiers and must-pass list (#1813).
+- `forjar pool plan` subcommand: arguments, dispatch, a run handler with an injectable reader and writer, and a JSON wire format for the pool snapshot and actions (#1904, #1905, #1909, #1915, #1919).
+- Serverless resource types `sqs_queue`, `iam_role`, `lambda_function` and `lambda_url`: types, parser fields and validation; check, apply and convergence scripts; a deterministic Lambda zip builder, publish and alias apply (#1642, #1655, #1717, #1749, #1751, #1768, #1770, #1771, #1776, #1782).
+- Provider-neutral serverless model (FJ-SERVERLESS-001): function, queue, workflow and webhook types and validation; a Provider trait and registry; a local queue with DLQ and replay; a workflow runner with rollback; a Lambda Runtime API emulator; W3C traceparent and X-Ray ids; SHACL shapes; an RDF emitter; a `forjar new` function scaffold; contract and mutant suites (#1600, #1601, #1604, #1774, #1778, #1777, #1780, #1775, #1732, #1736, #1769, #1772, #1774, #1775, #1777, #1778, #1780, #1783, #1785, #1786, #1789, #1790, #1791, #1792, #1793, #1794, #1795, #1796, #1797, #1799, #1800, #1801, #1802, #1803, #1804, #1805, #1806, #1807, #1808).
+- Merge-queue model (M01 to M10): the schema and N18 to N23 shape validators, the CI throughput model, behaviour contracts C-14 to C-18 and C-25, a state fold with LRU lineage, a batch builder, canary monitors, a staged rollout gate, a red-batch bisector, a speculative scheduler, a sealed journal and a replay verifier (#1809, #1810, #1812, #1814 to #1817, #1824, #1826, #1837, #1840, #1841, #1845, #1846, #1851, #1852, #1854, #1855, #1857, #1858, #1861).
+- Per-host metric files: thresholds (#1547), and the metric file is written on apply (#1936).
+- Apply history store, append-only (#1568).
+- `bootable_media` `media_device` target validator (#1829).
+- `forjar-agent` and `forjar-arbiter` workspace crates, skeletons with no behaviour yet (#1578, #1588); `forjar-agent` also ports the receipt path (#1581).
+
+### Changed
+- Container transport: `cap_add` grants one named capability instead of `privileged` (#1713).
+- `validate` refuses duplicate explicit policy ids (#1527) and a policy rule that names a field the evaluator never reads (#1509); a rulebook's conditions are reported as not evaluated (#1487).
+- `bench_update.py` rewritten as bash and jq; the repository carries no Python for this (#1528).
+- Dependencies: serde_json 1.0.157 for RUSTSEC-2026-0649 and -0650 (#1784); rustix 1.1.6 for RUSTSEC-2026-0486 (#1587).
+- Dev and test builds: `debug = 0` and `incremental = false`, with slimmer streaming buffers, cut compile and fixture memory (#1779).
+- Release and CI: one three-state verdict for the PR gate (#1548); PR-event jobs routed to their own runner set (#1670); DP-1 and DP-5 provenance enforced at release, `nightly.yml` retired, and the GitHub release published with `--latest` (#1753, #1762); R32 red-main refuse guard and continuous binary release spec (#1746, #1729); PR-level Gate Verdict no longer writes to `main` HEAD (#1818).
+- Reverts that undid merged work (#1606, #1737, #1820, #1821, #1827) are not listed separately; the changes they undid are re-landed in the entries above.
+- Documentation: README rewritten around provable IaC and loop engineering (#1705); FJ-SERVERLESS-001 and FJ-USF-001 specs (#1576, #1577, #1745); contributing note on the roadmap ticket for gate T (#1823); roadmap aliases (#1741, #1773); host_metrics claims matched to code (#1569); surface audit rows for pool (#1922).
+- Tests and file-health splits, no behaviour change: direct unit tests and pins (#1353, #1357, #1360, #1361, #1365, #1491, #1502, #1503, #1504, #1505, #1506, #1644, #1671, #1672, #1673, #1674, #1675, #1677, #1678, #1679, #1680, #1681, #1682, #1683, #1686, #1688, #1691, #1692, #1697, #1700, #1708, #1709, #1715, #1719, #1721, #1725, #1731, #1767); file-health split of apt-version tests (#1704).
+
+### Fixed
+- Secrets: resolved secret values are withheld from plan, preview, show, codegen, transcripts, the destroy log, outputs and run (#1337). This closes the known leak noted under v1.34.3.
+- Neutral model fails closed: `deny_unknown_fields` on every wire struct (#1867, #1869, #1872 to #1874, #1876 to #1897), blank, padded or duplicate ids, SHAs and required checks refused (#1856, #1859, #1860, #1862, #1864, #1865, #1866, #1870, #1871, #1875), overflowing throughput rates refused (#1868).
+- Destroy and undo: a multi-machine resource is destroyed on every machine (#1574); undo destroys only where the resource is gone (#1572); a machine whose lock lost the resource does not hold it (#1615, #1645); undo refuses an unreadable generation lock (#1614) and verifies `.b3` seals before the first destroy (#1623).
+- Cargo: a pinned version is read back before convergence, including the path-install arm (#1932, #1939).
+- Gate: the script resolves against an absolute directory, so a relative cwd works (#1940); a red main gate cut and dogfood guards unstuck (#1626, #1727, #1760).
+- Import: file ids are unique and include the parent directory (#1531, #1536); service resources carry a name (#1530); cron lines split on any run of spaces or tabs (#1533); removed dpkg packages are not imported (#1535); an unknown `--scan` type is an error (#1534); the imported cron command is quoted (#1532); only installed packages are scanned (#1529).
+- Shell quoting: user values are one shell word (#1545); service names are escaped (#1544); `usermod` is not emitted with nothing to change (#1540); `wasm_bundle` quotes paths and groups and honours `state: absent` (#1519, #1520, #1521, #1622); `task` `bash -c` commands are quoted (#1625).
+- Mount and network: `absent` removes only the exact fstab mount point (#1523); `check` of an unmounted state matches apply (#1539); network absent state and ufw rows (#1522).
+- Cron: a range with a step is accepted (#1493); `check` of `absent` passes when the job is gone (#1537).
+- GPU: `exclusive_process` sets nvidia-smi mode 3 (#1492); `state: absent` defines SUDO before use (#1541).
+- Package: an apt minimum version is honoured (#1723); an apt package with a declared version installs when it differs (#1703); the uv pin check matches the whole tool name (#1489).
+- Files and models: owner-writable staged copy when a mode is declared (#1526); a `~/` model source and default cache dir expand under HOME (#1542, #1543); `github_release` skips checksum and signature sidecars (#1525).
+- Task: drift state hashes artifacts under `working_dir` (#1629); `health_check` honours `m` and `h` timeout suffixes (#1570).
+- Webhook: a refused delivery is forgotten so its retry is not answered as a duplicate (#1508); the delivery id comes from the recomputed digest (#1499); the replay guard keeps entries for two tolerances (#1498).
+- Invariants and triggers: deny and assert follow the evaluator's verdict (#1571, #1573); a trigger runs only the named rulebook (#1515).
+- Promotion events are recorded in `events.jsonl` (#1514); metric threshold counts are keyed by name, operator and value (#1490).
+- State: `user_version` is stamped on a new database and a newer schema is refused (#1507).
+- Distribution: Homebrew formula strings are escaped (#1494); the deb Architecture follows the target (#1488); the GitHub Action downloads the declared asset name (#1486).
+- Images and bootable media: `extract_iso` fails when nothing is extracted (#1761); a disk in use or holding a storage member is refused (#1831).
+- `lambda_function` returns typed `ForjarError` from spec validation (#1739); the hermetic fake zip shim in tests (#1787, #1788).
+- `sqs_queue` state query reports declared tags and redrive policy (#1764); stderr stays out of state values (#1738); the redrive apply script passes the I8 gate (#1766).
+- Pool: sweep and interruption errors implement `Display` and `Error` (#1495); label sets are normalised (#1848); `max_age_secs` is clamped to the 12 h hard TTL (#1830).
+- Benchmarks reject NaN and infinite baseline durations (#1695).
+- The state lock path routes through `lock_file_path` (#1706); a shell-based cache guard no longer lets seven bypasses through (#1742).
+
 ## [1.34.3] - 2026-11-30
 
 Patch release cut from `main` after v1.34.2. It carries the 40 non-merge commits merged since v1.34.2 (PRs #1256 to #1335).
