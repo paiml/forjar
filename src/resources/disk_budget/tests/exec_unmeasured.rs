@@ -1,6 +1,5 @@
 //! Byte-budget fail-closed: a `df -P -k` figure that is not a plain integer is
-//! NOT MEASURED (nothing deleted, exit 1, heartbeat says so). A negative
-//! Available figure is 0 and still measured; leading zeros are decimal.
+//! NOT MEASURED (nothing deleted, exit 1, heartbeat says so). A negative Available figure is 0 and still measured; leading zeros are decimal.
 
 use super::execution::mk_target;
 use super::*;
@@ -80,8 +79,8 @@ const CASES: &[(&str, &str, Option<&str>, bool)] = &[
     ("leading zeros are decimal, not octal", "/dev/stub 0000 003 0009 090% /", Some(RECOVERED), true),
 ];
 
-/// One table over the whole df-figure input class. An unmeasured figure deletes
-/// nothing, exits 1 and reports `unmeasured`; a measured figure reclaims and meets target.
+/// One table over the df-figure input class: unmeasured deletes nothing, exits 1; measured
+/// reclaims (df call 2 stays high so the rule loop runs; call 3, the final read, recovers).
 #[test]
 fn every_df_figure_class_is_measured_or_fails_closed() {
     for &(case, first, later, measured) in CASES {
@@ -90,9 +89,10 @@ fn every_df_figure_class_is_measured_or_fails_closed() {
         let dead = mk_target(&root, "dead");
         let script = script_over(tmp.path(), &[("fixture", &root)]);
         let count = tmp.path().join("df-count");
+        let second = later.filter(|_| !measured).unwrap_or(first);
         let body = format!(
             "{HEADER}\nn=$(cat '{c}' 2>/dev/null || echo 0); n=$((n+1)); echo $n > '{c}'; \
-             if [ \"$n\" -eq 1 ]; then echo '{first}'; else echo '{}'; fi",
+             case $n in 1) echo '{first}';; 2) echo '{second}';; *) echo '{}';; esac",
             later.unwrap_or(first),
             c = count.display(),
         );
