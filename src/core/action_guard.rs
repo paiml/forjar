@@ -20,14 +20,15 @@ pub enum Refusal {
     VerdictPrinted { line: String },
 }
 
-/// Refuse an action whose output prints a verdict line. A line is a verdict
-/// line when its first whitespace-separated token is `GATE`, once any leading
-/// BOM, carriage return, ANSI CSI sequence or stray ESC is skipped.
+/// Refuse an action whose output prints a verdict line.
+///
+/// A line with no BOM, DEL or C0 control character (tab excepted) is a verdict
+/// line when its first whitespace token is `GATE`. A line that has any of them
+/// is a verdict line when `GATE` appears anywhere in it once those characters
+/// are deleted. Gates fail closed, so a coloured line that only mentions `GATE`
+/// is refused on purpose.
 pub fn check_output(stdout: &str) -> Result<(), Refusal> {
-    match stdout
-        .lines()
-        .find(|line| first_token(line) == Some("GATE"))
-    {
+    match stdout.lines().find(|line| is_verdict_line(line)) {
         Some(line) => Err(Refusal::VerdictPrinted {
             line: line.to_string(),
         }),
@@ -35,67 +36,22 @@ pub fn check_output(stdout: &str) -> Result<(), Refusal> {
     }
 }
 
-/// The first whitespace token of `line` after its leading display-only prefixes.
-fn first_token(line: &str) -> Option<&str> {
-    let mut rest = line;
-    loop {
-        if let Some(next) = rest
-            .strip_prefix('\u{feff}')
-            .or_else(|| rest.strip_prefix('\r'))
-        {
-            rest = next;
-        } else if let Some(next) = csi_rest(rest) {
-            rest = next;
-        } else if let Some(next) = stray_esc_rest(rest) {
-            rest = next;
-        } else {
-            return rest.split_whitespace().next();
-        }
+/// Whether `line` is a verdict line. See [`check_output`].
+fn is_verdict_line(line: &str) -> bool {
+    if line.chars().any(is_hidden) {
+        line.chars()
+            .filter(|c| !is_hidden(*c))
+            .collect::<String>()
+            .contains("GATE")
+    } else {
+        line.split_whitespace().next() == Some("GATE")
     }
 }
 
-/// `s` without a stray ESC: a lone ESC, or `ESC [` that does not open a complete
-/// CSI. A terminal drops these bytes and shows the token behind them. The `[`
-/// case also drops the parameter and intermediate bytes after it, and the final
-/// byte that ends them. `None` when `s` does not start with ESC. Every byte
-/// tested is ASCII, so the cut falls on a char boundary.
-fn stray_esc_rest(s: &str) -> Option<&str> {
-    let bytes = s.as_bytes();
-    if bytes.first() != Some(&0x1b) {
-        return None;
-    }
-    let mut i = 1;
-    if bytes.get(1) == Some(&b'[') {
-        i = 2;
-        while i < bytes.len() && (0x20..=0x3f).contains(&bytes[i]) {
-            i += 1;
-        }
-        if matches!(bytes.get(i), Some(0x40..=0x7e)) {
-            i += 1;
-        }
-    }
-    Some(&s[i..])
-}
-
-/// `s` without a leading CSI sequence `ESC [ params intermediates final`, or
-/// `None` when `s` does not start with one. Every byte tested is ASCII, so the
-/// cut falls on a char boundary.
-fn csi_rest(s: &str) -> Option<&str> {
-    let bytes = s.as_bytes();
-    if bytes.len() < 2 || bytes[0] != 0x1b || bytes[1] != b'[' {
-        return None;
-    }
-    let mut i = 2;
-    while i < bytes.len() && (0x30..=0x3f).contains(&bytes[i]) {
-        i += 1;
-    }
-    while i < bytes.len() && (0x20..=0x2f).contains(&bytes[i]) {
-        i += 1;
-    }
-    match bytes.get(i) {
-        Some(0x40..=0x7e) => Some(&s[i + 1..]),
-        _ => None,
-    }
+/// A character a terminal may hide: a BOM, DEL, or a C0 control other than tab.
+/// ESC, CR and every CSI byte are covered by the C0 range.
+fn is_hidden(c: char) -> bool {
+    c == '\u{feff}' || c == '\u{7f}' || (c < ' ' && c != '\t')
 }
 
 /// Decide whether an action with `depends_on` may run. Only entries in `gates`
