@@ -5,11 +5,12 @@
 use crate::core::error::ForjarError;
 
 /// Claims read from the signing token.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Deserialize)]
 pub struct Claims<'a> {
     pub audience: &'a str,
     pub repository: &'a str,
     pub workflow: &'a str,
+    #[serde(rename = "ref")]
     pub git_ref: &'a str,
 }
 

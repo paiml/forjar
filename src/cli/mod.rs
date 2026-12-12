@@ -111,6 +111,7 @@ mod facts;
 mod fault_inject;
 mod fleet_ops;
 mod fleet_reporting;
+mod gate;
 mod generation;
 mod graph_advanced;
 mod graph_advanced_b;
