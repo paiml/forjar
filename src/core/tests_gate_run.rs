@@ -164,6 +164,29 @@ mod pin {
     }
 
     #[test]
+    fn a_tool_not_on_path_is_unmeasured_and_names_the_tool() {
+        let d = tempfile::tempdir().unwrap();
+        let why = observe_tool("nope-tool", Some(d.path().as_os_str())).expect_err("not on PATH");
+        let r = pin_check("g", "nope-tool", &"a".repeat(64), Err(&why)).expect("a verdict");
+        let want = "GATE g UNMEASURED reason=tool-unobservable:tool-not-found:nope-tool step=-";
+        assert_eq!(
+            (r.reason, r.verdict.line.as_str()),
+            (Some("tool-unobservable"), want)
+        );
+    }
+
+    #[test]
+    fn an_uppercase_observed_digest_of_the_same_bytes_passes() {
+        let d = tempfile::tempdir().unwrap();
+        file(d.path(), "tool", 0o755);
+        let seen = observe_tool("tool", Some(d.path().as_os_str())).expect("found");
+        let pinned = blake3::hash(BYTES).to_hex().to_string();
+        let upper = seen.digest.to_ascii_uppercase();
+        assert_ne!(upper, seen.digest);
+        assert!(pin_check("g", "tool", &pinned, Ok(&upper)).is_none());
+    }
+
+    #[test]
     fn every_refusal_names_the_tool_and_what_refused_it() {
         let (d, e) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         file(d.path(), "locked", 0o600);
