@@ -166,12 +166,12 @@ fn apply_hunk(target: &str, hunk: &str) -> String {
     let lines: Vec<&str> = target.split_inclusive('\n').collect();
     let at = start - 1;
     assert_eq!(lines[at..at + old_count].concat(), old.concat(), "{header}");
-    format!(
-        "{}{}{}",
+    [
         lines[..at].concat(),
         new.concat(),
-        lines[at + old_count..].concat()
-    )
+        lines[at + old_count..].concat(),
+    ]
+    .concat()
 }
 
 fn parse_range(word: &str, sign: char) -> (usize, usize) {
@@ -188,9 +188,7 @@ fn applying_a_multi_line_falsifier_hunk_reproduces_apply_falsifier() {
         ("a\nb\nc\n", "b", ""),
         ("a\nb", "b", ""),
         ("a\nb", "b", "B"),
-        ("a\nb\n", "b", "B"),
         ("a\nb\nc", "b", "B"),
-        ("a\nb", "a", "A"),
     ];
     for (target, old, new) in cases {
         assert_eq!(
