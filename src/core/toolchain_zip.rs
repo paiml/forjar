@@ -335,6 +335,15 @@ mod tests {
         }
     }
 
+    /// `.git` marks a normal checkout; a build tree has none, so only it may skip the toolchain file.
+    fn verify_checkout_pins(root: &Path, pins: &ToolchainPins) -> Result<(), ForjarError> {
+        if root.join(".git").exists() {
+            verify_workspace_pins(root, pins)
+        } else {
+            verify_repo_pins(root, pins)
+        }
+    }
+
     /// Fresh temp dir holding only the manifest and lockfile: a stripped build copy.
     fn stripped_copy() -> tempfile::TempDir {
         let src = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -397,7 +406,27 @@ mod tests {
     #[test]
     fn workspace_toolchain_pins_match_real_manifest_and_lockfile() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-        verify_repo_pins(root, &ToolchainPins::workspace_defaults()).expect("workspace pins");
+        verify_checkout_pins(root, &ToolchainPins::workspace_defaults()).expect("workspace pins");
+    }
+
+    #[test]
+    fn checkout_without_rust_toolchain_toml_is_refused_by_name() {
+        let dir = stripped_copy();
+        std::fs::create_dir(dir.path().join(".git")).expect("mkdir .git");
+        let defaults = ToolchainPins::workspace_defaults();
+        let err = verify_checkout_pins(dir.path(), &defaults).expect_err("missing toolchain file");
+        assert!(err.message().contains("rust-toolchain.toml"), "{err:?}");
+        // A dangling symlink is the same refusal, not a silent skip.
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(
+                "no-such-target.toml",
+                dir.path().join("rust-toolchain.toml"),
+            )
+            .expect("symlink");
+            let err = verify_checkout_pins(dir.path(), &defaults).expect_err("dangling symlink");
+            assert!(err.message().contains("rust-toolchain.toml"), "{err:?}");
+        }
     }
 
     #[test]
@@ -409,10 +438,10 @@ mod tests {
         // Non-test callers stay strict: the same tree is still refused there.
         let err = verify_workspace_pins(dir.path(), &defaults).expect_err("strict caller");
         assert!(err.message().contains("cannot read"), "{err:?}");
-        // Second scratch case: the same copy with a toolchain file at the workspace channel.
+        // Second scratch case: the same tree with the workspace's real toolchain file.
         // The production function must accept it, so it stays under a test that can go red.
-        let toolchain = format!("[toolchain]\nchannel = \"{}\"\n", defaults.rust_channel);
-        std::fs::write(dir.path().join("rust-toolchain.toml"), toolchain).expect("write");
+        let real = Path::new(env!("CARGO_MANIFEST_DIR")).join("rust-toolchain.toml");
+        std::fs::copy(real, dir.path().join("rust-toolchain.toml")).expect("copy toolchain");
         verify_workspace_pins(dir.path(), &defaults).expect("present toolchain file passes");
     }
 
