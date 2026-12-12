@@ -20,7 +20,6 @@ fn replaces_one_line_and_keeps_the_newline_shape() {
 fn absent_empty_or_crlf_lines_do_not_apply() {
     assert!(err_of("a\nb\n", "x", "X").contains("does not apply"));
     assert!(err_of("", "b", "B").contains("does not apply"));
-    // A CRLF line is "b\r", so the bare "b" does not match it.
     assert!(err_of("a\r\nb\r\n", "b", "B").contains("does not apply"));
 }
 

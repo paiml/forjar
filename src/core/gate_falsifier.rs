@@ -1,18 +1,14 @@
 //! `gate prove` falsifier (forjar#1984): replace exactly one whole line.
-//! Pure: it edits the text it is given and never touches the host.
 
 use crate::core::error::ForjarError;
 
-/// Replaces the one line of `target` that equals `old_line` with `new_line`.
-///
-/// Lines are split on `'\n'`, so a trailing newline is kept and a `\r` belongs
-/// to its line. Matching is exact: no trim, pattern or case folding. An empty
-/// `new_line` leaves an empty line in place of the match.
+/// Replaces the one line of `target` equal to `old_line` with `new_line`.
+/// Lines split on `'\n'` (a trailing newline is kept; `\r` belongs to its line).
+/// Matching is exact: no trim, pattern or case folding.
 ///
 /// # Errors
 ///
-/// Fails when `old_line` is empty, when no line matches it, or when more than
-/// one line matches it.
+/// Fails when `old_line` is empty or does not match exactly one line.
 pub fn apply_falsifier(
     target: &str,
     old_line: &str,
