@@ -307,7 +307,7 @@ fn metric_drift_dir(name: &str) -> std::path::PathBuf {
 fn metric_drift_count_ignores_other_machines_findings() {
     let dir = metric_drift_dir("machine");
     let mut config = minimal_config();
-    config.policy.metrics_dir = Some(dir.to_string_lossy().into_owned().into());
+    config.policy.metrics_dir = Some(dir.to_string_lossy().into_owned());
     let observed = vec![repair("a", "x"), repair("b", "y")];
     write_host_metric_files(&config, &[make_result("a", 1, 0, 0)], &observed);
     let prom = std::fs::read_to_string(dir.join("forjar_a.prom")).unwrap();
@@ -319,7 +319,7 @@ fn metric_drift_count_ignores_other_machines_findings() {
 fn metric_drift_count_counts_a_repeated_resource_once() {
     let dir = metric_drift_dir("dedupe");
     let mut config = minimal_config();
-    config.policy.metrics_dir = Some(dir.to_string_lossy().into_owned().into());
+    config.policy.metrics_dir = Some(dir.to_string_lossy().into_owned());
     let observed = vec![repair("a", "x"), repair("a", "x")];
     write_host_metric_files(&config, &[make_result("a", 1, 0, 0)], &observed);
     let prom = std::fs::read_to_string(dir.join("forjar_a.prom")).unwrap();
