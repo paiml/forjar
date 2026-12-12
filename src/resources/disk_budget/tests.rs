@@ -451,6 +451,8 @@ mod exec_bounded;
 #[cfg(unix)]
 mod execution;
 mod reaper_cost;
+#[cfg(unix)]
+mod state_unmeasured;
 
 #[test]
 fn a_literal_glob_root_is_rejected_and_a_trailing_slash_glob_too() {
