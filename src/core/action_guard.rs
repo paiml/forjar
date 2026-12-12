@@ -36,12 +36,12 @@ pub fn check_committed(generated: &[u8], committed: &[u8]) -> Result<(), Refusal
 
 /// Refuse an action whose output prints a verdict line.
 ///
-/// A line with no BOM, DEL or C0 control character (tab excepted) is a verdict
-/// line when its first whitespace token is `GATE`. A line that has any of them
-/// is a verdict line when `GATE` appears in either reading, each with the hidden
-/// characters deleted: the line as written, or the line with every complete CSI
-/// sequence removed whole first. Gates fail closed, so a coloured line that only
-/// mentions `GATE` is refused on purpose.
+/// A line with no hidden character (see [`is_hidden`]) is a verdict line when its
+/// first whitespace token is `GATE`. A line that has one is a verdict line when
+/// `GATE` appears in either reading, each with the hidden characters deleted: the
+/// line as written, or the line with every complete CSI sequence removed whole
+/// first. Gates fail closed, so a coloured line that only mentions `GATE` is
+/// refused on purpose.
 pub fn check_output(stdout: &str) -> Result<(), Refusal> {
     match stdout.lines().find(|line| is_verdict_line(line)) {
         Some(line) => Err(Refusal::VerdictPrinted {
@@ -65,16 +65,17 @@ fn visible(line: &str) -> String {
     line.chars().filter(|c| !is_hidden(*c)).collect()
 }
 
-/// `line` with every CSI sequence removed whole: ESC `[`, parameter bytes
-/// 0x30..=0x3f, intermediate bytes 0x20..=0x2f, one final byte 0x40..=0x7e. A
-/// sequence cut off by the end of the line is removed to the end of the line. A
-/// sequence broken off by another character before its final byte is dropped up
-/// to that character, which is then read as ordinary input.
+/// `line` with every CSI sequence removed whole: ESC `[` or the 8-bit CSI U+009B,
+/// parameter bytes 0x30..=0x3f, intermediate bytes 0x20..=0x2f, one final byte
+/// 0x40..=0x7e. A sequence cut off by the end of the line is removed to the end
+/// of the line. A sequence broken off by another character before its final byte
+/// is dropped up to that character, which is then read as ordinary input.
 fn strip_csi(line: &str) -> String {
     let mut out = String::with_capacity(line.len());
     let mut chars = line.chars().peekable();
     while let Some(c) = chars.next() {
-        if c == '\u{1b}' && chars.next_if_eq(&'[').is_some() {
+        let opens = c == '\u{9b}' || (c == '\u{1b}' && chars.next_if_eq(&'[').is_some());
+        if opens {
             while chars.next_if(|p| ('\x30'..='\x3f').contains(p)).is_some() {}
             while chars.next_if(|p| ('\x20'..='\x2f').contains(p)).is_some() {}
             chars.next_if(|f| ('\x40'..='\x7e').contains(f));
@@ -85,10 +86,18 @@ fn strip_csi(line: &str) -> String {
     out
 }
 
-/// A character a terminal may hide: a BOM, DEL, or a C0 control other than tab.
-/// ESC, CR and every CSI byte are covered by the C0 range.
+/// A character a terminal may hide: a BOM, DEL, a C0 control other than tab, a
+/// C1 control (U+0080..=U+009F, which includes the 8-bit CSI U+009B), a zero-width
+/// character (U+200B..=U+200D, U+2060), or a line or paragraph separator (U+2028,
+/// U+2029). ESC, CR and every 7-bit CSI byte are covered by the C0 range.
+///
+/// Fail closed: every such character is deleted before the `GATE` test, so one
+/// placed before or between the letters cannot keep a verdict from being read.
 fn is_hidden(c: char) -> bool {
-    c == '\u{feff}' || c == '\u{7f}' || (c < ' ' && c != '\t')
+    let c1 = ('\u{80}'..='\u{9f}').contains(&c);
+    let zero_width = ('\u{200b}'..='\u{200d}').contains(&c) || c == '\u{2060}';
+    let separator = c == '\u{2028}' || c == '\u{2029}';
+    c == '\u{feff}' || c == '\u{7f}' || (c < ' ' && c != '\t') || c1 || zero_width || separator
 }
 
 /// Decide whether an action with `depends_on` may run. Only entries in `gates`

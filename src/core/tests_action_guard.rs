@@ -388,3 +388,56 @@ fn a_crlf_committed_script_against_an_lf_one_is_drift() {
         Err(Refusal::Drift)
     );
 }
+
+const TAIL: &str = " g1 PASS predicate=p left=a op=eq right=b";
+
+#[test]
+fn a_del_between_the_letters_refuses() {
+    // Mutant: dropping the DEL arm of `is_hidden`.
+    assert!(refuses(&format!("G\x7fATE{TAIL}")));
+}
+
+#[test]
+fn the_c0_range_edges_nul_and_unit_separator_refuse() {
+    // Mutant: narrowing the C0 range at either end.
+    for b in ['\u{0}', '\u{1f}'] {
+        assert!(refuses(&format!("G{b}ATE{TAIL}")), "{b:?}");
+    }
+}
+
+#[test]
+fn a_tab_is_not_hidden_so_a_tab_led_line_stays_allowed() {
+    // Mutant: dropping the tab exemption. A tab is visible whitespace, so a line
+    // with no other hidden byte reads by its first token, as a space would.
+    assert_eq!(check_output(&format!("name\tGATE{TAIL}\n")), Ok(()));
+    assert_eq!(check_output(&format!("name GATE{TAIL}\n")), Ok(()));
+}
+
+#[test]
+fn a_hidden_byte_is_deleted_so_it_cannot_split_the_word() {
+    // Mutant: removing the deletion step (`visible`) from both readings.
+    assert!(refuses(&format!("G\x07ATE{TAIL}")));
+}
+
+#[test]
+fn c1_controls_before_or_inside_the_word_refuse() {
+    for c in ['\u{80}', '\u{85}', '\u{9b}', '\u{9f}'] {
+        assert!(refuses(&format!("{c}GATE{TAIL}")), "{c:?}");
+        assert!(refuses(&format!("GA{c}TE{TAIL}")), "{c:?}");
+    }
+}
+
+#[test]
+fn an_eight_bit_csi_splitting_the_word_refuses() {
+    assert!(refuses(&format!("GA\u{9b}0mTE{TAIL}")));
+}
+
+#[test]
+fn zero_width_and_separator_characters_before_or_inside_the_word_refuse() {
+    for c in [
+        '\u{200b}', '\u{200c}', '\u{200d}', '\u{2060}', '\u{2028}', '\u{2029}',
+    ] {
+        assert!(refuses(&format!("{c}GATE{TAIL}")), "{c:?}");
+        assert!(refuses(&format!("GA{c}TE{TAIL}")), "{c:?}");
+    }
+}
