@@ -207,3 +207,17 @@ pub fn run_gate(id: &str, script: &Path, cwd: &Path, timeout: Duration) -> GateR
         _ => forjar_unmeasured(id, "verdict-unreadable"),
     }
 }
+
+/// Time budget for a gate run: each step's timeout plus one second, plus 30
+/// seconds. Saturates at `u64::MAX` seconds instead of overflowing.
+pub fn run_timeout(step_timeouts_s: &[u64]) -> Duration {
+    let secs = step_timeouts_s
+        .iter()
+        .fold(30u64, |sum, s| sum.saturating_add(s.saturating_add(1)));
+    Duration::from_secs(secs)
+}
+
+/// A gate whose spec carries params cannot run yet: its verdict is UNMEASURED.
+pub fn params_unsupported(id: &str, has_params: bool) -> Option<GateRun> {
+    has_params.then(|| forjar_unmeasured(id, "params-unsupported"))
+}
