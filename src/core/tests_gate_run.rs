@@ -1,7 +1,9 @@
 //! Fail-closed cases for reading a gate verdict. Each planted fault must read
 //! UNMEASURED (exit 2); only a well-formed agreeing verdict may PASS.
 
-use super::gate_run::{params_unsupported, read_verdict, run_timeout, Outcome, Verdict};
+use super::gate_run::{
+    params_unsupported, pin_check, read_verdict, run_gate_pinned, run_timeout, Outcome, Verdict,
+};
 
 const PASS: &str = "GATE g PASS predicate=p left=1 op=le right=8000";
 const FAIL: &str = "GATE g FAIL predicate=p left=9000 op=le right=8000";
@@ -247,4 +249,83 @@ mod run {
         let r = go(rel, "gate.sh", OK, 0o755, LONG);
         assert_eq!((r.reason, r.verdict.exit_code()), (None, 0), "{r:?}");
     }
+}
+
+fn pin() -> String {
+    "a".repeat(64)
+}
+
+#[test]
+fn matching_digest_passes_the_pin_check() {
+    let p = pin();
+    assert!(pin_check("g", "bashrs", &p, Ok(&p)).is_none());
+}
+
+#[test]
+fn one_hex_digit_off_is_unmeasured_naming_the_tool_and_both_digests() {
+    let (p, seen) = (pin(), "a".repeat(63) + "b");
+    let r = pin_check("g", "bashrs", &p, Ok(&seen)).expect("a verdict");
+    let line = &r.verdict.line;
+    assert!(line.contains("bashrs") && line.contains(&p) && line.contains(&seen));
+    assert_eq!(r.reason, Some("tool-digest-mismatch"));
+    let back = read_verdict("g", Some(2), line.as_bytes());
+    assert_eq!(back.outcome, Outcome::Unmeasured, "{line}");
+}
+
+#[test]
+fn tool_not_found_on_path_is_unmeasured_naming_the_tool() {
+    let gone = std::io::Error::from(std::io::ErrorKind::NotFound);
+    let r = pin_check("g", "bashrs", &pin(), Err(gone)).expect("a verdict");
+    assert_eq!(r.reason, Some("tool-not-found"));
+    assert!(r.verdict.line.contains("tool-not-found:bashrs"));
+}
+
+#[test]
+fn empty_or_not_64_lowercase_hex_pin_is_refused_as_malformed() {
+    let seen = pin();
+    let bad = [
+        "".to_string(),
+        "a".repeat(63),
+        "a".repeat(63) + "g",
+        "A".repeat(64),
+    ];
+    for p in &bad {
+        let r = pin_check("g", "bashrs", p, Ok(&seen)).expect("a verdict");
+        assert_eq!(r.reason, Some("pin-malformed"), "{p:?}");
+    }
+}
+
+#[test]
+fn upper_case_observed_digest_of_the_same_bytes_passes() {
+    let p = pin();
+    let seen = p.to_uppercase();
+    assert!(pin_check("g", "bashrs", &p, Ok(&seen)).is_none());
+}
+
+#[test]
+fn a_broken_pin_never_starts_the_script_and_a_held_pin_does() {
+    use std::os::unix::fs::PermissionsExt;
+    let d = tempfile::tempdir().unwrap();
+    let script = d.path().join("gate.sh");
+    let body = "#!/bin/sh\ntouch started\necho 'GATE g PASS predicate=p left=1 op=le right=2'\n";
+    std::fs::write(&script, body).unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let p = pin();
+    let seen = "b".repeat(64);
+    let timeout = std::time::Duration::from_secs(20);
+    let broken = run_gate_pinned("g", "bashrs", &p, Ok(&seen), &script, d.path(), timeout);
+    assert_eq!(broken.reason, Some("tool-digest-mismatch"), "{broken:?}");
+    let started = d.path().join("started");
+    assert!(!started.exists(), "the script ran on a broken pin");
+    let mut held = run_gate_pinned("g", "bashrs", &p, Ok(&p), &script, d.path(), timeout);
+    for _ in 0..20 {
+        // ETXTBSY: a sibling fork still holds the freshly written script.
+        if held.reason != Some("verdict-unreadable") {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        held = run_gate_pinned("g", "bashrs", &p, Ok(&p), &script, d.path(), timeout);
+    }
+    assert_eq!(held.reason, None, "{held:?}");
+    assert!(started.exists(), "a held pin must let the script run");
 }

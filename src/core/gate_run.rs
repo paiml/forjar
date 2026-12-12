@@ -221,3 +221,44 @@ pub fn run_timeout(step_timeouts_s: &[u64]) -> Duration {
 pub fn params_unsupported(id: &str, has_params: bool) -> Option<GateRun> {
     has_params.then(|| forjar_unmeasured(id, "params-unsupported"))
 }
+
+/// Pin check before a gate script runs (forjar#2041). `None`: the observed
+/// digest is the pinned one and the script may run. `Some`: UNMEASURED, and
+/// the script must not start. A pin is 64 lowercase hex characters.
+pub fn pin_check(
+    id: &str,
+    tool: &str,
+    expected: &str,
+    observed: Result<&str, std::io::Error>,
+) -> Option<GateRun> {
+    let refuse = |reason: &'static str, detail: String| GateRun {
+        verdict: Verdict::unmeasured(id, &format!("{reason}:{detail}")),
+        reason: Some(reason),
+    };
+    let hex = |b: u8| b.is_ascii_digit() || (b'a'..=b'f').contains(&b);
+    if expected.len() != 64 || !expected.bytes().all(hex) {
+        return Some(refuse("pin-malformed", tool.to_string()));
+    }
+    match observed {
+        Ok(seen) if seen.eq_ignore_ascii_case(expected) => None,
+        Ok(seen) => Some(refuse(
+            "tool-digest-mismatch",
+            format!("{tool}:{expected}:{seen}"),
+        )),
+        Err(_) => Some(refuse("tool-not-found", tool.to_string())),
+    }
+}
+
+/// Run gate `id`'s `script` only when its tool pin holds (forjar#2041). A broken
+/// pin is UNMEASURED and the script never starts.
+pub fn run_gate_pinned(
+    id: &str,
+    tool: &str,
+    expected: &str,
+    observed: Result<&str, std::io::Error>,
+    script: &Path,
+    cwd: &Path,
+    timeout: Duration,
+) -> GateRun {
+    pin_check(id, tool, expected, observed).unwrap_or_else(|| run_gate(id, script, cwd, timeout))
+}
