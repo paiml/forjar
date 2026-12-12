@@ -161,3 +161,23 @@ fn empty_or_all_retired_record_totals_zero() {
     };
     assert_eq!(repo_total(&[retired]), 0);
 }
+
+#[test]
+fn score_above_100_is_clamped_to_100() {
+    assert_eq!(repo_total(&[live(200)]), 100);
+}
+
+#[test]
+fn two_maximal_scores_do_not_overflow() {
+    assert_eq!(repo_total(&[live(u32::MAX), live(u32::MAX)]), 100);
+}
+
+#[test]
+fn out_of_range_score_mixed_with_absent_gate_is_clamped() {
+    // Clamped: 100, 0 (absent), 50 -> floored mean 50.
+    let absent = RecordedGate {
+        score: None,
+        retired: false,
+    };
+    assert_eq!(repo_total(&[live(200), absent, live(50)]), 50);
+}
