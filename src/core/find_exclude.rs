@@ -17,6 +17,10 @@ const SECRET_DIRS: &[&str] = &[
     "sudoers.d",
 ];
 
+/// Two-component directory paths (`parent/child`) excluded as a subtree.
+/// Matched as adjacent components, ASCII case-insensitive.
+const SECRET_DIR_PAIRS: &[(&str, &str)] = &[(".config", "gcloud")];
+
 /// File names excluded exactly. Lowercase: the file name is lowercased first.
 const SECRET_FILES: &[&str] = &[".netrc", ".git-credentials", "shadow", "gshadow", "sudoers"];
 
@@ -35,11 +39,17 @@ const SECRET_EXTENSIONS: &[&str] = &["pem", "key", "p12", "pfx", "kdbx"];
 /// when its file name is secret material (a dotenv file, an SSH key, a
 /// shadow or sudoers file, or a key or keystore by extension).
 pub fn is_excluded_secret_path(path: &Path) -> bool {
-    let in_secret_dir = path
-        .components()
-        .filter_map(|c| c.as_os_str().to_str())
+    let parts: Vec<Option<&str>> = path.components().map(|c| c.as_os_str().to_str()).collect();
+    let in_secret_dir = parts
+        .iter()
+        .flatten()
         .any(|c| SECRET_DIRS.iter().any(|d| c.eq_ignore_ascii_case(d)));
-    if in_secret_dir {
+    let in_secret_pair = parts.windows(2).any(|w| {
+        matches!((w[0], w[1]), (Some(a), Some(b)) if SECRET_DIR_PAIRS
+            .iter()
+            .any(|(x, y)| a.eq_ignore_ascii_case(x) && b.eq_ignore_ascii_case(y)))
+    });
+    if in_secret_dir || in_secret_pair {
         return true;
     }
     // A non-UTF-8 name must still reach the checks below. Lossy decoding turns
@@ -104,6 +114,11 @@ mod tests {
             "/etc/shadow-",
             "/etc/gshadow-",
             "/etc/sudoers.d/90-admin",
+            "/home/u/.azure/accessTokens.json",
+            "/home/u/.password-store/mail/work.gpg",
+            "/home/u/.config/gcloud/application_default_credentials.json",
+            "/home/u/.config/gcloud/credentials.db",
+            "/home/u/.CONFIG/GCloud/legacy_credentials",
         ];
         for p in secret {
             assert!(
@@ -125,6 +140,11 @@ mod tests {
             "/srv/app/id_check.sh",
             "/home/u/src/ssh-tools/main.rs",
             "/home/u/src/aws-notes/readme.md",
+            "/home/u/.config/nvim/init.lua",
+            "/home/u/.config/app/settings.toml",
+            "/home/u/.config/gcloud-tools/notes.md",
+            "/home/u/src/gcloud/main.rs",
+            "/home/u/.config",
         ];
         for p in ordinary {
             assert!(!is_excluded_secret_path(Path::new(p)), "expected kept: {p}");
