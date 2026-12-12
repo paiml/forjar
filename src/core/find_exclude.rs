@@ -6,7 +6,7 @@
 
 use std::path::Path;
 
-/// Directory names whose whole subtree is excluded.
+/// Directory names whose whole subtree is excluded (ASCII case-insensitive).
 const SECRET_DIRS: &[&str] = &[
     ".ssh",
     ".gnupg",
@@ -14,15 +14,19 @@ const SECRET_DIRS: &[&str] = &[
     ".azure",
     ".kube",
     ".password-store",
+    "sudoers.d",
 ];
 
-/// File names excluded exactly.
+/// File names excluded exactly. Lowercase: the file name is lowercased first.
 const SECRET_FILES: &[&str] = &[".netrc", ".git-credentials", "shadow", "gshadow", "sudoers"];
 
-/// Name prefixes of SSH private and public key files.
+/// Name prefixes of SSH private and public key files. Lowercase.
 const SECRET_KEY_PREFIXES: &[&str] = &["id_rsa", "id_dsa", "id_ecdsa", "id_ed25519"];
 
-/// File extensions that mark key or keystore material.
+/// Name prefixes of shadow and gshadow backups, which hold password hashes. Lowercase.
+const SECRET_BACKUP_PREFIXES: &[&str] = &["shadow-", "gshadow-"];
+
+/// File extensions that mark key or keystore material. Lowercase.
 const SECRET_EXTENSIONS: &[&str] = &["pem", "key", "p12", "pfx", "kdbx"];
 
 /// Returns true when `path` must be excluded from the find index.
@@ -34,29 +38,34 @@ pub fn is_excluded_secret_path(path: &Path) -> bool {
     let in_secret_dir = path
         .components()
         .filter_map(|c| c.as_os_str().to_str())
-        .any(|c| SECRET_DIRS.contains(&c));
+        .any(|c| SECRET_DIRS.iter().any(|d| c.eq_ignore_ascii_case(d)));
     if in_secret_dir {
         return true;
     }
     // A non-UTF-8 name must still reach the checks below. Lossy decoding turns
     // each invalid byte into U+FFFD; every secret token is ASCII, so dropping
     // the leading replacement characters leaves `.pem`, `id_rsa`, `.env`, etc.
+    // Lowercasing makes every name and extension check ASCII case-insensitive.
     let lossy = path
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let name = lossy.trim_start_matches('\u{FFFD}');
-    if SECRET_FILES.contains(&name) {
+    let name = lossy.trim_start_matches('\u{FFFD}').to_ascii_lowercase();
+    if SECRET_FILES.contains(&name.as_str()) {
         return true;
     }
     if name == ".env" || name.starts_with(".env.") {
         return true;
     }
-    if SECRET_KEY_PREFIXES.iter().any(|p| name.starts_with(p)) {
+    if SECRET_KEY_PREFIXES.iter().any(|p| name.starts_with(p))
+        || SECRET_BACKUP_PREFIXES.iter().any(|p| name.starts_with(p))
+    {
         return true;
     }
-    path.extension()
-        .is_some_and(|e| SECRET_EXTENSIONS.iter().any(|x| e == *x))
+    path.extension().is_some_and(|e| {
+        let ext = e.to_string_lossy().to_ascii_lowercase();
+        SECRET_EXTENSIONS.contains(&ext.as_str())
+    })
 }
 
 #[cfg(test)]
@@ -86,6 +95,15 @@ mod tests {
             "/srv/tls/cert.pem",
             "/srv/tls/store.p12",
             "/srv/tls/vault.kdbx",
+            "/srv/tls/server.PEM",
+            "/srv/tls/store.P12",
+            "/srv/tls/vault.KDBX",
+            "/srv/app/.ENV",
+            "/home/u/ID_RSA",
+            "/etc/SHADOW",
+            "/etc/shadow-",
+            "/etc/gshadow-",
+            "/etc/sudoers.d/90-admin",
         ];
         for p in secret {
             assert!(
