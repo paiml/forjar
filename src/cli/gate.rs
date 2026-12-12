@@ -34,14 +34,14 @@ fn comply(gate: Option<&str>, all: bool, file: &Path, json: bool) -> Result<(), 
     std::process::exit(report_exit_code(&rows))
 }
 
-fn comply_rows(gate: Option<&str>, all: bool, file: &Path) -> Result<Vec<Row>, String> {
+fn comply_rows(gate: Option<&str>, all: bool, file: &Path) -> Result<Vec<Row>, ForjarError> {
     if gate.is_none() && !all {
-        return Err("name a gate or pass --all".to_string());
+        return Err(ForjarError::validation("name a gate or pass --all"));
     }
-    let config = crate::core::parser::parse_config_file(file)?;
-    let rows = report(&config, gate).map_err(|e| e.message().to_string())?;
+    let config = crate::core::parser::parse_config_file(file).map_err(ForjarError::validation)?;
+    let rows = report(&config, gate)?;
     if rows.is_empty() {
-        return Err("no gates to evaluate".to_string());
+        return Err(ForjarError::validation("no gates to evaluate"));
     }
     Ok(rows)
 }
