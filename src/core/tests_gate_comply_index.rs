@@ -32,8 +32,11 @@ fn gate_comply_index_stale_names_both_commits_exit_2() {
 
 #[test]
 fn gate_comply_index_empty_head_is_exit_2() {
+    // Without the HEAD guard this input reports "index is stale" instead,
+    // so the message assertion is what pins the guard.
     let r = check_comply_index(Some("abc"), "", "g1", &gates(&["g1"]));
-    assert!(r.is_err());
+    let msg = r.as_ref().unwrap_err().to_string();
+    assert!(msg.contains("HEAD commit is empty"), "{msg}");
     assert_eq!(index_exit_code(&r), 2);
 }
 
@@ -50,5 +53,31 @@ fn gate_comply_index_empty_index_is_treated_as_absent() {
     let r = check_comply_index(Some(""), "abc", "g1", &gates(&["g1"]));
     let msg = r.as_ref().unwrap_err().to_string();
     assert!(msg.contains("index absent"), "{msg}");
+    assert_eq!(index_exit_code(&r), 2);
+}
+
+#[test]
+fn gate_comply_index_empty_gate_matching_empty_entry_is_exit_2() {
+    let r = check_comply_index(Some("abc"), "abc", "", &gates(&[""]));
+    assert!(r.is_err());
+    assert_eq!(index_exit_code(&r), 2);
+}
+
+#[test]
+fn gate_comply_index_whitespace_identities_are_exit_2() {
+    let r = check_comply_index(Some("  "), "  ", "g1", &gates(&["g1"]));
+    let msg = r.as_ref().unwrap_err().to_string();
+    assert!(msg.contains("index absent"), "{msg}");
+    assert_eq!(index_exit_code(&r), 2);
+    let r = check_comply_index(Some("abc"), "abc", " ", &gates(&[" "]));
+    assert!(r.is_err());
+    assert_eq!(index_exit_code(&r), 2);
+}
+
+#[test]
+fn gate_comply_index_blank_entry_in_gate_list_is_exit_2() {
+    let r = check_comply_index(Some("abc"), "abc", "g1", &gates(&["g1", ""]));
+    let msg = r.as_ref().unwrap_err().to_string();
+    assert!(msg.contains("blank gate id"), "{msg}");
     assert_eq!(index_exit_code(&r), 2);
 }
