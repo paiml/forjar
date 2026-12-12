@@ -115,6 +115,10 @@ fn remount(t: &str, ft: &str, o: &str, s: &str, automount: bool, lazy: bool) -> 
              systemctl restart \"$(systemd-escape --path {t}).automount\"\n  \
              ls {t} >/dev/null"
         )
+    } else if ft == sh_squote("bind") {
+        // `bind` is not a filesystem type: `mount -t bind` fails with
+        // "unknown filesystem type 'bind'". A bind mount is `mount --bind`.
+        format!("{detach}\n  mount --bind -o {o} {s} {t}")
     } else {
         format!("{detach}\n  mount -t {ft} -o {o} {s} {t}")
     }
