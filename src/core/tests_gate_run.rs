@@ -171,7 +171,9 @@ mod run {
         // The script reads `input` on every run; the second run must see the new value.
         let d = tempfile::tempdir().unwrap();
         let body = format!(
-            "read -r v < input; if [ \"$v\" -le 8000 ]; then echo '{PASS}'; else echo '{FAIL}'; exit 1; fi"
+            "read -r v < input; if [ \"$v\" -le 8000 ]; then echo '{}'; else echo '{}'; exit 1; fi",
+            super::PASS,
+            super::FAIL
         );
         std::fs::write(d.path().join("input"), "1\n").unwrap();
         let first = go(d.path(), "in.sh", &body, 0o755, LONG);
