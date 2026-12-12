@@ -236,7 +236,9 @@ pub struct Observed {
 /// errors, never a fall-through: a name the shell does not PATH-search (empty, `.`, `..`,
 /// `/`), PATH unset, a bad entry, a file the euid cannot run, unreadable bytes.
 pub fn observe_tool(tool: &str, path: Option<&OsStr>) -> Result<Observed, ForjarError> {
-    use nix::unistd::{getegid, geteuid, getgroups};
+    #[cfg(not(target_vendor = "apple"))]
+    use nix::unistd::getgroups;
+    use nix::unistd::{getegid, geteuid};
     use std::os::unix::ffi::OsStrExt;
     use std::os::unix::fs::MetadataExt;
     if matches!(tool, "" | "." | "..") || tool.contains('/') {
@@ -253,8 +255,13 @@ pub fn observe_tool(tool: &str, path: Option<&OsStr>) -> Result<Observed, Forjar
         return Err(unresolved(shown));
     }
     let (uid, gid) = (geteuid().as_raw(), getegid().as_raw());
+    #[cfg(not(target_vendor = "apple"))]
     let groups = getgroups().map_err(|_| unresolved("groups"))?;
+    #[cfg(not(target_vendor = "apple"))]
     let groups: Vec<u32> = groups.into_iter().map(|g| g.as_raw()).collect();
+    // Apple targets: nix does not export getgroups there, so only the egid is checked.
+    #[cfg(target_vendor = "apple")]
+    let groups: Vec<u32> = Vec::new();
     for dir in dirs {
         let file = Path::new(OsStr::from_bytes(dir)).join(tool);
         let Ok(meta) = std::fs::metadata(&file) else {
