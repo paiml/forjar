@@ -6,7 +6,7 @@ use std::process::{Command, Stdio};
 // target is reclaimed; one whose cwd a live process holds is not; and with a
 // `timeout` that always times out, NOTHING is deleted.
 
-fn script_for(root: &str, kind: ReclaimKind) -> String {
+pub(super) fn script_for(root: &str, kind: ReclaimKind) -> String {
     let mut r = res();
     r.budget.reclaim = vec![ReclaimRule {
         name: "fixture".into(),
@@ -26,7 +26,7 @@ fn script_for(root: &str, kind: ReclaimKind) -> String {
 /// forjar#1125: a sibling test thread can fork while this one still holds the
 /// write fd, so an immediate exec fails with ETXTBSY. Probe-exec until the
 /// kernel stops refusing (a successful exec proves no writer is left).
-fn settle_exec(p: &std::path::Path) {
+pub(super) fn settle_exec(p: &std::path::Path) {
     for _ in 0..500 {
         match Command::new(p).arg("--version").output() {
             Err(e) if e.raw_os_error() == Some(26) => {
@@ -38,7 +38,7 @@ fn settle_exec(p: &std::path::Path) {
     panic!("{} still busy (ETXTBSY) after 5 s", p.display());
 }
 
-fn mk_target(root: &std::path::Path, name: &str) -> std::path::PathBuf {
+pub(super) fn mk_target(root: &std::path::Path, name: &str) -> std::path::PathBuf {
     let d = root.join(name);
     std::fs::create_dir_all(&d).unwrap();
     let m = d.join(".rustc_info.json");
@@ -72,12 +72,12 @@ fn wait_until_inside(child: &std::process::Child, dir: &std::path::Path) {
     panic!("child never entered {}", dir.display());
 }
 
-fn run(script: &std::path::Path, status: &std::path::Path, path: &str) -> String {
+pub(super) fn run(script: &std::path::Path, status: &std::path::Path, path: &str) -> String {
     run_env(script, status, path, &[])
 }
 
 /// `run` with extra environment for the reaper (FS-0992 pass deadline).
-fn run_env(
+pub(super) fn run_env(
     script: &std::path::Path,
     status: &std::path::Path,
     path: &str,
@@ -265,80 +265,4 @@ fn every_reclaim_kind_runs_the_in_use_check_in_the_loop() {
             "{kind:?}: no loop-level in-use check"
         );
     }
-}
-
-/// FS-0992: a pass whose deadline has already passed deletes nothing and says so.
-/// The `df` stub makes the target reachable, so without the deadline the dead
-/// sibling WOULD be removed and this test fails.
-#[test]
-fn a_pass_past_its_deadline_deletes_nothing() {
-    let tmp = tempfile::tempdir().unwrap();
-    let root = tmp.path().join("root");
-    let dead = mk_target(&root, "dead");
-    let script = tmp.path().join("reaper.sh");
-    std::fs::write(
-        &script,
-        script_for(&root.to_string_lossy(), ReclaimKind::CargoTarget),
-    )
-    .unwrap();
-    let status = tmp.path().join("status.json");
-    let log = run_env(
-        &script,
-        &status,
-        &std::env::var("PATH").unwrap(),
-        &[("FORJAR_BUDGET_PASS_SECS", "0")],
-    );
-    assert!(log.contains("NOT MEASURED"), "{log}");
-    assert!(
-        dead.exists(),
-        "a pass past its deadline must delete nothing: {log}"
-    );
-}
-
-/// FS-0992: inodes alone can trigger a pass, and a failed pass names the inode budget.
-/// Bytes are at 10% (below the trigger and the byte target); inodes are at 95%
-/// against a 92% target.
-#[test]
-fn an_inode_only_breach_triggers_a_pass_and_is_named_when_it_fails() {
-    let tmp = tempfile::tempdir().unwrap();
-    let dfdir = tmp.path().join("dfstub");
-    std::fs::create_dir_all(&dfdir).unwrap();
-    let df = dfdir.join("df");
-    std::fs::write(
-        &df,
-        "#!/bin/sh\ncase \"$2\" in\n-i) echo 'Filesystem Inodes IUsed IFree IUse% Mounted on'; echo '/dev/stub 100 95 5 95% /';;\n*) echo 'Filesystem 1024-blocks Used Available Capacity Mounted on'; echo '/dev/stub 4096 409 3687 10% /';;\nesac\n",
-    )
-    .unwrap();
-    std::fs::set_permissions(&df, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let mut r = res();
-    r.budget.high_watermark_pct = Some(85);
-    r.budget.target_free_pct = Some(20);
-    r.budget.inode_target_pct = Some(92);
-    let script = tmp.path().join("reaper.sh");
-    std::fs::write(&script, reaper_script(&r).expect("script")).unwrap();
-    let status = tmp.path().join("status.json");
-    let path = format!("{}:{}", dfdir.display(), std::env::var("PATH").unwrap());
-    let out = Command::new("sh")
-        .arg(&script)
-        .env("TMPDIR", tmp.path())
-        .env("PATH", &path)
-        .env("FORJAR_BUDGET_EXECUTE", "1")
-        .env("FORJAR_BUDGET_STATUS", &status)
-        .output()
-        .expect("run reaper");
-    let log = format!(
-        "{}{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    );
-    assert!(log.contains("inodes 95% used"), "{log}");
-    assert!(log.contains("inode budget target 92% not met"), "{log}");
-    assert!(
-        !log.contains("byte budget target"),
-        "bytes were fine: {log}"
-    );
-    assert!(
-        !out.status.success(),
-        "a failed inode target must exit non-zero: {log}"
-    );
 }

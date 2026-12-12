@@ -33,15 +33,38 @@ fn read_df(path: &str) -> String {
 fb_read_df() {{
   # POSIX `df -P` keeps the record on one line even for long device names.
   set -- $(df -P -k {p} 2>/dev/null | awk 'NR==2{{gsub(/%/,"",$5); print $5, $4, $2}}')
-  FB_USED_PCT="${{1:-0}}"
-  FB_FREE_KB="${{2:-0}}"
-  FB_TOTAL_KB="${{3:-0}}"
-  FB_FREE_GB=$((FB_FREE_KB / 1024 / 1024))
+  # FAIL CLOSED, as for inodes below: an unreadable byte figure (empty df output, or
+  # `-`) is NOT MEASURED, never a `:-0` default that reads as "met".
+  FB_USED_PCT="${{1-}}"
+  FB_FREE_KB="${{2-}}"
+  FB_TOTAL_KB="${{3-}}"
+  case "$FB_USED_PCT" in ''|*[!0-9]*) FB_USED_PCT="" ;; esac
+  case "$FB_FREE_KB" in ''|*[!0-9]*) FB_FREE_KB="" ;; esac
+  case "$FB_TOTAL_KB" in ''|*[!0-9]*) FB_TOTAL_KB="" ;; esac
+  if [ -n "$FB_FREE_KB" ]; then FB_FREE_GB=$((FB_FREE_KB / 1024 / 1024)); else FB_FREE_GB=""; fi
   # FS-0992: inodes are a second budget. `df -P -i` columns: Inodes IUsed IFree IUse%.
-  set -- $(df -P -i {p} 2>/dev/null | awk 'NR==2{{gsub(/%/,"",$5); print $5, $3, $4}}')
-  FB_IUSED_PCT="${{1:-0}}"
-  FB_IUSED="${{2:-0}}"
-  FB_IFREE="${{3:-0}}"
+  set -- $(df -P -i {p} 2>/dev/null | awk 'NR==2{{gsub(/%/,"",$5); print $5, $3, $4, $2}}')
+  # FAIL CLOSED: a value that is not a plain integer is NOT MEASURED, and NOT MEASURED
+  # is the empty string. Never a `:-0` default: an unreadable inode count (btrfs
+  # prints `-`) must not read as "met".
+  FB_IUSED_PCT="${{1-}}"
+  FB_IUSED="${{2-}}"
+  FB_IFREE="${{3-}}"
+  FB_ITOTAL="${{4-}}"
+  case "$FB_IUSED_PCT" in ''|*[!0-9]*) FB_IUSED_PCT="" ;; esac
+  case "$FB_IUSED" in ''|*[!0-9]*) FB_IUSED="" ;; esac
+  case "$FB_IFREE" in ''|*[!0-9]*) FB_IFREE="" ;; esac
+  case "$FB_ITOTAL" in ''|*[!0-9]*) FB_ITOTAL="" ;; esac
+  if [ -n "$FB_IUSED_PCT" ] && [ "$FB_IUSED_PCT" -gt 100 ]; then FB_IUSED_PCT=""; fi
+}}
+# FS-0992 item 5: one candidate's inode count, bounded. A failed, timed-out or
+# non-numeric du is NOT MEASURED (rc 1), never a yield of zero.
+fb_inodes_of() {{
+  fb_ino_out=$(fb_bounded du -sx --inodes "$1" 2>/dev/null); fb_ino_rc=$?
+  [ "$fb_ino_rc" -eq 0 ] || return 1
+  set -- $fb_ino_out
+  case "${{1:-}}" in ''|*[!0-9]*) return 1 ;; esac
+  echo "$1"
 }}
 "#
     )
@@ -98,9 +121,21 @@ const REACH_SUM: &str = r#" || continue
     sz=$(fb_bytes "$cand")
     [ -n "$sz" ] || FB_REACH_UNM=1
     printf '%s\t%s\n' "${sz:-0}" "$cand" >>"$FB_REACH"
+    # FS-0992 item 5: when the inode budget is over, the same candidate's inode
+    # yield is summed too. A failed or timed-out du is NOT MEASURED, never zero.
+    if fb_inodes_over; then
+      ino=$(fb_inodes_of "$cand") || FB_REACH_UNM=1
+      printf '%s\t%s\n' "${ino:-0}" "$cand" >>"$FB_REACHI"
+    fi
   done < "$FB_CANDS"
 fi
 "#;
+
+/// FS-0992 item 6: the reach finder obeys the pass deadline like every other walk.
+/// Past the deadline it is not started, and the reach scan says NOT MEASURED.
+const REACH_DEADLINE: &str = r#"
+  fb_pass_over && { FB_REACH_UNM=1; FB_DEADLINE_HIT=1; FB_UNMEASURED=1; : >"$FB_CANDS"; fb_log "reach scan: pass deadline reached before this rule was walked: NOT MEASURED"; }
+  fb_pass_over || "#;
 
 /// The per-rule reachability scan (forjar#669): sums the bytes this rule could free,
 /// under the SAME idle and sweepable filters the delete loop applies, deleting nothing.
@@ -109,7 +144,7 @@ fn reach_block(rule: &ReclaimRule) -> String {
     let finder = detect::fn_name(rule.kind);
     let args = ttl::finder_args(rule);
     let idle = ttl::idle_minutes(rule);
-    format!("{REACH_OPEN}{finder} {args}{roots}{REACH_SCAN}{idle}{REACH_SWEEPABLE}{prefixes}{REACH_SUM}")
+    format!("{REACH_OPEN}{REACH_DEADLINE}{finder} {args}{roots}{REACH_SCAN}{idle}{REACH_SWEEPABLE}{prefixes}{REACH_SUM}")
 }
 
 /// The per-rule reclaim block.
@@ -149,6 +184,9 @@ if [ "$FB_MET" != "1" ] && [ "$FB_UNREACH" != "1" ] && [ "$FB_OPEN_OK" = "1" ]; 
   fb_pass_over || {finder} {args}{roots} >"$FB_CANDS" 2>/dev/null || true
   if [ -s "$FB_UNMLOG" ]; then
     FB_UNMEASURED=1
+    # FS-0992 item 1: a walk that did not finish offers NO candidates. Its partial
+    # list is discarded, not deleted.
+    : >"$FB_CANDS"
     fb_log "  NOT MEASURED, no candidates from the unfinished walk: $(tr '\n' ';' <"$FB_UNMLOG")"
     : >"$FB_UNMLOG"
   fi
@@ -254,8 +292,9 @@ FB_MAPS="$FB_WORK/maps"
 FB_MARKERS="$FB_WORK/markers"
 FB_UNMLOG="$FB_WORK/unmlog"
 FB_REACH="$FB_WORK/reach"
+FB_REACHI="$FB_WORK/reachi"
 : >"$FB_LEDGER"; : >"$FB_WOULD"; : >"$FB_CANDS"; : >"$FB_OPEN"; : >"$FB_PROCRAW"
-: >"$FB_MAPS"; : >"$FB_MARKERS"; : >"$FB_UNMLOG"; : >"$FB_REACH"
+: >"$FB_MAPS"; : >"$FB_MARKERS"; : >"$FB_UNMLOG"; : >"$FB_REACH"; : >"$FB_REACHI"
 # TERM and INT END the pass. The old trap only cleaned up and returned, so the script
 # ran on into the next rule after systemd had already asked it to stop.
 fb_cleanup() {{ [ -n "$FB_WORK" ] && rm -rf -- "$FB_WORK"; }}
@@ -280,34 +319,58 @@ FB_DEADLINE=$(( $(fb_now) + FB_PASS_SECS ))
 # Tag carries no square brackets: bashrs parses `[...]` inside the string
 # as a test expression (SC1140) and rejects the script.
 fb_log() {{ echo "{tag}: $*"; }}
+# FS-0992: without timeout(1) no walk can be bounded, so the pass stops before any
+# rule runs and deletes nothing. Logged here, not only on stderr inside fb_bounded.
+if ! command -v timeout >/dev/null 2>&1; then
+  fb_log "timeout(1) not on PATH: no bounded walk can run: NOT MEASURED, deleting nothing"
+  exit 1
+fi
 {df_reader}{prelude}{detectors}
 # FS-0992: the stop rule. Bytes AND (when declared) inodes must be at target.
-fb_inodes_over() {{ [ -n "$FB_INODE_TARGET" ] && [ "$FB_IUSED_PCT" -gt "$FB_INODE_TARGET" ]; }}
-fb_met() {{ [ "$FB_USED_PCT" -le "$FB_TARGET_USED" ] && ! fb_inodes_over; }}
+fb_inodes_over() {{ [ -n "$FB_INODE_TARGET" ] && [ -n "$FB_IUSED_PCT" ] && [ "$FB_IUSED_PCT" -gt "$FB_INODE_TARGET" ]; }}
+# FS-0992 item 4: a declared inode target whose read (or total) is not measured. It is
+# never "met", and it is never "under watermark".
+fb_inodes_unm() {{ [ -n "$FB_INODE_TARGET" ] && {{ [ -z "$FB_IUSED_PCT" ] || [ -z "$FB_ITOTAL" ]; }}; }}
+fb_bytes_unm() {{ [ -z "$FB_USED_PCT" ] || [ -z "$FB_FREE_KB" ] || [ -z "$FB_TOTAL_KB" ]; }}
+fb_met() {{ ! fb_bytes_unm && [ "$FB_USED_PCT" -le "$FB_TARGET_USED" ] && ! fb_inodes_over && ! fb_inodes_unm; }}
 fb_read_df
 FB_USED_BEFORE="$FB_USED_PCT"
 FB_FREE_GB_BEFORE="$FB_FREE_GB"
 FB_IUSED_BEFORE="$FB_IUSED_PCT"
 fb_log "start: {path_q} at ${{FB_USED_PCT}}% used, ${{FB_FREE_GB}}G free, inodes ${{FB_IUSED_PCT}}% used (${{FB_IFREE}} free) (trigger ${{FB_HIGH}}%, target ${{FB_TARGET_USED}}%, inode target ${{FB_INODE_TARGET:-none}}) mode=$FB_MODE"
 
-if [ "$FB_USED_PCT" -lt "$FB_HIGH" ] && ! fb_inodes_over; then
+if ! fb_bytes_unm && [ "$FB_USED_PCT" -lt "$FB_HIGH" ] && ! fb_inodes_over && ! fb_inodes_unm; then
   fb_log "under watermark - no reclaim needed"
   FB_TRIGGERED=0
 else
   FB_TRIGGERED=1
+  if fb_bytes_unm; then
+    # Round 3: an unmeasured byte budget runs NO rule either. The pass fails (exit 1).
+    FB_UNMEASURED=1
+    fb_log "byte budget NOT MEASURED: df -k gave Use%='${{FB_USED_PCT:-}}' free='${{FB_FREE_KB:-}}' total='${{FB_TOTAL_KB:-}}': no reclaim rule runs, nothing is deleted"
+  elif fb_inodes_unm; then
+    # FS-0992 item 4: an unmeasured inode budget runs NO rule. The pass fails (exit 1).
+    FB_UNMEASURED=1
+    fb_log "inode budget NOT MEASURED: df -i gave IUse%='${{FB_IUSED_PCT:-}}' total='${{FB_ITOTAL:-}}' for a declared target of ${{FB_INODE_TARGET}}%: no reclaim rule runs, nothing is deleted"
+  else
   fb_scan_open_paths
   # forjar#669: can freeing EVERY eligible candidate reach the target at all? If not,
   # sweeping the idle trees is a TTL sweep that fixes nothing and destroys warm caches.
-  # The reach test is bytes-only; the inode budget is reported, not reach-tested.
-  : >"$FB_REACH"
+  # FS-0992 item 5/8: the reach test covers BOTH budgets. Bytes alone clamped the
+  # inode need to 0 and never fired on an inode-only breach.
+  : >"$FB_REACH"; : >"$FB_REACHI"
 {reach}  FB_REACH_BYTES=$(fb_sum_reach "$FB_REACH")
+  FB_REACH_INODES=$(fb_sum_reach "$FB_REACHI")
   FB_NEED_BYTES=$(awk -v t="$FB_TOTAL_KB" -v u="$FB_USED_PCT" -v g="$FB_TARGET_USED" 'BEGIN{{n=t*1024*(u-g)/100; if(n<0)n=0; printf "%.0f", n}}')
+  FB_NEED_INODES=0
+  if fb_inodes_over; then FB_NEED_INODES=$(awk -v t="$FB_ITOTAL" -v u="$FB_IUSED_PCT" -v g="$FB_INODE_TARGET" 'BEGIN{{n=t*(u-g)/100; if(n<0)n=0; printf "%.0f", n}}'); fi
   # NOT MEASURED is not "unreachable" (L23): a timed-out walk or du decides nothing.
-  if [ "$FB_OPEN_OK" = "1" ] && [ ! -s "$FB_UNMLOG" ] && [ "$FB_REACH_UNM" != "1" ] && [ "$FB_IDLE_TO" != "1" ] && [ "$FB_DEADLINE_HIT" != "1" ] && [ "$FB_REACH_BYTES" -lt "$FB_NEED_BYTES" ]; then
+  if [ "$FB_OPEN_OK" = "1" ] && [ ! -s "$FB_UNMLOG" ] && [ "$FB_REACH_UNM" != "1" ] && [ "$FB_IDLE_TO" != "1" ] && [ "$FB_DEADLINE_HIT" != "1" ] && {{ [ "$FB_REACH_BYTES" -lt "$FB_NEED_BYTES" ] || [ "$FB_REACH_INODES" -lt "$FB_NEED_INODES" ]; }}; then
     FB_UNREACH=1
-    fb_log "UNREACHABLE: target ${{FB_TARGET_USED}}% needs ${{FB_NEED_BYTES}} bytes freed, all eligible candidates hold ${{FB_REACH_BYTES}}; shortfall $((FB_NEED_BYTES - FB_REACH_BYTES)) bytes - deleting nothing"
+    fb_log "UNREACHABLE: byte target ${{FB_TARGET_USED}}% needs ${{FB_NEED_BYTES}} bytes freed, candidates hold ${{FB_REACH_BYTES}}; inode target ${{FB_INODE_TARGET:-none}}% needs ${{FB_NEED_INODES}} inodes freed, candidates hold ${{FB_REACH_INODES}} - deleting nothing"
   fi
-{rules}fi
+{rules}  fi
+fi
 
 fb_read_df
 FB_RECLAIMED=$(awk '{{s+=$1}} END{{printf "%.0f", s}}' "$FB_LEDGER" 2>/dev/null || echo 0)
@@ -315,7 +378,8 @@ FB_WOULD_BYTES=$(awk '{{s+=$1}} END{{printf "%.0f", s}}' "$FB_WOULD" 2>/dev/null
 FB_MET_FINAL=0
 if fb_met; then FB_MET_FINAL=1; fi
 
-if [ "$FB_FREE_GB" -lt "$FB_CRIT_GB" ]; then FB_TIER=critical
+if fb_bytes_unm; then FB_TIER=unmeasured
+elif [ "$FB_FREE_GB" -lt "$FB_CRIT_GB" ]; then FB_TIER=critical
 elif [ "$FB_USED_PCT" -ge "$FB_HIGH" ]; then FB_TIER=pressure
 else FB_TIER=ok
 fi
@@ -336,7 +400,7 @@ fi
 # machine's own health record, which is the thing drift trusts.
 if [ "$FB_DRY" != "1" ]; then
 cat >"$FB_STATUS" <<EOF
-{{"path":"{path_json}","used_pct_before":$FB_USED_BEFORE,"used_pct_after":$FB_USED_PCT,"free_gb_before":$FB_FREE_GB_BEFORE,"free_gb_after":$FB_FREE_GB,"inodes_used_pct_before":$FB_IUSED_BEFORE,"inodes_used_pct":$FB_IUSED_PCT,"inodes_free":$FB_IFREE,"inode_target_pct":${{FB_INODE_TARGET:-null}},"unmeasured":$FB_UNMEASURED,"reclaimed_bytes":$FB_RECLAIMED,"triggered":$FB_TRIGGERED,"target_met":$FB_MET_FINAL,"tier":"$FB_TIER","health":"$FB_HEALTH","dry_run":0}}
+{{"path":"{path_json}","used_pct_before":${{FB_USED_BEFORE:-null}},"used_pct_after":${{FB_USED_PCT:-null}},"free_gb_before":${{FB_FREE_GB_BEFORE:-null}},"free_gb_after":${{FB_FREE_GB:-null}},"inodes_used_pct_before":${{FB_IUSED_BEFORE:-null}},"inodes_used_pct":${{FB_IUSED_PCT:-null}},"inodes_free":${{FB_IFREE:-null}},"inode_target_pct":${{FB_INODE_TARGET:-null}},"unmeasured":$FB_UNMEASURED,"reclaimed_bytes":$FB_RECLAIMED,"triggered":$FB_TRIGGERED,"target_met":$FB_MET_FINAL,"tier":"$FB_TIER","health":"$FB_HEALTH","dry_run":0}}
 EOF
 else
   fb_log "preview: heartbeat not written; would reclaim ${{FB_WOULD_BYTES}} bytes"
@@ -355,11 +419,16 @@ fb_log "complete: ${{FB_USED_PCT}}% used, ${{FB_FREE_GB}}G free, inodes ${{FB_IU
 # healthy-but-over-watermark machine an operator inspected.
 if [ "$FB_DRY" != "1" ] && [ "$FB_TRIGGERED" = "1" ] && [ "$FB_MET_FINAL" != "1" ]; then
   # Name the budget that failed, so the two are never confused.
-  if [ "$FB_USED_PCT" -gt "$FB_TARGET_USED" ]; then
+  if fb_bytes_unm; then
+    fb_log "FAILED: byte budget NOT MEASURED (df -k gave no integer percentage), target ${{FB_TARGET_USED}}% not claimed met"
+  elif [ "$FB_USED_PCT" -gt "$FB_TARGET_USED" ]; then
     fb_log "FAILED: still ${{FB_USED_PCT}}% used after reclaim; byte budget target ${{FB_TARGET_USED}}% not met"
   fi
   if fb_inodes_over; then
     fb_log "FAILED: inodes still ${{FB_IUSED_PCT}}% used after reclaim; inode budget target ${{FB_INODE_TARGET}}% not met"
+  fi
+  if fb_inodes_unm; then
+    fb_log "FAILED: inode budget NOT MEASURED (df -i gave no integer percentage), target ${{FB_INODE_TARGET}}% not claimed met"
   fi
   if [ "$FB_DEADLINE_HIT" = "1" ]; then
     fb_log "NOT MEASURED: pass deadline ${{FB_PASS_SECS}}s reached before the target; the scan was cut short and nothing past the deadline was deleted"

@@ -99,7 +99,12 @@ fn every_find_is_bounded_and_stays_on_the_filesystem() {
     assert!(bounded.contains("timeout -k 5 \"$FB_FIND_TIMEOUT\""));
     assert!(bounded.contains("nice -n 19"));
     assert!(bounded.contains("ionice -c3"));
-    assert!(s.contains("FB_FIND_TIMEOUT=\"${FORJAR_BUDGET_FIND_TIMEOUT:-120}\""));
+    // The override is validated: an integer >= 1, else refused to the default.
+    assert!(s.contains("FB_FIND_TIMEOUT=120"));
+    assert!(
+        s.contains("-ge 1"),
+        "a 0 timeout reads as no limit in GNU timeout"
+    );
     for l in code_lines(&s) {
         // A bare `find` statement is unbounded. (`fb_bounded find` and the
         // /proc scan, which is itself fb_bounded, do not start with `find`.)

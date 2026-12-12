@@ -24,10 +24,21 @@ pub(super) fn prelude() -> String {
 # COST BOUND (forjar#727). This script runs from a timer on a loaded build box,
 # so every walk is bounded and deprioritised, and a walk that did not finish is
 # NOT MEASURED: it proves nothing dead and deletes nothing.
-FB_FIND_TIMEOUT="${FORJAR_BUDGET_FIND_TIMEOUT:-120}"
-case "$FB_FIND_TIMEOUT" in
-  ''|*[!0-9]*) FB_FIND_TIMEOUT=120 ;;
-esac
+FB_FIND_TIMEOUT=120
+# FS-0992: GNU timeout reads 0 as "no limit", so only an integer >= 1 is a limit.
+# Anything else (zero, empty, non-digit) is refused to the default, and says so.
+if [ -n "${FORJAR_BUDGET_FIND_TIMEOUT+set}" ]; then
+  fb_t_ok=0
+  case "$FORJAR_BUDGET_FIND_TIMEOUT" in
+    ''|*[!0-9]*) ;;
+    *) if [ "$FORJAR_BUDGET_FIND_TIMEOUT" -ge 1 ]; then fb_t_ok=1; fi ;;
+  esac
+  if [ "$fb_t_ok" = "1" ]; then
+    FB_FIND_TIMEOUT="$FORJAR_BUDGET_FIND_TIMEOUT"
+  else
+    echo "FORJAR_BUDGET_FIND_TIMEOUT='$FORJAR_BUDGET_FIND_TIMEOUT' refused (must be an integer >= 1): using 120" >&2
+  fi
+fi
 FB_UNMEASURED=0
 FB_OPEN_OK=0
 fb_live_slugs=""
@@ -46,10 +57,13 @@ fb_bounded() {
   else
     set -- nice -n 19 "$@"
   fi
+  # FS-0992: no timeout(1) means no bound, so the walk is NOT RUN (124, not
+  # measured), never run unbounded. The note goes to stderr: callers capture stdout.
   if command -v timeout >/dev/null 2>&1; then
     timeout -k 5 "$FB_FIND_TIMEOUT" "$@"
   else
-    "$@"
+    echo "fb_bounded: no timeout(1) on PATH, walk not run: NOT MEASURED" >&2
+    return 124
   fi
 }
 
@@ -72,6 +86,9 @@ fb_is_idle() {
     fb_log "  idle check timed out after ${FB_FIND_TIMEOUT}s, NOT MEASURED, keeping: $1"
     return 1
   fi
+  # FS-0992: a find that failed for any other reason (unreadable dir) proves nothing
+  # about idleness, so the path is kept, never removed.
+  [ "$fb_rc" -eq 0 ] || return 1
   [ -z "$fb_hit" ]
 }
 
@@ -253,6 +270,8 @@ fn cargo_target() -> String {
 fb_find_cargo_target() {
   for root in "$@"; do
     [ -d "$root" ] || continue
+    # FS-0992: stop at the pass deadline; the unfinished walk is NOT MEASURED.
+    if fb_pass_over; then echo "cargo walk of $root not started (pass deadline)" >>"$FB_UNMLOG"; break; fi
     # One bounded walk, kept on this filesystem, never entering .git. A walk that
     # times out is NOT MEASURED: its partial output is discarded, so a root the
     # reaper could not finish reading offers no candidates at all.
@@ -297,6 +316,8 @@ fb_find_claude_scratchpad() {
     [ -d "$root" ] || continue
     for s in "$root"/*/*/scratchpad; do
       [ -d "$s" ] || continue
+      # FS-0992: stop at the pass deadline; what is not walked is NOT MEASURED.
+      if fb_pass_over; then echo "scratchpad walk of $root not finished (pass deadline)" >>"$FB_UNMLOG"; break; fi
       sess=$(dirname "$s"); proj=$(basename "$(dirname "$sess")")
       fb_in_use "$sess" && continue
       case " $fb_live_slugs " in *" $proj "*) continue ;; esac
@@ -325,19 +346,30 @@ fb_find_abandoned_worktree() {
       # A linked worktree has a .git FILE ("gitdir: ..."), not a directory;
       # never offer the primary checkout as a candidate.
       [ -f "$d/.git" ] || continue
+      # FS-0992: stop at the pass deadline; what is not walked is NOT MEASURED.
+      if fb_pass_over; then echo "worktree walk of $root not finished (pass deadline)" >>"$FB_UNMLOG"; break; fi
       fb_in_use "$d" && continue
-      git -C "$d" rev-parse --git-dir >/dev/null 2>&1 || continue
+      # FS-0992: every git call is bounded. A call that timed out is NOT MEASURED
+      # (its partial answer is never read as "clean"); any other git error keeps
+      # the worktree (fail closed).
+      fb_bounded git -C "$d" rev-parse --git-dir >/dev/null 2>&1; fb_rc=$?
+      if fb_timed_out "$fb_rc"; then echo "git over $d not finished (walk limit or pass deadline)" >>"$FB_UNMLOG"; break; fi
+      [ "$fb_rc" -eq 0 ] || continue
       # Dirty tree (tracked or untracked) => keep. Hoisted out of the `[ -n ... ]`
       # test: bashrs SEC002 cannot see the quoting on `$d` through the nested
       # quotes of a command substitution inside a test.
-      dirty=$(git -C "$d" status --porcelain 2>/dev/null)
+      dirty=$(fb_bounded git -C "$d" status --porcelain 2>/dev/null); fb_rc=$?
+      if fb_timed_out "$fb_rc"; then echo "git status of $d not finished (walk limit or pass deadline)" >>"$FB_UNMLOG"; break; fi
+      [ "$fb_rc" -eq 0 ] || continue
       [ -n "$dirty" ] && continue
       # No upstream => unpushed work => keep. Fails closed on git error.
-      up=$(git -C "$d" rev-parse --abbrev-ref '@{upstream}' 2>/dev/null) || continue
-      [ -n "$up" ] || continue
+      up=$(fb_bounded git -C "$d" rev-parse --abbrev-ref '@{upstream}' 2>/dev/null); fb_rc=$?
+      if fb_timed_out "$fb_rc"; then echo "git upstream of $d not finished (walk limit or pass deadline)" >>"$FB_UNMLOG"; break; fi
+      [ "$fb_rc" -eq 0 ] && [ -n "$up" ] || continue
       range="$up..HEAD"
-      ahead=$(git -C "$d" rev-list --count "$range" 2>/dev/null) || continue
-      [ "$ahead" = "0" ] || continue
+      ahead=$(fb_bounded git -C "$d" rev-list --count "$range" 2>/dev/null); fb_rc=$?
+      if fb_timed_out "$fb_rc"; then echo "git rev-list of $d not finished (walk limit or pass deadline)" >>"$FB_UNMLOG"; break; fi
+      [ "$fb_rc" -eq 0 ] && [ "$ahead" = "0" ] || continue
       fb_stamp "$d"
     done
   done | sort -n | cut -f2-
@@ -353,6 +385,8 @@ fb_find_glob() {
   for pat in "$@"; do
     for d in $pat; do
       [ -e "$d" ] || continue
+      # FS-0992: stop at the pass deadline; what is not walked is NOT MEASURED.
+      if fb_pass_over; then echo "glob $pat not finished (pass deadline)" >>"$FB_UNMLOG"; break 2; fi
       fb_in_use "$d" && continue
       fb_stamp "$d"
     done

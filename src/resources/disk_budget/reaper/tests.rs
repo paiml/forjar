@@ -89,8 +89,10 @@ fn the_ledger_append_is_inside_the_delete_branch() {
     let ledger = s
         .find(r#"echo "${sz:-0}" >>"$FB_LEDGER""#)
         .expect("ledger append");
+    // The reach scan also loops over $FB_CANDS, and the rule's own loop comes
+    // last in the script, so its branch end is the LAST such close.
     let close = s
-        .find("\n    fi\n  done < \"$FB_CANDS\"")
+        .rfind("\n    fi\n  done < \"$FB_CANDS\"")
         .expect("branch end");
     assert!(
         ledger < close,
