@@ -83,6 +83,8 @@ fn sequence(chars: &mut Chars<'_>) -> Option<()> {
 }
 
 /// A CSI is read only when its final byte is `m` (SGR); every other final byte fails.
+/// A non-ASCII byte (U+00A0, U+00E9, ...) ending the CSI is not a final byte the
+/// guard reads, so the shape fails and the line refuses (fail closed, not read as text).
 fn csi(chars: &mut Chars<'_>) -> Option<()> {
     let mut intermediates = false;
     loop {
