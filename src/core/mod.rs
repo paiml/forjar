@@ -15,6 +15,7 @@ pub mod ephemeral;
 pub mod error;
 pub mod executor;
 pub mod gate_comply;
+pub mod gate_comply_c6;
 pub mod gate_proof;
 pub mod gate_run;
 pub mod gate_score;
@@ -80,6 +81,8 @@ pub mod task;
 mod tests_action_guard;
 #[cfg(test)]
 mod tests_gate_comply;
+#[cfg(test)]
+mod tests_gate_comply_c6;
 #[cfg(test)]
 mod tests_gate_run;
 #[cfg(test)]
