@@ -47,6 +47,7 @@ cli,command,extract,yes,yes
 cli,command,facts,yes,yes
 cli,command,fault-inject,yes,yes
 cli,command,fmt,yes,yes
+cli,command,gate,yes,yes
 cli,command,generation,yes,yes
 cli,command,graph,yes,yes
 cli,command,history,yes,yes
@@ -175,6 +176,7 @@ cli,subcommand,environments diff,yes,yes
 cli,subcommand,environments history,yes,yes
 cli,subcommand,environments list,yes,yes
 cli,subcommand,environments rollback,yes,yes
+cli,subcommand,gate verify-proof,yes,yes
 cli,subcommand,generation diff,yes,yes
 cli,subcommand,generation gc,yes,yes
 cli,subcommand,generation list,yes,yes
