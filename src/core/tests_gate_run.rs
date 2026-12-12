@@ -124,7 +124,7 @@ fn params_unsupported_is_unmeasured_only_when_params_are_present() {
 }
 
 mod run {
-    use super::super::gate_run::{run_gate, GateRun};
+    use super::super::gate_run::{run_gate_unpinned_for_test, GateRun};
     use std::os::unix::fs::PermissionsExt;
     use std::path::Path;
     use std::time::{Duration, Instant};
@@ -141,11 +141,11 @@ mod run {
         let p = d.join(name);
         std::fs::write(&p, format!("#!/bin/sh\n{body}\n")).unwrap();
         std::fs::set_permissions(&p, std::fs::Permissions::from_mode(mode)).unwrap();
-        let mut r = run_gate("g", Path::new(name), d, t);
+        let mut r = run_gate_unpinned_for_test("g", Path::new(name), d, t);
         for _ in 0..20 {
             if r.reason == Some("verdict-unreadable") {
                 std::thread::sleep(Duration::from_millis(50));
-                r = run_gate("g", Path::new(name), d, t);
+                r = run_gate_unpinned_for_test("g", Path::new(name), d, t);
             }
         }
         r
@@ -182,7 +182,7 @@ mod run {
     #[test]
     fn script_missing_is_unmeasured() {
         let d = tempfile::tempdir().unwrap();
-        let miss = run_gate("g", &d.path().join("nope.sh"), d.path(), LONG);
+        let miss = run_gate_unpinned_for_test("g", &d.path().join("nope.sh"), d.path(), LONG);
         unmeasured_for(&miss, "script-missing");
     }
     #[test]
@@ -210,7 +210,7 @@ mod run {
         let first = go(d.path(), "in.sh", &body, 0o755, LONG);
         assert_eq!(first.verdict.line, super::PASS, "{first:?}");
         std::fs::write(d.path().join("input"), "9000\n").unwrap();
-        let second = run_gate("g", Path::new("in.sh"), d.path(), LONG);
+        let second = run_gate_unpinned_for_test("g", Path::new("in.sh"), d.path(), LONG);
         assert_eq!(second.verdict.line, super::FAIL, "{second:?}");
         assert_eq!(second.verdict.exit_code(), 1);
     }
@@ -358,4 +358,16 @@ fn a_tool_not_on_path_never_starts_the_script() {
         !d.path().join("started").exists(),
         "the script ran without its tool"
     );
+}
+
+#[test]
+fn mismatched_digest_through_the_pinned_runner_is_unmeasured_and_never_runs() {
+    let d = tempfile::tempdir().unwrap();
+    let script = marking_script(d.path());
+    let held = observe_tool("sh").expect("sh on PATH");
+    let wrong = if held.starts_with('0') { "1" } else { "0" }.to_string() + &held[1..];
+    let timeout = std::time::Duration::from_secs(20);
+    let r = run_gate_pinned("g", "sh", &wrong, &script, d.path(), timeout);
+    assert_eq!(r.verdict.outcome, Outcome::Unmeasured, "{r:?}");
+    assert!(!d.path().join("started").exists(), "the script ran");
 }
