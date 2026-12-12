@@ -130,10 +130,10 @@ fn toolchain_pins_pass_in_build_copy_without_rust_toolchain_toml() {
     .expect("write toolchain");
     verify_workspace_pins(dir.path(), &defaults).expect("present toolchain file passes");
 }
-
 #[test]
 fn absent_toolchain_file_still_checks_msrv_and_lockfile() {
-    let cases: [(fn(&mut ToolchainPins), &str); 4] = [
+    type Mutate = fn(&mut ToolchainPins);
+    let cases: [(Mutate, &str); 4] = [
         (|p| p.rust_msrv = "1.70.0".into(), "rust-version"),
         (|p| p.crate_pins[0].version = "0.0.1".into(), "pinned"),
         (
