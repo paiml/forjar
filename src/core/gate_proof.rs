@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::fmt;
 
 use crate::core::error::ForjarError;
 use crate::core::gate_run::{Outcome, Verdict};
@@ -27,6 +28,46 @@ pub enum Refusal {
     CauseMismatch,
     CaseNotProven(Case),
     CaseOutcome(Case, Outcome, Outcome),
+}
+
+fn outcome_word(outcome: Outcome) -> &'static str {
+    match outcome {
+        Outcome::Pass => "PASS",
+        Outcome::Fail => "FAIL",
+        Outcome::Unmeasured => "UNMEASURED",
+    }
+}
+
+fn case_word(case: Case) -> &'static str {
+    match case {
+        Case::Pass => "pass",
+        Case::Fail => "fail",
+        Case::Unmeasured => "unmeasured",
+        Case::Falsifier => "falsifier",
+    }
+}
+
+/// One message per refusal, naming the step it failed.
+impl fmt::Display for Refusal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match *self {
+            Refusal::GreenNotPass(outcome) => {
+                write!(f, "green run must PASS, got {}", outcome_word(outcome))
+            }
+            Refusal::RedNotFail => write!(f, "red run must FAIL for the named predicate"),
+            Refusal::CauseMismatch => {
+                write!(f, "red run FAIL line must carry the cause predicate=<name>")
+            }
+            Refusal::CaseNotProven(case) => write!(f, "{} case is not proven", case_word(case)),
+            Refusal::CaseOutcome(case, expected, actual) => write!(
+                f,
+                "{} case: expected {}, got {}",
+                case_word(case),
+                outcome_word(expected),
+                outcome_word(actual)
+            ),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
