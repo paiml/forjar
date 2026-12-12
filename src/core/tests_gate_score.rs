@@ -83,3 +83,36 @@ fn credit_above_100_is_unmeasured_and_exactly_100_is_measured() {
     let g = score(&with(all(Some(0)), Input::MutationKill, Some(100)));
     assert_eq!((g.score, g.not_measured.len()), (45, 0));
 }
+
+#[test]
+fn json_is_the_documented_shape_with_one_unmeasured_input() {
+    // Every input but falsifier_strength is measured at 100: score 45+15+10+10.
+    let g = score(&with(all(Some(100)), Input::FalsifierStrength, None));
+    assert_eq!(
+        serde_json::to_value(&g).unwrap(),
+        serde_json::json!({
+            "score": 80,
+            "inputs": [
+                {"input": "mutation_kill", "weight": 45, "measured": true, "value": 100},
+                {"input": "falsifier_strength", "weight": 20, "measured": false, "value": 0},
+                {"input": "flake_credit", "weight": 15, "measured": true, "value": 100},
+                {"input": "unmeasured_credit", "weight": 10, "measured": true, "value": 100},
+                {"input": "run_time_credit", "weight": 10, "measured": true, "value": 100}
+            ],
+            "not_measured": ["falsifier_strength"]
+        })
+    );
+}
+
+#[test]
+fn json_marks_every_input_measured_when_none_is_missing() {
+    let g = score(&all(Some(50)));
+    let v = serde_json::to_value(&g).unwrap();
+    assert_eq!(v["score"], 50);
+    assert_eq!(v["not_measured"], serde_json::json!([]));
+    let rows = v["inputs"].as_array().unwrap();
+    assert_eq!(rows.len(), 5);
+    assert!(rows
+        .iter()
+        .all(|r| r["measured"] == true && r["value"] == 50));
+}

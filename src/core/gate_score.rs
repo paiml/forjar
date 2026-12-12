@@ -3,8 +3,9 @@
 //! An input that is `None` or above 100 contributes 0 and is listed in
 //! `GateScore::not_measured`. It is never dropped.
 
-/// One scored input, in report order.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// One scored input, in report order. Serialises as its snake_case name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Input {
     MutationKill,
     FalsifierStrength,
@@ -58,7 +59,7 @@ impl GateInputs {
 }
 
 /// How one input entered the score.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 pub struct InputScore {
     pub input: Input,
     pub weight: u32,
@@ -67,7 +68,8 @@ pub struct InputScore {
     pub value: u32,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Serialises as `{score, inputs: [{input, weight, measured, value}], not_measured}`.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct GateScore {
     /// 0..=100.
     pub score: u32,
