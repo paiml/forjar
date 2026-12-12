@@ -19,11 +19,23 @@ fn verify_proof(bundle_path: &Path, token_path: Option<&Path>) -> Result<(), For
         .map_err(|e| ForjarError::other(format!("cannot read bundle {shown}: {e}")))?;
     let bundle: Bundle = serde_json::from_str(&text)
         .map_err(|e| ForjarError::validation(format!("malformed bundle {shown}: {e}")))?;
-    // A token that is missing, unreadable or not claims JSON is absent: unsigned.
-    let token_text = token_path.and_then(|p| std::fs::read_to_string(p).ok());
-    let token: Option<Claims<'_>> = token_text
-        .as_deref()
-        .and_then(|t| serde_json::from_str(t).ok());
+    // A token that is missing or unreadable is absent: unsigned. A token that
+    // is read but is not claims JSON is malformed, and names its file.
+    let token: Option<Claims> = match token_path {
+        None => None,
+        Some(p) => match std::fs::read_to_string(p) {
+            Err(_) => None,
+            Ok(t) => {
+                let claims = serde_json::from_str(&t).map_err(|e| {
+                    ForjarError::validation(format!(
+                        "NOT VERIFIED: malformed token {}: {e}",
+                        p.display()
+                    ))
+                })?;
+                Some(claims)
+            }
+        },
+    };
     // The expected repository, workflow and ref are not configured yet.
     let digest = bundle.digest();
     let expect = Expect {

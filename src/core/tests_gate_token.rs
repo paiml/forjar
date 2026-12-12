@@ -4,10 +4,10 @@ use super::gate_token::{check_claims, check_signed, Claims, Expect};
 
 fn run(aud: &str, repo: &str, wf: &str, git_ref: &str) -> Result<(), String> {
     let claims = Claims {
-        audience: aud,
-        repository: repo,
-        workflow: wf,
-        git_ref,
+        audience: aud.into(),
+        repository: repo.into(),
+        workflow: wf.into(),
+        git_ref: git_ref.into(),
     };
     let expect = Expect {
         digest: "abc",
@@ -73,14 +73,14 @@ fn missing_signing_token_is_refused_as_unsigned_before_any_claim() {
 #[test]
 fn present_signing_token_still_compares_its_claims() {
     let good = Claims {
-        audience: "abc",
-        repository: "paiml/forjar",
-        workflow: "gate-sign.yml",
-        git_ref: "refs/heads/main",
+        audience: "abc".into(),
+        repository: "paiml/forjar".into(),
+        workflow: "gate-sign.yml".into(),
+        git_ref: "refs/heads/main".into(),
     };
     assert!(check_signed(Some(&good), &expect()).is_ok());
     let bad = Claims {
-        audience: "zz",
+        audience: "zz".into(),
         ..good
     };
     let err = check_signed(Some(&bad), &expect()).unwrap_err().to_string();

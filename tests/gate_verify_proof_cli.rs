@@ -42,6 +42,40 @@ fn malformed_bundle_is_refused_with_its_path() {
 }
 
 #[test]
+fn token_with_json_escapes_in_a_claim_reaches_the_mismatch_not_unsigned() {
+    let dir = tempfile::tempdir().unwrap();
+    let bd: Bundle = serde_json::from_str(BUNDLE).unwrap();
+    // The repository claim holds a JSON-escaped quote and a \u escape.
+    let token = format!(
+        r#"{{"audience":"{}","repository":"a\"bé","workflow":"w","ref":"refs/heads/main"}}"#,
+        bd.digest()
+    );
+    let b = fixture(dir.path(), "bundle.json", BUNDLE);
+    let t = fixture(dir.path(), "token.json", &token);
+    let out = verify(&b, Some(&t));
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success(), "{err}");
+    assert!(err.contains("NOT VERIFIED"), "{err}");
+    assert!(
+        err.contains("token repository is not the expected repository"),
+        "{err}"
+    );
+    assert!(!err.contains("unsigned"), "{err}");
+}
+
+#[test]
+fn non_json_token_is_malformed_naming_the_file_not_unsigned() {
+    let dir = tempfile::tempdir().unwrap();
+    let b = fixture(dir.path(), "bundle.json", BUNDLE);
+    let t = fixture(dir.path(), "token.json", "{not json");
+    let out = verify(&b, Some(&t));
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success() && err.contains("malformed"), "{err}");
+    assert!(err.contains("token.json"), "{err}");
+    assert!(!err.contains("unsigned"), "{err}");
+}
+
+#[test]
 fn bundle_with_a_token_prints_not_verified_and_never_exits_zero() {
     let dir = tempfile::tempdir().unwrap();
     let bd: Bundle = serde_json::from_str(BUNDLE).unwrap();
