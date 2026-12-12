@@ -61,8 +61,7 @@ const HEADER: &str = "echo 'Filesystem 1024-blocks Used Available Capacity Mount
 /// After a reclaim: 10% used, 57 GiB free (above the 50 GiB critical floor).
 const RECOVERED: &str = "/dev/stub 4 3 60000000 10% /";
 
-/// (case, first df data line, later df data line or None for the same, measured).
-/// An empty line is a df that prints no figure. Columns: total, used, Available, Use%.
+/// (case, first df line, later df line or None for the same, measured); an empty line prints no figure.
 #[rustfmt::skip]
 const CASES: &[(&str, &str, Option<&str>, bool)] = &[
     ("empty figure", "", None, false),

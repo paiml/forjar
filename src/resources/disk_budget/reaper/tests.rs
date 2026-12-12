@@ -110,7 +110,7 @@ fn a_preview_does_not_write_the_heartbeat_or_fail_the_unit() {
         "the status write must be guarded by the mode"
     );
     assert!(
-        s.contains(r#"if [ "$FB_DRY" != "1" ] && [ "$FB_TRIGGERED" = "1" ]"#),
+        s.contains(r#"if [ "$FB_DRY" != "1" ] && [ "$FB_MET_FINAL" != "1" ]"#),
         "the anti-inertness exit must exempt a preview"
     );
 }
