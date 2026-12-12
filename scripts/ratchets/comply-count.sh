@@ -12,6 +12,8 @@
 # number can tell them apart. A rotted check id would print 0 and read as
 # perfection, so an id the roster does not carry is a FAILED measurement.
 set -euo pipefail
+# ASCII digits only: under a UTF-8 locale [0-9] matches fullwidth digits.
+export LC_ALL=C
 
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 
@@ -86,45 +88,97 @@ fi
 
 want="${1:?usage: comply-count.sh CB-NNNN}"
 
+tmp="$(mktemp "${TMPDIR:-/tmp}/comply-count.XXXXXX")"
+trap 'rm -f -- "${tmp:?}"' EXIT
 rc=0
-json="$(pmat comply check --format json 2>/dev/null)" || rc=$?
-if [ -z "$json" ]; then
+pmat comply check --format json >"$tmp" 2>/dev/null || rc=$?
+if [ ! -s "$tmp" ]; then
   echo "comply-count: pmat comply check produced no output (exit ${rc})" >&2
   exit 2
 fi
+# Command substitution drops NUL bytes, so refuse one before the file is read.
+if [ "$(wc -c <"$tmp")" -ne "$(tr -d '\000' <"$tmp" | wc -c)" ]; then
+  echo "comply-count: NUL byte in pmat output" >&2
+  exit 1
+fi
+json="$(<"$tmp")"
 
-printf '%s' "$json" | python3 -c '
-import json, re, sys
+# A token stream, not a parse: unparseable output falls through to the `no check
+# named` exit 1. Escaped keys, names and statuses inside a check are refused.
+tokens="$(grep -oE '"([^"\\]|\\.)*"|[][{}:,]' <<<"$json" || true)"
+stk_kind=()
+stk_label=()
+prev2=""
+prev1=""
 
-want = sys.argv[1]
-raw = sys.stdin.read()
-i = raw.find("{")
-if i < 0:
-    sys.exit("comply-count: no JSON object in comply output")
-try:
-    d = json.loads(raw[i:])
-except Exception as e:
-    sys.exit("comply-count: comply output does not parse: %s" % e)
+# True inside a check: the top-level object, then "checks", then the check.
+in_check() {
+  [ "${#stk_kind[@]}" -eq 3 ] &&
+    [ "${stk_kind[0]}" = "{" ] && [ "${stk_kind[1]}" = "[" ] &&
+    [ "${stk_label[1]}" = "checks" ] && [ "${stk_kind[2]}" = "{" ]
+}
 
-for c in d.get("checks", []) or []:
-    name = str(c.get("name", ""))
-    if not name.startswith(want + ":"):
-        continue
-    status = str(c.get("status", "")).lower()
-    msg = str(c.get("message", ""))
-    if status == "pass":
-        print(0)
-        sys.exit(0)
-    # "44 finding(s) — ORPHAN-ROADMAP 24, …". The leading integer is the count
-    # the check itself reports; this script never recounts it from the sample,
-    # which is truncated to a handful of lines.
-    m = re.match(r"\s*(\d+)\s+finding", msg)
-    if m:
-        print(int(m.group(1)))
-        sys.exit(0)
-    sys.exit("comply-count: %s reports %s but its message carries no finding count: %.120s"
-             % (want, status, msg))
+while IFS= read -r tok; do
+  case "$tok" in
+    "{" | "[")
+      if [ "$tok" = "{" ] && [ "${#stk_kind[@]}" -eq 2 ]; then
+        name=""
+        status=""
+        msg=""
+      fi
+      label=""
+      if [ "$prev1" = ":" ] && [ "${prev2:0:1}" = '"' ]; then
+        label="${prev2:1:${#prev2}-2}"
+      fi
+      stk_kind+=("$tok")
+      stk_label+=("$label")
+      ;;
+    "}" | "]")
+      if [ "$tok" = "}" ] && in_check; then
+        # The first check named "<id>:" decides; a status is pass, fail or warn.
+        # A count is the leading integer, at most 15 digits, leading zeros dropped.
+        if [[ "$name" == "${want}:"* ]]; then
+          case "${status,,}" in
+            pass) echo 0; exit 0 ;;
+            fail | warn) ;;
+            *) echo "comply-count: ${want} has unsupported status '${status}'" >&2; exit 1 ;;
+          esac
+          if [[ "$msg" =~ ^[[:space:]]*([0-9]+)[[:space:]]+finding ]]; then
+            digits="${BASH_REMATCH[1]}"
+            if [ "${#digits}" -gt 15 ]; then
+              echo "comply-count: ${want} reports a finding count too long to read: ${msg:0:40}" >&2
+              exit 1
+            fi
+            echo "$((10#$digits))"
+            exit 0
+          fi
+          echo "comply-count: ${want} reports ${status} but its message carries no finding count: ${msg:0:120}" >&2
+          exit 1
+        fi
+      fi
+      if [ "${#stk_kind[@]}" -gt 0 ]; then
+        unset "stk_kind[${#stk_kind[@]}-1]" "stk_label[${#stk_label[@]}-1]"
+      fi
+      ;;
+    '"'*)
+      if [ "$prev1" = ":" ] && [ "${prev2:0:1}" = '"' ] && in_check; then
+        key="${prev2:1:${#prev2}-2}"
+        val="${tok:1:${#tok}-2}"
+        if [[ "$prev2" == *\\* ]] || { [[ "$key" =~ ^(name|status)$ ]] && [[ "$tok" == *\\* ]]; }; then
+          echo "comply-count: unsupported escape in a name or status" >&2
+          exit 1
+        fi
+        case "$key" in
+          name) name="$val" ;;
+          status) status="$val" ;;
+          message) msg="$val" ;;
+        esac
+      fi
+      ;;
+  esac
+  prev2="$prev1"
+  prev1="$tok"
+done <<<"$tokens"
 
-sys.exit("comply-count: no check named %s in the comply roster — the id has rotted, "
-         "and a rotted id must not read as zero findings" % want)
-' "$want"
+echo "comply-count: no check named ${want} in the comply roster — the id has rotted, and a rotted id must not read as zero findings" >&2
+exit 1
