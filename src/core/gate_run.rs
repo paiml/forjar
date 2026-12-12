@@ -234,11 +234,15 @@ pub struct Observed {
 }
 
 /// Resolve `tool` on `path` as the shell does and digest the file found. Refusals are
-/// errors, never a fall-through: PATH unset, an empty or relative entry, a found file
-/// the effective uid cannot execute, unreadable bytes. A name on no entry: not found.
+/// errors, never a fall-through: a name the shell does not PATH-search (empty, `.`, `..`,
+/// `/`), PATH unset, a bad entry, a file the euid cannot run, unreadable bytes.
 pub fn observe_tool(tool: &str, path: Option<&OsStr>) -> Result<Observed, ForjarError> {
     use nix::unistd::{getegid, geteuid};
     use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::fs::MetadataExt;
+    if matches!(tool, "" | "." | "..") || tool.contains('/') {
+        return Err(ForjarError::validation(format!("tool-unsearchable:{tool}")));
+    }
     let unresolved = |why: &str| ForjarError::validation(format!("path-unresolvable:{tool}:{why}"));
     let Some(path) = path else {
         return Err(unresolved("unset"));
@@ -256,7 +260,7 @@ pub fn observe_tool(tool: &str, path: Option<&OsStr>) -> Result<Observed, Forjar
             continue;
         };
         let unusable = || ForjarError::validation(format!("tool-unusable:{tool}"));
-        if !meta.is_file() || !may_exec(&meta, uid, gid) {
+        if !meta.is_file() || !may_exec(meta.mode(), meta.uid(), meta.gid(), uid, gid) {
             return Err(unusable());
         }
         let bytes = std::fs::read(&file).map_err(|_| unusable())?;
@@ -266,19 +270,18 @@ pub fn observe_tool(tool: &str, path: Option<&OsStr>) -> Result<Observed, Forjar
     Err(ForjarError::validation(format!("tool-not-found:{tool}")))
 }
 
-/// Whether the effective uid may execute `meta`: root with any execute bit, else
-/// the user, group or other bit that applies first, as the kernel checks it.
-fn may_exec(meta: &std::fs::Metadata, uid: u32, gid: u32) -> bool {
-    use std::os::unix::fs::MetadataExt;
-    let class = [
-        (uid == 0, 0o111),
-        (meta.uid() == uid, 0o100),
-        (meta.gid() == gid, 0o010),
-    ]
-    .into_iter()
-    .find_map(|(hit, bits)| hit.then_some(bits))
-    .unwrap_or(0o001);
-    meta.mode() & class != 0
+/// Root needs any execute bit; others need the user, group or other bit of the first class.
+pub fn may_exec(mode: u32, owner: u32, group: u32, euid: u32, egid: u32) -> bool {
+    let bits = if euid == 0 {
+        0o111
+    } else if owner == euid {
+        0o100
+    } else if group == egid {
+        0o010
+    } else {
+        0o001
+    };
+    mode & bits != 0
 }
 
 /// A pin is 64 lowercase hex characters.
