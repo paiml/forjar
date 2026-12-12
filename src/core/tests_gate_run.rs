@@ -120,6 +120,103 @@ fn params_unsupported_is_unmeasured_only_when_params_are_present() {
     assert!(params_unsupported("g", false).is_none());
 }
 
+mod pin {
+    use super::super::gate_run::{observe_tool, pin_check, Observed};
+    use crate::core::error::ForjarError;
+    use std::ffi::OsStr;
+    use std::os::unix::fs::PermissionsExt;
+    use std::path::{Path, PathBuf};
+
+    const BYTES: &[u8] = b"pinned bytes";
+
+    /// Writes `BYTES` as `name` with `mode`; returns its path.
+    fn file(dir: &Path, name: &str, mode: u32) -> PathBuf {
+        let p = dir.join(name);
+        std::fs::write(&p, BYTES).unwrap();
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(mode)).unwrap();
+        p
+    }
+
+    /// `observe_tool`, with a refusal as its message.
+    fn look(tool: &str, path: Option<&OsStr>) -> Result<Observed, String> {
+        observe_tool(tool, path).map_err(ForjarError::into_message)
+    }
+
+    #[test]
+    fn matching_digest_passes_and_the_lookup_returns_the_absolute_file() {
+        let d = tempfile::tempdir().unwrap();
+        let want = file(d.path(), "tool", 0o755);
+        let seen = look("tool", Some(d.path().as_os_str())).expect("found");
+        assert_eq!((&seen.path, seen.path.is_absolute()), (&want, true));
+        let pinned = blake3::hash(BYTES).to_hex().to_string();
+        assert_eq!(seen.digest, pinned);
+        assert!(pin_check("g", "tool", &pinned, Ok(&seen.digest)).is_none());
+    }
+
+    #[test]
+    fn one_hex_digit_off_is_refused_naming_the_tool_and_both_digests() {
+        let (p, seen) = ("a".repeat(64), "a".repeat(63) + "b");
+        let r = pin_check("g", "bashrs", &p, Ok(&seen)).expect("a verdict");
+        assert_eq!(r.reason, Some("tool-digest-mismatch"));
+        assert!(r.verdict.line.contains(&format!("bashrs:{p}:{seen}")));
+    }
+
+    #[test]
+    fn a_pin_that_is_not_64_lowercase_hex_is_refused_as_malformed() {
+        let seen = "a".repeat(64);
+        for p in [String::new(), "a".repeat(63), "A".repeat(64)] {
+            let r = pin_check("g", "bashrs", &p, Ok(&seen)).expect("a verdict");
+            assert_eq!(r.reason, Some("pin-malformed"), "{p:?}");
+        }
+    }
+
+    #[test]
+    fn a_refused_lookup_is_unmeasured_naming_the_tool_and_the_refusal() {
+        let why = ForjarError::validation("tool-not-found:bashrs");
+        let r = pin_check("g", "bashrs", &"a".repeat(64), Err(&why)).expect("a verdict");
+        assert_eq!(r.reason, Some("tool-unobservable"));
+        let want = "GATE g UNMEASURED reason=tool-unobservable:tool-not-found:bashrs step=-";
+        assert_eq!(r.verdict.line, want);
+    }
+
+    #[test]
+    fn every_refusal_names_the_tool_and_what_refused_it() {
+        let (d, e) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        file(d.path(), "locked", 0o600);
+        file(e.path(), "locked", 0o755);
+        let both = std::env::join_paths([d.path(), e.path()]).unwrap();
+        let (one, both) = (d.path().to_str().unwrap(), both.to_str().unwrap());
+        for (tool, path, want) in [
+            ("sh", None, "path-unresolvable:sh:unset"),
+            ("sh", Some(""), "path-unresolvable:sh:empty"),
+            ("sh", Some(":/usr/bin"), "path-unresolvable:sh:empty"),
+            ("sh", Some("/usr/bin:"), "path-unresolvable:sh:empty"),
+            ("sh", Some("bin:/usr/bin"), "path-unresolvable:sh:bin"),
+            ("sh", Some("/usr/bin:./bin"), "path-unresolvable:sh:./bin"),
+            ("nope", Some(one), "tool-not-found:nope"),
+            ("locked", Some(one), "tool-unusable:locked"),
+            // The first entry holds an unrunnable file: the lookup stops there.
+            ("locked", Some(both), "tool-unusable:locked"),
+        ] {
+            let got = look(tool, path.map(OsStr::new));
+            assert_eq!(got, Err(want.to_string()), "{tool} {path:?}");
+        }
+    }
+
+    #[test]
+    fn the_exec_bit_of_the_class_that_applies_decides_whether_the_file_runs() {
+        let d = tempfile::tempdir().unwrap();
+        // Root runs any file with an execute bit. Anyone else needs the bit of the
+        // class that applies: the file is ours, so the user class does.
+        let root = nix::unistd::geteuid().is_root();
+        for (mode, runs) in [(0o700, true), (0o600, false), (0o614, root), (0o001, root)] {
+            file(d.path(), "tool", mode);
+            let seen = look("tool", Some(d.path().as_os_str()));
+            assert_eq!(seen.is_ok(), runs, "mode {mode:o}: {seen:?}");
+        }
+    }
+}
+
 mod run {
     use super::super::gate_run::{run_gate, GateRun};
     use std::os::unix::fs::PermissionsExt;

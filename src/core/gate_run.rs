@@ -3,9 +3,12 @@
 //! Fail closed: everything except a well-formed verdict line that agrees with
 //! the exit code is UNMEASURED. A gate that could not decide never reads as PASS.
 
-use std::path::Path;
+use std::ffi::OsStr;
+use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdout, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
+
+use crate::core::error::ForjarError;
 
 /// The three verdicts; the exit code of `forjar` follows `exit_code`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -220,4 +223,91 @@ pub fn run_timeout(step_timeouts_s: &[u64]) -> Duration {
 /// A gate whose spec carries params cannot run yet: its verdict is UNMEASURED.
 pub fn params_unsupported(id: &str, has_params: bool) -> Option<GateRun> {
     has_params.then(|| forjar_unmeasured(id, "params-unsupported"))
+}
+
+/// The file the shell runs for a tool, and the lowercase BLAKE3 hex of its bytes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Observed {
+    /// Absolute: the runner spawns this exact file.
+    pub path: PathBuf,
+    pub digest: String,
+}
+
+/// Resolve `tool` on `path` as the shell does and digest the file found. Refusals are
+/// errors, never a fall-through: PATH unset, an empty or relative entry, a found file
+/// the effective uid cannot execute, unreadable bytes. A name on no entry: not found.
+pub fn observe_tool(tool: &str, path: Option<&OsStr>) -> Result<Observed, ForjarError> {
+    use nix::unistd::{getegid, geteuid};
+    use std::os::unix::ffi::OsStrExt;
+    let unresolved = |why: &str| ForjarError::validation(format!("path-unresolvable:{tool}:{why}"));
+    let Some(path) = path else {
+        return Err(unresolved("unset"));
+    };
+    let dirs: Vec<&[u8]> = path.as_bytes().split(|&b| b == b':').collect();
+    if let Some(bad) = dirs.iter().find(|d| d.first() != Some(&b'/')) {
+        let entry = String::from_utf8_lossy(bad);
+        let shown: &str = if entry.is_empty() { "empty" } else { &entry };
+        return Err(unresolved(shown));
+    }
+    let (uid, gid) = (geteuid().as_raw(), getegid().as_raw());
+    for dir in dirs {
+        let file = Path::new(OsStr::from_bytes(dir)).join(tool);
+        let Ok(meta) = std::fs::metadata(&file) else {
+            continue;
+        };
+        let unusable = || ForjarError::validation(format!("tool-unusable:{tool}"));
+        if !meta.is_file() || !may_exec(&meta, uid, gid) {
+            return Err(unusable());
+        }
+        let bytes = std::fs::read(&file).map_err(|_| unusable())?;
+        let digest = blake3::hash(&bytes).to_hex().to_string();
+        return Ok(Observed { path: file, digest });
+    }
+    Err(ForjarError::validation(format!("tool-not-found:{tool}")))
+}
+
+/// Whether the effective uid may execute `meta`: root with any execute bit, else
+/// the user, group or other bit that applies first, as the kernel checks it.
+fn may_exec(meta: &std::fs::Metadata, uid: u32, gid: u32) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let class = [
+        (uid == 0, 0o111),
+        (meta.uid() == uid, 0o100),
+        (meta.gid() == gid, 0o010),
+    ]
+    .into_iter()
+    .find_map(|(hit, bits)| hit.then_some(bits))
+    .unwrap_or(0o001);
+    meta.mode() & class != 0
+}
+
+/// A pin is 64 lowercase hex characters.
+fn is_pin(pin: &str) -> bool {
+    pin.len() == 64 && pin.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// Pin comparison before a gate script runs (forjar#2041). `None`: the digest is
+/// pinned and the script may run. `Some`: UNMEASURED; the script must not start.
+/// A refused lookup (`observe_tool`'s error) is UNMEASURED too.
+pub fn pin_check(
+    id: &str,
+    tool: &str,
+    expected: &str,
+    observed: Result<&str, &ForjarError>,
+) -> Option<GateRun> {
+    let refuse = |reason: &'static str, detail: String| GateRun {
+        verdict: Verdict::unmeasured(id, &format!("{reason}:{detail}")),
+        reason: Some(reason),
+    };
+    if !is_pin(expected) {
+        return Some(refuse("pin-malformed", tool.to_string()));
+    }
+    match observed {
+        Ok(seen) if seen.eq_ignore_ascii_case(expected) => None,
+        Ok(seen) => Some(refuse(
+            "tool-digest-mismatch",
+            format!("{tool}:{expected}:{seen}"),
+        )),
+        Err(why) => Some(refuse("tool-unobservable", why.message().to_string())),
+    }
 }
