@@ -331,3 +331,44 @@ fn gate_ids_differing_in_case_or_whitespace_are_refused() {
 fn a_wrong_digest_is_refused_for_the_matching_gate() {
     assert!(bundle_gap("g", "g", Some("0")).is_some());
 }
+
+#[test]
+fn a_green_run_that_is_not_pass_names_the_green_run_and_unmeasured() {
+    let msg = Refusal::GreenNotPass(Outcome::Unmeasured).to_string();
+    assert!(msg.contains("green") && msg.contains("UNMEASURED"), "{msg}");
+    let says_red = msg
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .any(|word| word.eq_ignore_ascii_case("red"));
+    assert!(!says_red, "{msg}");
+}
+
+#[test]
+fn a_red_run_that_does_not_fail_says_it_must_fail() {
+    let msg = Refusal::RedNotFail.to_string();
+    assert!(msg.contains("red run must FAIL"), "{msg}");
+}
+
+#[test]
+fn a_cause_mismatch_names_the_required_predicate_cause() {
+    let msg = Refusal::CauseMismatch.to_string();
+    assert!(msg.contains("predicate="), "{msg}");
+}
+
+#[test]
+fn a_falsifier_case_that_is_not_proven_is_named() {
+    let msg = Refusal::CaseNotProven(Case::Falsifier).to_string();
+    assert!(
+        msg.contains("falsifier") && msg.contains("not proven"),
+        "{msg}"
+    );
+}
+
+#[test]
+fn a_flipped_pass_case_names_the_expected_and_actual_outcome() {
+    let msg = Refusal::CaseOutcome(Case::Pass, Outcome::Pass, Outcome::Fail).to_string();
+    assert!(msg.contains("pass case"), "{msg}");
+    assert!(
+        msg.contains("expected PASS") && msg.contains("got FAIL"),
+        "{msg}"
+    );
+}
