@@ -60,6 +60,7 @@ pub mod quality_gate;
 pub mod rdf;
 pub mod recipe;
 pub mod remediate;
+pub mod replay_count;
 pub mod resolver;
 pub mod rollout;
 pub mod rulebook_template;
@@ -99,6 +100,8 @@ mod tests_gate_run;
 mod tests_gate_score;
 #[cfg(test)]
 mod tests_gate_token;
+#[cfg(test)]
+mod tests_replay_count;
 #[cfg(test)]
 mod tests_webhook_http;
 #[cfg(test)]
