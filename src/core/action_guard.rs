@@ -167,8 +167,7 @@ fn cancels(c: char) -> bool {
     matches!(c, '\u{18}' | '\u{1a}' | '\u{1b}')
 }
 
-/// The characters a line keeps: tab and U+0020..=U+007E. Fail closed: a visible non-ASCII
-/// character inside the word is deleted too, so `G€ATE` is read as `GATE` and refused.
+/// Tab and U+0020..=U+007E are kept. Fail closed: `G€ATE` is read as `GATE` and refused.
 fn kept(c: char) -> bool {
     c == '\t' || ('\x20'..='\x7e').contains(&c)
 }
