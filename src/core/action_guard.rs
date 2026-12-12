@@ -21,16 +21,55 @@ pub enum Refusal {
 }
 
 /// Refuse an action whose output prints a verdict line. A line is a verdict
-/// line when its first whitespace-separated token is `GATE`.
+/// line when its first whitespace-separated token is `GATE`, once any leading
+/// BOM, carriage return or ANSI CSI sequence is skipped.
 pub fn check_output(stdout: &str) -> Result<(), Refusal> {
     match stdout
         .lines()
-        .find(|line| line.split_whitespace().next() == Some("GATE"))
+        .find(|line| first_token(line) == Some("GATE"))
     {
         Some(line) => Err(Refusal::VerdictPrinted {
             line: line.to_string(),
         }),
         None => Ok(()),
+    }
+}
+
+/// The first whitespace token of `line` after its leading display-only prefixes.
+fn first_token(line: &str) -> Option<&str> {
+    let mut rest = line;
+    loop {
+        if let Some(next) = rest
+            .strip_prefix('\u{feff}')
+            .or_else(|| rest.strip_prefix('\r'))
+        {
+            rest = next;
+        } else if let Some(next) = csi_rest(rest) {
+            rest = next;
+        } else {
+            return rest.split_whitespace().next();
+        }
+    }
+}
+
+/// `s` without a leading CSI sequence `ESC [ params intermediates final`, or
+/// `None` when `s` does not start with one. Every byte tested is ASCII, so the
+/// cut falls on a char boundary.
+fn csi_rest(s: &str) -> Option<&str> {
+    let bytes = s.as_bytes();
+    if bytes.len() < 2 || bytes[0] != 0x1b || bytes[1] != b'[' {
+        return None;
+    }
+    let mut i = 2;
+    while i < bytes.len() && (0x30..=0x3f).contains(&bytes[i]) {
+        i += 1;
+    }
+    while i < bytes.len() && (0x20..=0x2f).contains(&bytes[i]) {
+        i += 1;
+    }
+    match bytes.get(i) {
+        Some(0x40..=0x7e) => Some(&s[i + 1..]),
+        _ => None,
     }
 }
 
