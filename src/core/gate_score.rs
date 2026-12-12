@@ -117,14 +117,19 @@ pub struct RecordedGate {
 /// Floored mean of the non-retired gates, a gate absent from the tree
 /// counting 0. Retirement on record is the only way a gate leaves the
 /// denominator, so deleting a gate can never raise the total. No gates: 0.
+/// Each score is clamped to 0..=100 first, so the total stays in 0..=100
+/// and the sum cannot overflow.
 pub fn repo_total(records: &[RecordedGate]) -> u32 {
     let (sum, count) = records
         .iter()
         .filter(|r| !r.retired)
-        .fold((0, 0), |(s, n), r| (s + r.score.unwrap_or(0), n + 1));
+        .fold((0u64, 0u64), |(s, n), r| {
+            (s + u64::from(r.score.unwrap_or(0).min(100)), n + 1)
+        });
     if count == 0 {
         0
     } else {
-        sum / count
+        // A mean of values in 0..=100 is itself in 0..=100, so this fits u32.
+        (sum / count) as u32
     }
 }
