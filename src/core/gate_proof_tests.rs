@@ -137,3 +137,58 @@ fn the_encoding_is_deterministic() {
     assert_eq!(base().canonical(), b.canonical());
     assert_eq!(base().digest(), b.digest());
 }
+
+fn current() -> Current {
+    Current {
+        contract_commit: "c1".into(),
+        script_hash: "s1".into(),
+        falsifier_target_hash: "f1".into(),
+        tools: tools(&[("forjar", "aa"), ("bashrs", "bb")]),
+    }
+}
+
+#[test]
+fn matching_hashes_are_fresh() {
+    assert_eq!(check_fresh(&base(), &current()), Ok(()));
+}
+
+#[test]
+fn a_stale_hash_field_is_named_in_check_order() {
+    let field = |edit: fn(&mut Current)| {
+        let mut c = current();
+        edit(&mut c);
+        check_fresh(&base(), &c)
+    };
+    let contract = Err(Stale::Field("contract_commit"));
+    assert_eq!(field(|c| c.contract_commit = "c2".into()), contract);
+    let script = Err(Stale::Field("script_hash"));
+    assert_eq!(field(|c| c.script_hash = "s2".into()), script);
+    let target = Err(Stale::Field("falsifier_target_hash"));
+    assert_eq!(field(|c| c.falsifier_target_hash = "f2".into()), target);
+    let both = field(|c| {
+        c.contract_commit = "c2".into();
+        c.script_hash = "s2".into();
+    });
+    assert_eq!(both, contract);
+}
+
+#[test]
+fn a_tool_missing_on_either_side_or_with_another_digest_is_stale() {
+    let tool = |edit: fn(&mut Current)| {
+        let mut c = current();
+        edit(&mut c);
+        check_fresh(&base(), &c)
+    };
+    let bashrs = Err(Stale::Tool("bashrs".into()));
+    let digest = tool(|c| _ = c.tools.insert("bashrs".into(), "zz".into()));
+    assert_eq!(digest, bashrs);
+    assert_eq!(tool(|c| _ = c.tools.remove("bashrs")), bashrs);
+    let zlint = Err(Stale::Tool("zlint".into()));
+    let extra = tool(|c| _ = c.tools.insert("zlint".into(), "1".into()));
+    assert_eq!(extra, zlint);
+    let both = tool(|c| {
+        c.tools.insert("forjar".into(), "zz".into());
+        c.tools.insert("bashrs".into(), "zz".into());
+    });
+    assert_eq!(both, bashrs);
+}
