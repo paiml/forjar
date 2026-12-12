@@ -8,6 +8,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 
+## [1.35.1] - 2026-12-12
+
+Patch release for the failed v1.35.0 release run. The v1.35.0 GitHub release stays a draft and its tag is unchanged.
+
+### Fixed
+- Release: the Apple-target build fix (#2063).
+- Release: the musl toolchain step uses an installed `musl-gcc` and fails with a clear message when it is missing, instead of trying to install `musl-tools` on runners where sudo is refused.
+
 ## [1.35.0] - 2026-12-12
 
 Minor release cut from `main` after v1.34.3. It cites the 340 pull requests merged to `main` since v1.34.3, by PR number. A PR that was reverted is cited once, in the revert note under Changed.
