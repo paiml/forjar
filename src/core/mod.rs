@@ -17,6 +17,7 @@ pub mod error;
 pub mod executor;
 pub mod gate_comply;
 pub mod gate_comply_c3;
+pub mod gate_comply_c4;
 pub mod gate_comply_c6;
 pub mod gate_depends;
 pub mod gate_drift;
@@ -92,6 +93,8 @@ mod tests_action_refusal;
 mod tests_gate_comply;
 #[cfg(test)]
 mod tests_gate_comply_c3;
+#[cfg(test)]
+mod tests_gate_comply_c4;
 #[cfg(test)]
 mod tests_gate_comply_c6;
 #[cfg(test)]
