@@ -1,10 +1,6 @@
-//! `gate verify-proof` pipeline (forjar#2088, part of #1903): the proof checks
-//! in one fixed order. Pure: no I/O, no signature check, no clock.
-//!
-//! Order: token claims, then gate binding, then freshness, then the case
-//! outcomes. The first refusal is returned. The digest the token must name is
-//! computed here from the bundle as presented, so a changed byte is refused
-//! as an audience mismatch.
+//! `gate verify-proof` pipeline (forjar#2088): claims, binding, freshness, cases,
+//! in that order; the first refusal wins. Pure: no I/O, no signature check.
+//! The digest the token must name is recomputed from the bundle presented.
 
 use crate::core::error::ForjarError;
 use crate::core::gate_proof::{check_bundle_digest, check_fresh, Bundle, Current, Stale};

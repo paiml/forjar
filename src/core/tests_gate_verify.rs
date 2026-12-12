@@ -51,7 +51,7 @@ const PINS: Pins<'static> = Pins {
     default_ref: DEFAULT_REF,
 };
 
-/// Runs `verify` on `b` with `tok`, against `gate`, and returns the refusal message.
+/// The refusal message of `verify` on `b`.
 fn refused(b: &Bundle, tok: Option<&Claims>, gate: &str, n: &Current) -> String {
     verify(b, tok, &PINS, gate, n)
         .expect_err("expected a refusal")
