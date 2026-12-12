@@ -306,7 +306,6 @@ mod tests {
         assert_eq!(err.class(), ErrorClass::Validation, "{ctx}: {err:?}");
     }
 
-    /// The build copy always has a toolchain file: each mutant fails for its own reason.
     fn check_mutated_pin(mutate: impl FnOnce(&mut ToolchainPins), reason: &str) {
         let dir = stripped_copy();
         let real = Path::new(env!("CARGO_MANIFEST_DIR")).join("rust-toolchain.toml");

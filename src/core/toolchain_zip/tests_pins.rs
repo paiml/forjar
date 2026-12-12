@@ -63,9 +63,7 @@ pub(super) fn stripped_copy() -> tempfile::TempDir {
 fn checkout_without_rust_toolchain_toml_is_refused_by_name() {
     let dir = stripped_copy();
     std::fs::create_dir(dir.path().join(".git")).expect("mkdir .git");
-    let defaults = ToolchainPins::workspace_defaults();
-    let err = verify_checkout_pins(dir.path(), &defaults).expect_err("missing toolchain file");
-    assert!(err.message().contains("rust-toolchain.toml"), "{err:?}");
+    assert_refused_by_name(dir.path(), "missing toolchain file");
 }
 
 fn assert_refused_by_name(root: &Path, ctx: &str) {
@@ -97,8 +95,7 @@ fn tree_without_git_and_with_only_bare_rust_toolchain_file_is_refused() {
 
 #[test]
 fn tree_with_none_of_the_four_toolchain_entries_passes_relaxed_check() {
-    let dir = stripped_copy();
-    verify_checkout_pins(dir.path(), &ToolchainPins::workspace_defaults())
+    verify_checkout_pins(stripped_copy().path(), &ToolchainPins::workspace_defaults())
         .expect("build copy: msrv and lockfile pass");
 }
 
@@ -120,7 +117,6 @@ fn tree_with_a_file_named_dot_cargo_is_refused_by_name() {
 #[test]
 fn toolchain_pins_pass_in_build_copy_without_rust_toolchain_toml() {
     let dir = stripped_copy();
-    assert!(!dir.path().join("rust-toolchain.toml").exists());
     let defaults = ToolchainPins::workspace_defaults();
     verify_repo_pins(dir.path(), &defaults).expect("stripped copy: msrv and lockfile pass");
     // Non-test callers stay strict: the same tree is still refused there.
@@ -137,13 +133,19 @@ fn toolchain_pins_pass_in_build_copy_without_rust_toolchain_toml() {
 
 #[test]
 fn absent_toolchain_file_still_checks_msrv_and_lockfile() {
-    let mut msrv = ToolchainPins::workspace_defaults();
-    msrv.rust_msrv = "1.70.0".into();
-    let mut lock = ToolchainPins::workspace_defaults();
-    lock.crate_pins[0].version = "0.0.1".into();
-    for (pins, want) in [(msrv, "rust-version"), (lock, "pinned")] {
-        let dir = stripped_copy();
-        let err = verify_checkout_pins(dir.path(), &pins).expect_err("must not skip msrv/lockfile");
+    let cases: [(fn(&mut ToolchainPins), &str); 4] = [
+        (|p| p.rust_msrv = "1.70.0".into(), "rust-version"),
+        (|p| p.crate_pins[0].version = "0.0.1".into(), "pinned"),
+        (
+            |p| p.targets = vec!["wasm32-unknown-unknown".into()],
+            "unsupported",
+        ),
+        (|p| p.zig_version.clear(), "non-empty"),
+    ];
+    for (mutate, want) in cases {
+        let mut pins = ToolchainPins::workspace_defaults();
+        mutate(&mut pins);
+        let err = verify_checkout_pins(stripped_copy().path(), &pins).expect_err(want);
         assert_eq!(err.class(), ErrorClass::Validation, "{err:?}");
         assert!(err.message().contains(want), "{err:?}");
     }
