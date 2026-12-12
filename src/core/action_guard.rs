@@ -8,13 +8,30 @@ use std::collections::{HashMap, HashSet};
 
 use super::gate_run::Outcome;
 
-/// Why an action may not run.
+/// Why an action may not run, or may not stand once it has run.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Refusal {
     /// `depends_on` names no gate at all.
     NoGate,
     /// The first guarding gate, in `depends_on` order, that did not read PASS.
     Blocked { gate: String, outcome: Outcome },
+    /// The action's output contains a `GATE ...` verdict line: only a gate may
+    /// print one. `line` is the first such line.
+    VerdictPrinted { line: String },
+}
+
+/// Refuse an action whose output prints a verdict line. A line is a verdict
+/// line when its first whitespace-separated token is `GATE`.
+pub fn check_output(stdout: &str) -> Result<(), Refusal> {
+    match stdout
+        .lines()
+        .find(|line| line.split_whitespace().next() == Some("GATE"))
+    {
+        Some(line) => Err(Refusal::VerdictPrinted {
+            line: line.to_string(),
+        }),
+        None => Ok(()),
+    }
 }
 
 /// Decide whether an action with `depends_on` may run. Only entries in `gates`

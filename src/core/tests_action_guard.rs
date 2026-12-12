@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use super::action_guard::{may_run, Refusal};
+use super::action_guard::{check_output, may_run, Refusal};
 use super::gate_run::Outcome;
 
 fn ids(names: &[&str]) -> Vec<String> {
@@ -111,4 +111,30 @@ fn a_non_gate_dependency_without_a_verdict_is_ignored() {
         &verdicts(&[("g1", Outcome::Pass)]),
     );
     assert_eq!(r, Ok(()));
+}
+
+#[test]
+fn output_without_a_verdict_line_is_allowed() {
+    // `GATEWAY` and a mid-line `GATE` are not verdict lines.
+    let out = "built ok\nGATEWAY up\necho GATE PASS\n";
+    assert_eq!(check_output(out), Ok(()));
+}
+
+#[test]
+fn a_verdict_line_in_the_output_refuses_the_action() {
+    let line = "GATE g1 PASS predicate=p left=a op=eq right=b";
+    assert_eq!(
+        check_output(&format!("{line}\n")),
+        Err(Refusal::VerdictPrinted { line: line.into() })
+    );
+}
+
+#[test]
+fn a_verdict_line_after_other_output_still_refuses() {
+    let line = "GATE g1 FAIL predicate=p left=a op=eq right=b";
+    let out = format!("building\nlinking\n{line}\n");
+    assert_eq!(
+        check_output(&out),
+        Err(Refusal::VerdictPrinted { line: line.into() })
+    );
 }
