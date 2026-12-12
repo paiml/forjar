@@ -447,6 +447,10 @@ fn systemctl_probes_emit_exactly_one_line_each() {
 }
 
 #[cfg(unix)]
+mod exec_bounded;
+#[cfg(unix)]
+mod exec_unmeasured;
+#[cfg(unix)]
 mod execution;
 mod reaper_cost;
 
