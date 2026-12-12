@@ -139,8 +139,17 @@ jobs:
       - name: Detect binary targets
         id: bincheck
         run: |
+          # forjar#2098: a failed cargo metadata fails this step (pipefail), and an empty or
+          # non-numeric count fails it too: it must not read as has_binaries=false.
+          set -euo pipefail
           HAS_BINS=$(cargo metadata --format-version 1 --no-deps \
             | jq '[.packages[].targets[] | select(.kind[] == "bin")] | length')
+          case "$HAS_BINS" in
+            ''|*[!0-9]*)
+              echo "::error::cannot read a binary target count (got '$HAS_BINS')"
+              exit 1
+              ;;
+          esac
           echo "has_binaries=$( [ "$HAS_BINS" -gt 0 ] && echo true || echo false )" >> "$GITHUB_OUTPUT"
           echo "Binary targets found: $HAS_BINS"
 
@@ -370,8 +379,12 @@ jobs:
       - name: Discover binary names
         id: bins
         run: |
+          # forjar#2094: under pipefail a failed `cargo metadata` fails this leg;
+          # without it the pipeline status is jq's and the leg goes on with no names.
+          set -euo pipefail
           BINS=$(cargo metadata --format-version 1 --no-deps \
             | jq -r '[.packages[].targets[] | select(.kind[] == "bin") | .name] | join(" ")')
+          [ -n "$BINS" ] || { echo "::error::cargo metadata listed no binary targets"; exit 1; }
           echo "names=$BINS" >> "$GITHUB_OUTPUT"
           echo "Binaries to build: $BINS"
 
@@ -406,6 +419,8 @@ jobs:
           name: binaries-${{ matrix.target }}
           path: ${{ runner.temp }}/release-staging/*.tar.gz
           retention-days: 5
+          # forjar#2094: a leg that produced no archive fails here, not as a warning.
+          if-no-files-found: error
 
   # ── Generate checksums and upload to GitHub Release ─────
   checksums:
@@ -438,6 +453,21 @@ jobs:
           pattern: binaries-*
           merge-multiple: true
           path: /tmp/release-assets
+
+      # forjar#2094: one archive per build-matrix target, or nothing is published.
+      # The target list mirrors the build-binaries matrix; scripts/lint-dp1-dp5-release.sh
+      # (check 13) fails the release lint when a matrix target is missing here.
+      - name: Require one archive per build target
+        env:
+          VERSION: ${{ needs.verify.outputs.version }}
+        working-directory: /tmp/release-assets
+        run: |
+          set -euo pipefail
+          missing=0
+          for t in x86_64-unknown-linux-gnu x86_64-unknown-linux-musl aarch64-unknown-linux-gnu aarch64-unknown-linux-musl x86_64-apple-darwin aarch64-apple-darwin; do
+            compgen -G "*-${VERSION}-${t}.tar.gz" >/dev/null || { echo "::error::no archive for build target $t (expected *-${VERSION}-${t}.tar.gz)"; missing=1; }
+          done
+          [ "$missing" -eq 0 ] || { echo "::error::refusing to publish a partial asset set for ${VERSION}"; exit 1; }
 
       - name: Refuse to publish anything that is not this release
         working-directory: /tmp/release-assets
