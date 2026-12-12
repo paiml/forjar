@@ -20,6 +20,7 @@ pub mod gate_falsifier;
 pub mod gate_proof;
 pub mod gate_run;
 pub mod gate_score;
+pub mod gate_token;
 pub mod gitenv;
 pub mod host_metrics;
 pub mod inode_pressure;
@@ -90,6 +91,8 @@ mod tests_gate_falsifier;
 mod tests_gate_run;
 #[cfg(test)]
 mod tests_gate_score;
+#[cfg(test)]
+mod tests_gate_token;
 #[cfg(test)]
 mod tests_webhook_http;
 #[cfg(test)]
