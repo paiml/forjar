@@ -1,13 +1,14 @@
-//! Byte-budget fail-closed: a `df -P -k` figure that is not an integer is NOT
-//! MEASURED: nothing is deleted, the pass exits non-zero, the heartbeat says so.
+//! Byte-budget fail-closed: a `df -P -k` figure that is not a plain integer is
+//! NOT MEASURED (nothing deleted, exit 1, heartbeat says so). A negative
+//! Available figure is 0 and still measured; leading zeros are decimal.
 
 use super::execution::mk_target;
 use super::*;
 use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// Write a `df` stub running `body` and return its directory, to put first on PATH.
-fn df_stub(dir: &std::path::Path, body: &str) -> std::path::PathBuf {
+fn df_stub(dir: &Path, body: &str) -> PathBuf {
     let dfdir = dir.join("dfstub");
     std::fs::create_dir_all(&dfdir).unwrap();
     let df = dfdir.join("df");
@@ -17,7 +18,7 @@ fn df_stub(dir: &std::path::Path, body: &str) -> std::path::PathBuf {
 }
 
 /// Generate the reaper with one cargo-target rule per (name, root), 85% trigger.
-fn script_over(dir: &std::path::Path, roots: &[(&str, &std::path::Path)]) -> std::path::PathBuf {
+fn script_over(dir: &Path, roots: &[(&str, &Path)]) -> PathBuf {
     let mut r = res();
     r.budget.reclaim = roots
         .iter()
@@ -38,10 +39,7 @@ fn script_over(dir: &std::path::Path, roots: &[(&str, &std::path::Path)]) -> std
 }
 
 /// Run the reaper with `dfdir` first on PATH: (combined log, exit ok, heartbeat JSON).
-fn run_reaper(
-    script: &std::path::Path,
-    dfdir: &std::path::Path,
-) -> (String, bool, serde_json::Value) {
+fn run_reaper(script: &Path, dfdir: &Path) -> (String, bool, serde_json::Value) {
     let status = script.with_extension("status.json");
     let path = format!("{}:{}", dfdir.display(), std::env::var("PATH").unwrap());
     let out = Command::new("sh")
@@ -51,11 +49,7 @@ fn run_reaper(
         .env("FORJAR_BUDGET_STATUS", &status)
         .output()
         .expect("run reaper");
-    let log = format!(
-        "{}{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    );
+    let log = String::from_utf8_lossy(&[out.stdout, out.stderr].concat()).into_owned();
     let text = std::fs::read_to_string(&status).expect("heartbeat written");
     let json = serde_json::from_str(&text)
         .unwrap_or_else(|e| panic!("heartbeat is not JSON ({e}): {text}"));
@@ -64,57 +58,65 @@ fn run_reaper(
 
 const HEADER: &str = "echo 'Filesystem 1024-blocks Used Available Capacity Mounted on'";
 
-/// The FIRST read is unmeasured (`-` as Use%) and every later read is valid
-/// (10%). No rule runs, so the pass must still fail: it is not "met", whatever the
-/// final read says. Red before the fix, where the final read set target_met 1.
-#[test]
-fn a_first_read_unmeasured_then_valid_is_not_reported_met() {
-    let tmp = tempfile::tempdir().unwrap();
-    let root = tmp.path().join("src");
-    let dead = mk_target(&root, "dead");
-    let script = script_over(tmp.path(), &[("fixture", &root)]);
-    let count = tmp.path().join("df-count");
-    let body = format!(
-        "{HEADER}\nn=$(cat '{c}' 2>/dev/null || echo 0); n=$((n+1)); echo $n > '{c}'; \
-         if [ \"$n\" -eq 1 ]; then echo '/dev/stub 4096 409 3687 - /'; \
-         else echo '/dev/stub 4096 409 3687 10% /'; fi",
-        c = count.display()
-    );
-    let dfdir = df_stub(tmp.path(), &body);
-    let (log, ok, json) = run_reaper(&script, &dfdir);
-    assert!(!ok, "an unmeasured start must exit non-zero: {log}");
-    assert!(log.contains("byte budget NOT MEASURED"), "{log}");
-    assert!(log.contains("FAILED: byte budget NOT MEASURED"), "{log}");
-    assert!(!log.contains("still"), "{log}");
-    assert!(dead.exists(), "must delete nothing: {log}");
-    assert_eq!(json["target_met"], 0, "{json}");
-    assert_eq!(json["tier"], "unmeasured", "{json}");
-    assert_eq!(json["health"], "unmeasured", "{json}");
-}
+/// After a reclaim: 10% used, 57 GiB free (above the 50 GiB critical floor).
+const RECOVERED: &str = "/dev/stub 4 3 60000000 10% /";
 
-/// A valid START read under the watermark (10%) runs no rule; the FINAL read is `-`.
-/// The pass must still exit non-zero, report unmeasured, and delete nothing.
+/// (case, first df data line, later df data line or None for the same, measured).
+/// An empty line is a df that prints no figure. Columns: total, used, Available, Use%.
+#[rustfmt::skip]
+const CASES: &[(&str, &str, Option<&str>, bool)] = &[
+    ("empty figure", "", None, false),
+    ("Use% is -", "/dev/stub 4 3 1 - /", None, false),
+    ("Use% has letters", "/dev/stub 4 3 1 abc /", None, false),
+    ("Use% over 100", "/dev/stub 4 3 1 101% /", None, false),
+    ("Available is -", "/dev/stub 4 3 - 90% /", None, false),
+    ("Available has letters", "/dev/stub 4 3 abc 90% /", None, false),
+    ("Available over 15 digits", "/dev/stub 4 3 1234567890123456 90% /", None, false),
+    ("negative Available over 15 digits", "/dev/stub 4 3 -1234567890123456 100% /", None, false),
+    ("1024-blocks is -", "/dev/stub - 3 1 90% /", None, false),
+    ("1024-blocks over 15 digits", "/dev/stub 1234567890123456 3 1 90% /", None, false),
+    ("first -, later valid", "/dev/stub 4 3 1 - /", Some("/dev/stub 4 3 1 10% /"), false),
+    ("first valid, final -", "/dev/stub 4 3 1 10% /", Some("/dev/stub 4 3 1 - /"), false),
+    ("negative Available at 100% still reclaims", "/dev/stub 0 3 -5000 100% /", Some(RECOVERED), true),
+    ("leading zeros are decimal, not octal", "/dev/stub 0000 003 0009 090% /", Some(RECOVERED), true),
+];
+
+/// One table over the whole df-figure input class. An unmeasured figure deletes
+/// nothing, exits 1 and reports `unmeasured`; a measured figure reclaims and meets target.
 #[test]
-fn a_valid_under_watermark_start_then_unmeasured_final_read_fails_closed() {
-    let tmp = tempfile::tempdir().unwrap();
-    let root = tmp.path().join("src");
-    let dead = mk_target(&root, "dead");
-    let script = script_over(tmp.path(), &[("fixture", &root)]);
-    let count = tmp.path().join("df-count");
-    let body = format!(
-        "{HEADER}\nn=$(cat '{c}' 2>/dev/null || echo 0); n=$((n+1)); echo $n > '{c}'; \
-         if [ \"$n\" -eq 1 ]; then echo '/dev/stub 4096 409 3687 10% /'; \
-         else echo '/dev/stub 4096 409 3687 - /'; fi",
-        c = count.display()
-    );
-    let dfdir = df_stub(tmp.path(), &body);
-    let (log, ok, json) = run_reaper(&script, &dfdir);
-    assert!(!ok, "an unmeasured final read must exit non-zero: {log}");
-    assert!(log.contains("FAILED: byte budget NOT MEASURED"), "{log}");
-    assert!(dead.exists(), "must delete nothing: {log}");
-    assert_eq!(json["target_met"], 0, "{json}");
-    assert_eq!(json["tier"], "unmeasured", "{json}");
-    assert_eq!(json["health"], "unmeasured", "{json}");
+fn every_df_figure_class_is_measured_or_fails_closed() {
+    for &(case, first, later, measured) in CASES {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("src");
+        let dead = mk_target(&root, "dead");
+        let script = script_over(tmp.path(), &[("fixture", &root)]);
+        let count = tmp.path().join("df-count");
+        let body = format!(
+            "{HEADER}\nn=$(cat '{c}' 2>/dev/null || echo 0); n=$((n+1)); echo $n > '{c}'; \
+             if [ \"$n\" -eq 1 ]; then echo '{first}'; else echo '{}'; fi",
+            later.unwrap_or(first),
+            c = count.display(),
+        );
+        let dfdir = df_stub(tmp.path(), &body);
+        let (log, ok, json) = run_reaper(&script, &dfdir);
+        let ctx = format!("{case}: {log}");
+        let (tier, health) = if measured {
+            ("ok", "effective")
+        } else {
+            ("unmeasured", "unmeasured")
+        };
+        assert_eq!(ok, measured, "exit status: {ctx}");
+        assert_eq!(json["target_met"], measured, "{ctx}");
+        assert_eq!(json["tier"], tier, "{ctx}");
+        assert_eq!(json["health"], health, "{ctx}");
+        assert_eq!(dead.exists(), !measured, "deleted: {ctx}");
+        if measured {
+            assert!(log.contains("reclaimed"), "{ctx}");
+        } else {
+            assert!(log.contains("FAILED: byte budget NOT MEASURED"), "{ctx}");
+            assert!(!log.contains("still"), "{ctx}");
+        }
+    }
 }
 
 /// A byte read that turns unmeasured AFTER the pass starts stops the candidate loop
@@ -138,14 +140,8 @@ fn an_unmeasured_reread_mid_pass_deletes_nothing_and_runs_no_later_rule() {
     let script = script_over(tmp.path(), &[("first", &a), ("second", &b)]);
     let (log, ok, json) = run_reaper(&script, &dfdir);
     assert!(!ok, "a mid-pass unmeasured read must exit non-zero: {log}");
-    assert!(
-        log.contains("mid-pass"),
-        "the loop must reach the re-read: {log}"
-    );
-    assert!(
-        !log.contains("rule second: scanning"),
-        "no later rule may run: {log}"
-    );
+    assert!(log.contains("mid-pass"), "{log}");
+    assert!(!log.contains("rule second: scanning"), "{log}");
     for d in &targets {
         assert!(d.exists(), "must delete nothing: {} {log}", d.display());
     }

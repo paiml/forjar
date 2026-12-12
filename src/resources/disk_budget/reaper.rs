@@ -28,18 +28,22 @@ fn read_df(path: &str) -> String {
     let p = sh_squote(path);
     format!(
         r#"
+fb_int() {{ awk -v v="$1" 'BEGIN{{printf "%d", v}}'; }}
 fb_read_df() {{
   # POSIX `df -P` keeps the record on one line even for long device names.
   set -- $(df -P -k {p} 2>/dev/null | awk 'NR==2{{gsub(/%/,"",$5); print $5, $4, $2}}')
   # FAIL CLOSED: a figure that is not a plain integer (`-`, `abc`, empty) is NOT MEASURED, never `:-0` ("met").
-  # Bounds: Use% <= 100, KB figures <= 15 digits, so the arithmetic cannot overflow.
+  # Bounds: Use% <= 100, KB figures <= 15 digits. A negative free figure is 0; leading zeros are decimal (fb_int).
   FB_USED_PCT="${{1-}}"
   FB_FREE_KB="${{2-}}"
   FB_TOTAL_KB="${{3-}}"
-  case "$FB_USED_PCT" in ''|*[!0-9]*|????*) FB_USED_PCT="" ;; esac
+  case "$FB_USED_PCT" in ''|*[!0-9]*|????*) FB_USED_PCT="" ;; *) FB_USED_PCT=$(fb_int "$FB_USED_PCT") ;; esac
   if [ -n "$FB_USED_PCT" ] && [ "$FB_USED_PCT" -gt 100 ]; then FB_USED_PCT=""; fi
-  case "$FB_FREE_KB" in ''|*[!0-9]*|????????????????*) FB_FREE_KB="" ;; esac
-  case "$FB_TOTAL_KB" in ''|*[!0-9]*|????????????????*) FB_TOTAL_KB="" ;; esac
+  case "$FB_FREE_KB" in -*) FB_NEG=1 ;; *) FB_NEG=0 ;; esac
+  FB_FREE_KB="${{FB_FREE_KB#-}}"
+  case "$FB_FREE_KB" in ''|*[!0-9]*|????????????????*) FB_FREE_KB="" ;; *) FB_FREE_KB=$(fb_int "$FB_FREE_KB") ;; esac
+  if [ "$FB_NEG" = 1 ] && [ -n "$FB_FREE_KB" ]; then FB_FREE_KB=0; fi
+  case "$FB_TOTAL_KB" in ''|*[!0-9]*|????????????????*) FB_TOTAL_KB="" ;; *) FB_TOTAL_KB=$(fb_int "$FB_TOTAL_KB") ;; esac
   if [ -n "$FB_FREE_KB" ]; then FB_FREE_GB=$((FB_FREE_KB / 1024 / 1024)); else FB_FREE_GB=""; fi
 }}
 fb_bytes_unm() {{ [ -z "$FB_USED_PCT" ] || [ -z "$FB_FREE_KB" ] || [ -z "$FB_TOTAL_KB" ]; }}
