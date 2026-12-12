@@ -90,8 +90,14 @@ fb_is_idle() {
     return 1
   fi
   # A find that failed for any other reason (unreadable dir) proves nothing
-  # about idleness, so the path is kept, never removed.
-  [ "$fb_rc" -eq 0 ] || return 1
+  # about idleness, so the path is kept, never removed. It is NOT MEASURED, the
+  # same as a timeout: the flags stop the pass reporting it as UNREACHABLE.
+  if [ "$fb_rc" -ne 0 ]; then
+    FB_UNMEASURED=1
+    FB_IDLE_TO=1
+    fb_log "  idle check failed (rc $fb_rc), NOT MEASURED, keeping: $1"
+    return 1
+  fi
   [ -z "$fb_hit" ]
 }
 

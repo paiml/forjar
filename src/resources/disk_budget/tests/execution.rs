@@ -314,7 +314,8 @@ fn a_git_call_past_the_walk_limit_deletes_nothing() {
 }
 
 /// A `find` that fails without a hit (an unreadable directory) has not shown the
-/// target idle: the target must survive, and a readable one with the same age goes.
+/// target idle: the target must survive, and its per-candidate reclaim line must
+/// not appear. The pass summary always prints "reclaimed", so it is not checked.
 #[test]
 fn a_failed_idle_find_keeps_the_target() {
     let tmp = tempfile::tempdir().unwrap();
@@ -338,5 +339,12 @@ fn a_failed_idle_find_keeps_the_target() {
         dead.exists(),
         "a target whose idle find failed must be kept: {log}"
     );
-    assert!(!log.contains("reclaimed"), "{log}");
+    assert!(
+        !log.contains(&format!("bytes: {}", dead.display())),
+        "a kept target must get no reclaim line: {log}"
+    );
+    assert!(
+        !log.contains("UNREACHABLE"),
+        "an unmeasured candidate is NOT MEASURED, never UNREACHABLE: {log}"
+    );
 }
