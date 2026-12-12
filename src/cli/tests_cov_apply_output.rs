@@ -294,3 +294,35 @@ fn repaired_excludes_a_resource_that_failed() {
     let observed = vec![repair("web1", "broken")];
     assert!(super::apply_drift::repaired(&observed, std::slice::from_ref(&result)).is_empty());
 }
+
+// Drift count per host, written by `write_host_metric_files`: a host counts only
+// its own findings, and a resource observed twice counts once.
+fn metric_drift_dir(name: &str) -> std::path::PathBuf {
+    let d = std::env::temp_dir().join(format!("metric-drift-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    d
+}
+
+#[test]
+fn metric_drift_count_ignores_other_machines_findings() {
+    let dir = metric_drift_dir("machine");
+    let mut config = minimal_config();
+    config.policy.metrics_dir = Some(dir.to_string_lossy().into_owned());
+    let observed = vec![repair("a", "x"), repair("b", "y")];
+    write_host_metric_files(&config, &[make_result("a", 1, 0, 0)], &observed);
+    let prom = std::fs::read_to_string(dir.join("forjar_a.prom")).unwrap();
+    assert!(prom.contains("forjar_drift_found{host=\"a\"} 1\n"), "{prom}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn metric_drift_count_counts_a_repeated_resource_once() {
+    let dir = metric_drift_dir("dedupe");
+    let mut config = minimal_config();
+    config.policy.metrics_dir = Some(dir.to_string_lossy().into_owned());
+    let observed = vec![repair("a", "x"), repair("a", "x")];
+    write_host_metric_files(&config, &[make_result("a", 1, 0, 0)], &observed);
+    let prom = std::fs::read_to_string(dir.join("forjar_a.prom")).unwrap();
+    assert!(prom.contains("forjar_drift_found{host=\"a\"} 1\n"), "{prom}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
