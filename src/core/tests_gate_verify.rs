@@ -45,17 +45,15 @@ fn token(digest: &str) -> Claims {
     }
 }
 
-fn pins() -> Pins<'static> {
-    Pins {
-        repository: REPO,
-        workflow: WORKFLOW,
-        default_ref: DEFAULT_REF,
-    }
-}
+const PINS: Pins<'static> = Pins {
+    repository: REPO,
+    workflow: WORKFLOW,
+    default_ref: DEFAULT_REF,
+};
 
 /// Runs `verify` on `b` with `tok`, against `gate`, and returns the refusal message.
 fn refused(b: &Bundle, tok: Option<&Claims>, gate: &str, n: &Current) -> String {
-    verify(b, tok, &pins(), gate, n)
+    verify(b, tok, &PINS, gate, n)
         .expect_err("expected a refusal")
         .message()
         .to_string()
@@ -65,7 +63,7 @@ fn refused(b: &Bundle, tok: Option<&Claims>, gate: &str, n: &Current) -> String 
 fn signed_fresh_bundle_passes() {
     let b = bundle();
     let tok = token(&b.digest());
-    assert!(verify(&b, Some(&tok), &pins(), GATE, &now(&b)).is_ok());
+    assert!(verify(&b, Some(&tok), &PINS, GATE, &now(&b)).is_ok());
 }
 
 #[test]
