@@ -399,9 +399,9 @@ fn hidden_and_non_ascii_characters_inside_gate_refuse() {
 
 #[test]
 fn escapes_and_hidden_bytes_splitting_the_word_refuse_unless_cancelled() {
-    // CAN cancels a CSI (`GAmTE` prints, no verdict); a BEL is deleted; a tab is visible.
-    // Rows 1-4: BEL ends OSC only, so the BEL inside DCS, SOS, PM and APC leaves the string open.
     let cases: &[(&str, bool)] = &[
+        ("\u{202e}ETAG\u{202c}", true),
+        ("\u{2066}ETAG\u{2069}", true),
         ("GA\x1bP\x07X\x1b\\TE", true),
         ("GA\x1b^\x07X\x1b\\TE", true),
         ("GA\x1b_\x07Q\x1b\\TE", true),
@@ -432,6 +432,11 @@ fn escapes_and_hidden_bytes_splitting_the_word_refuse_unless_cancelled() {
     ];
     for &(prefix, want) in cases {
         assert_eq!(refuses(&format!("{prefix}{TAIL}")), want, "{prefix:?}");
+    }
+    // Each C1 introducer aborts the DCS before it. Only CSI (ends at `x`) and OSC (ends at BEL) show `TE`.
+    for c in ['\u{90}', '\u{98}', '\u{9b}', '\u{9d}', '\u{9e}', '\u{9f}'] {
+        let line = format!("GA\u{90}{c}0;x\x07TE{TAIL}\u{9c}");
+        assert_eq!(refuses(&line), matches!(c, '\u{9b}' | '\u{9d}'), "{c:?}");
     }
 }
 

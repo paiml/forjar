@@ -34,8 +34,7 @@ pub fn check_committed(generated: &[u8], committed: &[u8]) -> Result<(), Refusal
     }
 }
 
-/// Refuse output that prints a verdict line, judged under each reading of [`render`].
-/// Fail closed: a coloured line that only mentions `GATE` is refused on purpose.
+/// Refuse output with a verdict line under each reading of [`render`]; fail closed.
 pub fn check_output(stdout: &str) -> Result<(), Refusal> {
     let lines: Vec<&str> = stdout.split('\n').collect();
     let (dropped, below): (fn(char) -> bool, fn(char) -> bool) = (|c| !kept(c), |c| c < ' ');
@@ -50,23 +49,21 @@ pub fn check_output(stdout: &str) -> Result<(), Refusal> {
     Ok(())
 }
 
-/// A rendered line: its physical lines (`first..=last`), its kept text, whether a sequence or a dropped character touched it, and whether it opens a control string that never ends.
+/// A rendered line: its physical lines (`first..=last`), its kept text, whether a sequence or a dropped character touched it, and whether it is `forced` (an unended string or a bidi control).
 #[derive(Default)]
 struct Rendered {
     first: usize,
     last: usize,
     text: String,
     hidden: bool,
-    open: bool,
+    forced: bool,
 }
 
-/// A line a sequence or a dropped character touched is read by containment; others by first token. An open string is a verdict.
+/// A line a sequence or a dropped character touched is read by containment; others by first token. A forced line is a verdict.
 fn verdict(r: &Rendered) -> bool {
-    r.open
-        || match r.hidden {
-            true => r.text.contains("GATE"),
-            false => r.text.split_whitespace().next() == Some("GATE"),
-        }
+    let word = r.text.contains("GATE");
+    let first = r.text.split_whitespace().next() == Some("GATE");
+    r.forced || if r.hidden { word } else { first }
 }
 
 /// Render `stdout` as a terminal shows it, under one reading: `skip` names the hidden bytes
@@ -78,21 +75,16 @@ fn render(stdout: &str, skip: Option<fn(char) -> bool>, glue: bool) -> Vec<Rende
     let mut i = 0;
     while i < chars.len() {
         let found = skip.and_then(|s| sequence_end(&chars, i, s));
-        cur.open |= found.is_some_and(|e| e > chars.len());
+        cur.forced |= found.is_some_and(|e| e > chars.len());
         let end = found.map(|e| e.min(chars.len()));
         let (seq, start) = (end.is_some(), cur.last);
         for &c in &chars[i..end.unwrap_or(i + 1)] {
             match c {
                 '\n' if seq && glue => cur.last += 1,
                 '\n' => {
-                    let first = if seq { start } else { cur.last + 1 };
-                    let next = Rendered {
-                        first,
-                        last: cur.last + 1,
-                        hidden: seq,
-                        ..Default::default()
-                    };
-                    out.push(std::mem::replace(&mut cur, next));
+                    let last = cur.last + 1;
+                    out.push(std::mem::take(&mut cur));
+                    (cur.first, cur.last, cur.hidden) = (if seq { start } else { last }, last, seq);
                 }
                 _ if seq => cur.hidden = true,
                 _ => absorb(&mut cur, c),
@@ -104,9 +96,8 @@ fn render(stdout: &str, skip: Option<fn(char) -> bool>, glue: bool) -> Vec<Rende
     out
 }
 
-/// The index just past the sequence opening at `i`, or `None`. ESC, 0x20..=0x2f
-/// intermediates, one 0x30..=0x7e final; `[` opens a CSI body, `P X ] ^ _` a string.
-/// U+009B opens CSI; U+0090, U+0098, U+009D..=U+009F open a string; other C1 is removed alone.
+/// The index just past the sequence opening at `i`, or `None`. ESC, 0x20..=0x2f intermediates, one 0x30..=0x7e final;
+/// `[` or U+009B opens CSI, `P X ] ^ _` or U+0090, U+0098, U+009D..=U+009F a string, other C1 is removed alone.
 fn sequence_end(chars: &[char], i: usize, skip: fn(char) -> bool) -> Option<usize> {
     Some(match chars[i] {
         '\u{1b}' => escape_end(chars, i + 1, skip),
@@ -142,21 +133,18 @@ fn escape_end(chars: &[char], k: usize, skip: fn(char) -> bool) -> usize {
 /// The index just past a CSI body starting at `k`: then one final byte 0x40..=0x7e.
 fn csi_end(chars: &[char], k: usize, skip: fn(char) -> bool) -> usize {
     let end = body_end(chars, k, skip, '\x3f');
-    match chars.get(end) {
-        Some(&c) if ('\x40'..='\x7e').contains(&c) => end + 1,
-        _ => end,
-    }
+    end + matches!(chars.get(end), Some('\x40'..='\x7e')) as usize
 }
 
-/// The index just past a control string at `k`, opened by `open`. OSC (`]`, U+009D) ends at
-/// BEL or ST; DCS, SOS, PM and APC end only at ST (ESC `\` or U+009C). CAN, SUB and a bare
-/// ESC abort it; a line feed is part of it. Never ended: one past `len`.
+/// The index just past a control string at `k`, opened by `open`: OSC (`]`, U+009D) ends at BEL or ST;
+/// DCS, SOS, PM and APC only at ST (ESC `\` or U+009C). CAN, SUB, ESC and C1 introducers abort it and are re-read.
 fn string_end(chars: &[char], mut k: usize, open: char) -> usize {
     while let Some(&c) = chars.get(k) {
         match c {
             '\u{9c}' => return k + 1,
             '\u{7}' if matches!(open, ']' | '\u{9d}') => return k + 1,
             '\u{1b}' if chars.get(k + 1) == Some(&'\\') => return k + 2,
+            '\u{90}' | '\u{98}' | '\u{9b}' | '\u{9d}'..='\u{9f}' => return k,
             '\u{18}' | '\u{1a}' | '\u{1b}' => return k,
             _ => k += 1,
         }
@@ -164,7 +152,6 @@ fn string_end(chars: &[char], mut k: usize, open: char) -> usize {
     k + 1
 }
 
-/// Whether `c` cancels an open sequence: CAN, SUB and ESC.
 fn cancels(c: char) -> bool {
     matches!(c, '\u{18}' | '\u{1a}' | '\u{1b}')
 }
@@ -174,13 +161,21 @@ fn kept(c: char) -> bool {
     c == '\t' || ('\x20'..='\x7e').contains(&c)
 }
 
-/// Append `c` to the text if kept; a deleted control or non-ASCII character marks the line.
+/// Append `c` to the text if kept; any other character hides the line, and a bidi control forces it.
 fn absorb(cur: &mut Rendered, c: char) {
     if kept(c) {
         cur.text.push(c);
     } else {
-        cur.hidden |= c < ' ' || c > '~';
+        cur.hidden = true;
+        cur.forced |= bidi(c);
     }
+}
+
+fn bidi(c: char) -> bool {
+    matches!(
+        c,
+        '\u{61c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'
+    )
 }
 
 /// Decide whether an action with `depends_on` may run. Only entries in `gates`
