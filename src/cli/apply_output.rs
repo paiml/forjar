@@ -15,12 +15,26 @@ pub(super) fn write_host_metric_files(
     results: &[types::ApplyResult],
     observed: &[DriftRepair],
 ) {
+    write_host_metric_files_to(config, results, observed, &mut std::io::stderr());
+}
+
+/// The body of [`write_host_metric_files`], with its warnings written to `err` so a test can read them.
+fn write_host_metric_files_to(
+    config: &types::ForjarConfig,
+    results: &[types::ApplyResult],
+    observed: &[DriftRepair],
+    err: &mut dyn std::io::Write,
+) {
     let Some(dir) = config.policy.metrics_dir.as_deref().map(Path::new) else {
         return;
     };
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
+    let thresholds = host_metrics::Thresholds::from_policy(
+        config.policy.metrics_max_apply_duration_s,
+        config.policy.metrics_max_drift,
+    );
     for r in results {
         // One finding per observable: count each drifted resource once.
         let mut seen = std::collections::HashSet::new();
@@ -37,8 +51,15 @@ pub(super) fn write_host_metric_files(
             now,
             host_metrics::last_success_of(dir, &r.machine),
         );
+        // M23d: a breached policy threshold is a warning; the apply result and exit code stand.
+        for line in host_metrics::breaches(&m, &thresholds) {
+            let _ = writeln!(err, "Warning: metric threshold breached: {line}");
+        }
         if let Err(e) = host_metrics::write_metric_file(dir, &m) {
-            eprintln!("Warning: host metric file not written (apply result kept): {e}");
+            let _ = writeln!(
+                err,
+                "Warning: host metric file not written (apply result kept): {e}"
+            );
         }
     }
 }
@@ -422,3 +443,7 @@ pub(super) fn send_apply_webhook(
         Err(e) => eprintln!("Warning: webhook POST to {url} failed ({e})"),
     }
 }
+
+#[cfg(test)]
+#[path = "apply_output_tests.rs"]
+mod metric_threshold_tests;

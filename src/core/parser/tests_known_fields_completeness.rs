@@ -21,8 +21,51 @@
 //! `Resource`, so a field added later is covered without anyone remembering to
 //! come back here.
 
-use super::known_fields::RESOURCE_FIELDS;
-use crate::core::types::Resource;
+use super::known_fields::{POLICY_FIELDS, RESOURCE_FIELDS};
+use super::unknown_fields::detect_unknown_fields;
+use crate::core::types::{Policy, Resource};
+
+#[test]
+fn every_policy_field_is_declarable_in_yaml() {
+    let base = serde_yaml_ng::to_value(Policy::default()).expect("Policy serialises");
+    let serde_yaml_ng::Value::Mapping(map) = base else {
+        panic!("Policy is a struct");
+    };
+
+    let missing: Vec<String> = map
+        .iter()
+        .filter_map(|(k, _)| k.as_str())
+        .filter(|name| !POLICY_FIELDS.contains(name))
+        .map(str::to_string)
+        .collect();
+
+    assert!(
+        missing.is_empty(),
+        "these fields exist on `Policy` but are not in `POLICY_FIELDS`, so any \
+         forjar.yaml using them fails validation with `unknown field` ({} of {}):\n  {}\n\n\
+         Add each to POLICY_FIELDS in src/core/parser/known_fields.rs.",
+        missing.len(),
+        map.len(),
+        missing.join("\n  ")
+    );
+}
+
+#[test]
+fn policy_metric_keys_pass_unknown_field_check() {
+    let yaml = r#"
+version: "1.0"
+name: test
+policy:
+  metrics_max_apply_duration_s: 30
+  metrics_max_drift: 2
+"#;
+    let unknowns = detect_unknown_fields(yaml).unwrap();
+    let keys: Vec<&str> = unknowns.iter().map(|u| u.key.as_str()).collect();
+    assert!(
+        keys.is_empty(),
+        "policy metric keys must be accepted, got unknown fields: {keys:?}"
+    );
+}
 
 #[test]
 fn every_resource_field_is_declarable_in_yaml() {

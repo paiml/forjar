@@ -336,6 +336,8 @@ pub(crate) const POLICY_FIELDS: &[&str] = &[
     "notify",
     "logs",
     "metrics_dir",
+    "metrics_max_apply_duration_s",
+    "metrics_max_drift",
 ];
 
 pub(crate) const NOTIFY_FIELDS: &[&str] = &["on_success", "on_failure", "on_drift"];

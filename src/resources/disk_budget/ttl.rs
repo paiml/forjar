@@ -96,10 +96,13 @@ fb_find_ttl_tree() {
       fb_rc=$?
       if fb_timed_out "$fb_rc"; then echo "ttl scan of $d timed out" >>"$FB_UNMLOG"; continue; fi
       [ -z "$fb_hit" ] || continue
+      # A failed find with no hit (unreadable subdir) has not shown the entry is old.
+      if [ "$fb_rc" -ne 0 ]; then echo "ttl scan of $d failed: NOT MEASURED" >>"$FB_UNMLOG"; continue; fi
       fb_hit=$(fb_bounded find "$d" -xdev -mmin "-$fb_ttl_min" -print -quit 2>/dev/null)
       fb_rc=$?
       if fb_timed_out "$fb_rc"; then echo "ttl age of $d timed out" >>"$FB_UNMLOG"; continue; fi
       [ -z "$fb_hit" ] || continue
+      if [ "$fb_rc" -ne 0 ]; then echo "ttl age of $d failed: NOT MEASURED" >>"$FB_UNMLOG"; continue; fi
       fb_stamp "$d"
     done
   done | sort -n | cut -f2-

@@ -16,11 +16,13 @@ pub mod cron_source;
 pub mod ephemeral;
 pub mod error;
 pub mod executor;
+pub mod find_exclude;
 pub mod gate_comply;
 pub mod gate_comply_c3;
 pub mod gate_comply_c4;
 pub mod gate_comply_c6;
 pub mod gate_comply_index;
+pub mod gate_contract;
 pub mod gate_depends;
 pub mod gate_drift;
 pub mod gate_falsifier;
@@ -28,6 +30,7 @@ pub mod gate_proof;
 pub mod gate_run;
 pub mod gate_score;
 pub mod gate_token;
+pub mod gate_verify;
 pub mod gitenv;
 pub mod host_metrics;
 pub mod inode_pressure;
@@ -106,6 +109,8 @@ mod tests_gate_comply_c6;
 #[cfg(test)]
 mod tests_gate_comply_index;
 #[cfg(test)]
+mod tests_gate_contract;
+#[cfg(test)]
 mod tests_gate_depends;
 #[cfg(test)]
 mod tests_gate_drift;
@@ -117,6 +122,8 @@ mod tests_gate_run;
 mod tests_gate_score;
 #[cfg(test)]
 mod tests_gate_token;
+#[cfg(test)]
+mod tests_gate_verify;
 #[cfg(test)]
 mod tests_replay_count;
 #[cfg(test)]
