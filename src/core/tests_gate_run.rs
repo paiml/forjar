@@ -194,31 +194,27 @@ mod pin {
     }
 
     #[test]
-    fn may_exec_checks_the_first_class_that_applies() {
+    fn may_exec_table() {
         use super::super::gate_run::may_exec;
-        // mode, owner, group, euid, egid, runs
-        let rows: [(u32, u32, u32, u32, u32, bool); 7] = [
-            (0o100, 1000, 0, 1000, 1000, true),
-            (0o001, 1000, 0, 1000, 1000, false),
-            (0o010, 0, 1000, 1000, 1000, true),
-            (0o001, 0, 0, 1000, 1000, true),
-            (0o100, 1000, 1000, 0, 0, true),
-            (0o010, 1000, 1000, 0, 0, true),
-            (0o600, 1000, 1000, 0, 0, false),
+        // mode, file uid, file gid, euid, egid, supplementary groups, runs
+        let rows: [(u32, u32, u32, u32, u32, &[u32], bool); 9] = [
+            (0o100, 1000, 0, 1000, 1000, &[], true),  // owner x
+            (0o010, 1000, 0, 1000, 1000, &[], false), // owner match: group bits do not apply
+            (0o010, 0, 1000, 1000, 1000, &[], true),  // group x via egid
+            (0o010, 0, 27, 1000, 1000, &[27], true),  // group x via a supplementary gid
+            (0o705, 0, 27, 1000, 1000, &[27], false), // group class wins: its bits are 0
+            (0o001, 0, 0, 1000, 1000, &[], true),     // other x
+            (0o644, 1000, 1000, 0, 0, &[], false),    // root, no x bit
+            (0o001, 1000, 1000, 0, 0, &[], true),     // root, any x bit
+            (0o005, 1000, 0, 1000, 1000, &[], false), // owner match: other bits do not apply
         ];
-        for (mode, owner, group, euid, egid, runs) in rows {
-            let got = may_exec(mode, owner, group, euid, egid);
-            assert_eq!(got, runs, "{mode:o}");
+        for (mode, owner, group, euid, egid, sup, runs) in rows {
+            let got = may_exec(mode, owner, group, euid, egid, sup);
+            assert_eq!(
+                got, runs,
+                "{mode:o} {owner}:{group} euid={euid} groups={sup:?}"
+            );
         }
-    }
-
-    #[test]
-    fn a_file_we_own_runs_on_its_user_bits_alone() {
-        let d = tempfile::tempdir().unwrap();
-        file(d.path(), "tool", 0o700);
-        assert!(observe_tool("tool", Some(d.path().as_os_str())).is_ok());
-        file(d.path(), "tool", 0o600);
-        assert!(observe_tool("tool", Some(d.path().as_os_str())).is_err());
     }
 }
 

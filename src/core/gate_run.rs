@@ -225,10 +225,9 @@ pub fn params_unsupported(id: &str, has_params: bool) -> Option<GateRun> {
     has_params.then(|| forjar_unmeasured(id, "params-unsupported"))
 }
 
-/// The file the shell runs for a tool, and the lowercase BLAKE3 hex of its bytes.
+/// The file the shell runs (absolute: the runner spawns it) and its lowercase BLAKE3 hex.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Observed {
-    /// Absolute: the runner spawns this exact file.
     pub path: PathBuf,
     pub digest: String,
 }
@@ -237,7 +236,7 @@ pub struct Observed {
 /// errors, never a fall-through: a name the shell does not PATH-search (empty, `.`, `..`,
 /// `/`), PATH unset, a bad entry, a file the euid cannot run, unreadable bytes.
 pub fn observe_tool(tool: &str, path: Option<&OsStr>) -> Result<Observed, ForjarError> {
-    use nix::unistd::{getegid, geteuid};
+    use nix::unistd::{getegid, geteuid, getgroups};
     use std::os::unix::ffi::OsStrExt;
     use std::os::unix::fs::MetadataExt;
     if matches!(tool, "" | "." | "..") || tool.contains('/') {
@@ -254,13 +253,16 @@ pub fn observe_tool(tool: &str, path: Option<&OsStr>) -> Result<Observed, Forjar
         return Err(unresolved(shown));
     }
     let (uid, gid) = (geteuid().as_raw(), getegid().as_raw());
+    let groups = getgroups().map_err(|_| unresolved("groups"))?;
+    let groups: Vec<u32> = groups.into_iter().map(|g| g.as_raw()).collect();
     for dir in dirs {
         let file = Path::new(OsStr::from_bytes(dir)).join(tool);
         let Ok(meta) = std::fs::metadata(&file) else {
             continue;
         };
         let unusable = || ForjarError::validation(format!("tool-unusable:{tool}"));
-        if !meta.is_file() || !may_exec(meta.mode(), meta.uid(), meta.gid(), uid, gid) {
+        let runs = may_exec(meta.mode(), meta.uid(), meta.gid(), uid, gid, &groups);
+        if !meta.is_file() || !runs {
             return Err(unusable());
         }
         let bytes = std::fs::read(&file).map_err(|_| unusable())?;
@@ -270,13 +272,13 @@ pub fn observe_tool(tool: &str, path: Option<&OsStr>) -> Result<Observed, Forjar
     Err(ForjarError::validation(format!("tool-not-found:{tool}")))
 }
 
-/// Root needs any execute bit; others need the user, group or other bit of the first class.
-pub fn may_exec(mode: u32, owner: u32, group: u32, euid: u32, egid: u32) -> bool {
+/// Root: any execute bit. Else the owner, group (egid or a supplementary gid) or other class.
+pub fn may_exec(mode: u32, owner: u32, group: u32, euid: u32, egid: u32, groups: &[u32]) -> bool {
     let bits = if euid == 0 {
         0o111
     } else if owner == euid {
         0o100
-    } else if group == egid {
+    } else if group == egid || groups.contains(&group) {
         0o010
     } else {
         0o001
