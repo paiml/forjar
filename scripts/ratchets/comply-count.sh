@@ -103,9 +103,45 @@ if [ "$(wc -c <"$tmp")" -ne "$(tr -d '\000' <"$tmp" | wc -c)" ]; then
 fi
 json="$(<"$tmp")"
 
-# A token stream, not a parse: unparseable output falls through to the `no check
-# named` exit 1. Escaped keys, names and statuses inside a check are refused.
-tokens="$(grep -oE '"([^"\\]|\\.)*"|[][{}:,]' <<<"$json" || true)"
+# WHAT IS READ, AND WHAT IS NOT. This is a token stream, not a parser.
+# Refused anywhere in the output: a raw control byte (below 0x20, a line feed
+# included), and a bare token that is not a JSON number, true, false or null.
+# Within the first check whose name is the id, name, status and message are read
+# from their string values; an escaped name or status is refused, and a status
+# must be pass, fail or warn. NOT checked: brackets, commas and colons are not
+# validated, and escapes in a message are not validated. An id with no check
+# falls through to the `no check named` exit 1.
+#
+# A raw line feed inside a string splits it across two lines, and grep reads one
+# line at a time. Every line of valid JSON opens and closes its strings on that
+# line (a line feed only sits between tokens), so an odd number of unescaped
+# quotes on any line proves that a string spans lines.
+while IFS= read -r line || [ -n "$line" ]; do
+  line="${line//\\\\/}"
+  line="${line//\\\"/}"
+  quotes="${line//[^\"]/}"
+  if [ $(( ${#quotes} % 2 )) -ne 0 ]; then
+    echo "comply-count: raw control byte (line feed) inside a string in pmat output — refusing" >&2
+    exit 1
+  fi
+done <<<"$json"
+
+tokens="$(grep -oE '"([^"\\]|\\.)*"|[][{}:,]|[^][{}:,"[:space:]]+' <<<"$json" || true)"
+
+# Whitespace is never a token, so any other control byte in the token list sits
+# inside a string (a raw tab or carriage return) or inside a bare token. Refuse.
+if grep -q $'[\x01-\x09\x0b-\x1f]' <<<"$tokens"; then
+  echo "comply-count: raw control byte in pmat output — refusing" >&2
+  exit 1
+fi
+
+# A bare token is an unquoted run that is not structure. JSON allows only a
+# number, true, false or null there, so anything else is refused, wherever it is.
+bare="$(grep -vE '^("|[][{}:,]$)' <<<"$tokens" | grep -vxE -e '-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?|true|false|null' | head -n 1 || true)"
+if [ -n "$bare" ]; then
+  echo "comply-count: bare word in pmat output, not a JSON string, number, true, false or null: ${bare:0:40}" >&2
+  exit 1
+fi
 stk_kind=()
 stk_label=()
 prev2=""
