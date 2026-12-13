@@ -7,7 +7,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-fn df_stub(dir: &Path, body: &str) -> PathBuf {
+pub(super) fn df_stub(dir: &Path, body: &str) -> PathBuf {
     let dfdir = dir.join("dfstub");
     std::fs::create_dir_all(&dfdir).unwrap();
     let df = dfdir.join("df");
@@ -17,7 +17,7 @@ fn df_stub(dir: &Path, body: &str) -> PathBuf {
 }
 
 /// Generate the reaper with one cargo-target rule per (name, root), 85% trigger.
-fn script_over(dir: &Path, roots: &[(&str, &Path)]) -> PathBuf {
+pub(super) fn script_over(dir: &Path, roots: &[(&str, &Path)]) -> PathBuf {
     let mut r = res();
     r.budget.reclaim = roots
         .iter()
@@ -38,7 +38,7 @@ fn script_over(dir: &Path, roots: &[(&str, &Path)]) -> PathBuf {
 }
 
 /// Run the reaper with `dfdir` first on PATH: (combined log, exit ok, heartbeat JSON).
-fn run_reaper(script: &Path, dfdir: &Path) -> (String, bool, serde_json::Value) {
+pub(super) fn run_reaper(script: &Path, dfdir: &Path) -> (String, bool, serde_json::Value) {
     let status = script.with_extension("status.json");
     let path = format!("{}:{}", dfdir.display(), std::env::var("PATH").unwrap());
     let out = Command::new("sh")
@@ -55,7 +55,7 @@ fn run_reaper(script: &Path, dfdir: &Path) -> (String, bool, serde_json::Value) 
     (log, out.status.success(), json)
 }
 
-const HEADER: &str = "echo 'Filesystem 1024-blocks Used Available Capacity Mounted on'";
+pub(super) const HEADER: &str = "echo 'Filesystem 1024-blocks Used Available Capacity Mounted on'";
 
 /// After a reclaim: 10% used, 57 GiB free (above the 50 GiB critical floor).
 const RECOVERED: &str = "/dev/stub 4 3 60000000 10% /";
