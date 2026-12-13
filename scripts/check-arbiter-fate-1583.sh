@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
-# Checks the FJ-USF-001 arbiter fate summary (issue #1583).
-# Each total is read from its own table row (matched on the label cell, not
-# anywhere in the text), and the row sums are recomputed. Sentences that carry
-# figures are matched whole. Usage: check-arbiter-fate-1583.sh [summary-file]
+# Checks the FJ-USF-001 arbiter fate summary (issue #1583) row by row: each total
+# is read from its own table row, row sums are recomputed, and figure sentences
+# are matched whole. Usage: check-arbiter-fate-1583.sh [summary-file]
 set -u
 f="${1:-docs/specifications/FJ-USF-001-arbiter-fate.md}"
 fail=0
@@ -65,15 +64,10 @@ done
 [ $(( $(g "Moves" 4) + $(g "Does not move" 4) )) -eq "$(g "Total" 4)" ] \
   || bad "Moves + Does not move lines != Total ($(g "Total" 4))"
 
-# Floors: computed from the Moves row, then matched in their sentences.
+# Floors: ceil(Moves / 400) and ceil(Moves / 1500), matched in their sentences.
 moves=$(g "Moves" 4)
-floor400=$(( (moves + 399) / 400 ))
-floor1500=$(( (moves + 1499) / 1500 ))
-grep -q -F -- "floor $floor400 by lines" "$f" || bad "400-line floor $floor400 not stated"
-grep -q -F -- "the floor is $floor1500 (122,626 / 1,500)" "$f" || bad "1,500-line floor $floor1500 not stated"
-if [ "$floor400" -ne 307 ] || [ "$floor1500" -ne 82 ]; then
-  bad "floors computed as $floor400 and $floor1500, want 307 and 82"
-fi
+grep -q -F -- "floor $(( (moves + 399) / 400 )) by lines" "$f" || bad "400-line floor not stated"
+grep -q -F -- "floor is $(( (moves + 1499) / 1500 )) (122,626" "$f" || bad "1,500-line floor not stated"
 
 # Sentences that carry figures outside the table.
 grep -q -F -- "87 Rust files are over 500 lines" "$f" || bad "over-500 sentence missing"

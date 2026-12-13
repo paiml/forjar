@@ -90,7 +90,6 @@ The per-series recount by file is not measured.
 - Arbiter line coverage (spec: not measured, section 1.3).
 - Elapsed time and merge rate per series (spec: not measured, section 5.2).
 - The `cargo metadata` dependency-direction test (spec 5.1; absent here).
-- The arbiter source licence (see Licence above).
 
 ## Appendix A: per-file table
 
