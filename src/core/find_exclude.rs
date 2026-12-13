@@ -15,11 +15,20 @@ const SECRET_DIRS: &[&str] = &[
     ".kube",
     ".password-store",
     "sudoers.d",
+    ".mozilla",
+    "google-chrome",
+    "chromium",
+    "BraveSoftware",
+    "firefox",
 ];
 
 /// Two-component directory paths (`parent/child`) excluded as a subtree.
 /// Matched as adjacent components, ASCII case-insensitive.
-const SECRET_DIR_PAIRS: &[(&str, &str)] = &[(".config", "gcloud")];
+const SECRET_DIR_PAIRS: &[(&str, &str)] = &[
+    (".config", "gcloud"),
+    (".config", "gh"),
+    (".docker", "config.json"),
+];
 
 /// File names excluded exactly. Lowercase: the file name is lowercased first.
 const SECRET_FILES: &[&str] = &[".netrc", ".git-credentials", "shadow", "gshadow", "sudoers"];
@@ -45,9 +54,19 @@ pub fn is_excluded_secret_path(path: &Path) -> bool {
         .flatten()
         .any(|c| SECRET_DIRS.iter().any(|d| c.eq_ignore_ascii_case(d)));
     let in_secret_pair = parts.windows(2).any(|w| {
-        matches!((w[0], w[1]), (Some(a), Some(b)) if SECRET_DIR_PAIRS
+        let (Some(a), Some(b)) = (w[0], w[1]) else {
+            return false;
+        };
+        let bl = b.to_ascii_lowercase();
+        SECRET_DIR_PAIRS
             .iter()
-            .any(|(x, y)| a.eq_ignore_ascii_case(x) && b.eq_ignore_ascii_case(y)))
+            .any(|(x, y)| a.eq_ignore_ascii_case(x) && b.eq_ignore_ascii_case(y))
+            || (a.eq_ignore_ascii_case(".cargo") && bl.starts_with("credentials"))
+            || (a.eq_ignore_ascii_case(".claude")
+                && (bl.starts_with(".credentials")
+                    || bl.contains("auth")
+                    || bl.contains("cred")
+                    || bl.contains("token")))
     });
     if in_secret_dir || in_secret_pair {
         return true;
@@ -69,6 +88,9 @@ pub fn is_excluded_secret_path(path: &Path) -> bool {
     }
     if SECRET_KEY_PREFIXES.iter().any(|p| name.starts_with(p))
         || SECRET_BACKUP_PREFIXES.iter().any(|p| name.starts_with(p))
+        || ["secret", "credential", "token"]
+            .iter()
+            .any(|w| name.contains(w))
     {
         return true;
     }
