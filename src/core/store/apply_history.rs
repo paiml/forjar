@@ -68,6 +68,36 @@ pub fn record(conn: &Connection, row: &ApplyRow) -> Result<i64, ForjarError> {
     Ok(conn.last_insert_rowid())
 }
 
+/// The newest row across all hosts, or `None` on an empty table. This is what
+/// the spool fact reports: one record an observer can read without knowing
+/// which host changed last.
+pub fn latest(conn: &Connection) -> Result<Option<ApplyRow>, ForjarError> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT ts, host, resource, action, hash_before, hash_after, result, duration_ms, who
+             FROM apply_history ORDER BY id DESC LIMIT 1",
+        )
+        .map_err(|e| ForjarError::other(e.to_string()))?;
+    let mut rows = stmt
+        .query_map([], |r| {
+            Ok(ApplyRow {
+                ts: r.get(0)?,
+                host: r.get(1)?,
+                resource: r.get(2)?,
+                action: r.get(3)?,
+                hash_before: r.get(4)?,
+                hash_after: r.get(5)?,
+                result: r.get(6)?,
+                duration_ms: r.get(7)?,
+                who: r.get(8)?,
+            })
+        })
+        .map_err(|e| ForjarError::other(e.to_string()))?;
+    rows.next()
+        .transpose()
+        .map_err(|e| ForjarError::other(e.to_string()))
+}
+
 /// Newest rows first for one host, at most `limit`.
 pub fn last_for_host(
     conn: &Connection,
