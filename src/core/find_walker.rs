@@ -1,6 +1,7 @@
 //! Same-device filesystem walker for the find index.
 
 use crate::core::error::ForjarError;
+#[cfg(unix)]
 use crate::core::find_exclude::is_excluded_secret_path;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};

@@ -4,9 +4,12 @@
 //! material, credential files and dotenv files never enter the index.
 //! The matcher is pure: it looks only at the path text.
 
-use std::path::Path;
+use std::ffi::OsStr;
+use std::path::{Component, Path};
 
 /// Directory names whose whole subtree is excluded (ASCII case-insensitive).
+/// Browser profiles are not listed here: a bare name such as `firefox` or
+/// `chromium` also matches unrelated source trees, so they are in the pairs.
 const SECRET_DIRS: &[&str] = &[
     ".ssh",
     ".gnupg",
@@ -16,10 +19,6 @@ const SECRET_DIRS: &[&str] = &[
     ".password-store",
     "sudoers.d",
     ".mozilla",
-    "google-chrome",
-    "chromium",
-    "BraveSoftware",
-    "firefox",
 ];
 
 /// Two-component directory paths (`parent/child`) excluded as a subtree.
@@ -27,6 +26,10 @@ const SECRET_DIRS: &[&str] = &[
 const SECRET_DIR_PAIRS: &[(&str, &str)] = &[
     (".config", "gcloud"),
     (".config", "gh"),
+    (".config", "google-chrome"),
+    (".config", "chromium"),
+    (".config", "BraveSoftware"),
+    ("snap", "chromium"),
     (".docker", "config.json"),
 ];
 
@@ -42,44 +45,73 @@ const SECRET_BACKUP_PREFIXES: &[&str] = &["shadow-", "gshadow-"];
 /// File extensions that mark key or keystore material. Lowercase.
 const SECRET_EXTENSIONS: &[&str] = &["pem", "key", "p12", "pfx", "kdbx"];
 
+/// Lowercase key for one path component. A non-UTF-8 name keeps its ASCII
+/// tokens: lossy decoding turns each invalid byte into U+FFFD, every secret
+/// token is ASCII, so the leading replacement characters are dropped.
+fn component_key(raw: &OsStr) -> String {
+    raw.to_string_lossy()
+        .trim_start_matches('\u{FFFD}')
+        .to_ascii_lowercase()
+}
+
+/// Components of `path` with `.` removed and each `..` folded into the
+/// component before it, so `a/x/../b` yields `a`, `b`. A leading `..` is kept.
+fn normalized_keys(path: &Path) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for c in path.components() {
+        match c {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if out
+                    .last()
+                    .is_some_and(|l| l.as_str() != "/" && l.as_str() != "..")
+                {
+                    out.pop();
+                } else {
+                    out.push("..".to_string());
+                }
+            }
+            other => out.push(component_key(other.as_os_str())),
+        }
+    }
+    out
+}
+
+/// True when the component keys contain a secret directory or a secret pair.
+fn has_secret_dir(parts: &[String]) -> bool {
+    parts
+        .iter()
+        .any(|c| SECRET_DIRS.iter().any(|d| c.eq_ignore_ascii_case(d)))
+        || parts.windows(2).any(|w| {
+            let (a, b) = (w[0].as_str(), w[1].as_str());
+            SECRET_DIR_PAIRS
+                .iter()
+                .any(|(x, y)| a.eq_ignore_ascii_case(x) && b.eq_ignore_ascii_case(y))
+                || (a.eq_ignore_ascii_case(".cargo") && b.starts_with("credentials"))
+                || (a.eq_ignore_ascii_case(".claude")
+                    && (b.starts_with(".credentials")
+                        || b.contains("auth")
+                        || b.contains("cred")
+                        || b.contains("token")))
+        })
+}
+
 /// Returns true when `path` must be excluded from the find index.
 ///
 /// A path is excluded when any of its components is a secret directory, or
 /// when its file name is secret material (a dotenv file, an SSH key, a
 /// shadow or sudoers file, or a key or keystore by extension).
 pub fn is_excluded_secret_path(path: &Path) -> bool {
-    let parts: Vec<Option<&str>> = path.components().map(|c| c.as_os_str().to_str()).collect();
-    let in_secret_dir = parts
-        .iter()
-        .flatten()
-        .any(|c| SECRET_DIRS.iter().any(|d| c.eq_ignore_ascii_case(d)));
-    let in_secret_pair = parts.windows(2).any(|w| {
-        let (Some(a), Some(b)) = (w[0], w[1]) else {
-            return false;
-        };
-        let bl = b.to_ascii_lowercase();
-        SECRET_DIR_PAIRS
-            .iter()
-            .any(|(x, y)| a.eq_ignore_ascii_case(x) && b.eq_ignore_ascii_case(y))
-            || (a.eq_ignore_ascii_case(".cargo") && bl.starts_with("credentials"))
-            || (a.eq_ignore_ascii_case(".claude")
-                && (bl.starts_with(".credentials")
-                    || bl.contains("auth")
-                    || bl.contains("cred")
-                    || bl.contains("token")))
-    });
-    if in_secret_dir || in_secret_pair {
+    // Match the raw components and the `..`-folded ones: a `..` can hide a
+    // pair from the raw list, and folding can only add a match, never remove one.
+    let raw: Vec<String> = path
+        .components()
+        .map(|c| component_key(c.as_os_str()))
+        .collect();
+    if has_secret_dir(&raw) || has_secret_dir(&normalized_keys(path)) {
         return true;
     }
-    // A non-UTF-8 name must still reach the checks below. Lossy decoding turns
-    // each invalid byte into U+FFFD; every secret token is ASCII, so dropping
-    // the leading replacement characters leaves `.pem`, `id_rsa`, `.env`, etc.
-    // Lowercasing makes every name and extension check ASCII case-insensitive.
-    let lossy = path
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let name = lossy.trim_start_matches('\u{FFFD}').to_ascii_lowercase();
+    let name = path.file_name().map(component_key).unwrap_or_default();
     if SECRET_FILES.contains(&name.as_str()) {
         return true;
     }
@@ -179,6 +211,64 @@ mod tests {
             "project/.ssh/known_hosts"
         )));
         assert!(!is_excluded_secret_path(Path::new("project/ssh")));
+    }
+
+    #[test]
+    fn keeps_source_paths_named_like_browsers() {
+        let ordinary = [
+            "/home/u/src/firefox/main.rs",
+            "/home/u/src/chromium/README.md",
+            "/home/u/src/google-chrome/notes.md",
+            "/home/u/src/BraveSoftware/build.rs",
+        ];
+        for p in ordinary {
+            assert!(!is_excluded_secret_path(Path::new(p)), "expected kept: {p}");
+        }
+    }
+
+    #[test]
+    fn excludes_browser_profile_data() {
+        let profiles = [
+            "/home/u/.mozilla/firefox/x.default/logins.json",
+            "/home/u/.config/chromium/Default/Login Data",
+            "/home/u/.config/google-chrome/Default/Cookies",
+            "/home/u/.config/BraveSoftware/Brave-Browser/Default/Login Data",
+            "/home/u/snap/chromium/common/chromium/Default/Login Data",
+        ];
+        for p in profiles {
+            assert!(
+                is_excluded_secret_path(Path::new(p)),
+                "expected excluded: {p}"
+            );
+        }
+    }
+
+    #[test]
+    fn excludes_paths_reached_through_parent_dir() {
+        // `..` must not hide the secret directory pair that the resolved path has.
+        let secret = [
+            "/home/u/.config/x/../gh/hosts.yml",
+            "/home/u/.claude/x/../auth.json",
+            "/home/u/src/../.ssh/notes",
+        ];
+        for p in secret {
+            assert!(
+                is_excluded_secret_path(Path::new(p)),
+                "expected excluded: {p}"
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn excludes_non_utf8_directory_components() {
+        use std::ffi::OsStr;
+        use std::os::unix::ffi::OsStrExt;
+        use std::path::PathBuf;
+        // A non-UTF-8 component must still take part in the directory pair rules.
+        let mut p = PathBuf::from("/home/u/.claude");
+        p.push(OsStr::from_bytes(b"\xffauth.json"));
+        assert!(is_excluded_secret_path(&p), "expected excluded: {p:?}");
     }
 
     #[cfg(unix)]
