@@ -178,3 +178,108 @@ fn escaped_claim_compares_decoded_text_not_its_raw_spelling() {
     assert!(check_claims(&claims, &expect_repository(decoded)).is_ok());
     assert!(check_claims(&claims, &expect_repository(&raw)).is_err());
 }
+
+const REPO: &str = "paiml/example";
+const WF: &str = ".github/workflows/sign.yml";
+const REF: &str = "refs/heads/main";
+
+fn digest() -> String {
+    let bd: Bundle = serde_json::from_str(BUNDLE).unwrap();
+    bd.digest().to_string()
+}
+
+fn claims_token(audience: &str, repository: &str, workflow: &str, git_ref: &str) -> String {
+    format!(
+        r#"{{"audience":"{audience}","repository":"{repository}","workflow":"{workflow}","ref":"{git_ref}"}}"#
+    )
+}
+
+/// Runs verify-proof with the expected repository, workflow and ref given as
+/// flags, and returns the stderr of a run that must be refused.
+fn refused_with(token: &str, repository: &str, workflow: &str, git_ref: &str) -> String {
+    let dir = tempfile::tempdir().unwrap();
+    let b = fixture(dir.path(), "bundle.json", BUNDLE);
+    let t = fixture(dir.path(), "token.json", token);
+    let out = Command::new(env!("CARGO_BIN_EXE_forjar"))
+        .args(["gate", "verify-proof"])
+        .arg(&b)
+        .arg("--token")
+        .arg(&t)
+        .args([
+            "--repository",
+            repository,
+            "--workflow",
+            workflow,
+            "--ref",
+            git_ref,
+        ])
+        .output()
+        .unwrap();
+    let err = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(!out.status.success(), "{err}");
+    err
+}
+
+#[test]
+fn matching_claims_with_the_flags_reach_the_not_wired_message() {
+    let token = claims_token(&digest(), REPO, WF, REF);
+    let err = refused_with(&token, REPO, WF, REF);
+    assert!(
+        err.contains("NOT VERIFIED: claims and freshness checks are not wired yet"),
+        "{err}"
+    );
+}
+
+#[test]
+fn other_workflow_is_refused_as_not_the_signing_workflow() {
+    let token = claims_token(&digest(), REPO, WF, REF);
+    let err = refused_with(&token, REPO, "other.yml", REF);
+    assert!(
+        err.contains("token workflow is not the expected signing workflow"),
+        "{err}"
+    );
+}
+
+#[test]
+fn feature_branch_ref_is_refused_as_not_the_default_branch() {
+    let token = claims_token(&digest(), REPO, WF, "refs/heads/feature");
+    let err = refused_with(&token, REPO, WF, REF);
+    assert!(err.contains("token ref is not the default branch"), "{err}");
+}
+
+#[test]
+fn audience_that_is_not_the_digest_is_refused() {
+    let token = claims_token("not-the-digest", REPO, WF, REF);
+    let err = refused_with(&token, REPO, WF, REF);
+    assert!(
+        err.contains("token audience is not the bundle digest"),
+        "{err}"
+    );
+}
+
+/// With no expectation flags the expected repository is empty, so a token that
+/// carries a real repository claim is refused at the repository check.
+#[test]
+fn real_repository_claim_without_flags_is_refused_as_not_the_expected_repository() {
+    let dir = tempfile::tempdir().unwrap();
+    let token = claims_token(&digest(), REPO, WF, REF);
+    let b = fixture(dir.path(), "bundle.json", BUNDLE);
+    let t = fixture(dir.path(), "token.json", &token);
+    let out = verify(&b, Some(&t));
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success(), "{err}");
+    assert!(
+        err.contains("NOT VERIFIED: token repository is not the expected repository"),
+        "{err}"
+    );
+}
+
+#[test]
+fn other_repository_is_refused_as_not_the_expected_repository() {
+    let token = claims_token(&digest(), "other/repo", WF, REF);
+    let err = refused_with(&token, REPO, WF, REF);
+    assert!(
+        err.contains("token repository is not the expected repository"),
+        "{err}"
+    );
+}

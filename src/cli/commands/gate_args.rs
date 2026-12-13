@@ -41,4 +41,13 @@ pub struct VerifyProofArgs {
     /// Signing token (JSON claims); a missing file counts as unsigned
     #[arg(long)]
     pub token: Option<PathBuf>,
+    /// Expected repository (`owner/name`); a token claim must equal it
+    #[arg(long, default_value = "")]
+    pub repository: String,
+    /// Expected signing workflow path; a token claim must equal it
+    #[arg(long, default_value = "")]
+    pub workflow: String,
+    /// Expected default-branch ref (`refs/heads/...`); a token claim must equal it
+    #[arg(long = "ref", default_value = "")]
+    pub git_ref: String,
 }
