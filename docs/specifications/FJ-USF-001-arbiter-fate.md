@@ -9,16 +9,12 @@ keep that mark here. Nothing in this section was re-measured.
 
 ### Status
 
-- The pull request that first carried this table, #1584, was closed on
-  2026-12-03 without commits. No ref in this repository holds the per-file table.
-- `crates/forjar-arbiter/VENDORED.md` still points at #1584 for this table. That
-  pointer is stale; the file needs its own edit.
-- Appendix A is not in this file. See Appendix A below.
+- PR #1584, which first carried this table, closed on 2026-12-03 without commits. No ref in this repository holds the per-file table.
+- `crates/forjar-arbiter/VENDORED.md` still points at #1584; that pointer is stale and needs its own edit.
 
 ### Measured totals
 
-Source: spec section 1.3, measured on 3 Dec with `wc -l` on a separate tree
-(marked `[B]`; not re-measured here).
+Source: spec section 1.3, `wc -l` on 3 Dec (marked `[B]`; not re-measured here).
 
 | Slice | Rust files | Lines |
 |---|---:|---:|
@@ -33,9 +29,6 @@ Source: spec section 1.3, measured on 3 Dec with `wc -l` on a separate tree
 | Does not move | | 13,574 |
 | Total | 1,133 files | 136,200 |
 
-Checked here: the rows add up. 116,434 + 6,192 = 122,626; 122,626 + 13,574 = 136,200;
-223 + 18 + 27 + 1 + 4 = 273.
-
 Other spec figures (section 1.3 and 5.2): 87 Rust files are over 500 lines
 (76,838 lines). Test files are 91 (35,817 lines). 64 of those (30,524 lines, an
 upper bound) name fixtures that use internal names.
@@ -44,8 +37,7 @@ upper bound) name fixtures that use internal names.
 
 - Forjar side: `Cargo.toml` line 25 and `crates/forjar-arbiter/Cargo.toml` line 5
   on `main` both read `MIT OR Apache-2.0`. This is the only licence check made here.
-- Arbiter source: not checked. The arbiter licence in spec section 1.3 is marked `[B]`
-  and is not re-measured here.
+- Arbiter source: not checked. Its licence (spec 1.3, marked `[B]`) is not re-measured.
 
 ### Move rule
 
@@ -70,7 +62,7 @@ From section 5.2. Each series waits for its gate.
 
 | Series | Content | Waits for |
 |---|---|---|
-| A00 | Empty crates, `VENDORED.md`, token-pattern test, dependency-direction test | The gate in spec section 3.5 |
+| A00 | Empty crates, `VENDORED.md`, token-pattern test, dependency-direction test | Track V complete (section 13.2) |
 | A01 | Core | A00 and a review verdict on the spec |
 | A02 | Batch | A01 |
 | A03 | Metrics | A00 |
@@ -89,7 +81,6 @@ The per-series recount by file is not measured.
 - Per-file lines and the 76,838-line over-500 sum (quoted from the spec, not re-summed).
 - Arbiter line coverage (spec: not measured, section 1.3).
 - Elapsed time and merge rate per series (spec: not measured, section 5.2).
-- The `cargo metadata` dependency-direction test (spec 5.1; absent here).
 
 ## Appendix A: per-file table
 

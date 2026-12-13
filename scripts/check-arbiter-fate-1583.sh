@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
-# Checks the FJ-USF-001 arbiter fate summary (issue #1583) row by row: each total
-# is read from its own table row, row sums are recomputed, and figure sentences
-# are matched whole. Usage: check-arbiter-fate-1583.sh [summary-file]
+# Checks the FJ-USF-001 arbiter fate summary (issue #1583) row by row: each total is read
+# from its own row, row sums are recomputed, figure phrases match whole. Usage: check-arbiter-fate-1583.sh [file]
 set -u
 f="${1:-docs/specifications/FJ-USF-001-arbiter-fate.md}"
 fail=0
@@ -32,13 +31,20 @@ need() {
   [ "$got" = "$3" ] || bad "'$1' column $2: want $3, got '${got:-none}'"
 }
 
-# Headings, as whole lines.
+# whole PHRASE: PHRASE is in the file, not inside a longer number ("187" is not "87").
+whole() {
+  awk -v p="$1" '{ s = $0; st = 1
+    while ((i = index(substr(s, st), p)) > 0) { a = st + i - 1
+      if (substr(s, 1, a - 1) !~ /[0-9],?$/ && substr(s, a + length(p)) !~ /^,?[0-9]/) ok = 1
+      st = a + 1 } }
+    END { exit !ok }' "$f"
+}
+
 for h in "## Arbiter fate summary" "### Measured totals" "### Licence" \
          "### Port order" "## Appendix A: per-file table"; do
   grep -q -x -F -- "$h" "$f" || bad "missing heading: $h"
 done
 
-# Measured totals: each figure in its own row.
 need "Daemon and CLI crate" 3 223;   need "Daemon and CLI crate" 4 104738
 need "Decision core crate" 3 18;    need "Decision core crate" 4 6850
 need "Batch crate" 3 27;            need "Batch crate" 4 3732
@@ -66,14 +72,14 @@ done
 
 # Floors: ceil(Moves / 400) and ceil(Moves / 1500), matched in their sentences.
 moves=$(g "Moves" 4)
-grep -q -F -- "floor $(( (moves + 399) / 400 )) by lines" "$f" || bad "400-line floor not stated"
-grep -q -F -- "floor is $(( (moves + 1499) / 1500 )) (122,626" "$f" || bad "1,500-line floor not stated"
+whole "floor $(( (moves + 399) / 400 )) by lines" || bad "400-line floor not stated"
+whole "floor is $(( (moves + 1499) / 1500 )) (122,626" || bad "1,500-line floor not stated"
 
 # Sentences that carry figures outside the table.
-grep -q -F -- "87 Rust files are over 500 lines" "$f" || bad "over-500 sentence missing"
-grep -q -F -- "(76,838 lines)" "$f" || bad "over-500 line total missing"
-grep -q -F -- "467 listed" "$f" || bad "port-table count 467 missing"
-grep -q -F -- "The spec counts 339 rows" "$f" || bad "row count sentence (339) missing"
+whole "87 Rust files are over 500 lines" || bad "over-500 sentence missing"
+whole "(76,838 lines)" || bad "over-500 line total missing"
+whole "467 listed" || bad "port-table count 467 missing"
+whole "The spec counts 339 rows" || bad "row count sentence (339) missing"
 
 # Licence: forjar side stated, arbiter side marked as not checked.
 lic=$(section "### Licence")
@@ -85,6 +91,10 @@ for s in A00 A01 A02 A03 A04 A05 A06 A07; do
   n=$(section "### Port order" | grep -c -E "^\| $s \|")
   [ "$n" -eq 1 ] || bad "port order row $s found $n times"
 done
+
+# A00 "Waits for" cell: Track V complete, not the old section 3.5 reference.
+a00=$(section "### Port order" | awk -F'|' '/^\| A00 \|/ { c = $4; gsub(/^ +| +$/, "", c); print c }')
+[ "$a00" = "Track V complete (section 13.2)" ] || bad "A00 'Waits for' is '$a00'"
 
 [ "$fail" -eq 0 ] && echo "OK: $f"
 exit "$fail"
