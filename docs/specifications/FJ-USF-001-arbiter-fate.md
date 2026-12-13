@@ -1,7 +1,7 @@
 # FJ-USF-001 arbiter fate: summary (section 17) and appendix A
 
 Issue #1583, parent #1582. Source spec: `docs/specifications/FJ-USF-001.md`
-(rev 2 on `main`). Every figure below is copied from a line of that spec, or from
+(rev 3, which supersedes rev 2). Every figure below is copied from a line of that spec, or from
 a file named in its row. Figures the spec marks `[B]` (brief) or `not measured`
 keep that mark here. Nothing in this section was re-measured.
 
@@ -13,7 +13,8 @@ keep that mark here. Nothing in this section was re-measured.
   2026-12-03 with no commits. Its recorded head is the rev 2 commit `3be4131`.
   No ref in the repository holds the per-file table.
 - `crates/forjar-arbiter/VENDORED.md` names #1584 as the home of this fate table.
-  That pointer is stale until this file lands.
+  That pointer stays stale after this file lands: #1584 is closed, and the
+  appendix it names is not in this file. `VENDORED.md` needs its own edit.
 - Appendix A is not in this file. See Appendix A below.
 
 ### 17.2 Measured totals
@@ -84,6 +85,13 @@ PR counts (file-rounded at 400 lines): 467 listed, floor 307 by lines. With
 1,500-line verified moves the floor is 82 (122,626 / 1,500). The per-series recount
 by file is not measured.
 
+### 17.6 Not checked
+
+- Per-file lines and the 76,838-line over-500 sum (quoted from the spec, not re-summed).
+- Arbiter line coverage (spec: not measured, section 1.3).
+- Elapsed time and merge rate per series (spec: not measured, section 5.2).
+- The `cargo metadata` dependency-direction test (spec 5.1; absent here).
+
 ## Appendix A: per-file table
 
 Not in this repository, and not reproduced here. Ruling B19 says the per-file
@@ -97,10 +105,3 @@ names. The spec counts 339 rows (section 1.3, `[B]`).
 So the done criterion of #1583 ("each appendix row has a ticket or a fate that
 matches the port order") is not met by this file. It needs the private table and
 a review of it against the port order in 17.5.
-
-### 17.7 Not checked
-
-- Per-file lines and the 76,838-line over-500 sum (quoted from the spec, not re-summed).
-- Arbiter line coverage (spec: not measured, section 1.3).
-- Elapsed time and merge rate per series (spec: not measured, section 5.2).
-- The `cargo metadata` dependency-direction test (spec 5.1; absent here).
