@@ -711,3 +711,189 @@ reads a pool snapshot as JSON on stdin and writes one JSON action per line on
 stdout. `--max-age-secs` defaults to the 12 hour hard TTL and
 `--idle-retire-secs` defaults to 600. Bad input exits with a validation error
 and prints nothing.
+
+## Gate Proofs & Merge Queue
+
+Two families. `forjar gate` reads gate proof bundles and gate resources and
+reports on them. `forjar merge-queue` runs the serial merge-queue reconciler
+and checks a shadow ledger. Neither family changes GitHub: `merge-queue`
+prints a plan for an external adapter to act on, and `--apply` only changes
+the `shadow` field of that plan.
+
+### forjar gate verify-proof
+
+Verifies a proof bundle (JSON) against its signing token (JSON claims).
+
+```bash
+forjar gate verify-proof <BUNDLE> [--token <PATH>] [--repository <OWNER/NAME>] [--workflow <PATH>] [--ref <REF>]
+```
+
+It fails closed and **never exits 0 yet**. The freshness check is not wired,
+so even a token whose claims all match reports `NOT VERIFIED`.
+
+- `<BUNDLE>` — the proof bundle file.
+- `--token <PATH>` — the signing token. A missing or unreadable file counts as
+  unsigned, and the error names that file.
+- `--repository` — the expected repository (`owner/name`). A token claim must equal it.
+- `--workflow` — the expected signing workflow path. A token claim must equal it.
+- `--ref` — the expected default-branch ref (`refs/heads/...`). A token claim must equal it.
+
+The three expected-value flags default to empty. An omitted flag therefore
+matches only an empty claim.
+
+Every failure is printed to stderr as `error: <message>`. The exit codes are:
+
+- `1` — the bundle file cannot be read.
+- `3` — the bundle is malformed, the token is malformed (`NOT VERIFIED: malformed token ...`),
+  or the claims do not match (`NOT VERIFIED: ...`). When the claims do match,
+  the message is `NOT VERIFIED: claims and freshness checks are not wired yet`.
+
+### forjar gate comply
+
+Reports each gate's comply rules, two rows per gate, in file order:
+
+- **C1** — the gate resource names exactly one contract, as one path string.
+- **C2** — the committed gate script equals a fresh generation. C2 is
+  `NOT MEASURED` for every gate, because no fresh-generation source is defined yet.
+
+```bash
+forjar gate comply <GATE> [-f forjar.yaml] [--json]
+forjar gate comply --all [-f forjar.yaml] [--json]
+```
+
+- `<GATE>` — report on one gate. Conflicts with `--all`.
+- `--all` — report every gate in the config. Conflicts with `<GATE>`.
+  One of the two is required.
+- `-f, --file` — path to the config (default `forjar.yaml`).
+- `--json` — print an array of `{gate, rule, result, reason}` objects. `result`
+  is `pass`, `fail` or `not_measured`, and `reason` is `null` on a pass.
+
+Without `--json`, each row is one line:
+
+```
+GATE <gate> C1 PASS
+GATE <gate> C1 FAIL <reason>
+GATE <gate> C2 NOT MEASURED no fresh-generation source is defined
+```
+
+The exit codes are:
+
+- `0` — every row passes. This is not reachable yet, because C2 is never measured.
+- `1` — any row fails. A failure outranks an unmeasured row.
+- `2` — any row is not measured.
+- `2` — the run evaluated nothing. That covers neither `<GATE>` nor `--all`,
+  an unknown gate name, an unreadable or invalid config, and a config with no
+  gates. The reason goes to stderr. Config errors exit `2` here, not `3` as
+  they do in the other `gate` subcommands.
+
+### forjar gate score
+
+Scores one gate from 0 to 100 and prints the result as JSON.
+
+```bash
+forjar gate score <GATE> [-f forjar.yaml]
+```
+
+Only the gate's own inputs are scored. None is measured yet, so the score is
+`0` and every input is listed under `not_measured`. The five inputs and their
+weights, which sum to 100, are:
+
+| input | weight |
+|-------|--------|
+| `mutation_kill` | 45 |
+| `falsifier_strength` | 20 |
+| `flake_credit` | 15 |
+| `unmeasured_credit` | 10 |
+| `run_time_credit` | 10 |
+
+The output is one line of JSON with the fields `score`, `inputs` (one entry per
+input, each with `input`, `weight`, `measured` and `value`), `not_measured`,
+and `gate`.
+
+A score never blocks. The exit codes are:
+
+- `0` — the named gate exists, whatever its score.
+- `3` — no gate name is given, the config cannot be read or parsed, or the name is not a gate
+  (`no gate named '<id>'`).
+
+### forjar merge-queue reconcile
+
+Computes the deterministic reconcile plan for one tick of the serial merge
+queue, from a `QueueInput` JSON document on stdin.
+
+```bash
+forjar merge-queue reconcile --policy <POLICY.yaml> [--ledger <LEDGER.jsonl>] [--shadow | --apply] < queue-input.json
+```
+
+The stdin document has two keys, `state` and `prs`:
+
+- `state` — `repo`, `base_state` (`green`, `red` or `unmeasured`), `in_flight_pr`
+  (optional PR number), and `now_epoch`.
+- `prs` — one object per open PR, with `number`, `head_sha`, `base_ref`,
+  `mergeable`, `checks` (`green`, `red`, `pending` or `unmeasured`) and
+  `created_at_epoch` as required fields. `draft`, `behind_base`, `armed`,
+  `gate_path`, `authoring_lanes`, `comments`, `hold` and `main_red_fix` are
+  optional. Unknown keys are rejected.
+
+The plan is printed to stdout as pretty JSON. Its `actions` use the action
+names `update_branch`, `arm`, `disarm`, `wait_in_flight`, `hold` and `noop`.
+
+Flags:
+
+- `--policy <FILE>` — required. The policy YAML has these keys, and unknown
+  keys are rejected:
+  - `max_in_flight` — default `1`; must be at least `1`.
+  - `max_batch` — default `1`; must be from `1` to `4`.
+  - `shadow` — default `true`. The `--shadow` or `--apply` flag overrides it.
+  - `trusted_posters` — a list of `login`, `id` and `is_bot` (default `true`) entries.
+  - `require_neon_on_gate_path` — default `true`.
+- `--ledger <FILE>` — append one shadow-ledger JSONL record for this tick.
+  The parent directory is created if needed. The timestamp is the host wall
+  clock, not `now_epoch` from stdin, so stdin cannot forge the soak window.
+- `--shadow` — the default. The plan is recorded in shadow mode. Conflicts with `--apply`.
+- `--apply` — emit a live-mode plan with `shadow: false`. The command does not
+  touch GitHub; an external adapter performs the actuation. Conflicts with `--shadow`.
+
+The exit codes are:
+
+- `0` — the plan was printed, with no faults and no serial violation.
+- `1` — the policy or stdin cannot be read. Also `1` when the plan has faults
+  (for example `max_in_flight: 0`, or `max_batch` outside `1` to `4`) or the
+  plan detects a serial cap violation. In the last two cases the plan is still
+  printed and the ledger line is still appended, and stderr names the fault.
+- `3` — the policy YAML or the stdin JSON does not parse.
+
+### forjar merge-queue shadow-check
+
+Checks that a shadow ledger covers the soak window with no faults.
+
+```bash
+forjar merge-queue shadow-check --ledger <LEDGER.jsonl> [--min-secs 7200]
+```
+
+- `--ledger` — required. The JSONL ledger written by `reconcile --ledger`.
+- `--min-secs` — the minimum span, in seconds, from the first entry's timestamp
+  to the last. Default `7200`.
+
+The result is printed to stdout as pretty JSON with the fields `passed`,
+`entry_count`, `span_secs`, `min_secs` and `reasons`. The check passes only
+when all of these hold:
+
+- the ledger has at least one entry;
+- every entry names the same non-empty repo;
+- timestamps never go backwards;
+- the span is at least `--min-secs`;
+- every entry has `shadow: true`;
+- no entry has a serial violation;
+- no entry records a fault.
+
+The possible reasons are `empty_ledger`, `empty_repo`, `mixed_repo`,
+`non_monotonic_timestamp`, `non_shadow_entry`, `serial_violation`,
+`faults_recorded` and `insufficient_window`.
+
+The exit codes are:
+
+- `0` — the check passed.
+- `1` — the check failed, and stderr reads `shadow-check failed: <reasons>`.
+  Also `1` when the ledger file cannot be read.
+- `3` — a line of the ledger is not valid JSON. The error names the line.
