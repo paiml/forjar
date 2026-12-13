@@ -213,6 +213,7 @@ static PARTITION: &[Leaf] = &[
     Leaf { path: &["pool", "plan"], bucket: Bucket::CliOnly("a pipe stage: the pool snapshot arrives on stdin and one JSON action per line leaves on stdout; the planner holds no host state for a remote caller to query") },
     Leaf { path: &["gate", "verify-proof"], bucket: Bucket::CliOnly("reads the bundle and the signing token from files on the invoking host and never exits 0; a remote caller would supply its own evidence and token") },
     Leaf { path: &["gate", "comply"], bucket: Bucket::CliOnly("a CI gate over the config and contract files on the invoking host, answering with its exit status; a remote caller would supply its own tree and could not be judged against this host's files") },
+    Leaf { path: &["gate", "score"], bucket: Bucket::CliOnly("reads the gate's definition from a config file on the invoking host and prints its score; a remote caller would supply its own tree, which this host's inputs could not score") },
     Leaf { path: &["rules", "coverage"], bucket: Bucket::Pending("paiml/forjar#288") },
     Leaf { path: &["rules", "validate"], bucket: Bucket::Pending("paiml/forjar#288") },
     Leaf { path: &["run"], bucket: Bucket::Pending("paiml/forjar#288") },
