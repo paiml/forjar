@@ -52,3 +52,39 @@ fn f06_walker_excludes_secrets_skips_mirrors_and_rolls_up_opaque_stores() {
         .iter()
         .any(|e| e.path == root.join("target/debug/blob")));
 }
+
+#[test]
+fn f06_bind_mount_of_root_is_marked_by_duplicate_device_number() {
+    // A bind of "/" keeps root "/" but repeats the device number of the first mount.
+    let skips = parse_bind_mirrors(
+        "20 1 8:1 / / rw - ext4 /dev/sda1 rw\n\
+         21 20 8:1 / /mnt/bind rw - ext4 /dev/sda1 rw\n\
+         22 20 9:0 / /data rw - ext4 /dev/sdb1 rw\n",
+    );
+    assert!(skips.contains(Path::new("/mnt/bind")));
+    assert!(!skips.contains(Path::new("/")));
+    assert!(!skips.contains(Path::new("/data")));
+}
+
+#[test]
+fn f06_skipped_or_secret_root_yields_no_entries() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    touch(root, "src/app.rs", b"fn main() {}\n");
+    let skipped: std::collections::HashSet<_> = [root.to_path_buf()].into_iter().collect();
+    assert!(walk_root(root, &skipped).unwrap().is_empty());
+    let secret_root = root.join(".ssh");
+    touch(root, ".ssh/id_rsa", b"secret");
+    let none = std::collections::HashSet::new();
+    assert!(walk_root(&secret_root, &none).unwrap().is_empty());
+}
+
+#[test]
+fn f06_unreadable_root_reports_an_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let file_root = dir.path().join("plain.txt");
+    fs::write(&file_root, b"not a directory").unwrap();
+    let none = std::collections::HashSet::new();
+    let err = walk_root(&file_root, &none).unwrap_err().to_string();
+    assert!(err.contains("read "), "unexpected error: {err}");
+}
