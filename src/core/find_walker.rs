@@ -51,11 +51,14 @@ pub fn parse_bind_mirrors(mountinfo: &str) -> HashSet<PathBuf> {
 /// Returns the mount point of one `mountinfo` line when it is a mirror.
 ///
 /// A mount is a mirror when its root is not `/`, or when its device number was seen before.
+/// The mount point `/` is never a mirror: a btrfs subvolume root (root `/@`, mount point `/`)
+/// would otherwise hide the whole filesystem from a walk of `/`.
 fn mirror_from_line<'a>(line: &'a str, seen_devs: &mut HashSet<&'a str>) -> Option<PathBuf> {
     let f: Vec<&str> = line.split(" - ").next()?.split_whitespace().collect();
     let (dev, r, p) = (*f.get(2)?, *f.get(3)?, *f.get(4)?);
     let repeated_dev = !seen_devs.insert(dev);
-    (r != "/" || repeated_dev).then(|| decode_mount_path(p))
+    let mirror = r != "/" || repeated_dev;
+    (mirror && p != "/").then(|| decode_mount_path(p))
 }
 
 /// Decodes the octal escapes `mountinfo` uses for space, tab, newline and backslash.
@@ -66,20 +69,17 @@ fn decode_mount_path(p: &str) -> PathBuf {
 
 /// Walks `root` on one device, skipping `skip_mounts`, secret paths, and opaque subtrees.
 ///
-/// A `root` that is skipped or is itself a secret path yields no entries. An unreadable
-/// `root` is an error; unreadable subdirectories are skipped.
+/// A `root` that is skipped or is a secret path yields no entries, whether it is given as is
+/// or is a symlink to a skipped or secret directory. A dangling or unreadable `root` is an
+/// error; unreadable subdirectories are skipped.
 #[cfg(unix)]
 pub fn walk_root(
     root: &Path,
     skip_mounts: &HashSet<PathBuf>,
 ) -> Result<Vec<WalkEntry>, ForjarError> {
-    use std::os::unix::fs::MetadataExt;
-    if skip_mounts.contains(root) || is_excluded_secret_path(root) {
+    let Some(root_dev) = root_device(root, skip_mounts)? else {
         return Ok(Vec::new());
-    }
-    let root_dev = std::fs::symlink_metadata(root)
-        .map_err(|e| ForjarError::other(format!("stat {}: {e}", root.display())))?
-        .dev();
+    };
     let (mut entries, mut stack) = (Vec::new(), vec![root.to_path_buf()]);
     while let Some(dir) = stack.pop() {
         let Some(rd) = open_dir(root, &dir)? else {
@@ -97,6 +97,31 @@ pub fn walk_root(
         }
     }
     Ok(entries)
+}
+
+/// Returns true when `path` is a skipped mount or a secret path.
+#[cfg(unix)]
+fn is_skipped(path: &Path, skip_mounts: &HashSet<PathBuf>) -> bool {
+    skip_mounts.contains(path) || is_excluded_secret_path(path)
+}
+
+/// Resolves the device the walk of `root` runs on. Returns `None` when the root is skipped,
+/// checked both as given and after following symlinks. The device comes from the followed
+/// target, because `read_dir` follows a symlinked root.
+#[cfg(unix)]
+fn root_device(root: &Path, skip_mounts: &HashSet<PathBuf>) -> Result<Option<u64>, ForjarError> {
+    use std::os::unix::fs::MetadataExt;
+    if is_skipped(root, skip_mounts) {
+        return Ok(None);
+    }
+    let target = std::fs::canonicalize(root)
+        .map_err(|e| ForjarError::other(format!("stat {}: {e}", root.display())))?;
+    if is_skipped(&target, skip_mounts) {
+        return Ok(None);
+    }
+    let m = std::fs::metadata(&target)
+        .map_err(|e| ForjarError::other(format!("stat {}: {e}", root.display())))?;
+    Ok(Some(m.dev()))
 }
 
 /// Opens one directory of the walk. An unreadable `root` is an error; any other unreadable
@@ -120,7 +145,7 @@ fn visit(
     pname: Option<&str>,
 ) -> Option<(std::fs::Metadata, EntryKind)> {
     use std::os::unix::fs::MetadataExt;
-    if skip_mounts.contains(path) || is_excluded_secret_path(path) {
+    if is_skipped(path, skip_mounts) {
         return None;
     }
     let m = std::fs::symlink_metadata(path).ok()?;
@@ -178,4 +203,36 @@ pub fn walk_root(
     Err(ForjarError::other(
         "find walker is not supported on this platform",
     ))
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::MetadataExt;
+
+    #[test]
+    fn mount_point_slash_is_never_a_mirror() {
+        // A btrfs subvolume root has root "/@" and mount point "/".
+        let skips = parse_bind_mirrors("30 1 0:5 /@ / rw - btrfs /dev/sdc rw\n");
+        assert!(skips.is_empty());
+        // A repeated device number on mount point "/" is not a mirror either.
+        let skips = parse_bind_mirrors(
+            "20 1 8:1 / / rw - ext4 /dev/sda1 rw\n\
+             31 20 8:1 /@ / rw - btrfs /dev/sda1 rw\n",
+        );
+        assert!(!skips.contains(Path::new("/")));
+    }
+
+    #[test]
+    fn visit_returns_none_for_a_different_device_and_some_for_the_root_device() {
+        let dir = tempfile::tempdir().unwrap();
+        let child = dir.path().join("plain.txt");
+        std::fs::write(&child, b"x").unwrap();
+        let dev = std::fs::symlink_metadata(&child).unwrap().dev();
+        let none = HashSet::new();
+        assert!(visit(&child, &none, dev + 1, None).is_none());
+        let (m, kind) = visit(&child, &none, dev, None).expect("same device is recorded");
+        assert_eq!(m.dev(), dev);
+        assert_eq!(kind, EntryKind::File);
+    }
 }

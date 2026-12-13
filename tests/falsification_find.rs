@@ -73,18 +73,69 @@ fn f06_skipped_or_secret_root_yields_no_entries() {
     touch(root, "src/app.rs", b"fn main() {}\n");
     let skipped: std::collections::HashSet<_> = [root.to_path_buf()].into_iter().collect();
     assert!(walk_root(root, &skipped).unwrap().is_empty());
-    let secret_root = root.join(".ssh");
-    touch(root, ".ssh/id_rsa", b"secret");
+    // The root is excluded by its own name ("credential" in the name). Its child name is not
+    // secret, so only the root check can make this walk return nothing.
+    let secret_root = root.join("api_credentials");
+    touch(&secret_root, "notes.txt", b"ordinary child");
     let none = std::collections::HashSet::new();
     assert!(walk_root(&secret_root, &none).unwrap().is_empty());
 }
 
 #[test]
-fn f06_unreadable_root_reports_an_error() {
+fn f06_root_that_is_a_regular_file_reports_an_error() {
     let dir = tempfile::tempdir().unwrap();
     let file_root = dir.path().join("plain.txt");
     fs::write(&file_root, b"not a directory").unwrap();
     let none = std::collections::HashSet::new();
     let err = walk_root(&file_root, &none).unwrap_err().to_string();
     assert!(err.contains("read "), "unexpected error: {err}");
+}
+
+#[cfg(unix)]
+#[test]
+fn f06_symlinked_root_on_the_same_device_is_walked() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    touch(root, "real/src/app.rs", b"fn main() {}\n");
+    std::os::unix::fs::symlink(root.join("real"), root.join("link")).unwrap();
+    let none = std::collections::HashSet::new();
+    let entries = walk_root(&root.join("link"), &none).unwrap();
+    let app = entries
+        .iter()
+        .find(|e| e.path == root.join("link/src/app.rs"))
+        .expect("symlinked root is walked through its target");
+    assert_eq!(app.kind, EntryKind::File);
+}
+
+#[cfg(unix)]
+#[test]
+fn f06_symlink_root_into_a_skipped_directory_yields_no_entries() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    touch(root, "real/notes.txt", b"ordinary");
+    let target = fs::canonicalize(root.join("real")).unwrap();
+    std::os::unix::fs::symlink(root.join("real"), root.join("link")).unwrap();
+    let skipped: std::collections::HashSet<_> = [target].into_iter().collect();
+    assert!(walk_root(&root.join("link"), &skipped).unwrap().is_empty());
+}
+
+#[cfg(unix)]
+#[test]
+fn f06_symlink_root_into_a_secret_directory_yields_no_entries() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    touch(root, ".ssh/notes.txt", b"ordinary child of a secret dir");
+    std::os::unix::fs::symlink(root.join(".ssh"), root.join("link")).unwrap();
+    let none = std::collections::HashSet::new();
+    assert!(walk_root(&root.join("link"), &none).unwrap().is_empty());
+}
+
+#[cfg(unix)]
+#[test]
+fn f06_dangling_root_reports_an_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::os::unix::fs::symlink(root.join("missing"), root.join("dangling")).unwrap();
+    let none = std::collections::HashSet::new();
+    assert!(walk_root(&root.join("dangling"), &none).is_err());
 }
