@@ -1,5 +1,6 @@
 //! Same-device filesystem walker for the find index.
 
+use crate::core::error::ForjarError;
 use crate::core::find_exclude::is_excluded_secret_path;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -53,10 +54,13 @@ pub fn parse_bind_mirrors(mountinfo: &str) -> HashSet<PathBuf> {
 
 /// Walks `root` on one device, skipping `skip_mounts`, secret paths, and opaque subtrees.
 #[cfg(unix)]
-pub fn walk_root(root: &Path, skip_mounts: &HashSet<PathBuf>) -> Result<Vec<WalkEntry>, String> {
+pub fn walk_root(
+    root: &Path,
+    skip_mounts: &HashSet<PathBuf>,
+) -> Result<Vec<WalkEntry>, ForjarError> {
     use std::os::unix::fs::MetadataExt;
     let root_dev = std::fs::symlink_metadata(root)
-        .map_err(|e| format!("stat {}: {e}", root.display()))?
+        .map_err(|e| ForjarError::other(format!("stat {}: {e}", root.display())))?
         .dev();
     let (mut entries, mut stack) = (Vec::new(), vec![root.to_path_buf()]);
     while let Some(dir) = stack.pop() {
@@ -114,6 +118,11 @@ fn classify(path: &Path, ft: &std::fs::FileType, pname: Option<&str>) -> EntryKi
 
 /// Non-Unix stub: the walker requires Unix device/inode metadata.
 #[cfg(not(unix))]
-pub fn walk_root(_root: &Path, _skip_mounts: &HashSet<PathBuf>) -> Result<Vec<WalkEntry>, String> {
-    Err("find walker is not supported on this platform".to_string())
+pub fn walk_root(
+    _root: &Path,
+    _skip_mounts: &HashSet<PathBuf>,
+) -> Result<Vec<WalkEntry>, ForjarError> {
+    Err(ForjarError::other(
+        "find walker is not supported on this platform",
+    ))
 }
