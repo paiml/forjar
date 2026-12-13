@@ -3,7 +3,7 @@
 
 use super::commands::GateCmd;
 use crate::core::error::ForjarError;
-use crate::core::gate_comply::{report, report_exit_code, Row};
+use crate::core::gate_comply::{report, report_exit_code, Outcome, Row};
 use crate::core::gate_proof::Bundle;
 use crate::core::gate_token::{check_signed, Claims, Expect};
 use std::path::Path;
@@ -15,9 +15,10 @@ pub(crate) fn dispatch_gate(cmd: GateCmd) -> Result<(), ForjarError> {
     }
 }
 
-/// `forjar gate comply`: print the C1 report and exit with its code. A run that
-/// evaluates nothing (no target, unknown gate, no gates, unreadable config)
-/// exits 2 with the reason on stderr.
+/// `forjar gate comply`: print the C1 and C2 rows and exit with the report's code.
+/// C2 is unmeasured until a generator is named, so no gate passes overall and
+/// every run exits 2 at best. A run that evaluates nothing (no target, unknown
+/// gate, no gates, unreadable config) exits 2 with the reason on stderr.
 fn comply(gate: Option<&str>, all: bool, file: &Path, json: bool) -> Result<(), ForjarError> {
     let rows = comply_rows(gate, all, file).unwrap_or_else(|e| {
         eprintln!("error: {e}");
@@ -47,18 +48,26 @@ fn comply_rows(gate: Option<&str>, all: bool, file: &Path) -> Result<Vec<Row>, F
 }
 
 fn row_line(r: &Row) -> String {
-    match &r.result {
-        Ok(()) => format!("GATE {} {} PASS", r.gate, r.rule),
-        Err(reason) => format!("GATE {} {} FAIL {reason}", r.gate, r.rule),
+    match &r.outcome {
+        Outcome::Pass => format!("GATE {} {} PASS", r.gate, r.rule),
+        Outcome::Fail(reason) => format!("GATE {} {} FAIL {reason}", r.gate, r.rule),
+        Outcome::NotMeasured(reason) => {
+            format!("GATE {} {} NOT MEASURED {reason}", r.gate, r.rule)
+        }
     }
 }
 
 fn row_json(r: &Row) -> serde_json::Value {
+    let (result, reason) = match &r.outcome {
+        Outcome::Pass => ("pass", None),
+        Outcome::Fail(reason) => ("fail", Some(reason.as_str())),
+        Outcome::NotMeasured(reason) => ("not_measured", Some(*reason)),
+    };
     serde_json::json!({
         "gate": r.gate,
         "rule": r.rule,
-        "result": if r.result.is_ok() { "pass" } else { "fail" },
-        "reason": r.result.as_ref().err(),
+        "result": result,
+        "reason": reason,
     })
 }
 

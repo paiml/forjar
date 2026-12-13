@@ -8,7 +8,11 @@ use std::path::PathBuf;
 pub enum GateCmd {
     /// Verify a proof bundle against its signing token (never exits 0 yet)
     VerifyProof(VerifyProofArgs),
-    /// Report each gate's comply rules (C1); exit 0 pass, 1 fail, 2 nothing evaluated
+    /// Report each gate's comply rules (C1, C2); exit 0 pass, 1 fail, 2 nothing evaluated or unmeasured
+    ///
+    /// C2 (the committed gate script equals a fresh generation) is reported NOT
+    /// MEASURED until a generator is named (forjar#2103). A run with an unmeasured
+    /// row and no failure exits 2; a failed row exits 1 and outranks it.
     Comply(ComplyArgs),
 }
 

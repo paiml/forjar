@@ -1,4 +1,5 @@
-//! `gate comply`, slice 1 (forjar#1901): rule C1 and the exit code.
+//! `gate comply` (forjar#1901): rules C1 and C2 per gate, and the exit code.
+//! C2 is unmeasured until a generator for gate scripts is named (forjar#2099).
 //!
 //! Structure only: this reads a parsed `Resource`. It never runs a gate and
 //! never touches the disk. A result is `Ok` for pass or `Err` with the reason
@@ -96,16 +97,29 @@ pub fn exit_code(results: &[Result<(), &'static str>]) -> i32 {
     }
 }
 
-/// One line of a `gate comply` report: a gate, the rule checked, and the result.
+/// What a rule concluded for one gate. `NotMeasured` is never a pass: it means
+/// the rule could not be evaluated, and it names why.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Outcome {
+    Pass,
+    Fail(String),
+    NotMeasured(&'static str),
+}
+
+/// Why C2 cannot be measured yet: no generator for a gate script is defined.
+/// It stays unmeasured until a generator is named (forjar#2099).
+pub const C2_UNMEASURED: &str = "no fresh-generation source is defined";
+
+/// One line of a `gate comply` report: a gate, the rule checked, and the outcome.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Row {
     pub gate: String,
     pub rule: &'static str,
-    pub result: Result<(), String>,
+    pub outcome: Outcome,
 }
 
-/// The `gate comply` report for `config`: one row per gate, or only `only`.
-/// An `only` id that is not a gate is an error that names it.
+/// The `gate comply` report for `config`: per gate, its C1 row then its C2 row,
+/// or only `only`. An `only` id that is not a gate is an error that names it.
 pub fn report(config: &ForjarConfig, only: Option<&str>) -> Result<Vec<Row>, ForjarError> {
     if let Some(id) = only {
         if !config
@@ -116,23 +130,40 @@ pub fn report(config: &ForjarConfig, only: Option<&str>) -> Result<Vec<Row>, For
             return Err(ForjarError::validation(format!("no gate named '{id}'")));
         }
     }
-    Ok(check_c1_all(config)
+    let mut rows = Vec::new();
+    for (gate, r) in check_c1_all(config)
         .into_iter()
         .filter(|(id, _)| only.is_none_or(|o| o == id.as_str()))
-        .map(|(gate, r)| Row {
-            gate,
+    {
+        rows.push(Row {
+            gate: gate.clone(),
             rule: "C1",
-            result: r.map_err(str::to_string),
-        })
-        .collect())
+            outcome: match r {
+                Ok(()) => Outcome::Pass,
+                Err(why) => Outcome::Fail(why.to_string()),
+            },
+        });
+        rows.push(Row {
+            gate,
+            rule: "C2",
+            outcome: Outcome::NotMeasured(C2_UNMEASURED),
+        });
+    }
+    Ok(rows)
 }
 
-/// Exit code for a report: 2 if it evaluated nothing, 1 if any row failed, else 0.
+/// Exit code for a report: 2 if it evaluated nothing, 1 if any row failed,
+/// 2 if any row is not measured, else 0. A failure outranks an unmeasured row.
 pub fn report_exit_code(rows: &[Row]) -> i32 {
     if rows.is_empty() {
         2
-    } else if rows.iter().any(|r| r.result.is_err()) {
+    } else if rows.iter().any(|r| matches!(r.outcome, Outcome::Fail(_))) {
         1
+    } else if rows
+        .iter()
+        .any(|r| matches!(r.outcome, Outcome::NotMeasured(_)))
+    {
+        2
     } else {
         0
     }

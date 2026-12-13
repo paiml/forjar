@@ -32,7 +32,12 @@ fn comply(resources: &str, args: &[&str]) -> (Option<i32>, String, String) {
 #[test]
 fn each_c1_shape_prints_its_row_and_exit_code() {
     let cases = [
-        (OK_GATE, "g1", 0, "GATE g1 C1 PASS"),
+        (
+            OK_GATE,
+            "g1",
+            2,
+            "GATE g1 C2 NOT MEASURED no fresh-generation source",
+        ),
         (NO_CONTRACT, "g2", 1, "C1 FAIL no contract;"),
         (LIST_CONTRACT, "g2", 1, "C1 FAIL contract is a list"),
         (NUMBER_CONTRACT, "g2", 1, "C1 FAIL contract must"),
@@ -47,8 +52,11 @@ fn each_c1_shape_prints_its_row_and_exit_code() {
 #[test]
 fn all_prints_one_row_per_gate_in_file_order() {
     let (status, out, _) = comply(&format!("{OK_GATE}, {LIST_CONTRACT}"), &["--all"]);
-    assert!(status == Some(1) && out.lines().count() == 2, "{out}");
-    assert!(out.starts_with("GATE g1 C1 PASS\n"), "{out}");
+    assert!(status == Some(1) && out.lines().count() == 4, "{out}");
+    assert!(
+        out.starts_with("GATE g1 C1 PASS\nGATE g1 C2 NOT MEASURED"),
+        "{out}"
+    );
 }
 
 #[test]
@@ -57,7 +65,16 @@ fn json_is_an_array_with_null_reason_on_pass() {
     assert_eq!(status, Some(1));
     let v: serde_json::Value = serde_json::from_str(&out).unwrap();
     assert_eq!(v[0]["reason"], serde_json::Value::Null);
-    assert!(v[1]["reason"].as_str().unwrap().starts_with("no contract;"));
+    assert_eq!(v[1]["rule"], "C2");
+    assert_eq!(v[1]["result"], "not_measured");
+    assert!(v[2]["reason"].as_str().unwrap().starts_with("no contract;"));
+}
+
+#[test]
+fn a_passing_gate_is_never_a_pass_because_c2_is_unmeasured() {
+    let (status, out, _) = comply(OK_GATE, &["g1"]);
+    assert_eq!(status, Some(2), "{out}");
+    assert!(!out.contains("C2 PASS"), "{out}");
 }
 
 #[test]
