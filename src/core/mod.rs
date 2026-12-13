@@ -163,6 +163,8 @@ mod scoring_b;
 #[cfg(test)]
 mod tests_compliance;
 #[cfg(test)]
+mod tests_find_walker;
+#[cfg(test)]
 mod tests_kani_proofs;
 #[cfg(test)]
 mod tests_policy_boundary;
