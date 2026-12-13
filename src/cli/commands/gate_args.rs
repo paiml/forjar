@@ -14,6 +14,21 @@ pub enum GateCmd {
     /// MEASURED until a generator is named (forjar#2103). A run with an unmeasured
     /// row and no failure exits 2; a failed row exits 1 and outranks it.
     Comply(ComplyArgs),
+    /// Score one gate 0 to 100 as JSON; exits 0 for any score (a score never blocks)
+    ///
+    /// Only the gate's own inputs are scored, and none is measured yet, so the
+    /// score is 0 with every input listed under `not_measured`.
+    Score(GateScoreArgs),
+}
+
+/// Flags for `forjar gate score`.
+#[derive(Args, Debug)]
+pub struct GateScoreArgs {
+    /// The gate to score
+    pub gate: Option<String>,
+    /// Path to forjar.yaml
+    #[arg(short, long, default_value = "forjar.yaml")]
+    pub file: PathBuf,
 }
 
 /// Flags for `forjar gate comply`.

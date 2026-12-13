@@ -6,7 +6,9 @@ use super::commands::GateCmd;
 use crate::core::error::ForjarError;
 use crate::core::gate_comply::{report, report_exit_code, Outcome, Row};
 use crate::core::gate_proof::Bundle;
+use crate::core::gate_score::{self, GateInputs};
 use crate::core::gate_token::{check_signed, Claims, Expect};
+use crate::core::types::ResourceType;
 use std::path::Path;
 
 pub(crate) fn dispatch_gate(cmd: GateCmd) -> Result<(), ForjarError> {
@@ -19,7 +21,36 @@ pub(crate) fn dispatch_gate(cmd: GateCmd) -> Result<(), ForjarError> {
             &a.git_ref,
         ),
         GateCmd::Comply(a) => comply(a.gate.as_deref(), a.all, &a.file, a.json),
+        GateCmd::Score(a) => score(a.gate.as_deref(), &a.file),
     }
+}
+
+/// `forjar gate score <gate>`: print the gate's score as JSON and exit 0, whatever
+/// the score. No input source is wired to the CLI yet, so every input is
+/// unmeasured and the score is 0. Asking for no gate, or a name that is not a
+/// gate, is an error.
+fn score(gate: Option<&str>, file: &Path) -> Result<(), ForjarError> {
+    let id = gate.ok_or_else(|| ForjarError::validation("name a gate to score"))?;
+    let config = crate::core::parser::parse_config_file(file).map_err(ForjarError::validation)?;
+    if !config
+        .resources
+        .get(id)
+        .is_some_and(|r| r.resource_type == ResourceType::Gate)
+    {
+        return Err(ForjarError::validation(format!("no gate named '{id}'")));
+    }
+    let unmeasured = GateInputs {
+        mutation_kill: None,
+        falsifier_strength: None,
+        flake_credit: None,
+        unmeasured_credit: None,
+        run_time_credit: None,
+    };
+    let mut json = serde_json::to_value(gate_score::score(&unmeasured))
+        .map_err(|e| ForjarError::other(format!("cannot encode score for {id}: {e}")))?;
+    json["gate"] = serde_json::Value::from(id);
+    println!("{json}");
+    Ok(())
 }
 
 /// `forjar gate comply`: print the C1 and C2 rows and exit with the report's code.
