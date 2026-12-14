@@ -70,16 +70,16 @@ Status: spec, nothing built. Revision 2, 2026-12-14. Builds on `src/core/types/i
 | PR | Scope | Writes AWS | Ticket |
 |---|---|---|---|
 | 1 | `AwsTarget` fields; iam_role validator (accept and refuse table); parser refusal kept | no | #2122 |
-| 2 | Overwrite guard in `machine_b.rs`; exit-code protocol; `adopt_overwrite`; `aws_account`/`aws_region` in details; fake checks | no | new |
-| 3 | iam_role `state_query` and `check` (normaliser, paginated reads) | no | new |
-| 4 | iam_role apply, create path; parser accepts `iam_role` | yes | new |
-| 5 | iam_role apply, update path (description, session, trust, tags, policies); unmanaged refusals | yes | new |
-| 6 | codebuild types: fields, validation (env, deploy rights, gate rule, groups); `ALL` 39; dispatch test iterates `ALL`; parser refuses both | no | new |
-| 7 | `cb_buildspec` content in `hash_desired_state` | no | new |
-| 8 | codebuild_project `state_query` and `check`, field by field | no | new |
-| 9 | codebuild_project apply; parser accepts `codebuild_project` | yes | new |
-| 10 | codebuild_webhook `state_query` and `check` | no | new |
-| 11 | codebuild_webhook apply; parser accepts `codebuild_webhook`; restriction-order test | yes | new |
+| 2 | Overwrite guard in `machine_b.rs`; exit-code protocol; `adopt_overwrite`; `aws_account`/`aws_region` in details; fake checks | no | #2129 |
+| 3 | iam_role `state_query` and `check` (normaliser, paginated reads) | no | #2130 |
+| 4 | iam_role apply, create path; parser accepts `iam_role` | yes | #2131 |
+| 5 | iam_role apply, update path (description, session, trust, tags, policies); unmanaged refusals | yes | #2132 |
+| 6 | codebuild types: fields, validation (env, deploy rights, gate rule, groups); `ALL` 39; dispatch test iterates `ALL`; parser refuses both | no | #2133 |
+| 7 | `cb_buildspec` content in `hash_desired_state` | no | #2134 |
+| 8 | codebuild_project `state_query` and `check`, field by field | no | #2135 |
+| 9 | codebuild_project apply; parser accepts `codebuild_project` | yes | #2136 |
+| 10 | codebuild_webhook `state_query` and `check` | no | #2137 |
+| 11 | codebuild_webhook apply; parser accepts `codebuild_webhook`; restriction-order test | yes | #2138 |
 | 12 | `examples/codebuild-gate`: gate role, project, webhook and deploy restriction; fake-backed plan (no changes) and second apply (zero writes); `make dogfood` | fake | #2127 |
 
 PR 2 merges before PR 4, the first AWS write. Each PR's tests are written first and fail first.
