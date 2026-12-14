@@ -79,7 +79,7 @@ for s in "Step 0" "Step 1" "Step 2" "Step 3" "Step 4" "Step 5" "Step 6" "Step 7"
   n=$(section "### Port order" | grep -c -E "^\| $s \|"); [ "$n" -eq 1 ] || bad "port order row $s found $n times"
 done
 for row in \
-  '| Step 0 | Empty crates, `VENDORED.md`, token-pattern test, dependency-direction test | Spec and verifier PRs merged (section 13.2) |' \
+  '| Step 0 | Empty crates, `VENDORED.md`, token-pattern test, dependency-direction test | Verifier PRs required by section 13.2 merged |' \
   '| Step 1 | Core | Step 0 and a review verdict on the spec |' '| Step 2 | Batch | Step 1 |' '| Step 3 | Metrics | Step 0 |' \
   '| Step 4 | Daemon and CLI, in dependency order | Steps 1 to 3, and the matching forjar-agent PR for each dedup row |' \
   '| Step 5 | Web view and its end-to-end tests | Step 4 |' '| Step 6 | Manifests, verb files, small neutral fixtures | The code they serve |' \
@@ -89,7 +89,7 @@ for row in \
 once "## Appendix A: per-file table" "- Row count: not checked (no row list was available to this change)."
 # Step 0 "Waits for" cell: the section 13.2 PRs, not the old section 3.5 reference.
 a00=$(section "### Port order" | awk -F'|' '/^\| Step 0 \|/ { c = $4; gsub(/^ +| +$/, "", c); print c }')
-[ "$a00" = "Spec and verifier PRs merged (section 13.2)" ] || bad "Step 0 'Waits for' is '$a00'"
+[ "$a00" = "Verifier PRs required by section 13.2 merged" ] || bad "Step 0 'Waits for' is '$a00'"
 
 [ "$fail" -eq 0 ] && echo "OK: $f"
 exit "$fail"

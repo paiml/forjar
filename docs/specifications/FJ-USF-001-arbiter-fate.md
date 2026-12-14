@@ -57,7 +57,7 @@ Steps follow the sized PR series in section 5.2, in order. Each step waits for i
 
 | Step | Content | Waits for |
 |---|---|---|
-| Step 0 | Empty crates, `VENDORED.md`, token-pattern test, dependency-direction test | Spec and verifier PRs merged (section 13.2) |
+| Step 0 | Empty crates, `VENDORED.md`, token-pattern test, dependency-direction test | Verifier PRs required by section 13.2 merged |
 | Step 1 | Core | Step 0 and a review verdict on the spec |
 | Step 2 | Batch | Step 1 |
 | Step 3 | Metrics | Step 0 |
