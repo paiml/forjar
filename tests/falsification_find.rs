@@ -159,6 +159,8 @@ fn f06_walker_keeps_browser_named_source_paths_and_excludes_profiles() {
         "vendor/firefox/lib.rs",
         "crates/google-chrome/Cargo.toml",
         "src/http/cookies/mod.rs",
+        "src/network/cookies/mod.rs",
+        "src/default/cookies/mod.rs",
     ];
     for rel in kept_sources {
         touch(root, rel, b"// source\n");
@@ -177,7 +179,9 @@ fn f06_walker_keeps_browser_named_source_paths_and_excludes_profiles() {
         "backup/Login Data",
         "backup/key4.db",
         "backup/logins.json",
-        "backup/Default/Cookies",
+        "backup/Default/Network/Cookies",
+        "backup/Profile 1/Cookies",
+        "backup/chromium/Default/Cookies",
     ];
     for rel in excluded_profiles {
         touch(root, rel, b"secret");

@@ -45,6 +45,8 @@ const SECRET_DIR_SEQS: &[&[&str]] = &[
     &["Firefox", "Profiles"],
     &["Chromium", "User Data"],
     &["Google", "Chrome", "User Data"],
+    &["chromium", "Default", "Cookies"],
+    &["google-chrome", "Default", "Cookies"],
 ];
 
 /// File names excluded exactly. Lowercase: the file name is lowercased first.
@@ -93,7 +95,7 @@ pub fn is_excluded_secret_path(path: &Path) -> bool {
         .iter()
         .any(|seq| parts.windows(seq.len()).any(|w| seq_matches(seq, w)));
     let in_credential_pair = parts.windows(2).any(|w| credential_pair(&w[0], &w[1]));
-    if in_secret_dir || in_secret_seq || in_credential_pair {
+    if in_secret_dir || in_secret_seq || in_credential_pair || in_chromium_cookies(&parts) {
         return true;
     }
     // A trailing `..` or `.` names no file, so the name and extension come
@@ -154,18 +156,35 @@ fn credential_pair(a: &str, b: &str) -> bool {
                 || bl.contains("auth")
                 || bl.contains("cred")
                 || bl.contains("token")))
-        || (is_chromium_profile_dir(a) && bl == "cookies")
 }
 
-/// True when `name` is a Chromium-family profile or cookie subdirectory.
+/// True when `parts` contains a Chromium-family `Cookies` file inside a profile
+/// directory (`<profile>/Network/Cookies`, or `<named_profile>/Cookies` for
+/// unambiguous profile directory names excluding bare `Default`).
+fn in_chromium_cookies(parts: &[std::borrow::Cow<'_, str>]) -> bool {
+    parts.windows(3).any(|w| {
+        is_chromium_profile_dir(&w[0])
+            && w[1].eq_ignore_ascii_case("network")
+            && w[2].eq_ignore_ascii_case("cookies")
+    }) || parts
+        .windows(2)
+        .any(|w| is_unambiguous_chromium_profile_dir(&w[0]) && w[1].eq_ignore_ascii_case("cookies"))
+}
+
+/// True when `name` is a Chromium-family profile directory (`Default`,
+/// `Guest Profile`, `System Profile`, or `Profile <digits>`).
 fn is_chromium_profile_dir(name: &str) -> bool {
+    name.eq_ignore_ascii_case("default") || is_unambiguous_chromium_profile_dir(name)
+}
+
+/// True when `name` is an unambiguous Chromium-family profile directory
+/// (`Guest Profile`, `System Profile`, or `Profile <digits>`).
+fn is_unambiguous_chromium_profile_dir(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
-    matches!(
-        lower.as_str(),
-        "default" | "network" | "guest profile" | "system profile"
-    ) || lower
-        .strip_prefix("profile ")
-        .is_some_and(|rest| !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit()))
+    matches!(lower.as_str(), "guest profile" | "system profile")
+        || lower
+            .strip_prefix("profile ")
+            .is_some_and(|rest| !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit()))
 }
 
 #[cfg(test)]
@@ -235,8 +254,12 @@ mod tests {
             "/mnt/backup/profile/key4.db",
             "/mnt/backup/profile/logins.json",
             "/mnt/backup/profile/Login Data",
-            "/mnt/backup/profile/Default/Cookies",
+            "/mnt/backup/chromium/Default/Cookies",
+            "/mnt/backup/google-chrome/Default/Cookies",
+            "/mnt/backup/profile/Default/Network/Cookies",
+            "/mnt/backup/profile/Profile 1/Cookies",
             "/mnt/backup/profile/Profile 1/Network/Cookies",
+            "/mnt/backup/profile/Guest Profile/Cookies",
         ];
         for p in secret {
             assert!(
@@ -283,6 +306,12 @@ mod tests {
             "crates/google-chrome/src/lib.rs",
             "/home/u/src/http/cookies/mod.rs",
             "/home/u/src/http/cookies",
+            "src/network/cookies/mod.rs",
+            "src/network/cookies",
+            "/home/u/src/network/cookies/mod.rs",
+            "src/default/cookies/mod.rs",
+            "src/default/cookies",
+            "/home/u/src/default/cookies/mod.rs",
             "/home/u/src/chromium/cookies.rs",
             "/home/u/src/firefox.rs",
             "/home/u/config/chromium/build.toml",
