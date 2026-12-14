@@ -273,7 +273,6 @@ impl Selectors<'_> {
             || self.group.is_some()
             || self.subset.is_some()
             || self.resource_filter.is_some()
-            || !self.goals.is_empty()
     }
 
     /// The positive selectors as the operator typed them, for an error that
@@ -431,3 +430,7 @@ fn report_cut_edges(out: &Selection, dropped: &Dropped) {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "closure_tests.rs"]
+mod tests;
