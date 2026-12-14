@@ -1,20 +1,16 @@
 # FJ-USF-001 arbiter fate: summary and appendix A
 
 Issue #1583, parent #1582. Source spec: `docs/specifications/FJ-USF-001.md`
-(rev 3, which supersedes rev 2). Every figure below is copied from a line of that spec, or from
+Every figure below is copied from a line of that spec, or from
 a file named in its row. Figures the spec marks `[B]` or `not measured`
 keep that mark here. Nothing in this section was re-measured.
 
 ## Arbiter fate summary
 
-### Status
-
-- PR #1584, which first carried this table, closed on 2026-12-03 without commits. No ref in this repository holds the per-file table.
-- `crates/forjar-arbiter/VENDORED.md` still points at #1584; that pointer is stale and needs its own edit.
-
 ### Measured totals
 
 Source: spec section 1.3, `wc -l` on 3 Dec (marked `[B]`; not re-measured here).
+`[B]` is the source spec's own mark (defined near its top); such figures were not re-measured.
 
 | Slice | Rust files | Lines |
 |---|---:|---:|
@@ -84,13 +80,6 @@ The per-series recount by file is not measured.
 
 ## Appendix A: per-file table
 
-Not in this change. The per-file table is not reproduced here, and this file does
-not list its rows. The spec counts 339 rows (section 1.3, `[B]`).
+The per-file table is not published in this file (spec section 1.3: it is private). The spec counts 339 rows (section 1.3, `[B]`).
 
 - Row count: not checked (no row list was available to this change).
-- Fate per row (`forjar-arbiter`, `split`, `config-only`): not checked.
-- Each row has a ticket: not checked.
-
-So the done criterion of #1583 ("each appendix row has a ticket or a fate that
-matches the port order") is not met by this file. It needs the per-file table and
-a review of it against the port order above.

@@ -40,8 +40,14 @@ whole() {
     END { exit !ok }' "$f"
 }
 
+# once SECTION LINE: LINE is a whole line of SECTION and occurs exactly once in it.
+once() {
+  local n; n=$(section "$1" | grep -c -F -x -- "$2")
+  [ "$n" -eq 1 ] || bad "'$2' occurs $n times in $1, want 1"
+}
+
 for h in "## Arbiter fate summary" "### Measured totals" "### Licence" \
-         "### Port order" "## Appendix A: per-file table"; do
+         "### Move rule" "### Port order" "## Appendix A: per-file table"; do
   grep -q -x -F -- "$h" "$f" || bad "missing heading: $h"
 done
 
@@ -80,17 +86,52 @@ whole "87 Rust files are over 500 lines" || bad "over-500 sentence missing"
 whole "(76,838 lines)" || bad "over-500 line total missing"
 whole "467 listed" || bad "port-table count 467 missing"
 whole "The spec counts 339 rows" || bad "row count sentence (339) missing"
+whole "Test files are 91 (35,817 lines)" || bad "test-file count sentence changed"
+whole "64 of those (30,524 lines" || bad "fixture count sentence changed"
+whole "section 1.3 (463)" || bad "file count (463) sentence changed"
 
 # Licence: forjar side stated, arbiter side marked as not checked.
 lic=$(section "### Licence")
 printf '%s\n' "$lic" | grep -q -F -- "MIT OR Apache-2.0" || bad "licence text missing from Licence section"
 printf '%s\n' "$lic" | grep -q -F -- "Arbiter source: not checked." || bad "arbiter licence not marked unchecked"
+printf '%s\n' "$lic" | grep -q -F -- 'Forjar side: `Cargo.toml` line 25 and `crates/forjar-arbiter/Cargo.toml` line 5' || bad "licence line numbers changed"
+
+# Move rule: every line of the six items, each exactly once in the section.
+for line in \
+  '1. Every arbiter crate moves to forjar. The engine is public. Site configuration' \
+  '   is not moved.' \
+  '2. Layout (5.1): `forjar-arbiter-core`, `forjar-arbiter-batch`,' \
+  '   `forjar-arbiter-metrics`, `forjar-arbiter` (daemon and CLI, split under 500' \
+  '   lines), `forjar-arbiter-web`.' \
+  '3. Dependency direction: `forjar-arbiter*` may depend on `forjar-agent`, never the' \
+  '   reverse (5.1). Spec says a `cargo metadata` test asserts this. Not checked here:' \
+  '   no such test exists in this tree.' \
+  '4. Fixtures with internal names are replaced by neutral ones written by hand in the' \
+  '   PR that moves each test (5.3). Fixtures with internal names never move.' \
+  '5. Each file over 500 lines is split in the PR that moves it (5.2).' \
+  '6. Verified-move PRs of up to 1,500 lines are allowed for the arbiter port only (5.2).'
+do once "### Move rule" "$line"; done
 
 # Port order: one row per series, A00 to A07.
 for s in A00 A01 A02 A03 A04 A05 A06 A07; do
   n=$(section "### Port order" | grep -c -E "^\| $s \|")
   [ "$n" -eq 1 ] || bad "port order row $s found $n times"
 done
+
+# Port order: each of the eight rows is the doc's whole line, exactly once.
+for row in \
+  '| A00 | Empty crates, `VENDORED.md`, token-pattern test, dependency-direction test | Track V complete (section 13.2) |' \
+  '| A01 | Core | A00 and a review verdict on the spec |' \
+  '| A02 | Batch | A01 |' \
+  '| A03 | Metrics | A00 |' \
+  '| A04 | Daemon and CLI, in dependency order | A01 to A03, and the matching forjar-agent PR for each dedup row |' \
+  '| A05 | Web view and its end-to-end tests | A04 |' \
+  '| A06 | Manifests, verb files, small neutral fixtures | The code they serve |' \
+  '| A07 | Shadow and cutover, handled separately | All of the above |'
+do once "### Port order" "$row"; done
+
+# Appendix A: the row-count line is kept exactly.
+once "## Appendix A: per-file table" "- Row count: not checked (no row list was available to this change)."
 
 # A00 "Waits for" cell: Track V complete, not the old section 3.5 reference.
 a00=$(section "### Port order" | awk -F'|' '/^\| A00 \|/ { c = $4; gsub(/^ +| +$/, "", c); print c }')
