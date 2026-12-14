@@ -194,6 +194,98 @@ fn each_flag_lands_in_its_own_field() {
     );
 }
 
+// ---- #894: `forjar pool reconcile` (one decide() per tick over a snapshot) ----
+
+use super::pool::run_reconcile;
+
+fn reconcile_one(max_hosts: u32, json: &str) -> Result<String, crate::core::error::ForjarError> {
+    let mut out = Vec::new();
+    run_reconcile(max_hosts, json.as_bytes(), &mut out)?;
+    Ok(String::from_utf8(out).unwrap())
+}
+
+const IDLE_POOL: &str = r#"{"hosts":1,"idle_seats":1,"busy_seats":0,"queued_eligible":0,"oldest_queued_secs":null,"quiet_secs":0,"oldest_host_age_secs":60}"#;
+
+#[test]
+fn reconcile_holds_when_nothing_is_due() {
+    assert_eq!(
+        reconcile_one(2, IDLE_POOL).unwrap(),
+        "{\"action\":\"hold\"}\n"
+    );
+}
+
+#[test]
+fn reconcile_scales_up_on_an_aged_queued_job() {
+    let json = r#"{"hosts":0,"idle_seats":0,"busy_seats":0,"queued_eligible":1,"oldest_queued_secs":301,"quiet_secs":0,"oldest_host_age_secs":0}"#;
+    assert_eq!(
+        reconcile_one(2, json).unwrap(),
+        "{\"action\":\"scale_up\"}\n"
+    );
+}
+
+#[test]
+fn reconcile_scales_to_zero_after_ten_quiet_minutes() {
+    let json = r#"{"hosts":1,"idle_seats":1,"busy_seats":0,"queued_eligible":0,"oldest_queued_secs":null,"quiet_secs":600,"oldest_host_age_secs":60}"#;
+    assert_eq!(
+        reconcile_one(2, json).unwrap(),
+        "{\"action\":\"scale_to_zero\"}\n"
+    );
+}
+
+#[test]
+fn reconcile_at_max_hosts_holds_instead_of_scaling_up() {
+    let json = r#"{"hosts":2,"idle_seats":0,"busy_seats":2,"queued_eligible":9,"oldest_queued_secs":999,"quiet_secs":0,"oldest_host_age_secs":60}"#;
+    assert_eq!(reconcile_one(2, json).unwrap(), "{\"action\":\"hold\"}\n");
+}
+
+#[test]
+fn reconcile_malformed_snapshot_is_validation() {
+    let e = reconcile_one(2, "{not json").unwrap_err();
+    assert_eq!(e.class(), ErrorClass::Validation);
+}
+
+#[test]
+fn reconcile_failing_reader_returns_a_named_error() {
+    let e = run_reconcile(2, BadReader, Vec::new()).unwrap_err();
+    assert!(
+        e.message().contains("cannot read snapshot") && e.message().contains("disk gone"),
+        "{e}"
+    );
+}
+
+#[test]
+fn reconcile_failing_writer_returns_a_named_error() {
+    let e = run_reconcile(2, IDLE_POOL.as_bytes(), BadWriter).unwrap_err();
+    assert!(
+        e.message().contains("cannot write") && e.message().contains("pipe shut"),
+        "{e}"
+    );
+}
+
+#[test]
+fn pool_reconcile_parses_max_hosts() {
+    let cmd = std::thread::Builder::new()
+        .stack_size(16 * 1024 * 1024)
+        .spawn(|| {
+            <PoolCli as clap::Parser>::try_parse_from([
+                "forjar",
+                "pool",
+                "reconcile",
+                "--max-hosts",
+                "7",
+            ])
+            .expect("clap parse")
+            .cmd
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+    match cmd {
+        Commands::Pool(PoolCmd::Reconcile(a)) => assert_eq!(a.max_hosts, 7),
+        other => panic!("not pool reconcile: {other:?}"),
+    }
+}
+
 // ---- #1906: flag mapping, clamp and idle flag through the reader/writer entry ----
 
 /// Plan `json` under the caps parsed from `flags` (the real clap path) and return the printed actions.

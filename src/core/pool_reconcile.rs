@@ -2,7 +2,8 @@
 //! snapshot to one scale action. No I/O; the timer-driven caller applies it.
 
 /// Observed pool state at one reconcile tick. All ages are seconds.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct PoolSnapshot {
     pub hosts: u32,
     pub idle_seats: u32,
@@ -26,7 +27,8 @@ pub const SCALE_UP_AGE_SECS: u64 = 5 * 60;
 pub const SCALE_DOWN_QUIET_SECS: u64 = 10 * 60;
 pub const HARD_TTL_SECS: u64 = 12 * 3600;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum PoolAction {
     Hold,
     ScaleUp,

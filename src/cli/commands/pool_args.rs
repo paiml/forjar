@@ -9,6 +9,16 @@ use clap::{Args, Subcommand};
 pub enum PoolCmd {
     /// Plan pool actions from a snapshot JSON on stdin; one JSON action per line on stdout
     Plan(PoolPlanArgs),
+    /// Decide one scale action from a pool snapshot JSON on stdin; one JSON action on stdout
+    Reconcile(PoolReconcileArgs),
+}
+
+/// Flags for `forjar pool reconcile`.
+#[derive(Args, Debug)]
+pub struct PoolReconcileArgs {
+    /// Host cap: no scale-up at or above this many hosts
+    #[arg(long)]
+    pub max_hosts: u32,
 }
 
 /// Flags for `forjar pool plan`.
