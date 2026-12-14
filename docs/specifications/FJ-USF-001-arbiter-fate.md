@@ -2,15 +2,14 @@
 
 Issue #1583, parent #1582. Source spec: `docs/specifications/FJ-USF-001.md`
 Every figure below is copied from a line of that spec, or from
-a file named in its row. Figures the spec marks `[B]` or `not measured`
+a file named in its row. Figures the spec marks `not measured`
 keep that mark here. Nothing in this section was re-measured.
 
 ## Arbiter fate summary
 
 ### Measured totals
 
-Source: spec section 1.3, `wc -l` on 3 Dec (marked `[B]`; not re-measured here).
-`[B]` is the source spec's own mark (defined near its top); such figures were not re-measured.
+Source: spec section 1.3, line counts from 3 Dec; not re-measured here.
 
 | Slice | Rust files | Lines |
 |---|---:|---:|
@@ -33,7 +32,7 @@ upper bound) name fixtures that use internal names.
 
 - Forjar side: `Cargo.toml` line 25 and `crates/forjar-arbiter/Cargo.toml` line 5
   on `main` both read `MIT OR Apache-2.0`. This is the only licence check made here.
-- Arbiter source: not checked. Its licence (spec 1.3, marked `[B]`) is not re-measured.
+- Arbiter source: not checked. Its licence (spec 1.3) is not re-measured.
 
 ### Move rule
 
@@ -54,32 +53,32 @@ Taken from the spec's move decisions and sections 5.1 and 5.3.
 
 ### Port order
 
-From section 5.2. Each series waits for its gate.
+Steps follow the sized PR series in section 5.2, in order. Each step waits for its gate.
 
-| Series | Content | Waits for |
+| Step | Content | Waits for |
 |---|---|---|
-| A00 | Empty crates, `VENDORED.md`, token-pattern test, dependency-direction test | Track V complete (section 13.2) |
-| A01 | Core | A00 and a review verdict on the spec |
-| A02 | Batch | A01 |
-| A03 | Metrics | A00 |
-| A04 | Daemon and CLI, in dependency order | A01 to A03, and the matching forjar-agent PR for each dedup row |
-| A05 | Web view and its end-to-end tests | A04 |
-| A06 | Manifests, verb files, small neutral fixtures | The code they serve |
-| A07 | Shadow and cutover, handled separately | All of the above |
+| Step 0 | Empty crates, `VENDORED.md`, token-pattern test, dependency-direction test | Spec and verifier PRs merged (section 13.2) |
+| Step 1 | Core | Step 0 and a review verdict on the spec |
+| Step 2 | Batch | Step 1 |
+| Step 3 | Metrics | Step 0 |
+| Step 4 | Daemon and CLI, in dependency order | Steps 1 to 3, and the matching forjar-agent PR for each dedup row |
+| Step 5 | Web view and its end-to-end tests | Step 4 |
+| Step 6 | Manifests, verb files, small neutral fixtures | The code they serve |
+| Step 7 | Shadow and cutover, handled separately | All of the above |
 
 PR counts (file-rounded at 400 lines): 467 listed, floor 307 by lines. The port-table
 total (467) differs from the file count in section 1.3 (463); this summary does not
 reconcile the two. With 1,500-line verified moves the floor is 82 (122,626 / 1,500).
-The per-series recount by file is not measured.
+The per-step recount by file is not measured.
 
 ### Not checked
 
 - Per-file lines and the 76,838-line over-500 sum (quoted from the spec, not re-summed).
 - Arbiter line coverage (spec: not measured, section 1.3).
-- Elapsed time and merge rate per series (spec: not measured, section 5.2).
+- Elapsed time and merge rate per step (spec: not measured, section 5.2).
 
 ## Appendix A: per-file table
 
-The per-file table is not published in this file (spec section 1.3: it is private). The spec counts 339 rows (section 1.3, `[B]`).
+The per-file table is not published in this file. The spec counts 339 rows (section 1.3; not re-measured here).
 
 - Row count: not checked (no row list was available to this change).

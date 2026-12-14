@@ -74,22 +74,22 @@ for line in \
   '5. Each file over 500 lines is split in the PR that moves it (5.2).' \
   '6. Verified-move PRs of up to 1,500 lines are allowed for the arbiter port only (5.2).'; do once "### Move rule" "$line"; done
 
-# Port order: one row per series A00 to A07, and each row is the doc's whole line, exactly once.
-for s in A00 A01 A02 A03 A04 A05 A06 A07; do
+# Port order: one row per step 0 to 7, and each row is the doc's whole line, exactly once.
+for s in "Step 0" "Step 1" "Step 2" "Step 3" "Step 4" "Step 5" "Step 6" "Step 7"; do
   n=$(section "### Port order" | grep -c -E "^\| $s \|"); [ "$n" -eq 1 ] || bad "port order row $s found $n times"
 done
 for row in \
-  '| A00 | Empty crates, `VENDORED.md`, token-pattern test, dependency-direction test | Track V complete (section 13.2) |' \
-  '| A01 | Core | A00 and a review verdict on the spec |' '| A02 | Batch | A01 |' '| A03 | Metrics | A00 |' \
-  '| A04 | Daemon and CLI, in dependency order | A01 to A03, and the matching forjar-agent PR for each dedup row |' \
-  '| A05 | Web view and its end-to-end tests | A04 |' '| A06 | Manifests, verb files, small neutral fixtures | The code they serve |' \
-  '| A07 | Shadow and cutover, handled separately | All of the above |'; do once "### Port order" "$row"; done
+  '| Step 0 | Empty crates, `VENDORED.md`, token-pattern test, dependency-direction test | Spec and verifier PRs merged (section 13.2) |' \
+  '| Step 1 | Core | Step 0 and a review verdict on the spec |' '| Step 2 | Batch | Step 1 |' '| Step 3 | Metrics | Step 0 |' \
+  '| Step 4 | Daemon and CLI, in dependency order | Steps 1 to 3, and the matching forjar-agent PR for each dedup row |' \
+  '| Step 5 | Web view and its end-to-end tests | Step 4 |' '| Step 6 | Manifests, verb files, small neutral fixtures | The code they serve |' \
+  '| Step 7 | Shadow and cutover, handled separately | All of the above |'; do once "### Port order" "$row"; done
 
 # Appendix A: the row-count line is kept exactly.
 once "## Appendix A: per-file table" "- Row count: not checked (no row list was available to this change)."
-# A00 "Waits for" cell: Track V complete, not the old section 3.5 reference.
-a00=$(section "### Port order" | awk -F'|' '/^\| A00 \|/ { c = $4; gsub(/^ +| +$/, "", c); print c }')
-[ "$a00" = "Track V complete (section 13.2)" ] || bad "A00 'Waits for' is '$a00'"
+# Step 0 "Waits for" cell: the section 13.2 PRs, not the old section 3.5 reference.
+a00=$(section "### Port order" | awk -F'|' '/^\| Step 0 \|/ { c = $4; gsub(/^ +| +$/, "", c); print c }')
+[ "$a00" = "Spec and verifier PRs merged (section 13.2)" ] || bad "Step 0 'Waits for' is '$a00'"
 
 [ "$fail" -eq 0 ] && echo "OK: $f"
 exit "$fail"
