@@ -11,10 +11,10 @@
 //!   SHA256SUMS and per-asset sidecars`, `Upload to GitHub Release`) except
 //!   `name:`, compared as parsed YAML: a step with an extra key such as `if:`,
 //!   `shell:`, `env:` or `continue-on-error:`, or a changed value, fails;
-//! - the relative order of the pinned steps in `checksums`: `Generate SHA256SUMS
-//!   and per-asset sidecars` must come before `Upload to GitHub Release`, so
-//!   the upload never runs before the sidecars exist. Other steps may sit
-//!   between them. `Package binaries` is alone among the pinned steps of
+//! - the adjacent order of the pinned steps in `checksums`: `Generate SHA256SUMS
+//!   and per-asset sidecars` must immediately precede `Upload to GitHub Release`
+//!   with zero intervening steps, so nothing can modify or drop the sidecars
+//!   before upload. `Package binaries` is alone among the pinned steps of
 //!   `build-binaries`, so it has no pinned order;
 //! - no workflow-level `defaults:`.
 //!
@@ -163,8 +163,8 @@ fn check_step(wf: &Value, job: &str, step: &str, pinned: &Value) -> Result<(), S
     }
 }
 
-/// Refuses unless the named steps of `job` appear in `order`, in that relative
-/// order (other steps may sit between them).
+/// Refuses unless the named steps of `job` appear in `order` as adjacent steps
+/// with zero intervening steps.
 fn check_order(wf: &Value, job: &str, order: &[&str]) -> Result<(), String> {
     let steps = job_node(wf, job)?["steps"]
         .as_sequence()
@@ -177,13 +177,20 @@ fn check_order(wf: &Value, job: &str, order: &[&str]) -> Result<(), String> {
             .ok_or_else(|| format!("job '{job}' has no step named '{name}'"))?;
         positions.push(at);
     }
-    if positions.windows(2).all(|w| w[0] < w[1]) {
-        Ok(())
-    } else {
-        Err(format!(
+    if !positions.windows(2).all(|w| w[0] < w[1]) {
+        return Err(format!(
             "steps {order:?} in job '{job}' are out of order (positions {positions:?})"
-        ))
+        ));
     }
+    if !positions
+        .windows(2)
+        .all(|w| w[0].checked_add(1) == Some(w[1]))
+    {
+        return Err(format!(
+            "steps {order:?} in job '{job}' must be adjacent with no intervening steps (positions {positions:?})"
+        ));
+    }
+    Ok(())
 }
 
 /// Returns Err naming the first pinned field that no longer matches.
@@ -476,4 +483,22 @@ fn f14_archive_contract_fails_when_upload_runs_before_digest() {
     );
     let err = refusal_of(&text, &mutated, "F14 upload moved above digest");
     assert!(err.contains("order"), "unexpected failure: {err}");
+}
+
+#[test]
+fn f15_archive_contract_fails_when_step_sits_between_digest_and_upload() {
+    // An intervening step between digest generation and upload could modify or
+    // delete the generated .sha256 sidecars before they are uploaded.
+    let text = release_yml();
+    let mutated = mutate(
+        &text,
+        "      - name: Upload to GitHub Release\n",
+        "      - name: Rewrite sidecars\n        working-directory: /tmp/release-assets\n        run: rm -f *.tar.gz.sha256\n\n      - name: Upload to GitHub Release\n",
+    );
+    let err = refusal_of(
+        &text,
+        &mutated,
+        "F15 intervening step between digest and upload",
+    );
+    assert!(err.contains("adjacent"), "unexpected failure: {err}");
 }
