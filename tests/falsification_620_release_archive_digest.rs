@@ -11,6 +11,11 @@
 //!   SHA256SUMS and per-asset sidecars`, `Upload to GitHub Release`) except
 //!   `name:`, compared as parsed YAML: a step with an extra key such as `if:`,
 //!   `shell:`, `env:` or `continue-on-error:`, or a changed value, fails;
+//! - the relative order of the pinned steps in `checksums`: `Generate SHA256SUMS
+//!   and per-asset sidecars` must come before `Upload to GitHub Release`, so
+//!   the upload never runs before the sidecars exist. Other steps may sit
+//!   between them. `Package binaries` is alone among the pinned steps of
+//!   `build-binaries`, so it has no pinned order;
 //! - no workflow-level `defaults:`.
 //!
 //! The text of a pinned `run:` block is compared byte for byte, so a comment
@@ -158,6 +163,29 @@ fn check_step(wf: &Value, job: &str, step: &str, pinned: &Value) -> Result<(), S
     }
 }
 
+/// Refuses unless the named steps of `job` appear in `order`, in that relative
+/// order (other steps may sit between them).
+fn check_order(wf: &Value, job: &str, order: &[&str]) -> Result<(), String> {
+    let steps = job_node(wf, job)?["steps"]
+        .as_sequence()
+        .ok_or_else(|| format!("job '{job}' has no steps list"))?;
+    let mut positions = Vec::new();
+    for name in order {
+        let at = steps
+            .iter()
+            .position(|s| s.get("name").and_then(Value::as_str) == Some(name))
+            .ok_or_else(|| format!("job '{job}' has no step named '{name}'"))?;
+        positions.push(at);
+    }
+    if positions.windows(2).all(|w| w[0] < w[1]) {
+        Ok(())
+    } else {
+        Err(format!(
+            "steps {order:?} in job '{job}' are out of order (positions {positions:?})"
+        ))
+    }
+}
+
 /// Returns Err naming the first pinned field that no longer matches.
 fn check_archive_contract(text: &str) -> Result<(), String> {
     let wf: Value = serde_yaml_ng::from_str(text).map_err(|e| format!("parse: {e}"))?;
@@ -170,6 +198,7 @@ fn check_archive_contract(text: &str) -> Result<(), String> {
     check_step(&wf, "build-binaries", PACK_STEP, &pinned_pack_step())?;
     check_step(&wf, "checksums", DIGEST_STEP, &pinned_digest_step())?;
     check_step(&wf, "checksums", UPLOAD_STEP, &pinned_upload_step())?;
+    check_order(&wf, "checksums", &[DIGEST_STEP, UPLOAD_STEP])?;
     Ok(())
 }
 
@@ -412,4 +441,39 @@ fn f13_archive_contract_fails_when_workflow_gets_a_default_shell() {
         "\ndefaults:\n  run:\n    shell: \"true {0}\"\n\njobs:\n",
     );
     refusal_of(&text, &mutated, "F13 workflow-level defaults.run.shell");
+}
+
+// ── F14: the pinned steps of a job must keep their relative order ──────
+
+/// Byte offset of `anchor` in `text`, which must occur exactly once.
+fn position_once(text: &str, anchor: &str) -> usize {
+    assert_eq!(
+        text.matches(anchor).count(),
+        1,
+        "anchor must occur exactly once in release.yml: {anchor:?}"
+    );
+    text.find(anchor).expect("anchor occurs once")
+}
+
+#[test]
+fn f14_archive_contract_fails_when_upload_runs_before_digest() {
+    // Each step keeps its own mapping, so only the order changes: the upload
+    // would run before the .sha256 sidecars exist and publish none.
+    let text = release_yml();
+    let digest = position_once(
+        &text,
+        "      - name: Generate SHA256SUMS and per-asset sidecars\n",
+    );
+    let upload = position_once(&text, "      - name: Upload to GitHub Release\n");
+    let next_job = position_once(&text, "  # ── Generate distribution artifacts");
+    assert!(digest < upload && upload < next_job, "unexpected layout");
+    let mutated = format!(
+        "{}{}{}{}",
+        &text[..digest],
+        &text[upload..next_job],
+        &text[digest..upload],
+        &text[next_job..]
+    );
+    let err = refusal_of(&text, &mutated, "F14 upload moved above digest");
+    assert!(err.contains("order"), "unexpected failure: {err}");
 }
