@@ -161,6 +161,8 @@ fn f06_walker_keeps_browser_named_source_paths_and_excludes_profiles() {
         "src/http/cookies/mod.rs",
         "src/network/cookies/mod.rs",
         "src/default/cookies/mod.rs",
+        "src/profile_1/cookies.rs",
+        "src/guest_profile/cookies.rs",
     ];
     for rel in kept_sources {
         touch(root, rel, b"// source\n");
@@ -170,6 +172,7 @@ fn f06_walker_keeps_browser_named_source_paths_and_excludes_profiles() {
         ".config/chromium/Default/Preferences",
         ".config/google-chrome/Default/Login Data",
         ".config/google-chrome/Default/Network/Cookies",
+        ".config/microsoft-edge/Default/Cookies",
         ".mozilla/firefox/abc.default/key4.db",
         ".mozilla/firefox/abc.default/logins.json",
         ".mozilla/firefox/abc.default/cookies.sqlite",
@@ -182,6 +185,9 @@ fn f06_walker_keeps_browser_named_source_paths_and_excludes_profiles() {
         "backup/Default/Network/Cookies",
         "backup/Profile 1/Cookies",
         "backup/chromium/Default/Cookies",
+        "backup/google-chrome-beta/Default/Cookies",
+        "backup/Brave-Browser/Default/Cookies",
+        "backup/Microsoft Edge/Default/Cookies",
     ];
     for rel in excluded_profiles {
         touch(root, rel, b"secret");
