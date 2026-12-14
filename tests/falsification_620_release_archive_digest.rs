@@ -1,30 +1,11 @@
-//! #620 / #1550: each release target archive holds exactly one `forjar`
-//! binary, and every archive gets a `.sha256` sidecar beside it.
+//! #620 / #1550: each release archive holds one `forjar` binary and a `.sha256` sidecar.
 //!
-//! The packing step lives in `build-binaries` and the sidecar step lives in
-//! `checksums`. The checker parses `release.yml` and pins, against the values
-//! below:
-//! - the `if:` of the two archive jobs (`build-binaries`, `checksums`), which
-//!   must equal the pinned expression, and no `continue-on-error:` or
-//!   `defaults:` on either job;
-//! - every key of the three archive steps (`Package binaries`, `Generate
-//!   SHA256SUMS and per-asset sidecars`, `Upload to GitHub Release`) except
-//!   `name:`, compared as parsed YAML: a step with an extra key such as `if:`,
-//!   `shell:`, `env:` or `continue-on-error:`, or a changed value, fails;
-//! - the adjacent order of the pinned steps in `checksums`: `Generate SHA256SUMS
-//!   and per-asset sidecars` must immediately precede `Upload to GitHub Release`
-//!   with zero intervening steps, so nothing can modify or drop the sidecars
-//!   before upload. `Package binaries` is alone among the pinned steps of
-//!   `build-binaries`, so it has no pinned order;
+//! Parses `.github/workflows/release.yml` and pins:
+//! - `if:` on `build-binaries` and `checksums` (no `continue-on-error:` or `defaults:`);
+//! - every key except `name:` on `Package binaries`, `Generate SHA256SUMS and per-asset sidecars`,
+//!   and `Upload to GitHub Release` (byte-for-byte `run:` blocks);
+//! - adjacent step order in `checksums` (digest immediately precedes upload, zero intervening steps);
 //! - no workflow-level `defaults:`.
-//!
-//! The text of a pinned `run:` block is compared byte for byte, so a comment
-//! inside it fails. A YAML comment outside a `run:` block is not part of the
-//! parsed value and is not compared.
-//!
-//! Not pinned: the other steps of those jobs, the jobs' `env`, `strategy`,
-//! `needs` and `runs-on`, the workflow `env`, and anything the shell does at
-//! run time. Updating a pinned value is the same change as editing the step.
 
 use serde_yaml_ng::Value;
 use std::path::Path;
