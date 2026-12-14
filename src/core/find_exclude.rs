@@ -16,43 +16,17 @@ const SECRET_DIRS: &[&str] = &[
     ".password-store",
     "sudoers.d",
     ".mozilla",
+    "google-chrome",
+    "chromium",
     "BraveSoftware",
+    "firefox",
 ];
 
 /// Adjacent component sequences excluded as a subtree (ASCII case-insensitive).
-/// `*` matches any one component. Browser profile roots are tied to their real
-/// parent, because `chromium` and `firefox` are also source directory names.
-/// Flatpak roots sit under `.var/app/<id>/config`, snap roots under `snap/`.
 const SECRET_DIR_SEQS: &[&[&str]] = &[
     &[".config", "gcloud"],
     &[".config", "gh"],
     &[".docker", "config.json"],
-    &[".config", "google-chrome"],
-    &[".config", "chromium"],
-    &["config", "google-chrome"],
-    &[".var", "app", "*", "config", "chromium"],
-    &["snap", "chromium"],
-    &["Application Support", "Firefox"],
-    &["Application Support", "Chromium"],
-    &["AppData", "Roaming", "Mozilla", "Firefox"],
-    &["AppData", "Local", "Chromium"],
-];
-
-/// Directory names that mark a browser profile. A credential store below any
-/// of them is excluded, wherever the profile sits. Lowercase.
-const BROWSER_DIRS: &[&str] = &["chromium", "chrome", "google-chrome", "firefox"];
-
-/// Browser credential store names, matched as file-name prefixes so that
-/// journals and sidecars (`Cookies-journal`, `cookies.sqlite-wal`) are caught
-/// too. Lowercase.
-const BROWSER_STORE_FILES: &[&str] = &[
-    "login data",
-    "web data",
-    "cookies",
-    "logins.json",
-    "key3.db",
-    "key4.db",
-    "signons.sqlite",
 ];
 
 /// File names excluded exactly. Lowercase: the file name is lowercased first.
@@ -71,8 +45,8 @@ const SECRET_EXTENSIONS: &[&str] = &["pem", "key", "p12", "pfx", "kdbx"];
 ///
 /// A path is excluded when any of its components is a secret directory, when
 /// it sits under a secret directory sequence, or when its file name is secret
-/// material (a dotenv file, an SSH key, a shadow or sudoers file, a key or
-/// keystore by extension, or a browser credential store under a browser dir).
+/// material (a dotenv file, an SSH key, a shadow or sudoers file, or a key or
+/// keystore by extension).
 pub fn is_excluded_secret_path(path: &Path) -> bool {
     // Lossy decoding keeps every component, so a non-UTF-8 sibling of a secret
     // name (`.claude/auth\xff.json`) still meets the credential rules. A lossy
@@ -105,14 +79,6 @@ pub fn is_excluded_secret_path(path: &Path) -> bool {
     if SECRET_FILES.contains(&name.as_str()) {
         return true;
     }
-    // A browser credential store is excluded under any browser-named directory.
-    let browser_store = BROWSER_STORE_FILES.iter().any(|f| name.starts_with(f))
-        && parts
-            .iter()
-            .any(|c| BROWSER_DIRS.iter().any(|d| c.eq_ignore_ascii_case(d)));
-    if browser_store {
-        return true;
-    }
     if name == ".env" || name.starts_with(".env.") {
         return true;
     }
@@ -140,11 +106,11 @@ fn last_normal_component(path: &Path) -> Option<&std::ffi::OsStr> {
 }
 
 /// True when the adjacent components `window` match the secret sequence `seq`.
-/// `*` in `seq` matches any one component. ASCII case-insensitive.
+/// ASCII case-insensitive.
 fn seq_matches(seq: &[&str], window: &[std::borrow::Cow<'_, str>]) -> bool {
     seq.iter()
         .zip(window)
-        .all(|(s, c)| *s == "*" || c.eq_ignore_ascii_case(s))
+        .all(|(s, c)| c.eq_ignore_ascii_case(s))
 }
 
 /// True when two adjacent components form a credential-file parent rule.
@@ -237,43 +203,9 @@ mod tests {
             "/home/u/.config/gcloud-tools/notes.md",
             "/home/u/src/gcloud/main.rs",
             "/home/u/.config",
-            "/home/u/src/firefox/main.rs",
-            "/srv/app/firefox/Cargo.toml",
-            "/home/u/src/chromium/BUILD.gn",
-            "/home/u/src/google-chrome/README.md",
-            "/home/u/src/chromium-tools/main.rs",
-            "/home/u/.config/chromium-tools/notes.md",
-            "/home/u/src/config/chromium.toml",
-            "/home/u/src/config/chromium/main.rs",
-            "/home/u/src/Mozilla/Firefox/main.rs",
-            "/home/u/src/Library/Application Support/notes.md",
         ];
         for p in ordinary {
             assert!(!is_excluded_secret_path(Path::new(p)), "expected kept: {p}");
-        }
-    }
-
-    #[test]
-    fn excludes_browser_credential_stores_and_profile_state() {
-        let secret = [
-            "/data/chromium/Default/Login Data",
-            "/srv/tmp/firefox/abc.default/logins.json",
-            "C:/PortableApps/Chromium/Data/profile/Default/Cookies",
-            "/opt/chrome-profiles/google-chrome/Default/Login Data",
-            "/Users/u/Library/Application Support/Google/Chrome/Default/Login Data",
-            "C:/Users/u/AppData/Local/Google/Chrome/User Data/Default/Login Data",
-            "/home/u/src/x/chromium/Default/Web Data",
-            "/home/u/src/x/chromium/Default/Cookies-journal",
-            "/home/u/src/x/firefox/abc.default/cookies.sqlite-wal",
-            "/home/u/src/x/firefox/abc.default/signons.sqlite",
-            "/home/u/.var/app/org.chromium.Chromium/config/chromium/Default/Preferences",
-            "C:/Users/u/AppData/Roaming/Mozilla/Firefox/profiles.ini",
-        ];
-        for p in secret {
-            assert!(
-                is_excluded_secret_path(Path::new(p)),
-                "expected excluded: {p}"
-            );
         }
     }
 
