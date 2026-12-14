@@ -148,3 +148,52 @@ fn f06_dangling_root_reports_an_error() {
     let none = std::collections::HashSet::new();
     assert!(walk_root(&root.join("dangling"), &none).is_err());
 }
+
+#[cfg(unix)]
+#[test]
+fn f06_walker_keeps_browser_named_source_paths_and_excludes_profiles() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let kept_sources = [
+        "src/chromium/mod.rs",
+        "vendor/firefox/lib.rs",
+        "crates/google-chrome/Cargo.toml",
+        "src/http/cookies/mod.rs",
+    ];
+    for rel in kept_sources {
+        touch(root, rel, b"// source\n");
+    }
+    let excluded_profiles = [
+        ".config/chromium/Default/Cookies",
+        ".config/chromium/Default/Preferences",
+        ".config/google-chrome/Default/Login Data",
+        ".config/google-chrome/Default/Network/Cookies",
+        ".mozilla/firefox/abc.default/key4.db",
+        ".mozilla/firefox/abc.default/logins.json",
+        ".mozilla/firefox/abc.default/cookies.sqlite",
+        "snap/firefox/common/firefox/prefs.js",
+        "snap/chromium/common/chromium/Default/Login Data",
+        "backup/cookies.sqlite",
+        "backup/Login Data",
+        "backup/key4.db",
+        "backup/logins.json",
+        "backup/Default/Cookies",
+    ];
+    for rel in excluded_profiles {
+        touch(root, rel, b"secret");
+    }
+    let none = std::collections::HashSet::new();
+    let entries = walk_root(root, &none).unwrap();
+    for rel in kept_sources {
+        assert!(
+            entries.iter().any(|e| e.path == root.join(rel)),
+            "browser-named source path dropped: {rel}"
+        );
+    }
+    for rel in excluded_profiles {
+        assert!(
+            !entries.iter().any(|e| e.path == root.join(rel)),
+            "browser profile secret leaked: {rel}"
+        );
+    }
+}
