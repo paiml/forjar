@@ -2,9 +2,12 @@
 //! binary, and every archive gets a `.sha256` sidecar beside it.
 //!
 //! The packing step lives in `build-binaries` and the sidecar step lives in
-//! `checksums`. Both are checked by reading the step `run:` text out of the
-//! parsed workflow, so the test fails if either step is removed or reworded
-//! in a way that drops the behaviour.
+//! `checksums`. The checker parses `release.yml` and compares, against the
+//! values pinned below, the `if:` of the two archive jobs and the `if:` and
+//! whole `run:` text of the three steps that build, digest and upload the
+//! archives. Any edit to a pinned step fails the test, comments included,
+//! until the pinned text is updated in the same change. Other steps in the
+//! workflow are not pinned.
 
 use serde_yaml_ng::Value;
 use std::path::Path;
@@ -13,79 +16,146 @@ const PACK_STEP: &str = "Package binaries";
 const DIGEST_STEP: &str = "Generate SHA256SUMS and per-asset sidecars";
 const UPLOAD_STEP: &str = "Upload to GitHub Release";
 
-fn step_run<'a>(wf: &'a Value, job: &str, step: &str) -> Option<&'a str> {
-    wf["jobs"][job]["steps"]
-        .as_sequence()?
-        .iter()
-        .find(|s| s.get("name").and_then(Value::as_str) == Some(step))?
-        .get("run")?
-        .as_str()
+/// The `if:` both archive jobs (`build-binaries`, `checksums`) carry.
+const HAS_BINARIES_IF: &str = "needs.verify.outputs.has_binaries == 'true'";
+
+/// `run:` of `Package binaries`, exactly as serde_yaml_ng reads it.
+const PACK_RUN: &str = r#"VERSION="${{ needs.verify.outputs.version }}"
+TARGET="${{ matrix.target }}"
+STAGING="${RUNNER_TEMP}/release-staging"
+mkdir -p "$STAGING"
+
+for BIN in ${{ steps.bins.outputs.names }}; do
+  ARCHIVE="${BIN}-${VERSION}-${TARGET}.tar.gz"
+  tar -czf "${STAGING}/${ARCHIVE}" \
+    -C "target/${TARGET}/release" "$BIN"
+  echo "Packaged: $ARCHIVE"
+done
+"#;
+
+/// `run:` of `Generate SHA256SUMS and per-asset sidecars`.
+const DIGEST_RUN: &str = r#"set -euo pipefail
+sha256sum *.tar.gz > SHA256SUMS
+# Per-asset `.sha256` as well, because binary-release.yml produces
+# them and install.sh falls back to them when SHA256SUMS is missing.
+# Two producers writing to one release with different conventions is
+# how v1.18.0 ended up with sidecars for its Linux assets and none for
+# its macOS ones.
+for f in *.tar.gz; do sha256sum "$f" > "$f.sha256"; done
+echo "=== SHA256SUMS ==="
+cat SHA256SUMS
+"#;
+
+/// `run:` of `Upload to GitHub Release`.
+const UPLOAD_RUN: &str = r#"gh release upload "$RELEASE_TAG" \
+  *.tar.gz *.tar.gz.sha256 SHA256SUMS \
+  --repo "${{ github.repository }}" \
+  --clobber
+"#;
+
+fn job_node<'a>(wf: &'a Value, job: &str) -> Result<&'a Value, String> {
+    wf["jobs"]
+        .get(job)
+        .ok_or_else(|| format!("no job named '{job}'"))
 }
 
-/// Returns Err describing the first missing piece of the archive contract.
+fn step_node<'a>(wf: &'a Value, job: &str, step: &str) -> Result<&'a Value, String> {
+    let steps = job_node(wf, job)?["steps"]
+        .as_sequence()
+        .ok_or_else(|| format!("job '{job}' has no steps list"))?;
+    let mut named = steps
+        .iter()
+        .filter(|s| s.get("name").and_then(Value::as_str) == Some(step));
+    let node = named
+        .next()
+        .ok_or_else(|| format!("job '{job}' has no step named '{step}'"))?;
+    if named.next().is_some() {
+        return Err(format!("job '{job}' has more than one step named '{step}'"));
+    }
+    Ok(node)
+}
+
+/// Compares a node's `if:` with the pinned value; `None` means the key is absent.
+fn check_if(node: &Value, label: &str, want: Option<&str>) -> Result<(), String> {
+    let got: Option<String> = node.get("if").map(|v| match v {
+        Value::String(s) => s.clone(),
+        other => format!("{other:?}"),
+    });
+    if got.as_deref() == want {
+        Ok(())
+    } else {
+        Err(format!(
+            "{label}: 'if' field changed (pinned {want:?}, found {got:?})"
+        ))
+    }
+}
+
+/// Compares a step's `run:` text with the pinned text, byte for byte.
+fn check_run(node: &Value, label: &str, want: &str) -> Result<(), String> {
+    let got = node
+        .get("run")
+        .and_then(Value::as_str)
+        .ok_or_else(|| format!("{label}: no string 'run' field"))?;
+    if got == want {
+        return Ok(());
+    }
+    let first_diff = got
+        .lines()
+        .zip(want.lines())
+        .position(|(a, b)| a != b)
+        .unwrap_or_else(|| got.lines().count().min(want.lines().count()));
+    Err(format!(
+        "{label}: 'run' field changed from the pinned text (first difference at line {})",
+        first_diff + 1
+    ))
+}
+
+fn check_step(wf: &Value, job: &str, step: &str, run: &str) -> Result<(), String> {
+    let node = step_node(wf, job, step)?;
+    let label = format!("step '{step}' in job '{job}'");
+    check_if(node, &label, None)?;
+    check_run(node, &label, run)
+}
+
+/// Returns Err naming the first pinned field that no longer matches.
 fn check_archive_contract(text: &str) -> Result<(), String> {
     let wf: Value = serde_yaml_ng::from_str(text).map_err(|e| format!("parse: {e}"))?;
-
-    let pack = step_run(&wf, "build-binaries", PACK_STEP)
-        .ok_or_else(|| format!("build-binaries has no step named '{PACK_STEP}'"))?;
-    // One tar per binary, and that tar holds only "$BIN" (one member).
-    let tar_lines: Vec<&str> = pack.lines().filter(|l| l.contains("tar -czf")).collect();
-    if tar_lines.len() != 1 {
-        return Err(format!(
-            "'{PACK_STEP}' must run tar once per binary; found {} tar lines",
-            tar_lines.len()
-        ));
+    for job in ["build-binaries", "checksums"] {
+        check_if(
+            job_node(&wf, job)?,
+            &format!("job '{job}'"),
+            Some(HAS_BINARIES_IF),
+        )?;
     }
-    // The member list is the tail of the `-C <dir>` line; it must end at "$BIN".
-    // The member list is exactly what follows the `-C` dir on that line.
-    let members = pack
-        .lines()
-        .map(str::trim)
-        .find(|l| l.starts_with("-C \"target/${TARGET}/release\""))
-        .and_then(|l| l.strip_prefix("-C \"target/${TARGET}/release\""))
-        .map(|rest| rest.trim().trim_end_matches('\\').trim())
-        .unwrap_or("");
-    if !pack.contains("for BIN in ${{ steps.bins.outputs.names }}")
-        || !pack.contains("ARCHIVE=\"${BIN}-${VERSION}-${TARGET}.tar.gz\"")
-        || members != "\"$BIN\""
-    {
-        return Err(format!(
-            "'{PACK_STEP}' must write <bin>-<version>-<target>.tar.gz holding only \"$BIN\""
-        ));
-    }
-
-    let digest = step_run(&wf, "checksums", DIGEST_STEP)
-        .ok_or_else(|| format!("checksums has no step named '{DIGEST_STEP}'"))?;
-    const SIDECAR_LOOP: &str = "for f in *.tar.gz; do sha256sum \"$f\" > \"$f.sha256\"; done";
-    let loop_at = digest.lines().position(|l| l.contains(SIDECAR_LOOP));
-    // An `exit` before the loop would make the loop dead text.
-    let exit_at = digest
-        .lines()
-        .position(|l| l.trim_start().starts_with("exit"));
-    let loop_runs = match (loop_at, exit_at) {
-        (Some(_), None) => true,
-        (Some(l), Some(e)) => l < e,
-        (None, _) => false,
-    };
-    if !loop_runs {
-        return Err(format!(
-            "'{DIGEST_STEP}' must write a .sha256 sidecar beside every *.tar.gz, and reach that loop before any exit"
-        ));
-    }
-
-    let upload = step_run(&wf, "checksums", UPLOAD_STEP)
-        .ok_or_else(|| format!("checksums has no step named '{UPLOAD_STEP}'"))?;
-    if !upload.contains("*.tar.gz.sha256") {
-        return Err(format!(
-            "'{UPLOAD_STEP}' must upload the *.tar.gz.sha256 sidecars"
-        ));
-    }
+    check_step(&wf, "build-binaries", PACK_STEP, PACK_RUN)?;
+    check_step(&wf, "checksums", DIGEST_STEP, DIGEST_RUN)?;
+    check_step(&wf, "checksums", UPLOAD_STEP, UPLOAD_RUN)?;
     Ok(())
 }
 
 fn release_yml() -> String {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(".github/workflows/release.yml");
     std::fs::read_to_string(path).expect("read release.yml")
+}
+
+/// Replaces `from` with `to`, and refuses unless `from` occurs exactly once,
+/// so a mutation whose anchor drifted cannot silently pass as a no-op.
+fn mutate(text: &str, from: &str, to: &str) -> String {
+    assert_eq!(
+        text.matches(from).count(),
+        1,
+        "mutation anchor must occur exactly once in release.yml: {from:?}"
+    );
+    text.replace(from, to)
+}
+
+/// The checker must refuse `mutated`, and the mutation must have changed the text.
+fn refusal_of(text: &str, mutated: &str, what: &str) -> String {
+    assert_ne!(
+        text, mutated,
+        "{what}: mutation must change the workflow text"
+    );
+    check_archive_contract(mutated).expect_err(what)
 }
 
 #[test]
@@ -104,43 +174,119 @@ fn archive_contract_fails_when_sidecar_step_is_removed() {
         .filter(|l| !l.contains("sha256sum \"$f\" > \"$f.sha256\""))
         .collect::<Vec<_>>()
         .join("\n");
-    assert_ne!(text, mutated, "mutation must change the workflow text");
-    let err = check_archive_contract(&mutated)
-        .expect_err("workflow without the .sha256 sidecar step must fail the contract");
+    let err = refusal_of(&text, &mutated, "sidecar line removed");
     assert!(err.contains("sidecar"), "unexpected failure: {err}");
 }
 
 #[test]
 fn archive_contract_fails_when_pack_step_adds_a_second_binary() {
     let text = release_yml();
-    let mutated = text.replace(
+    let mutated = mutate(
+        &text,
         "-C \"target/${TARGET}/release\" \"$BIN\"",
         "-C \"target/${TARGET}/release\" \"$BIN\" extra",
     );
-    assert_ne!(text, mutated, "mutation must change the workflow text");
-    assert!(check_archive_contract(&mutated).is_err());
+    refusal_of(&text, &mutated, "second binary added");
 }
 
 #[test]
 fn archive_contract_fails_when_member_is_placed_before_bin() {
     let text = release_yml();
-    let mutated = text.replace(
+    let mutated = mutate(
+        &text,
         "-C \"target/${TARGET}/release\" \"$BIN\"",
         "-C \"target/${TARGET}/release\" \"deps.json\" \"$BIN\"",
     );
-    assert_ne!(text, mutated, "mutation must change the workflow text");
-    assert!(check_archive_contract(&mutated).is_err());
+    refusal_of(&text, &mutated, "member placed before $BIN");
 }
 
 #[test]
 fn archive_contract_fails_when_exit_precedes_sidecar_loop() {
     let text = release_yml();
-    let mutated = text.replace(
+    let mutated = mutate(
+        &text,
         "for f in *.tar.gz; do sha256sum \"$f\" > \"$f.sha256\"; done",
         "exit 0\n          for f in *.tar.gz; do sha256sum \"$f\" > \"$f.sha256\"; done",
     );
-    assert_ne!(text, mutated, "mutation must change the workflow text");
-    let err = check_archive_contract(&mutated)
-        .expect_err("exit before the sidecar loop must fail the contract");
+    let err = refusal_of(&text, &mutated, "exit before sidecar loop");
     assert!(err.contains("sidecar"), "unexpected failure: {err}");
+}
+
+// ── Falsifiers F1–F6: each must be refused by the checker ──────────────
+
+#[test]
+fn f1_archive_contract_fails_when_sidecar_loop_line_is_commented_out() {
+    let text = release_yml();
+    let mutated = mutate(
+        &text,
+        "          for f in *.tar.gz; do sha256sum \"$f\" > \"$f.sha256\"; done",
+        "          # for f in *.tar.gz; do sha256sum \"$f\" > \"$f.sha256\"; done",
+    );
+    refusal_of(&text, &mutated, "F1 sidecar loop commented out");
+}
+
+#[test]
+fn f2a_archive_contract_fails_when_sidecar_step_is_if_false() {
+    let text = release_yml();
+    let mutated = mutate(
+        &text,
+        "      - name: Generate SHA256SUMS and per-asset sidecars\n",
+        "      - name: Generate SHA256SUMS and per-asset sidecars\n        if: false\n",
+    );
+    refusal_of(&text, &mutated, "F2a sidecar step if: false");
+}
+
+#[test]
+fn f2b_archive_contract_fails_when_checksums_job_is_if_false() {
+    let text = release_yml();
+    let mutated = mutate(
+        &text,
+        "    needs: [verify, create-release, build-binaries]\n    if: needs.verify.outputs.has_binaries == 'true'\n",
+        "    needs: [verify, create-release, build-binaries]\n    if: false\n",
+    );
+    refusal_of(&text, &mutated, "F2b checksums job if: false");
+}
+
+#[test]
+fn f3_archive_contract_fails_when_false_or_exit_precedes_sidecar_loop() {
+    let text = release_yml();
+    let mutated = mutate(
+        &text,
+        "          for f in *.tar.gz; do sha256sum \"$f\" > \"$f.sha256\"; done",
+        "          false || exit 0\n          for f in *.tar.gz; do sha256sum \"$f\" > \"$f.sha256\"; done",
+    );
+    refusal_of(&text, &mutated, "F3 false || exit 0 before sidecar loop");
+}
+
+#[test]
+fn f4_archive_contract_fails_when_tar_line_gets_a_second_member() {
+    let text = release_yml();
+    let mutated = mutate(
+        &text,
+        "tar -czf \"${STAGING}/${ARCHIVE}\" \\",
+        "tar -czf \"${STAGING}/${ARCHIVE}\" \"deps.json\" \\",
+    );
+    refusal_of(&text, &mutated, "F4 second tar member before -C");
+}
+
+#[test]
+fn f5_archive_contract_fails_when_tar_writes_bin_name_and_archive_line_stays() {
+    let text = release_yml();
+    let mutated = mutate(
+        &text,
+        "tar -czf \"${STAGING}/${ARCHIVE}\" \\",
+        "tar -czf \"${STAGING}/${BIN}.tar.gz\" \\",
+    );
+    refusal_of(&text, &mutated, "F5 tar writes ${BIN}.tar.gz");
+}
+
+#[test]
+fn f6_archive_contract_fails_when_sidecar_is_dropped_from_upload_and_kept_in_a_comment() {
+    let text = release_yml();
+    let mutated = mutate(
+        &text,
+        "          gh release upload \"$RELEASE_TAG\" \\\n            *.tar.gz *.tar.gz.sha256 SHA256SUMS \\",
+        "          # *.tar.gz.sha256\n          gh release upload \"$RELEASE_TAG\" \\\n            *.tar.gz SHA256SUMS \\",
+    );
+    refusal_of(&text, &mutated, "F6 sidecar only in a comment on upload");
 }
