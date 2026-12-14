@@ -277,6 +277,8 @@ pre-release-replacements = [
 # manifest so local dev/test builds avoid full-DWARF peak RSS and incremental
 # cache bloat. Keeps default `debug-assertions = true` / `overflow-checks = true`.
 # `panic` is left at its default (unwind) so dependencies are compiled once.
+# The forjar binary installs an abort-on-panic hook (src/main.rs), so a debug
+# panic still ends the process as release does.
 [profile.dev]
 debug = 0
 incremental = false
