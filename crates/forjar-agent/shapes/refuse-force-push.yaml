@@ -1,0 +1,8 @@
+# Refuses a forced git push. A ShellCommand whose `forced` property is present
+# violates the shape (maxCount 0). Facts come from hook::shell and hook::facts.
+shapes:
+  - id: RefuseForcePush
+    targetClass: https://forjar.dev/agent/v1#ShellCommand
+    properties:
+      - path: https://forjar.dev/agent/v1#forced
+        maxCount: 0

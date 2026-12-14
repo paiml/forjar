@@ -20,6 +20,7 @@ pub(crate) fn dispatch_platform_cmd(cmd: Commands) -> Result<(), String> {
         Commands::RecipeDigest(args) => {
             super::recipe_digest::cmd_recipe_digest(&args.recipe, args.verify, args.json)
         }
+        Commands::AgentHook(args) => super::agent_hook::dispatch_agent_hook(args),
         other => dispatch_platform_cmd_b(other),
     }
 }

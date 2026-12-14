@@ -1,3 +1,4 @@
+mod agent_hook_args;
 mod apply_args;
 mod apply_lock_args;
 mod dist_args;
@@ -22,6 +23,7 @@ mod store_args;
 mod subcmd_args;
 mod validate_args;
 mod verify_args;
+pub use agent_hook_args::*;
 pub use apply_args::*;
 pub use apply_lock_args::*;
 use clap::Subcommand;
@@ -409,6 +411,9 @@ pub enum Commands {
     /// FJ-059+060: Pull agent / hybrid push-pull enforcement
     #[command(name = "agent")]
     PullAgent(PullAgentArgs),
+    /// Judge one agent tool-call event (JSON on stdin) against SHACL shapes
+    #[command(name = "agent-hook")]
+    AgentHook(AgentHookArgs),
     /// Compute policy-derived corrections and print the corrected config
     Remediate(RemediateArgs),
     /// FJ-1450: Configuration complexity analysis

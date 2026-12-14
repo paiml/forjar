@@ -8,3 +8,8 @@ description = "Quorum and lane engine for forjar agents (phase 1: engine port, n
 publish = false
 
 [dependencies]
+bashrs = "7.4.2"
+serde_json.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

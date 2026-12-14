@@ -1,5 +1,6 @@
 //! CLI dispatch, subcommands, and output formatting.
 
+mod agent_hook;
 mod agent_registry;
 mod agent_sbom;
 mod apply;

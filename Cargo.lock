@@ -1146,6 +1146,7 @@ dependencies = [
  "criterion 0.8.2",
  "dhat",
  "flate2",
+ "forjar-agent",
  "forjar-contracts",
  "forjar-contracts-macros",
  "glob",
@@ -1178,6 +1179,11 @@ dependencies = [
 [[package]]
 name = "forjar-agent"
 version = "0.1.0"
+dependencies = [
+ "bashrs",
+ "serde_json",
+ "tempfile",
+]
 
 [[package]]
 name = "forjar-arbiter"
