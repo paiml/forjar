@@ -16,10 +16,7 @@ const SECRET_DIRS: &[&str] = &[
     ".password-store",
     "sudoers.d",
     ".mozilla",
-    "google-chrome",
-    "chromium",
     "BraveSoftware",
-    "firefox",
 ];
 
 /// Adjacent component sequences excluded as a subtree (ASCII case-insensitive).
@@ -27,10 +24,57 @@ const SECRET_DIR_SEQS: &[&[&str]] = &[
     &[".config", "gcloud"],
     &[".config", "gh"],
     &[".docker", "config.json"],
+    &[".config", "google-chrome"],
+    &[".config", "google-chrome-beta"],
+    &[".config", "google-chrome-unstable"],
+    &[".config", "chromium"],
+    &["snap", "firefox"],
+    &["snap", "chromium"],
+    &[".var", "app", "com.google.Chrome"],
+    &[".var", "app", "org.chromium.Chromium"],
+    &[".var", "app", "org.mozilla.firefox"],
+    &[".var", "app", "com.brave.Browser"],
+    &["com.google.Chrome", "config", "google-chrome"],
+    &["org.chromium.Chromium", "config", "chromium"],
+    &["Application Support", "Firefox"],
+    &["Application Support", "Chromium"],
+    &["Application Support", "Google", "Chrome"],
+    &["AppData", "Roaming", "Mozilla", "Firefox"],
+    &["AppData", "Local", "Chromium"],
+    &["AppData", "Local", "Google", "Chrome"],
+    &["Firefox", "Profiles"],
+    &["Chromium", "User Data"],
+    &["Google", "Chrome", "User Data"],
+    &["chromium", "Default", "Cookies"],
+    &["google-chrome", "Default", "Cookies"],
+    &[".config", "microsoft-edge"],
+    &[".config", "microsoft-edge-beta"],
+    &[".config", "microsoft-edge-dev"],
+    &["Microsoft", "Edge", "User Data"],
+    &["Library", "Application Support", "Microsoft Edge"],
+    &["com.microsoft.Edge"],
+    &["microsoft-edge", "Default", "Cookies"],
+    &["Microsoft Edge", "Default", "Cookies"],
+    &["google-chrome-beta", "Default", "Cookies"],
+    &["google-chrome-unstable", "Default", "Cookies"],
+    &["Brave-Browser", "Default", "Cookies"],
 ];
 
 /// File names excluded exactly. Lowercase: the file name is lowercased first.
-const SECRET_FILES: &[&str] = &[".netrc", ".git-credentials", "shadow", "gshadow", "sudoers"];
+const SECRET_FILES: &[&str] = &[
+    ".netrc",
+    ".git-credentials",
+    "shadow",
+    "gshadow",
+    "sudoers",
+    "cookies.sqlite",
+    "key3.db",
+    "key4.db",
+    "logins.json",
+    "signons.sqlite",
+    "login data",
+    "login data for account",
+];
 
 /// Name prefixes of SSH private and public key files. Lowercase.
 const SECRET_KEY_PREFIXES: &[&str] = &["id_rsa", "id_dsa", "id_ecdsa", "id_ed25519"];
@@ -62,7 +106,7 @@ pub fn is_excluded_secret_path(path: &Path) -> bool {
         .iter()
         .any(|seq| parts.windows(seq.len()).any(|w| seq_matches(seq, w)));
     let in_credential_pair = parts.windows(2).any(|w| credential_pair(&w[0], &w[1]));
-    if in_secret_dir || in_secret_seq || in_credential_pair {
+    if in_secret_dir || in_secret_seq || in_credential_pair || in_chromium_cookies(&parts) {
         return true;
     }
     // A trailing `..` or `.` names no file, so the name and extension come
@@ -125,6 +169,35 @@ fn credential_pair(a: &str, b: &str) -> bool {
                 || bl.contains("token")))
 }
 
+/// True when `parts` contains a Chromium-family `Cookies` file inside a profile
+/// directory (`<profile>/Network/Cookies`, or `<named_profile>/Cookies` for
+/// unambiguous profile directory names excluding bare `Default`).
+fn in_chromium_cookies(parts: &[std::borrow::Cow<'_, str>]) -> bool {
+    parts.windows(3).any(|w| {
+        is_chromium_profile_dir(&w[0])
+            && w[1].eq_ignore_ascii_case("network")
+            && w[2].eq_ignore_ascii_case("cookies")
+    }) || parts
+        .windows(2)
+        .any(|w| is_unambiguous_chromium_profile_dir(&w[0]) && w[1].eq_ignore_ascii_case("cookies"))
+}
+
+/// True when `name` is a Chromium-family profile directory (`Default`,
+/// `Guest Profile`, `System Profile`, or `Profile <digits>`).
+fn is_chromium_profile_dir(name: &str) -> bool {
+    name.eq_ignore_ascii_case("default") || is_unambiguous_chromium_profile_dir(name)
+}
+
+/// True when `name` is an unambiguous Chromium-family profile directory
+/// (`Guest Profile`, `System Profile`, or `Profile <digits>`).
+fn is_unambiguous_chromium_profile_dir(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    matches!(lower.as_str(), "guest profile" | "system profile")
+        || lower
+            .strip_prefix("profile ")
+            .is_some_and(|rest| !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::is_excluded_secret_path;
@@ -167,16 +240,48 @@ mod tests {
             "/home/u/.config/gcloud/credentials.db",
             "/home/u/.CONFIG/GCloud/legacy_credentials",
             "/home/u/.config/google-chrome/Default/Login Data",
+            "/home/u/.config/google-chrome/Default/Network/Cookies",
+            "/home/u/.config/google-chrome/Default/Preferences",
             "/home/u/.config/chromium/Default/Cookies",
+            "/home/u/.config/chromium/Default/Preferences",
             "/home/u/.var/app/com.google.Chrome/config/google-chrome/Default/Cookies",
+            "/home/u/.var/app/org.chromium.Chromium/config/chromium/Default/Cookies",
+            "/home/u/.var/app/org.mozilla.firefox/.mozilla/firefox/abc.default/key4.db",
             "/home/u/snap/chromium/3000/.config/chromium/Default/Login Data",
+            "/home/u/snap/chromium/common/chromium/Default/Cookies",
+            "/home/u/snap/firefox/common/.mozilla/firefox/abc.default/key4.db",
+            "/home/u/snap/firefox/common/firefox/prefs.js",
             "/home/u/.config/BraveSoftware/Brave-Browser/Default/Login Data",
             "/home/u/.mozilla/firefox/abc.default/key4.db",
             "/home/u/.mozilla/firefox/abc.default/logins.json",
+            "/home/u/.mozilla/firefox/abc.default/cookies.sqlite",
             "/home/u/Library/Application Support/Firefox/Profiles/x.default/cookies.sqlite",
             "/home/u/Library/Application Support/Chromium/Default/Login Data",
+            "/home/u/Library/Application Support/Google/Chrome/Default/Cookies",
             "C:/Users/u/AppData/Roaming/Mozilla/Firefox/Profiles/x/key4.db",
             "C:/Users/u/AppData/Local/Chromium/User Data/Default/Login Data",
+            "C:/Users/u/AppData/Local/Google/Chrome/User Data/Default/Cookies",
+            "/mnt/backup/profile/cookies.sqlite",
+            "/mnt/backup/profile/key4.db",
+            "/mnt/backup/profile/logins.json",
+            "/mnt/backup/profile/Login Data",
+            "/mnt/backup/chromium/Default/Cookies",
+            "/mnt/backup/google-chrome/Default/Cookies",
+            "/mnt/backup/google-chrome-beta/Default/Cookies",
+            "/mnt/backup/google-chrome-unstable/Default/Cookies",
+            "/mnt/backup/Brave-Browser/Default/Cookies",
+            "/mnt/backup/microsoft-edge/Default/Cookies",
+            "/mnt/backup/Microsoft Edge/Default/Cookies",
+            "/home/u/.config/microsoft-edge/Default/Cookies",
+            "/home/u/.config/microsoft-edge-beta/Default/Login Data",
+            "/home/u/.config/microsoft-edge-dev/Default/Cookies",
+            "/home/u/.var/app/com.microsoft.Edge/config/microsoft-edge/Default/Cookies",
+            "/home/u/Library/Application Support/Microsoft Edge/Default/Cookies",
+            "C:/Users/u/AppData/Local/Microsoft/Edge/User Data/Default/Cookies",
+            "/mnt/backup/profile/Default/Network/Cookies",
+            "/mnt/backup/profile/Profile 1/Cookies",
+            "/mnt/backup/profile/Profile 1/Network/Cookies",
+            "/mnt/backup/profile/Guest Profile/Cookies",
         ];
         for p in secret {
             assert!(
@@ -205,6 +310,37 @@ mod tests {
             "/home/u/.config",
         ];
         for p in ordinary {
+            assert!(!is_excluded_secret_path(Path::new(p)), "expected kept: {p}");
+        }
+    }
+
+    #[test]
+    fn keeps_browser_named_source_paths() {
+        let source_paths = [
+            "/home/u/src/chromium/mod.rs",
+            "/home/u/src/chromium",
+            "/home/u/vendor/firefox/lib.rs",
+            "/home/u/vendor/firefox",
+            "/home/u/crates/google-chrome/Cargo.toml",
+            "/home/u/crates/google-chrome",
+            "src/chromium/mod.rs",
+            "vendor/firefox/driver.rs",
+            "crates/google-chrome/src/lib.rs",
+            "/home/u/src/http/cookies/mod.rs",
+            "/home/u/src/http/cookies",
+            "src/network/cookies/mod.rs",
+            "src/network/cookies",
+            "/home/u/src/network/cookies/mod.rs",
+            "src/default/cookies/mod.rs",
+            "src/default/cookies",
+            "/home/u/src/default/cookies/mod.rs",
+            "src/profile_1/cookies.rs",
+            "src/guest_profile/cookies.rs",
+            "/home/u/src/chromium/cookies.rs",
+            "/home/u/src/firefox.rs",
+            "/home/u/config/chromium/build.toml",
+        ];
+        for p in source_paths {
             assert!(!is_excluded_secret_path(Path::new(p)), "expected kept: {p}");
         }
     }
