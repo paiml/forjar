@@ -48,35 +48,28 @@ const SECRET_EXTENSIONS: &[&str] = &["pem", "key", "p12", "pfx", "kdbx"];
 /// when its file name is secret material (a dotenv file, an SSH key, a
 /// shadow or sudoers file, or a key or keystore by extension).
 pub fn is_excluded_secret_path(path: &Path) -> bool {
-    let parts: Vec<Option<&str>> = path.components().map(|c| c.as_os_str().to_str()).collect();
+    // Lossy decoding keeps every component, so a non-UTF-8 sibling of a secret
+    // name (`.claude/.credentials\xff`) still meets the pair rules. A lossy
+    // component never equals an ASCII secret token, so no false match appears.
+    let parts: Vec<std::borrow::Cow<'_, str>> = path
+        .components()
+        .map(|c| c.as_os_str().to_string_lossy())
+        .collect();
     let in_secret_dir = parts
         .iter()
-        .flatten()
         .any(|c| SECRET_DIRS.iter().any(|d| c.eq_ignore_ascii_case(d)));
-    let in_secret_pair = parts.windows(2).any(|w| {
-        let (Some(a), Some(b)) = (w[0], w[1]) else {
-            return false;
-        };
-        let bl = b.to_ascii_lowercase();
-        SECRET_DIR_PAIRS
-            .iter()
-            .any(|(x, y)| a.eq_ignore_ascii_case(x) && b.eq_ignore_ascii_case(y))
-            || (a.eq_ignore_ascii_case(".cargo") && bl.starts_with("credentials"))
-            || (a.eq_ignore_ascii_case(".claude")
-                && (bl.starts_with(".credentials")
-                    || bl.contains("auth")
-                    || bl.contains("cred")
-                    || bl.contains("token")))
-    });
+    let in_secret_pair = parts.windows(2).any(|w| pair_is_secret(&w[0], &w[1]));
     if in_secret_dir || in_secret_pair {
         return true;
     }
+    // A trailing `..` or `.` names no file, so the name and extension come
+    // from the last normal component instead of `Path::file_name`.
+    let last = last_normal_component(path);
     // A non-UTF-8 name must still reach the checks below. Lossy decoding turns
     // each invalid byte into U+FFFD; every secret token is ASCII, so dropping
     // the leading replacement characters leaves `.pem`, `id_rsa`, `.env`, etc.
     // Lowercasing makes every name and extension check ASCII case-insensitive.
-    let lossy = path
-        .file_name()
+    let lossy = last
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
     let name = lossy.trim_start_matches('\u{FFFD}').to_ascii_lowercase();
@@ -94,10 +87,34 @@ pub fn is_excluded_secret_path(path: &Path) -> bool {
     {
         return true;
     }
-    path.extension().is_some_and(|e| {
-        let ext = e.to_string_lossy().to_ascii_lowercase();
-        SECRET_EXTENSIONS.contains(&ext.as_str())
+    last.and_then(|n| Path::new(n).extension())
+        .is_some_and(|e| {
+            let ext = e.to_string_lossy().to_ascii_lowercase();
+            SECRET_EXTENSIONS.contains(&ext.as_str())
+        })
+}
+
+/// The last `Normal` component of `path`, skipping a trailing `..` or `.`.
+fn last_normal_component(path: &Path) -> Option<&std::ffi::OsStr> {
+    path.components().rev().find_map(|c| match c {
+        std::path::Component::Normal(n) => Some(n),
+        _ => None,
     })
+}
+
+/// True when two adjacent components form a secret directory pair or a
+/// credential-file parent rule. Matched ASCII case-insensitively.
+fn pair_is_secret(a: &str, b: &str) -> bool {
+    let bl = b.to_ascii_lowercase();
+    SECRET_DIR_PAIRS
+        .iter()
+        .any(|(x, y)| a.eq_ignore_ascii_case(x) && b.eq_ignore_ascii_case(y))
+        || (a.eq_ignore_ascii_case(".cargo") && bl.starts_with("credentials"))
+        || (a.eq_ignore_ascii_case(".claude")
+            && (bl.starts_with(".credentials")
+                || bl.contains("auth")
+                || bl.contains("cred")
+                || bl.contains("token")))
 }
 
 #[cfg(test)]
@@ -195,5 +212,37 @@ mod tests {
             p.push(OsStr::from_bytes(raw));
             assert!(is_excluded_secret_path(&p), "expected excluded: {p:?}");
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn excludes_non_utf8_sibling_of_pair_rule() {
+        use std::ffi::OsStr;
+        use std::os::unix::ffi::OsStrExt;
+        use std::path::PathBuf;
+        // A non-UTF-8 component next to `.claude` or `.cargo` must not hide
+        // the credential names from the pair rules.
+        let mut claude = PathBuf::from("/home/u/.claude");
+        claude.push(OsStr::from_bytes(b".credentials\xff"));
+        let mut cargo = PathBuf::from("/home/u/.cargo");
+        cargo.push(OsStr::from_bytes(b"credentials\xff.toml"));
+        for p in [claude, cargo] {
+            assert!(is_excluded_secret_path(&p), "expected excluded: {p:?}");
+        }
+    }
+
+    #[test]
+    fn excludes_secret_names_followed_by_parent_components() {
+        for p in [
+            "/srv/tls/server.key/..",
+            "/srv/app/.env/.",
+            "/etc/shadow/..",
+        ] {
+            assert!(
+                is_excluded_secret_path(Path::new(p)),
+                "expected excluded: {p}"
+            );
+        }
+        assert!(!is_excluded_secret_path(Path::new("/srv/tls/notes/..")));
     }
 }
