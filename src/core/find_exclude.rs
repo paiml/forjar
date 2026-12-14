@@ -16,18 +16,29 @@ const SECRET_DIRS: &[&str] = &[
     ".password-store",
     "sudoers.d",
     ".mozilla",
-    "google-chrome",
-    "chromium",
     "BraveSoftware",
-    "firefox",
 ];
 
 /// Two-component directory paths (`parent/child`) excluded as a subtree.
 /// Matched as adjacent components, ASCII case-insensitive.
+///
+/// Browser profiles are pairs, not bare names: `chromium` and `firefox` are
+/// also source directory names. Each pair is a profile root that holds cookies,
+/// login data or key stores. Flatpak roots use `config/` and snap roots use
+/// `snap/`, so they are listed too.
 const SECRET_DIR_PAIRS: &[(&str, &str)] = &[
     (".config", "gcloud"),
     (".config", "gh"),
     (".docker", "config.json"),
+    (".config", "google-chrome"),
+    (".config", "chromium"),
+    ("config", "google-chrome"),
+    ("config", "chromium"),
+    ("snap", "chromium"),
+    ("Application Support", "Firefox"),
+    ("Application Support", "Chromium"),
+    ("Mozilla", "Firefox"),
+    ("Local", "Chromium"),
 ];
 
 /// File names excluded exactly. Lowercase: the file name is lowercased first.
@@ -158,6 +169,17 @@ mod tests {
             "/home/u/.config/gcloud/application_default_credentials.json",
             "/home/u/.config/gcloud/credentials.db",
             "/home/u/.CONFIG/GCloud/legacy_credentials",
+            "/home/u/.config/google-chrome/Default/Login Data",
+            "/home/u/.config/chromium/Default/Cookies",
+            "/home/u/.var/app/com.google.Chrome/config/google-chrome/Default/Cookies",
+            "/home/u/snap/chromium/3000/.config/chromium/Default/Login Data",
+            "/home/u/.config/BraveSoftware/Brave-Browser/Default/Login Data",
+            "/home/u/.mozilla/firefox/abc.default/key4.db",
+            "/home/u/.mozilla/firefox/abc.default/logins.json",
+            "/home/u/Library/Application Support/Firefox/Profiles/x.default/cookies.sqlite",
+            "/home/u/Library/Application Support/Chromium/Default/Login Data",
+            "C:/Users/u/AppData/Roaming/Mozilla/Firefox/Profiles/x/key4.db",
+            "C:/Users/u/AppData/Local/Chromium/User Data/Default/Login Data",
         ];
         for p in secret {
             assert!(
@@ -184,6 +206,14 @@ mod tests {
             "/home/u/.config/gcloud-tools/notes.md",
             "/home/u/src/gcloud/main.rs",
             "/home/u/.config",
+            "/home/u/src/firefox/main.rs",
+            "/srv/app/firefox/Cargo.toml",
+            "/home/u/src/chromium/BUILD.gn",
+            "/home/u/src/google-chrome/README.md",
+            "/home/u/src/chromium-tools/main.rs",
+            "/home/u/.config/chromium-tools/notes.md",
+            "/home/u/src/config/chromium.toml",
+            "/home/u/src/Library/Application Support/notes.md",
         ];
         for p in ordinary {
             assert!(!is_excluded_secret_path(Path::new(p)), "expected kept: {p}");

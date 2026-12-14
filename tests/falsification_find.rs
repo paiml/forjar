@@ -1,13 +1,20 @@
 //! Falsification tests for `forjar::core::find_walker` and `find_exclude` (GH-2071).
-use forjar::core::find_walker::{parse_bind_mirrors, walk_root, EntryKind};
-use std::{fs, io::Write, path::Path};
+use forjar::core::find_walker::parse_bind_mirrors;
+#[cfg(unix)]
+use forjar::core::find_walker::{walk_root, EntryKind};
+use std::path::Path;
+#[cfg(unix)]
+use std::{fs, io::Write};
 
+// `walk_root` is a Unix-only walker; on other platforms it is a stub that errors.
+#[cfg(unix)]
 fn touch(base: &Path, rel: &str, body: &[u8]) {
     let p = base.join(rel);
     fs::create_dir_all(p.parent().unwrap()).unwrap();
     fs::File::create(&p).unwrap().write_all(body).unwrap();
 }
 
+#[cfg(unix)]
 #[test]
 fn f06_walker_excludes_secrets_skips_mirrors_and_rolls_up_opaque_stores() {
     let dir = tempfile::tempdir().unwrap();
@@ -66,6 +73,7 @@ fn f06_bind_mount_of_root_is_marked_by_duplicate_device_number() {
     assert!(!skips.contains(Path::new("/data")));
 }
 
+#[cfg(unix)]
 #[test]
 fn f06_skipped_or_secret_root_yields_no_entries() {
     let dir = tempfile::tempdir().unwrap();
@@ -81,6 +89,7 @@ fn f06_skipped_or_secret_root_yields_no_entries() {
     assert!(walk_root(&secret_root, &none).unwrap().is_empty());
 }
 
+#[cfg(unix)]
 #[test]
 fn f06_root_that_is_a_regular_file_reports_an_error() {
     let dir = tempfile::tempdir().unwrap();
