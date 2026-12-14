@@ -37,14 +37,17 @@ fn check_archive_contract(text: &str) -> Result<(), String> {
         ));
     }
     // The member list is the tail of the `-C <dir>` line; it must end at "$BIN".
+    // The member list is exactly what follows the `-C` dir on that line.
     let members = pack
         .lines()
         .map(str::trim)
         .find(|l| l.starts_with("-C \"target/${TARGET}/release\""))
+        .and_then(|l| l.strip_prefix("-C \"target/${TARGET}/release\""))
+        .map(|rest| rest.trim().trim_end_matches('\\').trim())
         .unwrap_or("");
     if !pack.contains("for BIN in ${{ steps.bins.outputs.names }}")
         || !pack.contains("ARCHIVE=\"${BIN}-${VERSION}-${TARGET}.tar.gz\"")
-        || !members.ends_with("\"$BIN\"")
+        || members != "\"$BIN\""
     {
         return Err(format!(
             "'{PACK_STEP}' must write <bin>-<version>-<target>.tar.gz holding only \"$BIN\""
@@ -53,9 +56,20 @@ fn check_archive_contract(text: &str) -> Result<(), String> {
 
     let digest = step_run(&wf, "checksums", DIGEST_STEP)
         .ok_or_else(|| format!("checksums has no step named '{DIGEST_STEP}'"))?;
-    if !digest.contains("for f in *.tar.gz; do sha256sum \"$f\" > \"$f.sha256\"; done") {
+    const SIDECAR_LOOP: &str = "for f in *.tar.gz; do sha256sum \"$f\" > \"$f.sha256\"; done";
+    let loop_at = digest.lines().position(|l| l.contains(SIDECAR_LOOP));
+    // An `exit` before the loop would make the loop dead text.
+    let exit_at = digest
+        .lines()
+        .position(|l| l.trim_start().starts_with("exit"));
+    let loop_runs = match (loop_at, exit_at) {
+        (Some(_), None) => true,
+        (Some(l), Some(e)) => l < e,
+        (None, _) => false,
+    };
+    if !loop_runs {
         return Err(format!(
-            "'{DIGEST_STEP}' must write a .sha256 sidecar beside every *.tar.gz"
+            "'{DIGEST_STEP}' must write a .sha256 sidecar beside every *.tar.gz, and reach that loop before any exit"
         ));
     }
 
@@ -105,4 +119,28 @@ fn archive_contract_fails_when_pack_step_adds_a_second_binary() {
     );
     assert_ne!(text, mutated, "mutation must change the workflow text");
     assert!(check_archive_contract(&mutated).is_err());
+}
+
+#[test]
+fn archive_contract_fails_when_member_is_placed_before_bin() {
+    let text = release_yml();
+    let mutated = text.replace(
+        "-C \"target/${TARGET}/release\" \"$BIN\"",
+        "-C \"target/${TARGET}/release\" \"deps.json\" \"$BIN\"",
+    );
+    assert_ne!(text, mutated, "mutation must change the workflow text");
+    assert!(check_archive_contract(&mutated).is_err());
+}
+
+#[test]
+fn archive_contract_fails_when_exit_precedes_sidecar_loop() {
+    let text = release_yml();
+    let mutated = text.replace(
+        "for f in *.tar.gz; do sha256sum \"$f\" > \"$f.sha256\"; done",
+        "exit 0\n          for f in *.tar.gz; do sha256sum \"$f\" > \"$f.sha256\"; done",
+    );
+    assert_ne!(text, mutated, "mutation must change the workflow text");
+    let err = check_archive_contract(&mutated)
+        .expect_err("exit before the sidecar loop must fail the contract");
+    assert!(err.contains("sidecar"), "unexpected failure: {err}");
 }
