@@ -2,12 +2,24 @@
 //! binary, and every archive gets a `.sha256` sidecar beside it.
 //!
 //! The packing step lives in `build-binaries` and the sidecar step lives in
-//! `checksums`. The checker parses `release.yml` and compares, against the
-//! values pinned below, the `if:` of the two archive jobs and the `if:` and
-//! whole `run:` text of the three steps that build, digest and upload the
-//! archives. Any edit to a pinned step fails the test, comments included,
-//! until the pinned text is updated in the same change. Other steps in the
-//! workflow are not pinned.
+//! `checksums`. The checker parses `release.yml` and pins, against the values
+//! below:
+//! - the `if:` of the two archive jobs (`build-binaries`, `checksums`), which
+//!   must equal the pinned expression, and no `continue-on-error:` or
+//!   `defaults:` on either job;
+//! - every key of the three archive steps (`Package binaries`, `Generate
+//!   SHA256SUMS and per-asset sidecars`, `Upload to GitHub Release`) except
+//!   `name:`, compared as parsed YAML: a step with an extra key such as `if:`,
+//!   `shell:`, `env:` or `continue-on-error:`, or a changed value, fails;
+//! - no workflow-level `defaults:`.
+//!
+//! The text of a pinned `run:` block is compared byte for byte, so a comment
+//! inside it fails. A YAML comment outside a `run:` block is not part of the
+//! parsed value and is not compared.
+//!
+//! Not pinned: the other steps of those jobs, the jobs' `env`, `strategy`,
+//! `needs` and `runs-on`, the workflow `env`, and anything the shell does at
+//! run time. Updating a pinned value is the same change as editing the step.
 
 use serde_yaml_ng::Value;
 use std::path::Path;
@@ -18,6 +30,9 @@ const UPLOAD_STEP: &str = "Upload to GitHub Release";
 
 /// The `if:` both archive jobs (`build-binaries`, `checksums`) carry.
 const HAS_BINARIES_IF: &str = "needs.verify.outputs.has_binaries == 'true'";
+
+/// `working-directory:` of the digest and upload steps.
+const RELEASE_DIR: &str = "/tmp/release-assets";
 
 /// `run:` of `Package binaries`, exactly as serde_yaml_ng reads it.
 const PACK_RUN: &str = r#"VERSION="${{ needs.verify.outputs.version }}"
@@ -75,61 +90,86 @@ fn step_node<'a>(wf: &'a Value, job: &str, step: &str) -> Result<&'a Value, Stri
     Ok(node)
 }
 
-/// Compares a node's `if:` with the pinned value; `None` means the key is absent.
-fn check_if(node: &Value, label: &str, want: Option<&str>) -> Result<(), String> {
-    let got: Option<String> = node.get("if").map(|v| match v {
-        Value::String(s) => s.clone(),
-        other => format!("{other:?}"),
-    });
-    if got.as_deref() == want {
+fn scalar(s: &str) -> Value {
+    Value::String(s.to_owned())
+}
+
+fn mapping(pairs: Vec<(&str, Value)>) -> Value {
+    Value::Mapping(pairs.into_iter().map(|(k, v)| (scalar(k), v)).collect())
+}
+
+/// The pinned mapping of each archive step, `name:` excluded.
+fn pinned_pack_step() -> Value {
+    mapping(vec![("run", scalar(PACK_RUN))])
+}
+
+fn pinned_digest_step() -> Value {
+    mapping(vec![
+        ("working-directory", scalar(RELEASE_DIR)),
+        ("run", scalar(DIGEST_RUN)),
+    ])
+}
+
+fn pinned_upload_step() -> Value {
+    mapping(vec![
+        (
+            "env",
+            mapping(vec![("GH_TOKEN", scalar("${{ secrets.GITHUB_TOKEN }}"))]),
+        ),
+        ("working-directory", scalar(RELEASE_DIR)),
+        ("run", scalar(UPLOAD_RUN)),
+    ])
+}
+
+/// Compares a job's `if:` with the pinned gate, and refuses `continue-on-error:`
+/// and `defaults:` on it.
+fn check_job(wf: &Value, job: &str) -> Result<(), String> {
+    let node = job_node(wf, job)?;
+    let label = format!("job '{job}'");
+    match node.get("if") {
+        Some(Value::String(s)) if s == HAS_BINARIES_IF => {}
+        got => {
+            return Err(format!(
+                "{label}: 'if' field changed (pinned {HAS_BINARIES_IF:?}, found {got:?})"
+            ))
+        }
+    }
+    for key in ["continue-on-error", "defaults"] {
+        if node.get(key).is_some() {
+            return Err(format!("{label}: '{key}' is not allowed on a pinned job"));
+        }
+    }
+    Ok(())
+}
+
+/// Compares every key of a step except `name:` with the pinned mapping, so an
+/// added key (`shell:`, `env:`, `continue-on-error:`) or a changed value fails.
+fn check_step(wf: &Value, job: &str, step: &str, pinned: &Value) -> Result<(), String> {
+    let mut node = step_node(wf, job, step)?.clone();
+    if let Value::Mapping(m) = &mut node {
+        m.remove("name");
+    }
+    if node == *pinned {
         Ok(())
     } else {
         Err(format!(
-            "{label}: 'if' field changed (pinned {want:?}, found {got:?})"
+            "step '{step}' in job '{job}': fields differ from the pinned mapping"
         ))
     }
-}
-
-/// Compares a step's `run:` text with the pinned text, byte for byte.
-fn check_run(node: &Value, label: &str, want: &str) -> Result<(), String> {
-    let got = node
-        .get("run")
-        .and_then(Value::as_str)
-        .ok_or_else(|| format!("{label}: no string 'run' field"))?;
-    if got == want {
-        return Ok(());
-    }
-    let first_diff = got
-        .lines()
-        .zip(want.lines())
-        .position(|(a, b)| a != b)
-        .unwrap_or_else(|| got.lines().count().min(want.lines().count()));
-    Err(format!(
-        "{label}: 'run' field changed from the pinned text (first difference at line {})",
-        first_diff + 1
-    ))
-}
-
-fn check_step(wf: &Value, job: &str, step: &str, run: &str) -> Result<(), String> {
-    let node = step_node(wf, job, step)?;
-    let label = format!("step '{step}' in job '{job}'");
-    check_if(node, &label, None)?;
-    check_run(node, &label, run)
 }
 
 /// Returns Err naming the first pinned field that no longer matches.
 fn check_archive_contract(text: &str) -> Result<(), String> {
     let wf: Value = serde_yaml_ng::from_str(text).map_err(|e| format!("parse: {e}"))?;
-    for job in ["build-binaries", "checksums"] {
-        check_if(
-            job_node(&wf, job)?,
-            &format!("job '{job}'"),
-            Some(HAS_BINARIES_IF),
-        )?;
+    if wf.get("defaults").is_some() {
+        return Err("workflow: 'defaults' is not allowed (it sets a shell for every step)".into());
     }
-    check_step(&wf, "build-binaries", PACK_STEP, PACK_RUN)?;
-    check_step(&wf, "checksums", DIGEST_STEP, DIGEST_RUN)?;
-    check_step(&wf, "checksums", UPLOAD_STEP, UPLOAD_RUN)?;
+    for job in ["build-binaries", "checksums"] {
+        check_job(&wf, job)?;
+    }
+    check_step(&wf, "build-binaries", PACK_STEP, &pinned_pack_step())?;
+    check_step(&wf, "checksums", DIGEST_STEP, &pinned_digest_step())?;
+    check_step(&wf, "checksums", UPLOAD_STEP, &pinned_upload_step())?;
     Ok(())
 }
 
@@ -289,4 +329,87 @@ fn f6_archive_contract_fails_when_sidecar_is_dropped_from_upload_and_kept_in_a_c
         "          # *.tar.gz.sha256\n          gh release upload \"$RELEASE_TAG\" \\\n            *.tar.gz SHA256SUMS \\",
     );
     refusal_of(&text, &mutated, "F6 sidecar only in a comment on upload");
+}
+
+// ── F7–F13: keys beyond `if`/`run` on pinned steps and jobs must be refused ──
+
+#[test]
+fn f7_archive_contract_fails_when_upload_step_gets_continue_on_error() {
+    let text = release_yml();
+    let mutated = mutate(
+        &text,
+        "      - name: Upload to GitHub Release\n",
+        "      - name: Upload to GitHub Release\n        continue-on-error: true\n",
+    );
+    refusal_of(&text, &mutated, "F7 continue-on-error on upload step");
+}
+
+#[test]
+fn f8_archive_contract_fails_when_digest_step_gets_a_shell() {
+    let text = release_yml();
+    let mutated = mutate(
+        &text,
+        "      - name: Generate SHA256SUMS and per-asset sidecars\n",
+        "      - name: Generate SHA256SUMS and per-asset sidecars\n        shell: \"true {0}\"\n",
+    );
+    refusal_of(&text, &mutated, "F8 shell on digest step");
+}
+
+#[test]
+fn f9_archive_contract_fails_when_pack_step_gets_a_shell() {
+    let text = release_yml();
+    let mutated = mutate(
+        &text,
+        "      - name: Package binaries\n",
+        "      - name: Package binaries\n        shell: \"true {0}\"\n",
+    );
+    refusal_of(&text, &mutated, "F9 shell on pack step");
+}
+
+#[test]
+fn f10_archive_contract_fails_when_pack_step_gets_an_env() {
+    let text = release_yml();
+    let mutated = mutate(
+        &text,
+        "      - name: Package binaries\n",
+        "      - name: Package binaries\n        env:\n          EXTRA: \"1\"\n",
+    );
+    refusal_of(&text, &mutated, "F10 env on pack step");
+}
+
+#[test]
+fn f11_archive_contract_fails_when_pinned_job_gets_continue_on_error() {
+    let text = release_yml();
+    let mutated = mutate(
+        &text,
+        "    needs: [verify, create-release]\n    if: needs.verify.outputs.has_binaries == 'true'\n",
+        "    needs: [verify, create-release]\n    if: needs.verify.outputs.has_binaries == 'true'\n    continue-on-error: true\n",
+    );
+    refusal_of(
+        &text,
+        &mutated,
+        "F11 continue-on-error on build-binaries job",
+    );
+}
+
+#[test]
+fn f12_archive_contract_fails_when_pinned_job_gets_a_default_shell() {
+    let text = release_yml();
+    let mutated = mutate(
+        &text,
+        "    needs: [verify, create-release, build-binaries]\n    if: needs.verify.outputs.has_binaries == 'true'\n",
+        "    needs: [verify, create-release, build-binaries]\n    if: needs.verify.outputs.has_binaries == 'true'\n    defaults:\n      run:\n        shell: \"true {0}\"\n",
+    );
+    refusal_of(&text, &mutated, "F12 defaults.run.shell on checksums job");
+}
+
+#[test]
+fn f13_archive_contract_fails_when_workflow_gets_a_default_shell() {
+    let text = release_yml();
+    let mutated = mutate(
+        &text,
+        "\njobs:\n",
+        "\ndefaults:\n  run:\n    shell: \"true {0}\"\n\njobs:\n",
+    );
+    refusal_of(&text, &mutated, "F13 workflow-level defaults.run.shell");
 }
