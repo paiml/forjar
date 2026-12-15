@@ -492,6 +492,6 @@ fn type_color_pins_each_fill() {
         (R::Recipe, "#f5f5f5"),
     ];
     for (rtype, fill) in &expected {
-        assert_eq!(type_color(rtype), *fill, "fill for {rtype:?}");
+        assert_eq!(type_color(rtype), *fill, "fill for {rtype}");
     }
 }

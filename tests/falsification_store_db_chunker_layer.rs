@@ -86,9 +86,11 @@ fn db_open_creates_fts5_tables() {
 
 #[test]
 fn db_schema_version_default_zero() {
+    let raw = rusqlite::Connection::open_in_memory().unwrap();
+    assert_eq!(schema_version(&raw).unwrap(), 0);
     let conn = open_state_db(std::path::Path::new(":memory:")).unwrap();
     let ver = schema_version(&conn).unwrap();
-    assert_eq!(ver, 0);
+    assert_eq!(ver, forjar::core::store::db::SCHEMA_VERSION);
 }
 
 #[test]
