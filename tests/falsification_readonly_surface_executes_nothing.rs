@@ -57,6 +57,7 @@ impl Hostile {
         let dir = std::env::temp_dir().join(format!("forjar-372-{name}"));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("bin")).expect("sandbox");
+        std::fs::create_dir_all(dir.join("state")).expect("state dir");
         let me = Self { dir };
         me.write_fake_sops();
         me.write_config();
