@@ -372,9 +372,14 @@ pub fn apply_scoped(
     let _lock = if cfg.dry_run {
         None
     } else {
+        let mut targets = lock_targets(cfg.config, cfg.machine_filter);
+        if let Some(s) = scope {
+            let scoped = s.machine_names();
+            targets.retain(|m| scoped.iter().any(|n| n == m));
+        }
         Some(state::hold_machine_locks(
             cfg.state_dir,
-            &lock_targets(cfg.config, cfg.machine_filter),
+            &targets,
             cfg.force_unlock,
         )?)
     };
