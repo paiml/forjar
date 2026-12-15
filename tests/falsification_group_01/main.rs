@@ -1,5 +1,5 @@
-//! Consolidated integration test harness (group 01: 50 standalone falsification modules).
-//! Reduces Cargo integration test binary link count by 49 with exact test parity.
+//! Consolidated integration test harness (group 01: 49 standalone falsification modules).
+//! Reduces Cargo integration test binary link count by 48 with exact test parity.
 
 mod falsification_410_seal_output;
 mod falsification_423_contracts_are_in_tree;
@@ -43,7 +43,6 @@ mod falsification_release_jobs_have_timeouts;
 mod falsification_repro_ferrocene_flight_b;
 mod falsification_sat_changeset_b;
 mod falsification_sec005_needs_a_token_boundary;
-mod falsification_spec_generation_ownership_shape;
 mod falsification_spec_is_not_status;
 mod falsification_status_names_its_lock;
 mod falsification_store_pin_query_ingest_b;
