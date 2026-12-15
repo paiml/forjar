@@ -31,6 +31,9 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  CARGO_INCREMENTAL: 0
+
 jobs:
   receipt:
     timeout-minutes: 15

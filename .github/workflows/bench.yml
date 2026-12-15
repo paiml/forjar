@@ -18,6 +18,9 @@ concurrency:
   group: bench-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: true
 
+env:
+  CARGO_INCREMENTAL: 0
+
 jobs:
   # PMAT-237: what can this change break? The release gate is untouched and
   # still runs everything; this decides only what a PR pays for what it
