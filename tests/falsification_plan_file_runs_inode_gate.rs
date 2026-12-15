@@ -34,11 +34,9 @@ fn run(threshold: u8) -> (bool, String, bool) {
         ),
     )
     .unwrap();
-    let (c, s, p) = (
-        cfg.to_str().unwrap(),
-        d.path().join("state"),
-        d.path().join("plan.json"),
-    );
+    let state = d.path().join("state");
+    std::fs::create_dir_all(&state).unwrap();
+    let (c, s, p) = (cfg.to_str().unwrap(), state, d.path().join("plan.json"));
     let (s, p) = (s.to_str().unwrap(), p.to_str().unwrap());
     let made = forjar(&["plan", "-f", c, "--state-dir", s, "--out", p]);
     assert!(made.status.success(), "{}", out(&made));

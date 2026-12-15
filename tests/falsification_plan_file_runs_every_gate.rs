@@ -95,9 +95,11 @@ fn write_cfg(fx: &Fx, alpha_content: &str, alpha_absent: bool, extra: &str) {
 
 fn fixture() -> Fx {
     let dir = tempfile::tempdir().expect("tempdir");
+    let state = dir.path().join("state");
+    std::fs::create_dir_all(&state).expect("state dir");
     let fx = Fx {
         cfg: dir.path().join("forjar.yaml"),
-        state: dir.path().join("state"),
+        state,
         alpha: dir.path().join("alpha.txt"),
         bravo: dir.path().join("bravo.txt"),
         plan: dir.path().join("p.json"),

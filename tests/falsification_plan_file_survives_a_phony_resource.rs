@@ -114,6 +114,7 @@ fn a_saved_plan_of_a_config_with_a_phony_resource_applies() {
     let dir = tempfile::tempdir().expect("tempdir");
     let cfg = write_config(dir.path(), true);
     let state = dir.path().join("state");
+    std::fs::create_dir_all(&state).expect("state dir");
     let plan = dir.path().join("p.json");
 
     let planned = plan_out(&cfg, &state, &plan);
@@ -161,6 +162,7 @@ fn two_configs_that_differ_only_in_a_phony_resource_do_not_seal_alike() {
     let dir = tempfile::tempdir().expect("tempdir");
     let with_phony = write_config(dir.path(), true);
     let state = dir.path().join("state");
+    std::fs::create_dir_all(&state).expect("state dir");
     let plan = dir.path().join("p.json");
     assert!(plan_out(&with_phony, &state, &plan).status.success());
 
@@ -213,6 +215,7 @@ fn the_phony_resource_still_does_not_run() {
     let dir = tempfile::tempdir().expect("tempdir");
     let cfg = write_config(dir.path(), true);
     let state = dir.path().join("state");
+    std::fs::create_dir_all(&state).expect("state dir");
     let plan = dir.path().join("p.json");
     assert!(plan_out(&cfg, &state, &plan).status.success());
 
@@ -260,6 +263,7 @@ fn a_config_with_no_phony_resource_is_the_control() {
     let dir = tempfile::tempdir().expect("tempdir");
     let cfg = write_config(dir.path(), false);
     let state = dir.path().join("state");
+    std::fs::create_dir_all(&state).expect("state dir");
     let plan = dir.path().join("p.json");
     assert!(plan_out(&cfg, &state, &plan).status.success());
 

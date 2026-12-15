@@ -31,6 +31,7 @@ fn plan_file_apply_records_no_lock_entry_for_an_out_of_scope_resource() {
     let dir = tempfile::tempdir().unwrap();
     let cfg = write_cfg(dir.path());
     let state = dir.path().join("state");
+    std::fs::create_dir_all(&state).unwrap();
     let plan = dir.path().join("plan.json");
 
     let out = forjar()
@@ -99,6 +100,7 @@ fn filtered_plan_file_apply(filter: &[&str]) {
     let dir = tempfile::tempdir().unwrap();
     let cfg = write_two_group_cfg(dir.path());
     let state = dir.path().join("state");
+    std::fs::create_dir_all(&state).unwrap();
     let plan = dir.path().join("plan.json");
 
     // Unfiltered plan: it names inside AND outside.
