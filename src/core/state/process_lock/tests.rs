@@ -65,7 +65,8 @@ fn test_fj266_stale_lock_cleaned() {
 fn test_fj266_force_unlock() {
     let dir = tempfile::tempdir().unwrap();
     let lock_path = process_lock_path(dir.path());
-    std::fs::write(&lock_path, "pid: 12345\n").unwrap();
+    // PID 999999999 is above any pid_max, so it cannot be alive (see test_fj266_stale_lock_cleaned)
+    std::fs::write(&lock_path, "pid: 999999999\n").unwrap();
     force_unlock(dir.path()).unwrap();
     assert!(!lock_path.exists());
 }
