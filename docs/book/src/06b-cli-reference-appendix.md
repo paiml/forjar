@@ -711,3 +711,31 @@ reads a pool snapshot as JSON on stdin and writes one JSON action per line on
 stdout. `--max-age-secs` defaults to the 12 hour hard TTL and
 `--idle-retire-secs` defaults to 600. Bad input exits with a validation error
 and prints nothing.
+
+## forjar merge-queue
+
+```bash
+forjar merge-queue reconcile --policy mq.yaml [--ledger shadow.jsonl] [--shadow | --apply]
+forjar merge-queue shadow-check --ledger shadow.jsonl [--min-secs 7200]
+```
+
+`forjar merge-queue reconcile` computes a deterministic merge-queue reconcile
+plan from `QueueInput` JSON on stdin against `--policy`, optionally appending a
+`ShadowLedgerEntry` JSONL record to `--ledger`. `--shadow` (default) never
+authorizes live mutations; `--apply` emits a live-mode plan without mutating
+GitHub directly. `forjar merge-queue shadow-check` verifies that `--ledger`
+meets the `--min-secs` soak window (default `7200`) with zero faults.
+
+## forjar gate
+
+```bash
+forjar gate verify-proof <bundle> [--token <path>] [--repository owner/name] [--workflow <path>] [--ref refs/heads/...]
+forjar gate comply [<gate> | --all] [-f forjar.yaml] [--json]
+```
+
+`forjar gate verify-proof` verifies a JSON proof bundle against its optional
+`--token` signing claims (`--repository`, `--workflow`, `--ref`).
+`forjar gate comply` reports compliance rules (`C1`, `C2`) for a named gate or
+`--all` gates in `-f forjar.yaml` (default), optionally as `--json`; exits `0`
+on pass, `1` on failure, or `2` when nothing is evaluated or a rule is
+unmeasured.
