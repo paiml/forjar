@@ -254,7 +254,7 @@ post_case() {
   RUNNER_TEMP="$c" REPO=paiml/forjar SHA=deadbeef PR_NUMBER=1 GH_LOG="$c/gh.log" \
     GITHUB_STEP_SUMMARY="$c/summary" GITHUB_OUTPUT="$c/output" \
     sh "$POST_SH" > "$c/stdout" 2>&1; rc=$?
-  posted=$(sed -n 's/.*statuses.* -f state=\([a-z]*\) .*/\1/p;T;q' "$c/gh.log")
+  posted=$(sed -n '/.*statuses.* -f state=\([a-z]*\) .*/{s//\1/p;q;}' "$c/gh.log")
   [ -n "$posted" ] || posted=-
   reruns=$(awk '/run rerun/{c++} END{print c+0}' "$c/gh.log")
   want_reruns=${10:-0}
