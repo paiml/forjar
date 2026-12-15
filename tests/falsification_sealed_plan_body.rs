@@ -54,7 +54,9 @@ fn project(dir: &Path) -> (PathBuf, PathBuf, PathBuf) {
         ),
     )
     .expect("write config");
-    (cfg, dir.join("state"), managed)
+    let state = dir.join("state");
+    std::fs::create_dir_all(&state).expect("state dir");
+    (cfg, state, managed)
 }
 
 fn plan_out(cfg: &Path, state: &Path, out: &Path) -> std::process::Output {

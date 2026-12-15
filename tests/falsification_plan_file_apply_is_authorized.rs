@@ -34,7 +34,7 @@ impl Sandbox {
     fn new(name: &str, operators: &[&str]) -> Self {
         let dir = std::env::temp_dir().join(format!("forjar-370-{name}"));
         let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).expect("sandbox");
+        std::fs::create_dir_all(dir.join("state")).expect("sandbox state");
         let me = Self { dir };
         me.write_config(operators);
         me
@@ -136,6 +136,7 @@ machines:
             let _ = std::fs::remove_file(p);
         }
         let _ = std::fs::remove_dir_all(self.dir.join("state"));
+        std::fs::create_dir_all(self.dir.join("state")).expect("state dir");
     }
 }
 

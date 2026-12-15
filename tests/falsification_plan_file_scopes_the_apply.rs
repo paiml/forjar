@@ -70,9 +70,11 @@ fn project(dir: &Path) -> Project {
         ),
     )
     .expect("write config");
+    let state = dir.join("state");
+    std::fs::create_dir_all(&state).expect("state dir");
     Project {
         cfg,
-        state: dir.join("state"),
+        state,
         alpha,
         bravo,
     }
