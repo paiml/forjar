@@ -44,6 +44,7 @@ fn run(dir: &Path, args: &[&str]) -> (String, bool) {
 /// what was resolved.
 fn fixture(dir: &Path) -> String {
     std::fs::create_dir_all(dir.join("secrets")).unwrap();
+    std::fs::create_dir_all(dir.join("st")).unwrap();
     std::fs::write(dir.join("secrets").join("known-key"), SECRET_VALUE).unwrap();
     let cfg = dir.join("forjar.yaml");
     std::fs::write(
