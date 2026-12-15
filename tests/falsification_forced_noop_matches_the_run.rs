@@ -121,7 +121,9 @@ struct Fx {
 /// change is a NoOp and `--force` re-runs them all.
 fn converged() -> Fx {
     let dir = tempfile::tempdir().expect("tempdir");
-    let marker = dir.path().join("marker.txt");
+    let ro = dir.path().join("ro");
+    std::fs::create_dir_all(&ro).unwrap();
+    let marker = ro.join("marker.txt");
     let marker2 = dir.path().join("marker2.txt");
     let yaml = write_yaml(dir.path(), &marker, &marker2);
     let state = dir.path().join("state");
@@ -199,19 +201,30 @@ fn forced_noop_never_exceeds_converged_under_a_group_selector() {
 /// open a 0444 file for writing.
 #[test]
 fn a_forced_resource_that_fails_is_not_a_forced_noop() {
-    let fx = converged();
+    use std::os::unix::fs::PermissionsExt;
 
-    let mut perms = std::fs::metadata(&fx.marker).expect("stat").permissions();
-    {
-        use std::os::unix::fs::PermissionsExt;
-        perms.set_mode(0o444);
+    let fx = converged();
+    let ro_dir = fx.marker.parent().expect("marker parent dir");
+    struct RestoreDir<'a>(&'a Path);
+    impl Drop for RestoreDir<'_> {
+        fn drop(&mut self) {
+            let _ = std::fs::set_permissions(self.0, std::fs::Permissions::from_mode(0o755));
+        }
     }
-    std::fs::set_permissions(&fx.marker, perms).expect("chmod 0444");
+
+    // File resources replace their target via rename(2) in the parent directory,
+    // so chmod 0555 on the parent directory (not just 0444 on the file) is what
+    // makes the non-root apply fail with EACCES while marker2 still converges.
+    std::fs::set_permissions(ro_dir, std::fs::Permissions::from_mode(0o555)).expect("chmod 0555");
+    let _guard = RestoreDir(ro_dir);
+    let probe = ro_dir.join(".root-probe");
     if std::fs::OpenOptions::new()
         .write(true)
-        .open(&fx.marker)
+        .create_new(true)
+        .open(&probe)
         .is_ok()
     {
+        let _ = std::fs::remove_file(&probe);
         // Running as root: the resource would converge, so the shape under test
         // does not exist here.
         return;
