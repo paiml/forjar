@@ -321,8 +321,8 @@ const MUTANTS: [(&str, &str, &str, &str, bool, bool, Gate); 7] = [
     (
         "the pick decides on the merge-commit copy: a re-run's old 0-refuted receipt wins",
         "scripts/dogfood/lib/receipt.sh",
-        "printf '%s' \"$later\" | jq -e '(.quorum | type == \"object\") and (.quorum | has(\"canary\"))'",
-        "printf '%s' \"${blob:-$later}\" | jq -e '(.quorum | type == \"object\") and (.quorum | has(\"canary\"))'",
+        "jq -e '(.quorum | type == \"object\") and (.quorum | has(\"canary\"))' <<<\"$later\"",
+        "jq -e '(.quorum | type == \"object\") and (.quorum | has(\"canary\"))' <<<\"${blob:-$later}\"",
         false,
         true,
         Gate::Arm5,
@@ -330,7 +330,7 @@ const MUTANTS: [(&str, &str, &str, &str, bool, bool, Gate); 7] = [
     (
         "the pick never prefers the HEAD copy",
         "scripts/dogfood/lib/receipt.sh",
-        "printf '%s' \"$later\" | jq -e '(.quorum | type == \"object\") and (.quorum | has(\"canary\"))'",
+        "jq -e '(.quorum | type == \"object\") and (.quorum | has(\"canary\"))' <<<\"$later\"",
         "false",
         false,
         true,

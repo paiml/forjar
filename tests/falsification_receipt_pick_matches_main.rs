@@ -166,13 +166,13 @@ const MUTANTS: [(&str, &str, &str); 6] = [
     ),
     (
         "decide on the merge-commit copy, as the first version did",
-        "printf '%s' \"$later\" | jq -e '(.quorum | type == \"object\") and (.quorum | has(\"canary\"))'",
-        "printf '%s' \"$blob\" | jq -e '(.quorum | type == \"object\") and (.quorum | has(\"canary\"))'",
+        "jq -e '(.quorum | type == \"object\") and (.quorum | has(\"canary\"))' <<<\"$later\"",
+        "jq -e '(.quorum | type == \"object\") and (.quorum | has(\"canary\"))' <<<\"$blob\"",
     ),
     (
         "take any non-empty HEAD copy",
-        "printf '%s' \"$later\" | jq -e '(.quorum | type == \"object\") and (.quorum | has(\"canary\"))'",
-        "printf '%s' \"$later\" | jq -e 'true'",
+        "jq -e '(.quorum | type == \"object\") and (.quorum | has(\"canary\"))' <<<\"$later\"",
+        "jq -e 'true' <<<\"$later\"",
     ),
     (
         "fall through to HEAD when the merge-commit copy is empty",
