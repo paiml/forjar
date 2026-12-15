@@ -147,12 +147,20 @@ fn cargo_provider_replaces_a_running_binary() {
     let dest = bin.join("toolx");
     let _live = hold_running(LIVE_BIN, &dest);
 
+    let mut path_val = std::env::var("PATH").unwrap_or_default();
+    if let Some(cargo_bin) = std::env::var_os("CARGO") {
+        if let Some(parent) = Path::new(&cargo_bin).parent() {
+            path_val = format!("{}:{path_val}", parent.display());
+        }
+    }
+
     let out = run_bash(
         &cargo_script("toolx", "1.0.0"),
         &[
             ("HOME", dir.join("home").to_str().unwrap()),
             ("CARGO_HOME", cargo_home.to_str().unwrap()),
             ("FORJAR_CACHE_DIR", dir.join("cache").to_str().unwrap()),
+            ("PATH", &path_val),
         ],
     );
 

@@ -28,9 +28,18 @@ fn version_flag_prints_version() {
     let out = forjar().arg("--version").output().expect("failed to run");
     assert!(out.status.success());
     let stdout = String::from_utf8_lossy(&out.stdout);
+    let printed = stdout.trim();
+    let expected = format!("forjar {}", env!("CARGO_PKG_VERSION"));
+    let (head, sha) = printed
+        .rsplit_once(" (")
+        .unwrap_or_else(|| panic!("`forjar --version` must include build commit: got {stdout:?}"));
+    let sha = sha.trim_end_matches(')');
+    assert!(
+        (sha.len() == 7 && sha.chars().all(|c| c.is_ascii_hexdigit())) || sha == "unknown",
+        "`forjar --version` commit is not 7 hex chars or unknown: {sha:?}"
+    );
     assert_eq!(
-        stdout.trim(),
-        format!("forjar {}", env!("CARGO_PKG_VERSION")),
+        head, expected,
         "`forjar --version` must print the whole rendering — name AND version. \
          Got: {stdout:?}"
     );
