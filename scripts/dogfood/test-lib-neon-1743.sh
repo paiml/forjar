@@ -35,7 +35,7 @@ out="$(bash -c '
   _DF_STORE_JUDGE_ROOT="$2"
   _dogfood_store_arm_cleanup
 ' _ "$lib" "$jroot" 2>&1)" || rc=$?
-if [ "$rc" -eq 0 ] && printf '%s\n' "$out" | grep -q "CALLER_TRAP_RAN" && [ ! -d "$jroot" ]; then
+if [ "$rc" -eq 0 ] && grep -q "CALLER_TRAP_RAN" <<<"$out" && [ ! -d "$jroot" ]; then
   ok "A1 store.sh keeps caller EXIT trap and removes judge root"
 else
   bad "A1 store.sh keeps caller EXIT trap and removes judge root" "rc=$rc jroot_exists=$([ -d "$jroot" ] && echo yes || echo no) out=${out:0:200}"
@@ -53,7 +53,7 @@ out="$(bash -c '
   _DF_STORE_JUDGE_ROOT="$2"
   _dogfood_store_arm_cleanup
 ' _ "$lib" "$jroot" 2>&1)" || rc=$?
-if [ "$rc" -eq 0 ] && printf '%s\n' "$out" | grep -q "SINGLE_QUOTE_TRAP_RAN" && [ ! -d "$jroot" ]; then
+if [ "$rc" -eq 0 ] && grep -q "SINGLE_QUOTE_TRAP_RAN" <<<"$out" && [ ! -d "$jroot" ]; then
   ok "A2 store.sh preserves single-quoted caller EXIT trap and removes judge root"
 else
   bad "A2 store.sh preserves single-quoted caller EXIT trap and removes judge root" "rc=$rc jroot_exists=$([ -d "$jroot" ] && echo yes || echo no) out=${out:0:200}"
@@ -72,8 +72,8 @@ out="$(bash -c '
   _dogfood_store_arm_cleanup
 ' _ "$lib" "$jroot" 2>&1)" || rc=$?
 if [ "$rc" -eq 0 ] \
-  && printf '%s\n' "$out" | grep -q "MULTILINE_LINE_1" \
-  && printf '%s\n' "$out" | grep -q "MULTILINE_LINE_2" \
+  && grep -q "MULTILINE_LINE_1" <<<"$out" \
+  && grep -q "MULTILINE_LINE_2" <<<"$out" \
   && [ ! -d "$jroot" ]; then
   ok "A3 store.sh preserves multiline caller EXIT trap and removes judge root"
 else
@@ -97,7 +97,7 @@ out="$(bash -c '
   exit 1
 ' _ "$lib" 2>&1)" || rc=$?
 a4_jroot="$(printf '%s\n' "$out" | sed -n 's/^JROOT=//p')"
-if [ "$rc" -eq 1 ] && [ -n "$a4_jroot" ] && [ ! -d "$a4_jroot" ] && printf '%s\n' "$out" | grep -q "^saw=1$"; then
+if [ "$rc" -eq 1 ] && [ -n "$a4_jroot" ] && [ ! -d "$a4_jroot" ] && grep -q "^saw=1$" <<<"$out"; then
   ok "A4 store.sh preserves \$?=1 across dogfood_store_check and cleans judge root"
 else
   bad "A4 store.sh preserves \$?=1 across dogfood_store_check and cleans judge root" "rc=$rc jroot=${a4_jroot:-none} exists=$([ -n "$a4_jroot" ] && [ -d "$a4_jroot" ] && echo yes || echo no) out=${out:0:240}"
@@ -125,7 +125,7 @@ for a5_case in "42:exit42" "1:false"; do
     esac
   ' _ "$lib" "$a5_cmd" 2>&1)" || rc=$?
   a5_jroot="$(printf '%s\n' "$out" | sed -n 's/^JROOT=//p')"
-  if [ "$rc" -eq "$a5_exp" ] && [ -n "$a5_jroot" ] && [ ! -d "$a5_jroot" ] && printf '%s\n' "$out" | grep -q "^saw=${a5_exp}$"; then
+  if [ "$rc" -eq "$a5_exp" ] && [ -n "$a5_jroot" ] && [ ! -d "$a5_jroot" ] && grep -q "^saw=${a5_exp}$" <<<"$out"; then
     ok "A5 store.sh preserves \$?=${a5_exp} (${a5_cmd}) across chained EXIT trap"
   else
     bad "A5 store.sh preserves \$?=${a5_exp} (${a5_cmd}) across chained EXIT trap" "rc=$rc jroot=${a5_jroot:-none} out=${out:0:240}"
@@ -160,7 +160,7 @@ out="$(PATH="$shim_dir:$PATH" bash -c '
 ' _ "$lib" 2>&1)" || rc=$?
 rm -rf "${shim_dir:?}"
 a6_jroot="$(printf '%s\n' "$out" | sed -n 's/^JROOT=\([^ ]*\) .*/\1/p')"
-if [ "$rc" -eq 0 ] && [ -n "$a6_jroot" ] && [ ! -d "$a6_jroot" ] && ! printf '%s\n' "$out" | grep -q "illegal option"; then
+if [ "$rc" -eq 0 ] && [ -n "$a6_jroot" ] && [ ! -d "$a6_jroot" ] && ! grep -q "illegal option" <<<"$out"; then
   ok "A6 store.sh creates judge dir with portable mktemp -d (no -p)"
 else
   bad "A6 store.sh creates judge dir with portable mktemp -d (no -p)" "rc=$rc jroot=${a6_jroot:-none} out=${out:0:240}"
@@ -179,9 +179,9 @@ out="$(bash -c '
   dogfood_store_check 1 "$(git rev-parse HEAD)" ""
   echo "rc=$? WHY=$DOGFOOD_STORE_WHY"
 ' _ "$lib" 2>&1)" || rc=$?
-if printf '%s\n' "$out" | grep -q "bad array subscript"; then
+if grep -q "bad array subscript" <<<"$out"; then
   bad "B empty merge gives a verdict" "shell aborted: ${out:0:200}"
-elif [ "$rc" -eq 0 ] && printf '%s\n' "$out" | grep -q "WHY=.*no merge commit"; then
+elif [ "$rc" -eq 0 ] && grep -q "WHY=.*no merge commit" <<<"$out"; then
   ok "B empty merge gives a verdict"
 else
   bad "B empty merge gives a verdict" "rc=$rc no DOGFOOD_STORE_WHY set: ${out:0:200}"
@@ -197,7 +197,7 @@ out="$(bash -c '
   dogfood_pr_fetch() { DOGFOOD_PR_RAW="[{\"number\":\"\",\"mergedAt\":\"2026-12-05T00:00:00Z\",\"mergeCommit\":{\"oid\":\"abc\"}}]"; }
   dogfood_prs_between HEAD HEAD
 ' _ "$lib" 2>&1)" || rc=$?
-if [ "$rc" -eq 3 ] && printf '%s\n' "$out" | grep -q "GitHub returned a PR with no number"; then
+if [ "$rc" -eq 3 ] && grep -q "GitHub returned a PR with no number" <<<"$out"; then
   ok "C1 empty PR number emits specific no-number refusal"
 else
   bad "C1 empty PR number emits specific no-number refusal" "rc=$rc out=${out:0:200}"
@@ -235,7 +235,7 @@ out="$(bash -c '
   _dogfood_pr_index
   echo "moid=${_DF_MOID[0]:-}"
 ' _ "$lib" 2>&1)" || rc=$?
-if [ "$rc" -eq 3 ] && printf '%s\n' "$out" | grep -q "cannot unpack PR window fields" && ! printf '%s\n' "$out" | grep -q "AAAA"; then
+if [ "$rc" -eq 3 ] && grep -q "cannot unpack PR window fields" <<<"$out" && ! grep -q "AAAA" <<<"$out"; then
   ok "C2 NUL byte in PR field emits specific unpack refusal"
 else
   bad "C2 NUL byte in PR field emits specific unpack refusal" "rc=$rc out=${out:0:200}"
@@ -265,7 +265,7 @@ for c3_case in \
     dogfood_prs_between HEAD~1 HEAD
     echo "UNEXPECTED_PASS count=${DOGFOOD_PR_COUNT}"
   ' _ "$lib" "$c3_json" 2>&1)" || rc=$?
-  if [ "$rc" -eq 3 ] && printf '%s\n' "$out" | grep -q "UNMEASURED" && ! printf '%s\n' "$out" | grep -q "UNEXPECTED_PASS"; then
+  if [ "$rc" -eq 3 ] && grep -q "UNMEASURED" <<<"$out" && ! grep -q "UNEXPECTED_PASS" <<<"$out"; then
     ok "C3 $c3_name fails closed as UNMEASURED"
   else
     bad "C3 $c3_name fails closed as UNMEASURED" "rc=$rc out=${out:0:240}"
@@ -283,7 +283,7 @@ out="$(bash -c '
   dogfood_prs_between HEAD~1 HEAD
   echo "count=${DOGFOOD_PR_COUNT}"
 ' _ "$lib" "$head_oid" 2>&1)" || rc=$?
-if [ "$rc" -eq 0 ] && printf '%s\n' "$out" | grep -q "^count=1$"; then
+if [ "$rc" -eq 0 ] && grep -q "^count=1$" <<<"$out"; then
   ok "C3-pos clean PR in HEAD~1..HEAD succeeds (rc=0, count=1)"
 else
   bad "C3-pos clean PR in HEAD~1..HEAD succeeds (rc=0, count=1)" "rc=$rc out=${out:0:240}"
@@ -302,7 +302,7 @@ out="$(bash -c '
   _dogfood_pr_index
   echo "n=${#_DF_NUM[@]} first=${_DF_NUM[0]:-}"
 ' _ "$lib" 2>&1)" || rc=$?
-if [ "$rc" -eq 0 ] && printf '%s\n' "$out" | grep -q "^n=0 " && ! printf '%s\n' "$out" | grep -q "first=STALE"; then
+if [ "$rc" -eq 0 ] && grep -q "^n=0 " <<<"$out" && ! grep -q "first=STALE" <<<"$out"; then
   ok "D empty source clears stale index (rc=0, n=0)"
 else
   bad "D empty source clears stale index (rc=0, n=0)" "rc=$rc out=${out:0:200}"
@@ -318,7 +318,7 @@ out="$(bash -c '
   dogfood_prs_between HEAD HEAD
   echo "count=${DOGFOOD_PR_COUNT} json=${DOGFOOD_PR_JSON}"
 ' _ "$lib" 2>&1)" || rc=$?
-if [ "$rc" -eq 0 ] && printf '%s\n' "$out" | grep -q "^count=0 json=\[\]$" && ! printf '%s\n' "$out" | grep -q "UNMEASURED"; then
+if [ "$rc" -eq 0 ] && grep -q "^count=0 json=\[\]$" <<<"$out" && ! grep -q "UNMEASURED" <<<"$out"; then
   ok "E legitimate empty release window succeeds (rc=0, count=0)"
 else
   bad "E legitimate empty release window succeeds (rc=0, count=0)" "rc=$rc out=${out:0:200}"

@@ -9406,3 +9406,24 @@ roadmap:
   - priority:p1
   - NONE
   notes: null
+- id: PMAT-2144
+  github_issue: 2144
+  item_type: task
+  title: 'fix(scripts): remove pipes into early-exit commands for SIGPIPE'
+  status: planned
+  priority: high
+  assigned_to: null
+  created: 2026-12-15T04:32:13Z
+  updated: 2026-12-15T04:32:13Z
+  spec: null
+  acceptance_criteria:
+  - '[ ] `cargo test --test falsification_no_script_pipes_into_an_early_exit` passes, with the test unchanged'
+  - '[ ] every flagged site uses a here-string or command substitution instead of a pipe into an early-exit command'
+  - '[ ] no `# sigpipe-ok` exception is added'
+  phases: []
+  subtasks: []
+  estimated_effort: null
+  labels:
+  - kind:code
+  notes: null
+  epic: 763

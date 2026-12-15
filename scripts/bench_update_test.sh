@@ -10,13 +10,13 @@ out=$(printf '%s' '[{"name":"x","target":"< 1ms","avg_us":1500,"p50_us":2,"p95_u
   exit 1
 }
 want='| x | < 1ms | 1.5ms | 2.0µs | 2.00s | PASS |'
-if ! printf '%s\n' "$out" | grep -qxF -- "$want"; then
+if ! grep -qxF -- "$want" <<<"$out"; then
   echo "FAIL: missing row: $want" >&2
   printf '%s\n' "$out" >&2
   fail=1
 fi
 for marker in '<!-- BENCH-TABLE-START -->' '<!-- BENCH-TABLE-END -->' '# Benchmark Results'; do
-  printf '%s\n' "$out" | grep -qF -- "$marker" || {
+  grep -qF -- "$marker" <<<"$out" || {
     echo "FAIL: missing $marker" >&2
     fail=1
   }

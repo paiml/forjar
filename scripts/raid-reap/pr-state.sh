@@ -14,7 +14,7 @@ etag=""; [ -f "$cache/$key.etag" ] && etag=$(cat "$cache/$key.etag")
 resp=$(gh api -i -H "If-None-Match: $etag" "repos/$slug/pulls?head=${slug%%/*}:$br&state=all" 2>&1) || {
   case $resp in HTTP*304*) ;; *) exit 3 ;; esac
 }
-if printf '%s' "$resp" | head -n 1 | grep -q ' 304'; then body=$(cat "$cache/$key.json")
+if grep -q ' 304' <<<"$(head -n 1 <<<"$resp")"; then body=$(cat "$cache/$key.json")
 else
   printf '%s' "$resp" | awk 'tolower($1)=="etag:"{print $2}' | tr -d '\r' >"$cache/$key.etag"
   body=$(printf '%s' "$resp" | sed '1,/^\r\?$/d'); printf '%s' "$body" >"$cache/$key.json"
