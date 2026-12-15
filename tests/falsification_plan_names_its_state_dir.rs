@@ -64,6 +64,7 @@ resources:
 #[test]
 fn plan_names_the_state_directory_it_resolved() {
     let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("state")).unwrap();
     let cfg = config(dir.path());
     let out = forjar()
         .current_dir(dir.path())
@@ -85,6 +86,7 @@ fn plan_names_the_state_directory_it_resolved() {
 #[test]
 fn plan_says_when_it_found_no_prior_state() {
     let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("state")).unwrap();
     let cfg = config(dir.path());
     let out = forjar()
         .current_dir(dir.path())
