@@ -7,6 +7,7 @@
 
 set -euo pipefail
 export LC_ALL=C
+export CARGO_INCREMENTAL=0
 
 MANIFEST_PATH='Cargo.toml'
 DO_SELF_TEST=0
