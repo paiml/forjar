@@ -741,7 +741,7 @@ dogfood_receipt_pick() {
       ;;
   esac
   if [ -n "$later" ]; then
-    printf '%s' "$later" | jq -e '(.quorum | type == "object") and (.quorum | has("canary"))' >/dev/null 2>&1 || jrc=$?
+    jq -e '(.quorum | type == "object") and (.quorum | has("canary"))' <<<"$later" >/dev/null 2>&1 || jrc=$?
     case "$jrc" in
       0)
         # The canary shape may only lift the zero-refuted refusal: a copy in
@@ -762,7 +762,7 @@ dogfood_receipt_pick() {
         ;;
       1 | 2 | 4 | 5)
         # Not a canary receipt (4: no value, a whitespace-only copy), but only if jq demonstrably answers 0 on one.
-        if ! printf '%s' '{"quorum":{"canary":{}}}' | jq -e '(.quorum | type == "object") and (.quorum | has("canary"))' >/dev/null 2>&1; then
+        if ! jq -e '(.quorum | type == "object") and (.quorum | has("canary"))' <<<'{"quorum":{"canary":{}}}' >/dev/null 2>&1; then
           printf '%s' "receipt unreadable: jq cannot tell a canary receipt, UNMEASURED"
           return 0
         fi

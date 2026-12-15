@@ -62,7 +62,7 @@ done
 # Licence: forjar side stated, arbiter side marked as not checked.
 lic=$(section "### Licence")
 for p in "MIT OR Apache-2.0" "Arbiter source: not checked." 'Forjar side: `Cargo.toml` line 25 and `crates/forjar-arbiter/Cargo.toml` line 5'; do
-  printf '%s\n' "$lic" | grep -q -F -- "$p" || bad "licence text missing: $p"
+  grep -q -F -- "$p" <<<"$lic" || bad "licence text missing: $p"
 done
 
 # Move rule: every line of the six items, each exactly once in the section.
