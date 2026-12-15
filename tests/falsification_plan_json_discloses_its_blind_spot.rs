@@ -33,7 +33,7 @@ impl Sandbox {
     fn new(name: &str) -> Self {
         let dir = std::env::temp_dir().join(format!("forjar-342-json-{name}"));
         let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).expect("sandbox");
+        fs::create_dir_all(dir.join("state")).expect("sandbox state");
         let sb = Self { dir };
         sb.write_config();
         sb
