@@ -348,7 +348,10 @@ pub(crate) fn cmd_apply_from_plan(req: &PlanApplyRequest) -> Result<(), String> 
     let _state_lock = super::apply_lock_flags::hold_apply_locks(
         &config,
         req.state_dir,
-        req.selectors.machine.as_deref(),
+        req.selectors
+            .machine
+            .as_deref()
+            .or(loaded.selectors.machine.as_deref()),
         req.knobs.force_unlock,
         req.dry_run,
     )?;
