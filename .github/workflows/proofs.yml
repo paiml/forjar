@@ -58,6 +58,7 @@ permissions:
 # (ENOENT on pmcp-*.d, two jobs red on one run, nothing in the diff). One build
 # directory per job name, persistent per runner so the clean-room stays warm.
 env:
+  CARGO_INCREMENTAL: 0
   CARGO_TARGET_DIR: ${{ github.workspace }}/target-${{ github.job }}
 
 jobs:

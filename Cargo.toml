@@ -272,23 +272,23 @@ pre-release-replacements = [
   { file = "CHANGELOG.md", search = "Unreleased", replace = "{{version}}" },
 ]
 
-# Dev/test RAM diet (CB-2130..CB-2132): match CI's RS-06 profile settings
-# (CARGO_PROFILE_{DEV,TEST}_DEBUG=0, CARGO_INCREMENTAL=0) directly in the
-# manifest so local dev/test builds avoid full-DWARF peak RSS and incremental
-# cache bloat. Keeps default `debug-assertions = true` / `overflow-checks = true`.
+# Dev/test RAM diet (CB-2130..CB-2132): keep `debug = 0` in the manifest so
+# local dev/test builds avoid full-DWARF peak RSS. Non-release CI workflows and
+# `.gates/run-{build,test,lint}.sh` set `CARGO_INCREMENTAL=0` for rust-cache
+# hygiene, while local dev/test profiles default to incremental compilation for
+# faster `cargo build` rebuilds. Keeps default `debug-assertions = true` /
+# `overflow-checks = true`.
 # `panic` is left at its default (unwind) so dependencies are compiled once.
 # The forjar binary installs an abort-on-panic hook (src/main.rs), so a debug
 # panic still ends the process as release does.
 [profile.dev]
 debug = 0
-incremental = false
 
 [profile.dev.package."*"]
 debug = 0
 
 [profile.test]
 debug = 0
-incremental = false
 
 [profile.test.package."*"]
 debug = 0

@@ -12,6 +12,9 @@ concurrency:
   group: stress-${{ github.sha }}
   cancel-in-progress: true
 
+env:
+  CARGO_INCREMENTAL: 0
+
 jobs:
   stress:
     timeout-minutes: 120
