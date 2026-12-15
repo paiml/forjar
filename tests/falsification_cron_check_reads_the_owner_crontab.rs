@@ -76,7 +76,11 @@ fn fake_host(tag: &str, sudo_works: bool) -> PathBuf {
             "[ \"$1\" = \"-n\" ] && shift\n[ $# -eq 0 ] && exit 0\nFORJAR_FAKE_ROOT=1 export FORJAR_FAKE_ROOT\nexec \"$@\"",
         );
     } else {
-        stub(&bin, "sudo", "exit 1");
+        stub(
+            &bin,
+            "sudo",
+            "echo 'sudo: a password is required' >&2\nexit 1",
+        );
     }
 
     // Real cronie behaviour: `-u` is refused unless the caller is root.
