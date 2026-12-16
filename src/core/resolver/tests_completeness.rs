@@ -81,6 +81,30 @@ const STRUCTURAL_FIELDS: &[(&str, &str)] = &[
         "aws_account",
         "names an AWS account: a literal, read before resolution, never templated",
     ),
+    (
+        "iam_role",
+        "names an IAM role: a literal, read before resolution, never templated",
+    ),
+    (
+        "iam_path",
+        "an IAM path: a literal, validated at parse, never templated",
+    ),
+    (
+        "iam_description",
+        "an IAM description: a literal, refused at parse when it holds a template marker",
+    ),
+    (
+        "iam_tags",
+        "IAM tag keys and values: literals, refused at parse when they hold a template marker",
+    ),
+    (
+        "iam_trust",
+        "IAM trust principals: literals, refused at parse when they hold a template marker",
+    ),
+    (
+        "iam_inline_policies",
+        "IAM policy documents: literal statements, refused at parse when they hold a template marker",
+    ),
 ];
 
 fn params() -> HashMap<String, serde_yaml_ng::Value> {

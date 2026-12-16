@@ -34,11 +34,17 @@ fn stmt(effect: &str, action: &str, resource: &str) -> IamStatement {
     }
 }
 
-/// The refusal reason of `r`, or panic if it is accepted.
+/// The refusal reason of `r`, or panic if it is accepted. The reason also goes
+/// through `into_untyped`, whose debug assertion fails when the message would
+/// classify as another exit class.
 fn refused(r: &Resource) -> String {
     match validate_iam_role_resource("role", r) {
         Ok(()) => panic!("expected a refusal, got Ok"),
-        Err(e) => e.message().to_string(),
+        Err(e) => {
+            let reason = e.message().to_string();
+            assert_eq!(e.clone().into_untyped(), reason);
+            reason
+        }
     }
 }
 
@@ -203,4 +209,52 @@ fn sudo_true_is_refused() {
     let mut r = role();
     r.sudo = true;
     assert!(refused(&r).contains("sudo"));
+}
+
+#[test]
+fn a_session_of_exactly_43200_is_accepted() {
+    let mut r = role();
+    r.cloud.iam.max_session_duration = Some(43200);
+    assert!(validate_iam_role_resource("role", &r).is_ok());
+}
+
+#[test]
+fn a_question_mark_in_a_resource_arn_is_refused() {
+    let r = with_statement(stmt(
+        "Allow",
+        "logs:PutLogEvents",
+        &format!("arn:aws:logs:us-east-1:{ACCOUNT}:log-group:/x?"),
+    ));
+    assert!(refused(&r).contains("wildcard"), "{}", refused(&r));
+}
+
+#[test]
+fn a_template_marker_in_a_trust_entry_is_refused() {
+    let mut r = role();
+    r.cloud.iam.trust = vec!["{{x}}.amazonaws.com".into()];
+    assert!(refused(&r).contains("template"));
+}
+
+#[test]
+fn a_template_marker_in_a_resource_arn_is_refused() {
+    let r = with_statement(stmt(
+        "Allow",
+        "logs:PutLogEvents",
+        &format!("arn:aws:logs:us-east-1:{ACCOUNT}:log-group:/{{{{x}}}}"),
+    ));
+    assert!(refused(&r).contains("template"));
+}
+
+#[test]
+fn a_template_marker_in_the_role_name_is_refused() {
+    let mut r = role();
+    r.cloud.iam.role = Some("fleet-{{x}}".into());
+    assert!(refused(&r).contains("template"));
+}
+
+#[test]
+fn a_template_marker_in_a_tag_key_is_refused() {
+    let mut r = role();
+    r.cloud.iam.tags.insert("{{x}}".into(), "v".into());
+    assert!(refused(&r).contains("template"));
 }
