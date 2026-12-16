@@ -90,5 +90,5 @@ match solve(&problem) {
 
 | File | Tests | Lines |
 |------|-------|-------|
-| `falsification_codegen_migrate.rs` | 26 | 406 |
+| `tests/falsification_group_05/falsification_codegen_migrate.rs` | 26 | 406 |
 | `falsification_task_dispatch.rs` | 23 | 337 |

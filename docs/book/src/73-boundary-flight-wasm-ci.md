@@ -85,5 +85,5 @@ assert_eq!(matrix.combinations().len(), 4); // 2^2
 
 | File | Tests | Lines |
 |------|-------|-------|
-| `falsification_boundary_flight.rs` | 37 | ~380 |
+| `tests/falsification_group_05/falsification_boundary_flight.rs` | 37 | ~380 |
 | `falsification_wasm_ci_types.rs` | 45 | ~370 |

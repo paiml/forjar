@@ -141,10 +141,10 @@ for d in &drift {
 ## Falsification
 
 ```bash
-cargo test --test falsification_cron_source
+cargo test --test falsification_group_05 falsification_cron_source::
 cargo test --test falsification_group_06 falsification_script_secret_lint::
 cargo test --test falsification_group_06 falsification_state_encryption::
-cargo test --test falsification_ephemeral_secrets
+cargo test --test falsification_group_05 falsification_ephemeral_secrets::
 ```
 
 Key invariants verified:

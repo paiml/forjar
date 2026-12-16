@@ -68,4 +68,4 @@ let churn = query_churn(&conn)?;
 
 | File | Tests | Lines |
 |------|-------|-------|
-| `falsification_ingest_query.rs` | 23 | ~300 |
+| `tests/falsification_group_05/falsification_ingest_query.rs` | 23 | ~300 |

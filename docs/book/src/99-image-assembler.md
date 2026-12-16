@@ -61,7 +61,7 @@ output/
 
 ## Rejection Criteria
 
-16 falsification tests in `tests/falsification_image_assembler.rs`:
+16 falsification tests in `tests/falsification_group_05/falsification_image_assembler.rs`:
 
 - Single-layer and multi-layer concurrent assembly
 - Layer count mismatch error propagation

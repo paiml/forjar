@@ -104,4 +104,4 @@ let script = mutation_script(MutationOperator::DeleteFile, "nginx-conf");
 
 | File | Tests | Lines |
 |------|-------|-------|
-| `falsification_contract_gc_registry.rs` | 31 | ~310 |
+| `tests/falsification_group_05/falsification_contract_gc_registry.rs` | 31 | ~310 |

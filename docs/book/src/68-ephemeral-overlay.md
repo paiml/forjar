@@ -91,4 +91,4 @@ let entries = whiteouts_to_entries(&whiteouts);
 
 | File | Tests | Lines |
 |------|-------|-------|
-| `falsification_ephemeral_overlay.rs` | 39 | 401 |
+| `tests/falsification_group_05/falsification_ephemeral_overlay.rs` | 39 | 401 |
