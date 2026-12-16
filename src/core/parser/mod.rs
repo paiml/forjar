@@ -57,6 +57,8 @@ mod tests_gate_validate;
 #[cfg(test)]
 mod tests_iam_role_declared;
 #[cfg(test)]
+mod tests_iam_role_lists;
+#[cfg(test)]
 mod tests_iam_role_rules;
 #[cfg(test)]
 mod tests_iam_role_validate;
