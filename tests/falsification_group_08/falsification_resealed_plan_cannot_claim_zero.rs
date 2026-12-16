@@ -28,7 +28,7 @@
 //! Every test here drives `CARGO_BIN_EXE_forjar`, because the thing that was
 //! wrong is the exit code an operator or a CI job reads.
 
-#[path = "common/plan_forge.rs"]
+#[path = "../common/plan_forge.rs"]
 mod plan_forge;
 
 use forjar::core::types::PlanAction;

@@ -45,7 +45,7 @@
 //! Every test drives `CARGO_BIN_EXE_forjar`, because what was wrong is what an
 //! operator and a CI job observe.
 
-#[path = "common/plan_project.rs"]
+#[path = "../common/plan_project.rs"]
 mod plan_project;
 
 use plan_project::{combined, forjar, planned, project, Project};

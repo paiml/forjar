@@ -3,7 +3,6 @@
 //! `scripts/dogfood/test-lib-neon-1743.sh` (store trap chaining under set -e,
 //! empty merge verdict on a real head, empty PR number, NUL field, empty source)
 //! and fails on any red case.
-#![cfg(unix)]
 
 use std::path::Path;
 

@@ -3,8 +3,7 @@
 //! from `falsification_e09_one_scheduler.rs` at the 500-line budget; same
 //! harness (`tests/common/scheduler_parity.rs`), same binary.
 
-#![allow(unused_imports)]
-#[path = "common/scheduler_parity.rs"]
+#[path = "../common/scheduler_parity.rs"]
 mod parity;
 use parity::*;
 use std::fs;

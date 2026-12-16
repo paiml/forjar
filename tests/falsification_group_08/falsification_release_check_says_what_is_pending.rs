@@ -16,10 +16,7 @@
 //! crates.io, docs.rs. `note_pending` is for everything else, and it never
 //! licenses the words `pre-tag`.
 
-#![cfg(unix)]
-
-#[path = "release_check_fixture/mod.rs"]
-mod fx;
+use super::release_check_fixture as fx;
 use fx::*;
 
 /// The state a finished release leaves on main, with every arm answering.
