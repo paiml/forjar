@@ -8,8 +8,9 @@
 /// The CodeBuild declaration fields that apply to every resource type.
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct CodeBuildSpec {
-    /// Path to the buildspec file. A literal: `{{` is refused at parse, so the
-    /// planner reads exactly the path written. Its bytes are part of the hash.
+    /// Path to the buildspec file, used as written. Template substitution does
+    /// not touch it (`parser/expansion.rs`), and no parse check refuses `{{` yet.
+    /// Its bytes are part of the hash.
     #[serde(
         rename = "cb_buildspec",
         default,

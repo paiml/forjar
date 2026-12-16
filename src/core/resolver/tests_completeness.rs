@@ -79,8 +79,8 @@ const STRUCTURAL_FIELDS: &[(&str, &str)] = &[
     ),
     (
         "cb_buildspec",
-        "names a file the planner reads before resolution; `{{` is refused at \
-         parse, so it stays literal (FJ-CODEBUILD-001 section 2)",
+        "names a file the planner reads before resolution; resolution does not \
+         touch it, so it stays literal (FJ-CODEBUILD-001 section 2)",
     ),
     (
         "aws_account",

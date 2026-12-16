@@ -102,3 +102,35 @@ fn missing_buildspec_is_folded_and_differs_from_present() {
         "a buildspec file appearing must change the hash"
     );
 }
+
+/// The real parse path: a YAML resource with `cb_buildspec` is parsed into the
+/// field, and the planned hash of that parsed resource moves with the file.
+#[test]
+fn yaml_parsed_cb_buildspec_hash_moves_with_the_file() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let spec = dir.path().join("buildspec.yml");
+    let spec_str = spec.to_str().expect("utf8");
+    let yaml = format!(
+        "version: \"1.0\"\nname: test\nresources:\n  project:\n    type: file\n    \
+         machine: local\n    path: /etc/app.conf\n    content: port=8080\n    \
+         cb_buildspec: \"{spec_str}\"\n"
+    );
+    let parse = |y: &str| -> Resource {
+        let cfg: crate::core::types::ForjarConfig =
+            serde_yaml_ng::from_str(y).expect("yaml parses");
+        cfg.resources.get("project").expect("resource").clone()
+    };
+
+    write(&spec, "version: 0.2\nphases: {}\n");
+    let r1 = parse(&yaml);
+    assert_eq!(r1.cloud.codebuild.cb_buildspec.as_deref(), Some(spec_str));
+    let h1 = hash_desired_state(&r1);
+
+    write(&spec, "version: 0.2\nphases: {build: {commands: [x]}}\n");
+    let h2 = hash_desired_state(&parse(&yaml));
+
+    assert_ne!(
+        h1, h2,
+        "a YAML-declared cb_buildspec whose file changed must change the planned hash"
+    );
+}
