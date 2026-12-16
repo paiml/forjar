@@ -23,6 +23,8 @@
 //! asked a different question than the apply answered (#349). It is resolved
 //! once now, in `in_declared_privilege_context`, for all three.
 
+use super::dispatch_guarded::{is_guarded, GUARDED_APPLY_REFUSAL};
+use crate::core::error::ForjarError;
 use crate::core::types::{Resource, ResourceType};
 use crate::resources;
 use provable_contracts_macros::contract;
@@ -323,6 +325,12 @@ pub fn apply_script(resource: &Resource) -> Result<String, String> {
             "echo 'forjar: {} resources have no absent form — nothing to remove'",
             resource.resource_type
         ));
+    }
+
+    // FJ-CODEBUILD-001 section 4.3: a guarded type is written only by the guard,
+    // so no apply script is produced for it here, in any mode.
+    if is_guarded(&resource.resource_type) {
+        return Err(ForjarError::other(GUARDED_APPLY_REFUSAL).into_untyped());
     }
 
     let row = handlers(&resource.resource_type).ok_or_else(|| NOT_DISPATCHABLE.to_string())?;

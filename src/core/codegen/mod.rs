@@ -2,6 +2,7 @@
 //! FJ-036: bashrs purification pipeline integrated (Invariant I8).
 
 mod dispatch;
+pub(crate) mod dispatch_guarded;
 
 pub use dispatch::*;
 
@@ -15,6 +16,8 @@ mod tests_completeness;
 mod tests_coverage;
 #[cfg(test)]
 mod tests_dispatch;
+#[cfg(test)]
+mod tests_dispatch_guarded;
 #[cfg(test)]
 mod tests_sudo;
 
