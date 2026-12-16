@@ -63,3 +63,28 @@ fn phase_script_text_gives_no_text_for_a_guarded_type() {
         phase_script_text(&r, "apply").expect_err("a guarded type must not produce apply text");
     assert_eq!(err.into_message(), GUARDED_APPLY_REFUSAL);
 }
+
+#[test]
+fn emit_for_cli_refuses_a_sensitive_file_before_printing_its_script() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let file = dir.path().join("forjar.yaml");
+    let cfg = r#"version: "1.0"
+name: sensitive-2190
+machines:
+  m:
+    hostname: m
+    addr: 127.0.0.1
+resources:
+  s:
+    type: file
+    machine: m
+    path: /etc/forjar-test-2190
+    content: hunter2
+    sensitive: true
+"#;
+    std::fs::write(&file, cfg).expect("write");
+    let err = super::emit_for_cli(&file, "s", "apply")
+        .expect_err("a sensitive file must be refused before its script is printed");
+    assert!(err.contains("codegen does not print its script"), "{err}");
+    assert!(!err.contains("hunter2"), "{err}");
+}

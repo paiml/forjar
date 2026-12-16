@@ -63,11 +63,15 @@ pub fn emit_for_cli(file: &std::path::Path, resource: &str, phase: &str) -> Resu
 /// resource emits. `emit_for_cli` prints it; the text is returned, not printed,
 /// so a caller can test it without parsing a config.
 ///
+/// This function does not run the secret-bearing refusal (see `emit_for_cli`).
+/// Its caller must have run that refusal first, which is why it is private to
+/// this module.
+///
 /// # Errors
 ///
 /// Returns `Err` when the phase is unknown or the generator refuses the
 /// resource.
-pub fn phase_script_text(
+fn phase_script_text(
     resource: &crate::core::types::Resource,
     phase: &str,
 ) -> Result<String, crate::core::error::ForjarError> {
