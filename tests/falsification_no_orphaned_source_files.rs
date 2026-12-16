@@ -114,7 +114,7 @@ fn collect_mod_stems(text: &str, stems: &mut HashSet<String>) {
     for chunk in text.split("mod ").skip(1) {
         let ident: String = chunk
             .chars()
-            .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+            .take_while(|c| c.is_alphanumeric() || *c == '_')
             .collect();
         let rest = &chunk[ident.len()..];
         if !ident.is_empty() && (rest.starts_with(';') || rest.starts_with(" {")) {
@@ -130,10 +130,10 @@ fn collect_quoted_rs_stems(text: &str, stems: &mut HashSet<String>) {
         let end = i + rel;
         if let Some(q) = text[..end].rfind('"') {
             let candidate = &text[q + 1..end];
-            if !candidate.is_empty() && !candidate.contains('\n') {
-                if let Some(stem) = candidate.rsplit('/').next().filter(|s| !s.is_empty()) {
-                    stems.insert(stem.to_string());
-                }
+            // A bare `"<stem>.rs"` only: a path such as `"other/x.rs"` names a
+            // file elsewhere and must not vouch for a sibling `x.rs`.
+            if !candidate.is_empty() && !candidate.contains(['\n', '/']) {
+                stems.insert(candidate.to_string());
             }
         }
         i = end + 4;
@@ -272,4 +272,31 @@ fn no_two_source_files_are_byte_identical() {
          one is not, it is dead weight. Keep one:\n  {}",
         twins.join("\n  ")
     );
+}
+
+#[test]
+fn path_into_another_dir_does_not_declare_same_stem_sibling() {
+    // `#[path = "other/x.rs"]` names a different file. It must not vouch for
+    // a sibling `x.rs` in the declaring directory.
+    let tmp = tempfile::tempdir().unwrap();
+    let decl = tmp.path().join("mod.rs");
+    std::fs::write(&decl, "#[path = \"other/x.rs\"]\nmod y;\n").unwrap();
+    let sibling = tmp.path().join("x.rs");
+    std::fs::write(&sibling, "pub fn orphan() {}\n").unwrap();
+
+    let declarers = dir_declarers(tmp.path());
+    assert!(!is_declared_by_other(&declarers, "x", &sibling));
+}
+
+#[test]
+fn non_ascii_module_name_is_declared() {
+    // Rust accepts non-ASCII identifiers, so `mod é;` declares `é.rs`.
+    let tmp = tempfile::tempdir().unwrap();
+    let decl = tmp.path().join("mod.rs");
+    std::fs::write(&decl, "mod é;\n").unwrap();
+    let file = tmp.path().join("é.rs");
+    std::fs::write(&file, "pub fn ok() {}\n").unwrap();
+
+    let declarers = dir_declarers(tmp.path());
+    assert!(is_declared_by_other(&declarers, "é", &file));
 }
