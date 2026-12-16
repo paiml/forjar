@@ -2,12 +2,10 @@
 //! not python3 (paiml/forjar#2008). The fake `pmat` prints `$COMPLY_JSON` through
 //! the format `$COMPLY_FMT`, so a test can put a NUL byte in the output.
 
-#![cfg(unix)]
-
 use std::os::unix::fs::PermissionsExt;
 use std::process::Command;
 
-const SCRIPT: &str = include_str!("../scripts/ratchets/comply-count.sh");
+const SCRIPT: &str = include_str!("../../scripts/ratchets/comply-count.sh");
 
 /// Runs the script for `id` in a temp repo root whose `pmat` prints `json`.
 fn run(json: &str, id: &str, env: &[(&str, &str)]) -> (i32, String, String) {

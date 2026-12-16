@@ -30,7 +30,7 @@
 //! exist, and after the tag the window has moved on and the sentence is
 //! correctly about a window that has closed.
 
-#[path = "release_goal_fixture/mod.rs"]
+#[path = "../release_goal_fixture/mod.rs"]
 mod fx;
 use fx::*;
 

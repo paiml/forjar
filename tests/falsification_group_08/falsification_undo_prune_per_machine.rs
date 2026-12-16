@@ -8,8 +8,6 @@
 //! each has its own bytes at the same managed path. The cases drive the real
 //! binary and assert what is on each machine.
 
-#![cfg(unix)]
-
 use std::path::PathBuf;
 use std::process::Command;
 

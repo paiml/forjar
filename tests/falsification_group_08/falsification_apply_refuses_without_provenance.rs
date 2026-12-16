@@ -13,8 +13,6 @@
 //! alone, because an exit code cannot distinguish "refused before touching
 //! anything" from "failed after mutating".
 
-#![cfg(unix)]
-
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::process::Command;

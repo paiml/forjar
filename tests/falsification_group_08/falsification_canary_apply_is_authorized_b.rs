@@ -2,8 +2,7 @@
 //! first tree — `--check --abort-on-drift` is not a read, the operator gate
 //! honours `-m`, and the fleet leg of `--canary-machine` asks once.
 
-#[path = "common/canary_authz.rs"]
-mod harness;
+use super::canary_authz as harness;
 use harness::*;
 
 // ── Quorum review of #374: three more doors ────────────────────────────────

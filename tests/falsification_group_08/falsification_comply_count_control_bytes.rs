@@ -4,12 +4,10 @@
 //! or line feed inside a string was read as though it were valid, and a bare
 //! word beside a finding count was dropped without a word.
 
-#![cfg(unix)]
-
 use std::os::unix::fs::PermissionsExt;
 use std::process::Command;
 
-const SCRIPT: &str = include_str!("../scripts/ratchets/comply-count.sh");
+const SCRIPT: &str = include_str!("../../scripts/ratchets/comply-count.sh");
 
 /// Runs the script for `id` in a temp repo root whose `pmat` prints `json`.
 fn run(json: &str, id: &str) -> (i32, String, String) {

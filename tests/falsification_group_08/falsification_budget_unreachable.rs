@@ -3,8 +3,7 @@
 //! above target, deleting the idle trees fixes nothing and destroys warm
 //! caches; the pass must log the shortfall, delete nothing, and still fail.
 
-#[path = "common/budget_harness.rs"]
-mod harness;
+use super::budget_harness as harness;
 
 use forjar::core::types::{ReclaimKind, ReclaimRule};
 use harness::*;

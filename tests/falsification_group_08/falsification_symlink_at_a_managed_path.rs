@@ -18,8 +18,6 @@
 //! Every assertion is on the VICTIM's bytes and mode — never on apply's summary
 //! line, which said `1 converged` throughout.
 
-#![cfg(unix)]
-
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;

@@ -13,8 +13,6 @@
 //!    host except `kill`, ends a `sleep 30` task within the timeout;
 //! 2. source: no file under `src/` spawns a `kill` binary.
 
-#![cfg(unix)]
-
 use std::path::{Path, PathBuf};
 use std::process::Command;
 

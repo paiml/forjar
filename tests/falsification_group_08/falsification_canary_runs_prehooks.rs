@@ -3,8 +3,7 @@
 //! and the knobs did nothing. The falsifier: a `--pre-script` that writes a
 //! marker must either run (marker exists) or refuse (nothing converged).
 
-#[path = "common/canary_authz.rs"]
-mod harness;
+use super::canary_authz as harness;
 use harness::*;
 
 fn script(sb: &Sandbox, name: &str, body: &str) -> std::path::PathBuf {

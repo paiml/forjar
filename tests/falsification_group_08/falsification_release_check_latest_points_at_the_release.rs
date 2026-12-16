@@ -27,10 +27,7 @@
 //! and is not refused. What is refused is a FULL release that `/releases/latest`
 //! does not point at, which is the shape every stale pointer above had.
 
-#![cfg(unix)]
-
-#[path = "release_check_fixture/mod.rs"]
-mod fx;
+use super::release_check_fixture as fx;
 use fx::*;
 
 /// The exact shape v1.26.0, v1.27.0 and v1.28.0 were in: a full release that
