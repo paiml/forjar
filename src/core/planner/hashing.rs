@@ -92,6 +92,9 @@ pub(crate) const NON_IDENTITY_FIELDS: &[&str] = &[
     "triggers",
     // `phony` names an ACTION with no converged form at all.
     "phony",
+    // Adoption flag for the AWS-control types: it says whether an unrecorded
+    // managed field may be overwritten once, not what the field should be.
+    "adopt_overwrite",
 ];
 
 /// Injectively render one YAML value, sorting mapping keys.

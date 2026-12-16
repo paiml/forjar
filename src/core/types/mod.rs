@@ -4,6 +4,7 @@
 //! and provenance events. All types derive Serialize/Deserialize for YAML roundtripping.
 
 mod ami_bake_types;
+mod aws_target_types;
 mod backup_sync_types;
 mod behavior_types;
 mod build_metrics;
@@ -71,6 +72,7 @@ mod validation_types;
 mod wasm_types;
 
 pub use ami_bake_types::*;
+pub use aws_target_types::*;
 pub use backup_sync_types::*;
 pub use behavior_types::*;
 pub use build_metrics::*;

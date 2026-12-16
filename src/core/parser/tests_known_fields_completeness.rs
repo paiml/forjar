@@ -146,6 +146,9 @@ fn resource_fields_has_no_stale_entries() {
         "iam_managed_policy_arns",
         "iam_max_session_duration",
         "iam_tags",
+        // FJ-CODEBUILD-001 row 1: skip when unset, so not on `Resource::default()`.
+        "aws_account",
+        "aws_region",
         "s3_bucket",
         "s3_region",
         "s3_private",

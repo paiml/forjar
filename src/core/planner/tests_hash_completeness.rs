@@ -175,6 +175,60 @@ fn non_identity_fields_are_all_real_resource_fields() {
     );
 }
 
+/// Copy of `base` with one top-level key set. Goes through YAML, so a key the
+/// struct does not declare is dropped by serde and the landing check below fails.
+fn with_field(base: &Resource, field: &str, value: Value) -> Resource {
+    let mut m = as_mapping(base);
+    m.insert(Value::String(field.to_string()), value);
+    serde_yaml_ng::from_value(Value::Mapping(m)).expect("probe deserialises")
+}
+
+/// Skip-when-unset fields are absent from `Resource::default()`, so the guard
+/// above never sees them. Each one is set by hand and must land, then move the hash.
+const SKIP_WHEN_UNSET_HASHED: &[(&str, &str)] = &[
+    ("aws_account", "\"123456789012\""),
+    ("aws_region", "\"us-east-1\""),
+];
+
+#[test]
+fn skip_when_unset_aws_fields_land_and_move_the_hash() {
+    let base = Resource::default();
+    let base_hash = hash_desired_state(&base);
+    for (field, yaml) in SKIP_WHEN_UNSET_HASHED {
+        let probe: Value = serde_yaml_ng::from_str(yaml).expect("probe parses");
+        let candidate = with_field(&base, field, probe.clone());
+        assert_eq!(
+            as_mapping(&candidate).get(Value::String((*field).to_string())),
+            Some(&probe),
+            "`{field}` did not land on `Resource`: no field of that name is declared"
+        );
+        assert_ne!(
+            hash_desired_state(&candidate),
+            base_hash,
+            "`{field}` does not move the desired-state hash"
+        );
+    }
+}
+
+/// `adopt_overwrite` always serialises, so the guard reads it. It is on the
+/// denylist: flipping it must leave the hash alone.
+#[test]
+fn adopt_overwrite_toggle_leaves_the_hash_unchanged() {
+    let base = Resource::default();
+    let base_hash = hash_desired_state(&base);
+    let on = with_field(&base, "adopt_overwrite", Value::Bool(true));
+    assert_eq!(
+        as_mapping(&on).get(Value::String("adopt_overwrite".to_string())),
+        Some(&Value::Bool(true)),
+        "`adopt_overwrite` did not land on `Resource`"
+    );
+    assert_eq!(
+        hash_desired_state(&on),
+        base_hash,
+        "`adopt_overwrite` is an adoption flag, not state: it must not move the hash"
+    );
+}
+
 /// The reflection must actually find fields; a probe that silently stops
 /// working turns the guard above into a no-op.
 #[test]
