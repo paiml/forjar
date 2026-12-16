@@ -24,7 +24,7 @@ Fix: none needed in this branch. #982 is an ancestor of the merged tree (`git me
 - `cargo fmt --all -- --check`: rc=0 (twice).
 - `cargo clippy --all-targets -- -D warnings`: rc=0.
  passed, 0 failed, 4 ignored (re-run on the final commit: same).
-- Integration targets: `falsification_budget_unreachable` 6 passed; `falsification_disk_budget` 11 passed; `falsification_budget_dry_run` 7 passed (it is listed as red on plain main; it was green here, not re-run on main); `falsification_cb21xx_ratchet_holds_the_ceiling` 9 passed; `falsification_no_tracked_file_is_gitignored` 3 passed; `falsification_quorum_anchors_release_shaped` 4 passed; `falsification_release_goals_are_measured` 18 passed; `falsification_quorum_gate_has_a_triage_shape` 8 passed; `falsification_release_goal_cut_books_the_tag` 2 passed.
+- Integration targets: `falsification_budget_unreachable` 6 passed; `falsification_disk_budget` 11 passed; `falsification_budget_dry_run` 7 passed (it is listed as red on plain main; it was green here, not re-run on main); `falsification_cb21xx_ratchet_holds_the_ceiling` 9 passed; `falsification_no_tracked_file_is_gitignored` 3 passed; `falsification_group_06 falsification_quorum_anchors_release_shaped::` 4 passed; `falsification_release_goals_are_measured` 18 passed; `falsification_quorum_gate_has_a_triage_shape` 8 passed; `falsification_release_goal_cut_books_the_tag` 2 passed.
 - Red-then-green for the PR's own new tests was not re-measured by this lane (the PR commits carry them); not measured.
 
 ## Known reds, not fixed here

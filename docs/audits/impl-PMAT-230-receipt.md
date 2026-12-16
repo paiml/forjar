@@ -37,7 +37,7 @@ The lesson was already in the file, one job over. `checksums` clears its staging
 
 ## Falsification
 
-Rules 9 and 10 are red together against main's workflows and green here (`docs/audits/logs/PMAT-230-gate-tests.log`). They live in `tests/falsification_release_workflow_fixed_paths.rs`: written beside PMAT-166's rules 1-8 in `falsification_release_workflow_shape.rs`, they pushed that file from 432 to 671 lines, the repository's 500-line ratchet refused it in CI by name, and the split is by subject — the shape of the release object on one side, what a non-ephemeral runner leaves behind on the other. Twelve cases, each applied alone to release.yml's `dist-artifacts` call site and reverted (`docs/audits/logs/PMAT-230-rule9-mutations.log`):
+Rules 9 and 10 are red together against main's workflows and green here (`docs/audits/logs/PMAT-230-gate-tests.log`). They live in `tests/falsification_group_06/falsification_release_workflow_fixed_paths.rs`: written beside PMAT-166's rules 1-8 in `falsification_release_workflow_shape.rs`, they pushed that file from 432 to 671 lines, the repository's 500-line ratchet refused it in CI by name, and the split is by subject — the shape of the release object on one side, what a non-ephemeral runner leaves behind on the other. Twelve cases, each applied alone to release.yml's `dist-artifacts` call site and reverted (`docs/audits/logs/PMAT-230-rule9-mutations.log`):
 
 | case | rule 9 |
 |---|---|
