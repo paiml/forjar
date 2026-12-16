@@ -19,8 +19,6 @@
 //! the sentence — measured against the baseline as the BASE BRANCH has it,
 //! which is a tree the author of a raise did not write.
 
-#![cfg(unix)]
-
 use std::path::PathBuf;
 use std::process::Command;
 

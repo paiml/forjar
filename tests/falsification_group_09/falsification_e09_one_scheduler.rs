@@ -56,8 +56,7 @@
 //!   * `trace_prints_the_generated_script_on_both_paths` — a literal marker
 //!     in stderr.
 
-#![allow(unused_imports)]
-#[path = "common/scheduler_parity.rs"]
+#[path = "../common/scheduler_parity.rs"]
 mod parity;
 use parity::*;
 use std::fs;

@@ -14,7 +14,7 @@
 //!   out as the one PR merged after the rc. A release is a vX.Y.Z tag, the one
 //!   shape the ledger admits for `tag:` (scripts/dogfood/lib/tags.sh).
 
-#[path = "release_goal_fixture/mod.rs"]
+#[path = "../release_goal_fixture/mod.rs"]
 mod fx;
 use fx::*;
 use std::process::Command;

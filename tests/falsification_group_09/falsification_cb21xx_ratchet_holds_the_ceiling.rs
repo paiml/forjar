@@ -27,8 +27,6 @@
 //! arm runs it: a test that re-implemented the arithmetic in Rust would pass
 //! over an arm that no longer exists.
 
-#![cfg(unix)]
-
 use std::path::PathBuf;
 use std::process::Command;
 
