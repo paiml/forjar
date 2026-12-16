@@ -4,8 +4,6 @@
 //! If a test passes, the implementation survives falsification. If it fails,
 //! the spec claim is falsified and must be corrected.
 
-#![allow(clippy::field_reassign_with_default)]
-
 use tempfile::TempDir;
 
 // ============================================================================

@@ -16,7 +16,6 @@
 //!   - resolve_plugin with BLAKE3 verification
 //!
 //! Usage: cargo test --test falsification_cis_plugin
-#![allow(dead_code)]
 
 use forjar::core::plugin_dispatch::{dispatch_check, resolve_plugin};
 

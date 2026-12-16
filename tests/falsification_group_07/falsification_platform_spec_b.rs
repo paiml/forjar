@@ -4,9 +4,6 @@
 //! If a test passes, the implementation survives falsification. If it fails,
 //! the spec claim is falsified and must be corrected.
 
-#![allow(clippy::field_reassign_with_default)]
-#![allow(unused_imports)]
-
 use forjar::core::scoring::{compute, RuntimeData, ScoringInput, SCORE_VERSION};
 use forjar::core::types::{
     FailurePolicy, ForjarConfig, Machine, OutputValue, Resource, ResourceType,

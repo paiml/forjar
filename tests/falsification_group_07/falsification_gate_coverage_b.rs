@@ -1,9 +1,7 @@
-#![allow(dead_code)]
-#![allow(clippy::field_reassign_with_default)]
 //! FJ-3208: format_coverage, coverage_to_json, PolicyCoverage methods
 //! (split from falsification_gate_coverage).
 //!
-//! Usage: cargo test --test falsification_gate_coverage_b
+//! Usage: cargo test --test falsification_group_07 falsification_gate_coverage_b::
 
 use forjar::core::policy_coverage::{compute_coverage, coverage_to_json, format_coverage};
 use forjar::core::types::{

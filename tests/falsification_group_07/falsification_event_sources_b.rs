@@ -5,8 +5,7 @@
 //! - FJ-3104: JSON payload parsing
 //! - FJ-3104: Request-to-event conversion
 //!
-//! Usage: cargo test --test falsification_event_sources_b
-#![allow(dead_code)]
+//! Usage: cargo test --test falsification_group_07 falsification_event_sources_b::
 
 use forjar::core::types::EventType;
 use forjar::core::webhook_sig::{compute_hmac_hex, sign_request, unix_now};

@@ -1,0 +1,28 @@
+#![allow(clippy::field_reassign_with_default)]
+#![allow(dead_code)]
+#![allow(unused_imports)]
+
+mod falsification_cis_plugin_b;
+mod falsification_codegen_secrets;
+mod falsification_competitive_features_b;
+mod falsification_container_builds;
+mod falsification_convergence_sandbox_b;
+mod falsification_derivation_dag_b;
+mod falsification_event_sources_b;
+mod falsification_gate_coverage_b;
+mod falsification_github_release;
+mod falsification_include_deep_validation_b;
+mod falsification_planner_b;
+mod falsification_platform_spec;
+mod falsification_platform_spec_b;
+mod falsification_plugin_behavior_dist_b;
+mod falsification_policy_boundary_b;
+mod falsification_promotion_events_b;
+mod falsification_scoring_static_b;
+mod falsification_security_observability;
+mod falsification_security_observability_b;
+mod falsification_store_profile_sandbox_far;
+mod falsification_store_purity_repro_b;
+mod falsification_testing_contracts;
+mod falsification_wasm_build_pipeline;
+mod falsification_watch_daemon_b;

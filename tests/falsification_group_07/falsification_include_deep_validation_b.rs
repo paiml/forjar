@@ -8,8 +8,6 @@
 //!
 //! Usage: cargo test --test falsification_include_deep_validation
 
-#![allow(clippy::field_reassign_with_default)]
-
 use forjar::core::parser::{parse_and_validate, parse_config, validate_config};
 use forjar::core::resolver::build_execution_order;
 use forjar::core::types::{DeepCheckFlags, ValidateOutput, ValidationFinding};

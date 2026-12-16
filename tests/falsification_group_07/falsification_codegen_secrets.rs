@@ -1,4 +1,3 @@
-#![allow(clippy::field_reassign_with_default)]
 //! FJ-005/200: Codegen dispatch and secrets marker falsification.
 //!
 //! Popperian rejection criteria for:
@@ -15,7 +14,7 @@
 //!   - ENC_PREFIX/ENC_SUFFIX constants
 //!   - decrypt_all_inline without encryption feature
 //!
-//! Usage: cargo test --test falsification_codegen_secrets
+//! Usage: cargo test --test falsification_group_07 falsification_codegen_secrets::
 
 use forjar::core::codegen::{apply_script, check_script, state_query_script};
 use forjar::core::secrets;

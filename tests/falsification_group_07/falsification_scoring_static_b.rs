@@ -1,9 +1,7 @@
-#![allow(dead_code)]
-#![allow(clippy::field_reassign_with_default)]
 //! ForjarScore v2: CMP, grade thresholds, runtime, format_score_report, score_bar
 //! (split from falsification_scoring_static).
 //!
-//! Usage: cargo test --test falsification_scoring_static_b
+//! Usage: cargo test --test falsification_group_07 falsification_scoring_static_b::
 
 use forjar::core::scoring::{compute, format_score_report, score_bar, RuntimeData, ScoringInput};
 use forjar::core::types::{ForjarConfig, Resource, ResourceType};
