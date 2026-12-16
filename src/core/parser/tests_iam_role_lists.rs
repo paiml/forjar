@@ -276,3 +276,23 @@ fn the_validator_still_accepts_a_role_whose_lists_are_all_good() {
     r.cloud.iam.tags.insert("b".into(), "w".into());
     assert!(validate_iam_role_resource("role", &r).is_ok());
 }
+
+#[test]
+fn a_second_statement_with_a_wildcard_resource_is_refused() {
+    let arn = ok_arn();
+    let r = with_statements(vec![
+        good_statement(&arn),
+        statement("Allow", vec!["logs:PutLogEvents".into()], vec!["*".into()]),
+    ]);
+    assert!(refused(&r).contains("wildcard"), "{}", refused(&r));
+}
+
+#[test]
+fn a_template_marker_in_a_second_statement_is_refused() {
+    let arn = ok_arn();
+    let r = with_statements(vec![
+        good_statement(&arn),
+        statement("Allow", vec!["logs:{{params.x}}".into()], vec![arn.clone()]),
+    ]);
+    assert!(refused(&r).contains("template"), "{}", refused(&r));
+}

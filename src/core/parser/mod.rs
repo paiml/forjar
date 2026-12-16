@@ -61,6 +61,8 @@ mod tests_iam_role_lists;
 #[cfg(test)]
 mod tests_iam_role_rules;
 #[cfg(test)]
+mod tests_iam_role_statements;
+#[cfg(test)]
 mod tests_iam_role_validate;
 #[cfg(test)]
 mod tests_includes;
