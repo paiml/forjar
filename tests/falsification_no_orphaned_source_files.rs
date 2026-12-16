@@ -33,7 +33,7 @@
 //! `include!` chain (`src/cli/mod.rs` hides roughly 250 `mod` lines behind
 //! three `mod_test_decl*.rs` fragments). All three are honoured here.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 /// File stems that are declaration sites themselves, not declared items.
@@ -109,41 +109,86 @@ fn read_expanded(path: &Path) -> String {
     text
 }
 
-/// Everything that could legally declare a module living in `dir`.
-///
-/// That is every `.rs` file sitting in `dir` (a sibling may carry the
-/// `#[path]` attribute or the `mod` line) plus `dir.rs` itself, which is the
-/// 2018-edition form — e.g. `src/core/state/process_lock.rs` parents
-/// `src/core/state/process_lock/tests.rs`.
-fn declaration_text(dir: &Path, exclude: &Path) -> String {
+/// Collect every `mod <stem>;` or `mod <stem> {` stem in `text`.
+fn collect_mod_stems(text: &str, stems: &mut HashSet<String>) {
+    for chunk in text.split("mod ").skip(1) {
+        let ident: String = chunk
+            .chars()
+            .take_while(|c| c.is_alphanumeric() || *c == '_')
+            .collect();
+        let rest = &chunk[ident.len()..];
+        if !ident.is_empty() && (rest.starts_with(';') || rest.starts_with(" {")) {
+            stems.insert(ident);
+        }
+    }
+}
+
+/// Collect every `"<stem>.rs"` stem (`#[path = "..."]` / `include!("...")`) in `text`.
+fn collect_quoted_rs_stems(text: &str, stems: &mut HashSet<String>) {
+    let mut i = 0;
+    while let Some(rel) = text[i..].find(".rs\"") {
+        let end = i + rel;
+        if let Some(q) = text[..end].rfind('"') {
+            let candidate = &text[q + 1..end];
+            // A bare `"<stem>.rs"` only: a path such as `"other/x.rs"` names a
+            // file elsewhere and must not vouch for a sibling `x.rs`.
+            if !candidate.is_empty() && !candidate.contains(['\n', '/']) {
+                stems.insert(candidate.to_string());
+            }
+        }
+        i = end + 4;
+    }
+}
+
+/// Extract every module stem declared in `text` via `mod <stem>;`,
+/// `mod <stem> {`, or `"<stem>.rs"` (`#[path = "..."]` / `include!("...")`).
+fn extract_declared_stems(text: &str) -> HashSet<String> {
+    let mut stems = HashSet::new();
+    collect_mod_stems(text, &mut stems);
+    collect_quoted_rs_stems(text, &mut stems);
+    stems
+}
+
+/// For `dir`, map each declared stem to the set of parent files (every `.rs`
+/// file in `dir` plus `dir.rs` if present) whose transitive `include!`
+/// expansion declares that stem.
+fn dir_declarers(dir: &Path) -> HashMap<String, HashSet<PathBuf>> {
     let mut parents: Vec<PathBuf> = std::fs::read_dir(dir)
         .into_iter()
         .flatten()
         .filter_map(Result::ok)
         .map(|e| e.path())
         .filter(|p| p.is_file() && p.extension().is_some_and(|x| x == "rs"))
-        .filter(|p| p != exclude)
         .collect();
     let as_file = dir.with_extension("rs");
     if as_file.is_file() {
         parents.push(as_file);
     }
     parents.sort();
-    parents.iter().map(|p| read_expanded(p)).collect()
+    let mut by_stem: HashMap<String, HashSet<PathBuf>> = HashMap::new();
+    for parent in parents {
+        let expanded = read_expanded(&parent);
+        for stem in extract_declared_stems(&expanded) {
+            by_stem.entry(stem).or_default().insert(parent.clone());
+        }
+    }
+    by_stem
 }
 
-/// Does `decl` name `stem` as a module, by any of the three forms rustc honours?
-fn is_declared(decl: &str, stem: &str) -> bool {
-    decl.contains(&format!("mod {stem};"))
-        || decl.contains(&format!("mod {stem} {{"))
-        // Covers both `#[path = "stem.rs"]` and `include!("stem.rs")`.
-        || decl.contains(&format!("\"{stem}.rs\""))
+fn is_declared_by_other(
+    declarers: &HashMap<String, HashSet<PathBuf>>,
+    stem: &str,
+    candidate: &Path,
+) -> bool {
+    declarers
+        .get(stem)
+        .is_some_and(|set| set.iter().any(|p| p != candidate))
 }
 
 #[test]
 fn every_source_file_is_declared_by_its_parent_module() {
     let src = src_dir();
-    let mut cache: HashMap<PathBuf, String> = HashMap::new();
+    let mut cache: HashMap<PathBuf, HashMap<String, HashSet<PathBuf>>> = HashMap::new();
     let mut orphans = Vec::new();
 
     for path in rs_files(&src) {
@@ -152,21 +197,10 @@ fn every_source_file_is_declared_by_its_parent_module() {
             continue;
         }
         let dir = path.parent().expect("a file has a parent").to_path_buf();
-        // Cached per (dir, file) is wrong — the excluded file differs per
-        // candidate — but a file never declares itself, so keying on the dir
-        // and excluding nothing would be equivalent. Exclude self anyway so a
-        // stray self-mention cannot vouch for the file.
-        let decl = cache
+        let declarers = cache
             .entry(dir.clone())
-            .or_insert_with(|| declaration_text(&dir, Path::new("")))
-            .clone();
-        if is_declared(&decl, &stem) {
-            continue;
-        }
-        // Re-check without the file itself in the pool, in case it named
-        // its own stem in a comment.
-        let strict = declaration_text(&dir, &path);
-        if is_declared(&strict, &stem) {
+            .or_insert_with(|| dir_declarers(&dir));
+        if is_declared_by_other(declarers, &stem, &path) {
             continue;
         }
         orphans.push(format!(
@@ -184,6 +218,21 @@ fn every_source_file_is_declared_by_its_parent_module() {
          delete them:\n  {}",
         orphans.join("\n  ")
     );
+}
+
+#[test]
+fn self_mention_does_not_declare_an_orphan() {
+    let tmp = tempfile::tempdir().unwrap();
+    let orphan = tmp.path().join("ghost.rs");
+    std::fs::write(&orphan, "// mod ghost; \"ghost.rs\"\n").unwrap();
+    let sibling = tmp.path().join("mod.rs");
+    std::fs::write(&sibling, "mod alive;\n").unwrap();
+    let alive = tmp.path().join("alive.rs");
+    std::fs::write(&alive, "pub fn ok() {}\n").unwrap();
+
+    let declarers = dir_declarers(tmp.path());
+    assert!(!is_declared_by_other(&declarers, "ghost", &orphan));
+    assert!(is_declared_by_other(&declarers, "alive", &alive));
 }
 
 #[test]
@@ -223,4 +272,31 @@ fn no_two_source_files_are_byte_identical() {
          one is not, it is dead weight. Keep one:\n  {}",
         twins.join("\n  ")
     );
+}
+
+#[test]
+fn path_into_another_dir_does_not_declare_same_stem_sibling() {
+    // `#[path = "other/x.rs"]` names a different file. It must not vouch for
+    // a sibling `x.rs` in the declaring directory.
+    let tmp = tempfile::tempdir().unwrap();
+    let decl = tmp.path().join("mod.rs");
+    std::fs::write(&decl, "#[path = \"other/x.rs\"]\nmod y;\n").unwrap();
+    let sibling = tmp.path().join("x.rs");
+    std::fs::write(&sibling, "pub fn orphan() {}\n").unwrap();
+
+    let declarers = dir_declarers(tmp.path());
+    assert!(!is_declared_by_other(&declarers, "x", &sibling));
+}
+
+#[test]
+fn non_ascii_module_name_is_declared() {
+    // Rust accepts non-ASCII identifiers, so `mod é;` declares `é.rs`.
+    let tmp = tempfile::tempdir().unwrap();
+    let decl = tmp.path().join("mod.rs");
+    std::fs::write(&decl, "mod é;\n").unwrap();
+    let file = tmp.path().join("é.rs");
+    std::fs::write(&file, "pub fn ok() {}\n").unwrap();
+
+    let declarers = dir_declarers(tmp.path());
+    assert!(is_declared_by_other(&declarers, "é", &file));
 }
