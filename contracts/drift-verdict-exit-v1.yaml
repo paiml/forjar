@@ -32,7 +32,7 @@ metadata:
     - "issue: https://github.com/paiml/forjar/issues/352 — the class: an honest mode that is opt-in"
     - "src/cli/drift.rs::cmd_drift — the verdict, unconditional"
     - "src/cli/commands/misc_args.rs — `--tripwire`, kept and inert"
-    - "tests/falsification_drift_verdict_reaches_the_exit_code.rs — driven through the binary"
+    - "tests/falsification_group_09/falsification_drift_verdict_reaches_the_exit_code.rs — driven through the binary"
     - "prior art: `terraform plan -detailed-exitcode` (2 = changes present) is opt-in and was the model for --tripwire; `git diff --exit-code` likewise; `ansible-playbook --check` exits non-zero on failure only"
 
   quorum_validation:
@@ -93,33 +93,33 @@ proof_obligations:
     property: "One drifted file resource exits 1 with no flag"
     formal: "tamper(file) ⟹ drift() = 1 ∧ stdout ∋ DRIFTED"
     applies_to: all
-    enforced_by: "tests/falsification_drift_verdict_reaches_the_exit_code.rs::a_drifted_file_resource_exits_1_without_any_flag"
+    enforced_by: "tests/falsification_group_09/falsification_drift_verdict_reaches_the_exit_code.rs::a_drifted_file_resource_exits_1_without_any_flag"
     notes: "THE REGRESSION. rc=0 on 1.30.0 — 4 of 5 cases in the suite were RED before src/cli/drift.rs::cmd_drift dropped the `tripwire_mode &&` guard."
 
   - type: invariant
     property: "A converged stack exits 0"
     formal: "¬tamper ⟹ drift() = 0"
     applies_to: all
-    enforced_by: "tests/falsification_drift_verdict_reaches_the_exit_code.rs::a_converged_stack_still_exits_0"
+    enforced_by: "tests/falsification_group_09/falsification_drift_verdict_reaches_the_exit_code.rs::a_converged_stack_still_exits_0"
     notes: "The control. Without it `exit 1` unconditionally discharges every other obligation here."
 
   - type: invariant
     property: "--tripwire changes neither exit code nor output"
     formal: "drift(--tripwire) = drift() in (exit, stdout)"
     applies_to: all
-    enforced_by: "tests/falsification_drift_verdict_reaches_the_exit_code.rs::tripwire_is_a_no_op"
+    enforced_by: "tests/falsification_group_09/falsification_drift_verdict_reaches_the_exit_code.rs::tripwire_is_a_no_op"
 
   - type: invariant
     property: "--json exits 1 on drift too"
     formal: "tamper ⟹ drift(--json) = 1 ∧ report.drift_count ≥ 1"
     applies_to: all
-    enforced_by: "tests/falsification_drift_verdict_reaches_the_exit_code.rs::json_output_exits_1_on_drift_too"
+    enforced_by: "tests/falsification_group_09/falsification_drift_verdict_reaches_the_exit_code.rs::json_output_exits_1_on_drift_too"
 
   - type: invariant
     property: "The help no longer sells --tripwire as the exit-code switch"
     formal: "help(drift) ∌ 'Exit non-zero on any drift (for CI/cron)' ∧ help(drift) ∋ '--tripwire'"
     applies_to: all
-    enforced_by: "tests/falsification_drift_verdict_reaches_the_exit_code.rs::help_no_longer_describes_tripwire_as_the_way_to_get_an_exit_code"
+    enforced_by: "tests/falsification_group_09/falsification_drift_verdict_reaches_the_exit_code.rs::help_no_longer_describes_tripwire_as_the_way_to_get_an_exit_code"
 
   - type: invariant
     property: "The in-process verdict is a reject when the alert fired and when remediation ran"
@@ -140,7 +140,7 @@ falsification_tests:
   - id: FALSIFY-DRIFT-EXIT-001
     rule: "verdict_is_the_exit_code"
     prediction: "Restoring `tripwire_mode && ` before `total_drift > 0` in src/cli/drift.rs::cmd_drift turns the regression case red (rc=0) while the converged control stays green"
-    test: "tests/falsification_drift_verdict_reaches_the_exit_code.rs::a_drifted_file_resource_exits_1_without_any_flag"
+    test: "tests/falsification_group_09/falsification_drift_verdict_reaches_the_exit_code.rs::a_drifted_file_resource_exits_1_without_any_flag"
     if_fails: "A cron line reads a drifted fleet as clean — the yoga/gx10 measurement, again"
     measured: |
       RED on 1.30.0 (8b2ccedd + the test file): 4 of 5 cases failed, the
@@ -149,19 +149,19 @@ falsification_tests:
   - id: FALSIFY-DRIFT-EXIT-002
     rule: "tripwire_is_inert"
     prediction: "Making --tripwire do anything (a different exit, an extra line) turns this red"
-    test: "tests/falsification_drift_verdict_reaches_the_exit_code.rs::tripwire_is_a_no_op"
+    test: "tests/falsification_group_09/falsification_drift_verdict_reaches_the_exit_code.rs::tripwire_is_a_no_op"
     if_fails: "Two spellings of the same command disagree, and the fleet's cron lines spell it the old way"
 
   - id: FALSIFY-DRIFT-EXIT-003
     rule: "verdict_is_the_exit_code"
     prediction: "A renderer-owned exit (exit 1 only in text mode) turns this red"
-    test: "tests/falsification_drift_verdict_reaches_the_exit_code.rs::json_output_exits_1_on_drift_too"
+    test: "tests/falsification_group_09/falsification_drift_verdict_reaches_the_exit_code.rs::json_output_exits_1_on_drift_too"
     if_fails: "The JSON consumer — paiml/infra's tripwire script — reads a drifted report with rc=0"
 
   - id: FALSIFY-DRIFT-EXIT-004
     rule: "verdict_is_the_exit_code"
     prediction: "Unconditional `exit 1` turns the control red"
-    test: "tests/falsification_drift_verdict_reaches_the_exit_code.rs::a_converged_stack_still_exits_0"
+    test: "tests/falsification_group_09/falsification_drift_verdict_reaches_the_exit_code.rs::a_converged_stack_still_exits_0"
     if_fails: "Every clean run is a reject and the signal is worthless"
 
 # No kani_harnesses. `metadata.kind: pattern`: the property is a process exit

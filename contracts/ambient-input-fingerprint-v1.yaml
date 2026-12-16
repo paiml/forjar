@@ -133,19 +133,19 @@ proof_obligations:
 enforcement:
   an_ambient_change_is_detected:
     description: "A declared ambient input that changes makes the task stale"
-    check: "tests/falsification_ambient_inputs.rs::an_ambient_change_makes_the_task_stale"
+    check: "tests/falsification_group_09/falsification_ambient_inputs.rs::an_ambient_change_makes_the_task_stale"
     severity: "ERROR"
   an_unchanged_ambient_input_settles:
     description: "The probe and the lock composite the same way, so nothing pumps"
-    check: "tests/falsification_ambient_inputs.rs::an_unchanged_ambient_input_settles"
+    check: "tests/falsification_group_09/falsification_ambient_inputs.rs::an_unchanged_ambient_input_settles"
     severity: "ERROR"
   a_broken_fingerprint_is_not_dropped:
     description: "A failing fingerprint command does not collapse to the file-only hash"
-    check: "tests/falsification_ambient_inputs.rs::a_failing_ambient_command_is_not_silently_dropped"
+    check: "tests/falsification_group_09/falsification_ambient_inputs.rs::a_failing_ambient_command_is_not_silently_dropped"
     severity: "ERROR"
   existing_locks_keep_validating:
     description: "No ambient_inputs means a byte-identical recorded hash"
-    check: "tests/falsification_ambient_inputs.rs::no_ambient_inputs_leaves_the_recorded_hash_byte_identical"
+    check: "tests/falsification_group_09/falsification_ambient_inputs.rs::no_ambient_inputs_leaves_the_recorded_hash_byte_identical"
     severity: "ERROR"
   a_hash_answers_for_its_machine:
     description: "forjar#501: the writer records nothing for a machine this host does not answer for, and the reader never skips a remote run from this host's hash"
@@ -160,37 +160,37 @@ falsification_tests:
   - id: FALSIFY-AMB-001
     rule: "A declared ambient change makes the task stale"
     prediction: "Rewriting ambient/fonts.txt yields staleness_reason() == Some(\"inputs changed\")"
-    test: "tests/falsification_ambient_inputs.rs::an_ambient_change_makes_the_task_stale"
+    test: "tests/falsification_group_09/falsification_ambient_inputs.rs::an_ambient_change_makes_the_task_stale"
     if_fails: "The ambient declaration is decorative and the cache keeps lying"
 
   - id: FALSIFY-AMB-002
     rule: "An unchanged ambient input settles"
     prediction: "Three consecutive probes after apply all report None"
-    test: "tests/falsification_ambient_inputs.rs::an_unchanged_ambient_input_settles"
+    test: "tests/falsification_group_09/falsification_ambient_inputs.rs::an_unchanged_ambient_input_settles"
     if_fails: "An idempotency pump: every plan rebuilds, which is worse than the bug"
 
   - id: FALSIFY-AMB-003
     rule: "A failing fingerprint is not dropped"
     prediction: "ambient_inputs: [\"exit 7\"] still yields Some(hash), differing from the no-ambient hash"
-    test: "tests/falsification_ambient_inputs.rs::a_failing_ambient_command_is_not_silently_dropped"
+    test: "tests/falsification_group_09/falsification_ambient_inputs.rs::a_failing_ambient_command_is_not_silently_dropped"
     if_fails: "A broken fingerprint silently restores the original defect"
 
   - id: FALSIFY-AMB-004
     rule: "Upgrading does not invalidate existing locks"
     prediction: "With ambient_inputs empty, hash_declared_inputs == hash_inputs"
-    test: "tests/falsification_ambient_inputs.rs::no_ambient_inputs_leaves_the_recorded_hash_byte_identical"
+    test: "tests/falsification_group_09/falsification_ambient_inputs.rs::no_ambient_inputs_leaves_the_recorded_hash_byte_identical"
     if_fails: "The whole world rebuilds once on upgrade for no reason"
 
   - id: FALSIFY-AMB-005
     rule: "An ambient-only resource is still probed"
     prediction: "task_inputs: [], ambient_inputs: [\"echo v1\"] yields input_hash.is_some()"
-    test: "tests/falsification_ambient_inputs.rs::an_ambient_only_resource_is_still_probed"
+    test: "tests/falsification_group_09/falsification_ambient_inputs.rs::an_ambient_only_resource_is_still_probed"
     if_fails: "The fingerprint is computed and then never consulted"
 
   - id: FALSIFY-AMB-006
     rule: "The declaration survives template resolution"
     prediction: "ambient_inputs: [\"{{params.fp}} | sha256sum\"] resolves to the param's value"
-    test: "tests/falsification_ambient_inputs.rs::ambient_inputs_are_template_resolved"
+    test: "tests/falsification_group_09/falsification_ambient_inputs.rs::ambient_inputs_are_template_resolved"
     if_fails: "The literal template is executed as a shell command — the FJ-2721 defect, on a new field"
 
   - id: FALSIFY-AMB-007

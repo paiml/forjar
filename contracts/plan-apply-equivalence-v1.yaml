@@ -93,7 +93,7 @@ enforcement:
       set the executor will act on. `plan -r X` promised 1 while apply's
       prompt offered 69, because the prompt counted the unscoped plan — the
       plan is only a promise if the number approved is the number acted on.
-    check: "tests/falsification_apply_scope_prompt.rs::plan_and_apply_agree_under_the_same_selector"
+    check: "tests/falsification_group_09/falsification_apply_scope_prompt.rs::plan_and_apply_agree_under_the_same_selector"
     severity: "ERROR"
 
 falsification_tests:

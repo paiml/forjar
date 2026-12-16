@@ -116,7 +116,7 @@ falsification_tests:
     prediction: |
       composite_hash(["a\0b"]) ≠ composite_hash(["a", "b"])
       composite_hash(["a\0b", "c"]) ≠ composite_hash(["a", "b\0c"])
-    test: "tests/falsification_composite_hash_injectivity.rs"
+    test: "tests/falsification_group_09/falsification_composite_hash_injectivity.rs"
     if_fails: |
       composite_hash reverted to unframed NUL separation. Two distinct
       derivations then share one store path: the second silently reuses the

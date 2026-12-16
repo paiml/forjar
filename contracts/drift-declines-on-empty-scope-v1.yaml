@@ -43,7 +43,7 @@ metadata:
     - "src/cli/drift_decline.rs::decline_on_empty_scope — the predicate (split out of drift.rs for the 500-line file-health gate)"
     - "src/tripwire/drift/file.rs::detect_file_drift_scoped — the config as the file detector's scope"
     - "src/core/error.rs — DRIFT_DECLINED_MARKER, class Partial (exit 2)"
-    - "tests/falsification_drift_declines_on_empty_scope.rs — driven through the binary"
+    - "tests/falsification_group_09/falsification_drift_declines_on_empty_scope.rs — driven through the binary"
     - "tests/falsification_drift_unmeasured_is_not_drift.rs — the precedence: an unmeasured resource (exit 4) outranks a decline"
     - "prior art: Terraform refuses to plan a config whose backend holds no matching state rather than diffing against another environment's state; ansible-playbook exits 0 over a play that matched no hosts unless `any_errors_fatal`/`fail_on_no_hosts` is set — the fail-open default; kubectl diff over a manifest whose objects are absent shows creations, never another namespace's objects"
 
@@ -109,39 +109,39 @@ proof_obligations:
     property: "A manifest none of whose resources are locked declines with the count"
     formal: "declared = 3 ∧ inspected = 0 ⟹ exit 2 ∧ stderr ∋ 'declined: inspected 0 of 3 declared; no lock holds them'"
     applies_to: all
-    enforced_by: "tests/falsification_drift_declines_on_empty_scope.rs::a_manifest_none_of_whose_resources_are_locked_is_declined_with_the_count"
+    enforced_by: "tests/falsification_group_09/falsification_drift_declines_on_empty_scope.rs::a_manifest_none_of_whose_resources_are_locked_is_declined_with_the_count"
     notes: "THE REGRESSION. RED on the unfixed source: exit 1 (post-PMAT-562) over a-one and a-two, graded from a manifest the run was not given."
 
   - type: invariant
     property: "Another manifest's tampered file is never graded"
     formal: "tamper(a-one) ∧ drift(-f b.yaml) ⟹ stdout ∌ 'DRIFTED: a-one'"
     applies_to: all
-    enforced_by: "tests/falsification_drift_declines_on_empty_scope.rs::another_manifests_resources_are_never_graded"
+    enforced_by: "tests/falsification_group_09/falsification_drift_declines_on_empty_scope.rs::another_manifests_resources_are_never_graded"
 
   - type: invariant
     property: "The census never both inspects and skips a locked, undeclared resource"
     formal: "resources_inspected = 0 ∧ skipped_by_reason['in the lock, not in the config'] = 2 ∧ skipped_by_reason['declared here, absent from the lock'] = 3"
     applies_to: all
-    enforced_by: "tests/falsification_drift_declines_on_empty_scope.rs::a_locked_resource_outside_the_config_is_skipped_not_inspected"
+    enforced_by: "tests/falsification_group_09/falsification_drift_declines_on_empty_scope.rs::a_locked_resource_outside_the_config_is_skipped_not_inspected"
 
   - type: invariant
     property: "A partially locked manifest is inspected, not declined; its drift is a reject"
     formal: "inspected = 1 ⟹ exit 0; then tamper ⟹ exit 1 ∧ DRIFTED"
     applies_to: all
-    enforced_by: "tests/falsification_drift_declines_on_empty_scope.rs::a_partially_locked_manifest_is_inspected_not_declined"
+    enforced_by: "tests/falsification_group_09/falsification_drift_declines_on_empty_scope.rs::a_partially_locked_manifest_is_inspected_not_declined"
     notes: "The control. Without it `exit 2 always` discharges the regression."
 
   - type: invariant
     property: "The applied manifest is fully inspected"
     formal: "drift(-f a.yaml) ⟹ exit 0 ∧ 'inspected 2 of 2'"
     applies_to: all
-    enforced_by: "tests/falsification_drift_declines_on_empty_scope.rs::the_applied_manifest_is_fully_inspected"
+    enforced_by: "tests/falsification_group_09/falsification_drift_declines_on_empty_scope.rs::the_applied_manifest_is_fully_inspected"
 
   - type: invariant
     property: "--json declines with the same code"
     formal: "drift(-f b.yaml, --json) ⟹ exit 2 ∧ stderr ∋ the decline"
     applies_to: all
-    enforced_by: "tests/falsification_drift_declines_on_empty_scope.rs::json_output_declines_with_the_same_code"
+    enforced_by: "tests/falsification_group_09/falsification_drift_declines_on_empty_scope.rs::json_output_declines_with_the_same_code"
 
   - type: invariant
     property: "The image detector honours the scope too"
@@ -161,7 +161,7 @@ proof_obligations:
     property: "An opted-out or never-locked run declines and still prints its census"
     formal: "--no-task-checks ∧ declared = 1 ⟹ exit 2 ∧ stdout ∋ 'inspected 0 of 1' ∧ stderr ∋ '--no-task-checks'"
     applies_to: all
-    enforced_by: "tests/falsification_drift_is_not_blind_to_task_guards.rs::no_task_checks_reports_what_it_declined, a_guard_the_lock_never_heard_of_is_counted_as_uninspected"
+    enforced_by: "tests/falsification_group_09/falsification_drift_is_not_blind_to_task_guards.rs::no_task_checks_reports_what_it_declined, a_guard_the_lock_never_heard_of_is_counted_as_uninspected"
 
 enforcement:
   the_file_detector_asks_the_config:
@@ -182,7 +182,7 @@ falsification_tests:
   - id: FALSIFY-DECLINE-001
     rule: "zero_coverage_declines"
     prediction: "Deleting the `decline_on_empty_scope(cfg, &scan)?` call in cmd_drift turns the regression, the --json case and the two opted-out cases red"
-    test: "tests/falsification_drift_declines_on_empty_scope.rs::a_manifest_none_of_whose_resources_are_locked_is_declined_with_the_count"
+    test: "tests/falsification_group_09/falsification_drift_declines_on_empty_scope.rs::a_manifest_none_of_whose_resources_are_locked_is_declined_with_the_count"
     if_fails: "A run that inspected nothing exits 1 over another manifest's files (or 0 over none) — the yoga measurement"
     measured: |
       RED on the unfixed source: 5 of 6 cases in the suite, the fully-inspected
@@ -191,7 +191,7 @@ falsification_tests:
   - id: FALSIFY-DECLINE-002
     rule: "the_config_is_the_scope"
     prediction: "Passing `declared_only = false` from detect_drift_full_reported lets a.yaml's tampered a-one be graded under drift -f b.yaml"
-    test: "tests/falsification_drift_declines_on_empty_scope.rs::another_manifests_resources_are_never_graded"
+    test: "tests/falsification_group_09/falsification_drift_declines_on_empty_scope.rs::another_manifests_resources_are_never_graded"
     if_fails: "The operator is told about resources they did not ask about, and the census contradicts the findings"
 
   - id: FALSIFY-DECLINE-003
@@ -210,7 +210,7 @@ falsification_tests:
   - id: FALSIFY-DECLINE-004
     rule: "zero_coverage_declines"
     prediction: "Declining unconditionally turns the partially-locked control and the fully-inspected control red"
-    test: "tests/falsification_drift_declines_on_empty_scope.rs::a_partially_locked_manifest_is_inspected_not_declined"
+    test: "tests/falsification_group_09/falsification_drift_declines_on_empty_scope.rs::a_partially_locked_manifest_is_inspected_not_declined"
     if_fails: "Every run declines and the verdict is worthless"
 
 # No kani_harnesses. `metadata.kind: pattern`: the property is a process exit

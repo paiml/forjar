@@ -13,7 +13,7 @@
 //!
 //! The harness lives in `tests/common/budget_harness.rs` (file-health limit).
 
-#[path = "../common/budget_harness.rs"]
+#[path = "common/budget_harness.rs"]
 mod harness;
 
 use forjar::core::types::{ReclaimKind, ReclaimRule};
