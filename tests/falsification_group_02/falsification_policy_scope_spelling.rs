@@ -24,7 +24,7 @@
 //! `remediate::apply_one` refused a `type`-keyed candidate with the misleading
 //! "the value is produced by a recipe or a {{template}} expansion".
 //!
-//! Usage: cargo test --test falsification_policy_scope_spelling
+//! Usage: cargo test --test falsification_group_02 falsification_policy_scope_spelling
 
 use forjar::core::parser::{evaluate_policies, resource_field_value};
 use forjar::core::types::{ForjarConfig, PolicyRule, PolicyRuleType, Resource, ResourceType};

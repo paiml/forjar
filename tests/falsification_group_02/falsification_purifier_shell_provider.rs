@@ -9,7 +9,7 @@
 //! - FJ-3405: parse_shell_type, is_shell_type (type parsing)
 //! - FJ-3405: validate_provider_script (bashrs + secret lint)
 //!
-//! Usage: cargo test --test falsification_purifier_shell_provider
+//! Usage: cargo test --test falsification_group_02 falsification_purifier_shell_provider
 
 use forjar::core::purifier::{
     lint_error_count, lint_script, purify_script, validate_or_purify, validate_script,

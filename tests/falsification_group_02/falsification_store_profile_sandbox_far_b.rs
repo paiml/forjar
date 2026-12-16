@@ -17,7 +17,7 @@
 //!   - ChunkEntry table reconstruction
 //!   - Magic validation
 //!
-//! Usage: cargo test --test falsification_store_profile_sandbox_far
+//! Usage: cargo test --test falsification_group_02 falsification_store_profile_sandbox_far_b
 
 use forjar::core::store::far::{
     decode_far_manifest, encode_far, FarFileEntry, FarManifest, FarProvenance, FAR_MAGIC,

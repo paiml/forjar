@@ -5,7 +5,7 @@
 //! deliberately break asset URL, verify `--verify` reports failure"
 //! with a non-zero exit code and a useful message.
 //!
-//! Usage: cargo test --test falsification_dist_verify
+//! Usage: cargo test --test falsification_group_02 falsification_dist_verify
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
