@@ -19,6 +19,8 @@ mod tests_dispatch;
 #[cfg(test)]
 mod tests_dispatch_guarded;
 #[cfg(test)]
+mod tests_phase_script_text;
+#[cfg(test)]
 mod tests_sudo;
 
 /// FJ-038: emit the shell a resource generates, resolved as `apply` resolves it.
@@ -51,18 +53,39 @@ pub fn emit_for_cli(file: &std::path::Path, resource: &str, phase: &str) -> Resu
     let r = resolved
         .get(resource)
         .ok_or_else(|| format!("no such resource: {resource}"))?;
-    let script = match phase {
-        "apply" => apply_script(r)?,
-        "check" => check_script(r)?,
-        "state-query" => state_query_script(r)?,
+    let script =
+        phase_script_text(r, phase).map_err(crate::core::error::ForjarError::into_untyped)?;
+    print!("{script}");
+    Ok(())
+}
+
+/// FJ-CODEBUILD-001 section 4.3: the script text that one phase of a resolved
+/// resource emits. `emit_for_cli` prints it; the text is returned, not printed,
+/// so a caller can test it without parsing a config.
+///
+/// This function does not run the secret-bearing refusal (see `emit_for_cli`).
+/// Its caller must have run that refusal first, which is why it is private to
+/// this module.
+///
+/// # Errors
+///
+/// Returns `Err` when the phase is unknown or the generator refuses the
+/// resource.
+fn phase_script_text(
+    resource: &crate::core::types::Resource,
+    phase: &str,
+) -> Result<String, crate::core::error::ForjarError> {
+    let text = match phase {
+        "apply" => apply_script(resource),
+        "check" => check_script(resource),
+        "state-query" => state_query_script(resource),
         // #334: the only phase that is safe to pipe to `sh`. `apply` emits the
         // INSTALLER — it grants the reclaim opt-in and, for `sudo: true`,
         // re-elevates — so the recipe once documented as a preview deleted.
-        "reaper" => reaper_phase(r)?,
-        other => return Err(format!("unknown phase: {other}")),
+        "reaper" => reaper_phase(resource),
+        other => Err(format!("unknown phase: {other}")),
     };
-    print!("{script}");
-    Ok(())
+    text.map_err(crate::core::error::ForjarError::from_untyped)
 }
 
 /// `--phase reaper`: the disk-budget reclaim pass on its own.
