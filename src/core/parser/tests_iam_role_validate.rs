@@ -3,10 +3,10 @@
 use super::iam_role_validate::validate_iam_role_resource;
 use crate::core::types::*;
 
-const ACCOUNT: &str = "123456789012";
+pub(super) const ACCOUNT: &str = "123456789012";
 
 /// A valid `iam_role`: one exact-ARN statement in the declared account.
-fn role() -> Resource {
+pub(super) fn role() -> Resource {
     let mut r = Resource {
         resource_type: ResourceType::IamRole,
         machine: MachineTarget::Single("localhost".to_string()),
@@ -26,7 +26,7 @@ fn role() -> Resource {
     r
 }
 
-fn stmt(effect: &str, action: &str, resource: &str) -> IamStatement {
+pub(super) fn stmt(effect: &str, action: &str, resource: &str) -> IamStatement {
     IamStatement {
         effect: effect.into(),
         actions: vec![action.into()],
@@ -37,7 +37,7 @@ fn stmt(effect: &str, action: &str, resource: &str) -> IamStatement {
 /// The refusal reason of `r`, or panic if it is accepted. The reason also goes
 /// through `into_untyped`, whose debug assertion fails when the message would
 /// classify as another exit class.
-fn refused(r: &Resource) -> String {
+pub(super) fn refused(r: &Resource) -> String {
     match validate_iam_role_resource("role", r) {
         Ok(()) => panic!("expected a refusal, got Ok"),
         Err(e) => {
@@ -48,7 +48,7 @@ fn refused(r: &Resource) -> String {
     }
 }
 
-fn with_statement(s: IamStatement) -> Resource {
+pub(super) fn with_statement(s: IamStatement) -> Resource {
     let mut r = role();
     r.cloud.iam.inline_policies[0].statements = vec![s];
     r
