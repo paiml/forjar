@@ -148,3 +148,36 @@ fn destroy_log_entry_invalid_json() {
     let result = types::DestroyLogEntry::from_jsonl("not json");
     assert!(result.is_err());
 }
+
+// ── replay of a guarded type (FJ-CODEBUILD-001 section 4.3) ─────────
+
+/// A destroy-log entry for `iam_role`, the guarded type. Replay rebuilds its
+/// script through `apply_script`, which refuses a guarded type, so no transport
+/// is reached and nothing is executed.
+fn make_iam_role_entry() -> types::DestroyLogEntry {
+    types::DestroyLogEntry {
+        resource_type: "iam_role".to_string(),
+        config_fragment: Some("type: iam_role\nmachine: m\nname: deploy-role\n".to_string()),
+        ..make_log_entry("deploy-role", "m", true)
+    }
+}
+
+#[test]
+fn replay_entry_refuses_a_guarded_type_with_the_guard_reason() {
+    let err = replay_entry(&make_iam_role_entry()).expect_err("a guarded type must not replay");
+    assert!(
+        err.contains("guarded type has no apply script of its own"),
+        "{err}"
+    );
+    assert!(err.contains("deploy-role"), "{err}");
+}
+
+#[test]
+fn undo_destroy_force_reports_failure_for_a_guarded_type() {
+    let dir = tempfile::tempdir().unwrap();
+    let line = make_iam_role_entry().to_jsonl().unwrap();
+    std::fs::write(dir.path().join("destroy-log.jsonl"), &line).unwrap();
+
+    let result = cmd_undo_destroy(dir.path(), None, true, false);
+    assert!(result.is_err(), "a refused replay must exit non-zero");
+}

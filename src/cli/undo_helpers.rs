@@ -106,7 +106,7 @@ fn print_undo_plan(
 
 /// Replay one destroy-log entry: parse its config fragment, generate the
 /// apply script, and execute it. Returns the failure message on error.
-fn replay_entry(entry: &types::DestroyLogEntry) -> Result<(), String> {
+pub(super) fn replay_entry(entry: &types::DestroyLogEntry) -> Result<(), String> {
     let resource = parse_replay_resource(entry)?;
     let config = build_replay_config(entry)?;
     let script = crate::core::codegen::apply_script(&resource)
