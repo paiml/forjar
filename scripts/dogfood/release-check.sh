@@ -383,37 +383,131 @@ if [ -n "$pr_meta" ]; then
   dogfood_store_require
 fi
 declare -A _R_RECEIPT_CACHE=()
-while read -r pr oid headref head; do
-  [ -n "$pr" ] || continue
+_r_pr_list=()
+while read -r _r_line; do
+  [ -n "$_r_line" ] || continue
+  _r_pr_list+=("$_r_line")
+done <<EOF
+$pr_meta
+EOF
+
+_r_check_one() {
+  local pr="$1" oid="$2" headref="$3" head="$4" slug path rkey blob
   slug="${headref//\//-}"
   path=".quorum/${slug}.json"
   rkey="${oid}|${path}"
   if [ -n "${_R_RECEIPT_CACHE[$rkey]+x}" ]; then
-    status="${_R_RECEIPT_CACHE[$rkey]}"
+    _R_ONE_STATUS="${_R_RECEIPT_CACHE[$rkey]}"
   else
     blob="$(dogfood_receipt_pick "$oid" "$path")"
     if [ -z "$blob" ]; then
-      status="missing"
+      _R_ONE_STATUS="missing"
     else
-      status="$(receipt_status "$blob" "$oid" "${oid}^1" "$oid" HEAD)"
+      _R_ONE_STATUS="$(receipt_status "$blob" "$oid" "${oid}^1" "$oid" HEAD)"
     fi
-    _R_RECEIPT_CACHE["$rkey"]="$status"
+    _R_RECEIPT_CACHE["$rkey"]="$_R_ONE_STATUS"
   fi
-  store="-"
-  if [ "$status" = "ok" ]; then
+  _R_ONE_STORE="-"
+  _R_ONE_ERR=""
+  if [ "$_R_ONE_STATUS" = "ok" ]; then
     dogfood_store_check "$pr" "$head" "$oid"
-    store="$DOGFOOD_STORE_TOKEN"
-    if [ "$store" != "ok" ]; then
-      echo "  #${pr}: store receipt ${store}: ${DOGFOOD_STORE_WHY}" >&2
+    _R_ONE_STORE="$DOGFOOD_STORE_TOKEN"
+    if [ "$_R_ONE_STORE" != "ok" ]; then
+      _R_ONE_ERR="  #${pr}: store receipt ${_R_ONE_STORE}: ${DOGFOOD_STORE_WHY}"
     fi
+  fi
+  _R_ONE_SLUG="$slug"
+}
+
+if [ "${#_r_pr_list[@]}" -le 4 ]; then
+  for _r_line in "${_r_pr_list[@]}"; do
+    read -r pr oid headref head <<<"$_r_line"
+    _r_check_one "$pr" "$oid" "$headref" "$head"
+    status="$_R_ONE_STATUS"
+    store="$_R_ONE_STORE"
+    slug="$_R_ONE_SLUG"
+    if [ -n "$_R_ONE_ERR" ]; then
+      echo "$_R_ONE_ERR" >&2
+    fi
+    report="${report}#${pr} ${slug} receipt=${status} store=${store}"$'\n'
+    if [ "$status" != "ok" ] || { [ "$store" != "ok" ] && [ "$store" != "-" ]; }; then
+      any_bad=1
+    fi
+  done
+else
+  # Warm caches on the first entry so repeated (oid, path, parent, judge) lookups
+  # are shared read-only across bounded worker subshells, then evaluate remaining
+  # entries in parallel and reassemble in deterministic pr_meta order.
+  _r_jobs="$(nproc 2>/dev/null || echo 4)"
+  if [ "$_r_jobs" -gt 8 ]; then
+    _r_jobs=8
+  elif [ "$_r_jobs" -lt 1 ]; then
+    _r_jobs=1
+  fi
+  read -r pr oid headref head <<<"${_r_pr_list[0]}"
+  _r_check_one "$pr" "$oid" "$headref" "$head"
+  status="$_R_ONE_STATUS"
+  store="$_R_ONE_STORE"
+  slug="$_R_ONE_SLUG"
+  if [ -n "$_R_ONE_ERR" ]; then
+    echo "$_R_ONE_ERR" >&2
   fi
   report="${report}#${pr} ${slug} receipt=${status} store=${store}"$'\n'
   if [ "$status" != "ok" ] || { [ "$store" != "ok" ] && [ "$store" != "-" ]; }; then
     any_bad=1
   fi
-done <<EOF
-$pr_meta
-EOF
+
+  _r_par_dir="$(mktemp -d)"
+  _r_active=0
+  for ((_r_i = 1; _r_i < ${#_r_pr_list[@]}; _r_i++)); do
+    read -r pr oid headref head <<<"${_r_pr_list[$_r_i]}"
+    (
+      _r_check_one "$pr" "$oid" "$headref" "$head"
+      printf '%s\n%s\n%s\n%s\n' "$pr" "$_R_ONE_SLUG" "$_R_ONE_STATUS" "$_R_ONE_STORE" >"${_r_par_dir}/${_r_i}.out"
+      if [ -n "$_R_ONE_ERR" ]; then
+        printf '%s\n' "$_R_ONE_ERR" >"${_r_par_dir}/${_r_i}.err"
+      fi
+    ) &
+    _r_active=$((_r_active + 1))
+    if [ "$_r_active" -ge "$_r_jobs" ]; then
+      _r_wrc=0
+      wait -n || _r_wrc=$?
+      if [ "$_r_wrc" -ne 0 ]; then
+        wait || true
+        rm -rf -- "${_r_par_dir:?}"
+        exit "$_r_wrc"
+      fi
+      _r_active=$((_r_active - 1))
+    fi
+  done
+  _r_wrc=0
+  wait || _r_wrc=$?
+  if [ "$_r_wrc" -ne 0 ]; then
+    rm -rf -- "${_r_par_dir:?}"
+    exit "$_r_wrc"
+  fi
+
+  for ((_r_i = 1; _r_i < ${#_r_pr_list[@]}; _r_i++)); do
+    if [ ! -f "${_r_par_dir}/${_r_i}.out" ]; then
+      rm -rf -- "${_r_par_dir:?}"
+      fail "parallel receipt worker ${_r_i} produced no result — UNMEASURED"
+    fi
+    {
+      read -r pr
+      read -r slug
+      read -r status
+      read -r store
+    } <"${_r_par_dir}/${_r_i}.out"
+    if [ -f "${_r_par_dir}/${_r_i}.err" ]; then
+      cat "${_r_par_dir}/${_r_i}.err" >&2
+    fi
+    report="${report}#${pr} ${slug} receipt=${status} store=${store}"$'\n'
+    if [ "$status" != "ok" ] || { [ "$store" != "ok" ] && [ "$store" != "-" ]; }; then
+      any_bad=1
+    fi
+  done
+  rm -rf -- "${_r_par_dir:?}"
+fi
 
 if [ -n "$report" ]; then
   printf '%s' "$report"

@@ -168,17 +168,29 @@ fn a_tag_that_exists_on_the_remote_is_never_pending() {
 
 #[test]
 fn a_window_over_one_page_is_read_whole() {
-    for n in [200, 450] {
-        let fx = fixture(false, Some(good_receipt()));
-        // Every PR in the window is a member at the fixture head, so each one
-        // needs its own head-bound store receipt (keyed by its number).
-        for pr in 1..=n {
-            store_receipt_for(&fx.store, pr as u32, &fx.head);
+    std::thread::scope(|s| {
+        let handles: Vec<_> = [200usize, 450]
+            .into_iter()
+            .map(|n| {
+                s.spawn(move || {
+                    let fx = fixture(false, Some(good_receipt()));
+                    // Every PR in the window is a member at the fixture head, so each one
+                    // needs its own head-bound store receipt (keyed by its number).
+                    for pr in 1..=n {
+                        store_receipt_for(&fx.store, pr as u32, &fx.head);
+                    }
+                    let r = run(&fx, &stub_gh_release_paged(&fx, n, "honest"));
+                    r.assert_green(&format!("a window of {n} PRs is read in full"));
+                    r.assert_says(&format!("{n} PR(s)"));
+                })
+            })
+            .collect();
+        for h in handles {
+            if let Err(p) = h.join() {
+                std::panic::resume_unwind(p);
+            }
         }
-        let r = run(&fx, &stub_gh_release_paged(&fx, n, "honest"));
-        r.assert_green(&format!("a window of {n} PRs is read in full"));
-        r.assert_says(&format!("{n} PR(s)"));
-    }
+    });
 }
 
 #[test]
@@ -336,4 +348,34 @@ fn previous_and_after_carry_their_own_labels() {
     r.assert_never_says("#78 ", "an after PR is not labelled previous");
     r.assert_says("2 of them after this HEAD");
     r.assert_never_says("feat-later", "a PR merged after HEAD has no receipt row");
+}
+
+#[test]
+fn parallel_receipt_check_catches_single_missing_store_receipt_in_large_window() {
+    let fx = fixture(false, Some(good_receipt()));
+    // 10 PRs (> 4 threshold for parallel worker path); omit PR #7's store receipt.
+    for pr in 1..=10u32 {
+        if pr != 7 {
+            store_receipt_for(&fx.store, pr, &fx.head);
+        }
+    }
+    let r = run(&fx, &stub_gh_release_paged(&fx, 10, "honest"));
+    r.assert_not_green("missing store receipt on PR #7 in parallel window must fail closed");
+    r.assert_says(&format!("#7 {} receipt=ok store=missing", slug()));
+    r.assert_says("#7: store receipt missing:");
+    // Verify deterministic pr_meta ordering across all 10 rows.
+    let mut last_pos = 0;
+    for pr in 1..=10u32 {
+        let needle = format!("#{pr} {} receipt=ok", slug());
+        let pos = r
+            .text
+            .find(&needle)
+            .unwrap_or_else(|| panic!("missing row `{needle}` in:\n{}", r.text));
+        assert!(
+            pos >= last_pos,
+            "row #{pr} appeared out of order (pos {pos} < {last_pos}) in:\n{}",
+            r.text
+        );
+        last_pos = pos;
+    }
 }
