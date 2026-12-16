@@ -8,7 +8,7 @@
 //! - Missing input rejection, unknown input type rejection
 //! - recipe_terminal_id for dependency chains
 //!
-//! Usage: cargo test --test falsification_recipe_expansion
+//! Usage: cargo test --test falsification_group_03 falsification_recipe_expansion
 
 use forjar::core::recipe::{
     expand_recipe, parse_recipe, recipe_terminal_id, validate_inputs, RecipeInput, RecipeMetadata,

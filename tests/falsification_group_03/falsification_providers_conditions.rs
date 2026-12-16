@@ -7,7 +7,7 @@
 //! - FJ-3405: Shell provider listing and type parsing
 //! - FJ-202: Conditional resource evaluation (when expressions)
 //!
-//! Usage: cargo test --test falsification_providers_conditions
+//! Usage: cargo test --test falsification_group_03 falsification_providers_conditions
 
 use forjar::core::conditions::evaluate_when;
 use forjar::core::secret_provider::{EnvProvider, ExecProvider, FileProvider, ProviderChain};

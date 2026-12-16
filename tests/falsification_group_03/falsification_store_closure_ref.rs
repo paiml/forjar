@@ -15,7 +15,7 @@
 //!   - write_meta / read_meta roundtrip
 //!   - StoreMeta serde (YAML)
 //!
-//! Usage: cargo test --test falsification_store_closure_ref
+//! Usage: cargo test --test falsification_group_03 falsification_store_closure_ref
 
 use forjar::core::store::closure::{all_closures, closure_hash, input_closure, ResourceInputs};
 use forjar::core::store::meta::{new_meta, read_meta, write_meta, Provenance, StoreMeta};

@@ -13,7 +13,7 @@
 //!   - Coverage evidence (all satisfied)
 //!   - Serde serialization
 //!
-//! Usage: cargo test --test falsification_mcdc_do330
+//! Usage: cargo test --test falsification_group_03 falsification_mcdc_do330
 
 use forjar::core::do330::{generate_qualification_package, ToolQualLevel};
 use forjar::core::mcdc::{build_decision, generate_mcdc_and, generate_mcdc_or};

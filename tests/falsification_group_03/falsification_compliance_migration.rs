@@ -9,7 +9,7 @@
 //! - FJ-044: Docker→pepita state mapping, port→netns, volumes/env/restart warnings
 //! - FJ-044: Full config migration preserving non-Docker resources
 //!
-//! Usage: cargo test --test falsification_compliance_migration
+//! Usage: cargo test --test falsification_group_03 falsification_compliance_migration
 
 use forjar::core::compliance::{
     count_by_severity, evaluate_benchmark, supported_benchmarks, FindingSeverity,

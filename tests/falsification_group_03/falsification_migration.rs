@@ -4,7 +4,7 @@
 //! - Docker→pepita state mapping, port→netns, volumes/env/restart warnings
 //! - Full config migration preserving non-Docker resources
 //!
-//! Usage: cargo test --test falsification_migration
+//! Usage: cargo test --test falsification_group_03 falsification_migration
 
 use forjar::core::migrate::{docker_to_pepita, migrate_config};
 use forjar::core::types::{ForjarConfig, MachineTarget, Policy, Resource, ResourceType};

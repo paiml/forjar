@@ -17,7 +17,7 @@
 //!   - acquire/release process lock roundtrip
 //!   - force_unlock
 //!
-//! Usage: cargo test --test falsification_state_integrity
+//! Usage: cargo test --test falsification_group_03 falsification_state_integrity
 
 use forjar::core::state;
 use forjar::core::state::integrity;

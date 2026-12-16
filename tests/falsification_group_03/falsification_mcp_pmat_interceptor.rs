@@ -21,7 +21,7 @@
 //! for what it is: the predicate itself separates dirty from clean under the
 //! default thresholds.
 //!
-//! Usage: cargo test --test falsification_mcp_pmat_interceptor
+//! Usage: cargo test --test falsification_group_03 falsification_mcp_pmat_interceptor
 
 use forjar::core::quality_gate::{evaluate, GateLevel, GateThresholds, QUALITY_GATE_ERROR_CODE};
 use serde_json::{json, Value};

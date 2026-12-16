@@ -12,7 +12,7 @@
 //!   - Empty log, multiple entries
 //!   - JSONL format validation
 //!
-//! Usage: cargo test --test falsification_reconstruct_rulebook
+//! Usage: cargo test --test falsification_group_03 falsification_reconstruct_rulebook
 
 use forjar::core::state::reconstruct;
 use forjar::core::state::rulebook_log::{self, RulebookLogEntry};

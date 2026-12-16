@@ -1,5 +1,5 @@
 //! FJ-1316/1342/1350: HF model-type kernel coverage + sandbox/derivation edge cases.
-//! Usage: cargo test --test falsification_hf_sandbox_edge
+//! Usage: cargo test --test falsification_group_03 falsification_hf_sandbox_edge
 
 use forjar::core::store::derivation::{Derivation, DerivationInput};
 use forjar::core::store::derivation_exec::{

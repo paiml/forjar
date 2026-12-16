@@ -6,7 +6,7 @@
 //! - Action type dispatch (apply, destroy, script, notify)
 //! - Runtime summary aggregation
 //!
-//! Usage: cargo test --test falsification_rules_runtime
+//! Usage: cargo test --test falsification_group_03 falsification_rules_runtime
 
 use forjar::core::rules_runtime::{
     evaluate_event, fired_actions, matching_rulebooks, runtime_summary,

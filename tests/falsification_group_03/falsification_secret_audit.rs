@@ -12,7 +12,7 @@
 //! - Empty audit log handling
 //! - Multi-event accumulation in JSONL format
 //!
-//! Usage: cargo test --test falsification_secret_audit
+//! Usage: cargo test --test falsification_group_03 falsification_secret_audit
 
 use forjar::core::secret_audit::{
     append_audit, audit_summary, filter_by_key, filter_by_type, format_audit_summary,

@@ -19,7 +19,7 @@
 //! - FJ-1348: Conda package parsing
 //!   - parse_conda_index: index.json parsing
 //!
-//! Usage: cargo test --test falsification_store_substitution_provider
+//! Usage: cargo test --test falsification_group_03 falsification_store_substitution_provider_b
 
 use forjar::core::store::conda::parse_conda_index;
 use forjar::core::store::hf_config::{parse_hf_config_str, required_kernels, HfModelConfig};
