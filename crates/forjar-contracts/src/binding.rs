@@ -218,4 +218,60 @@ bindings:
         let result = parse_binding(std::path::Path::new("/nonexistent/binding.yaml"));
         assert!(result.is_err());
     }
+
+    #[test]
+    fn normalize_contract_id_strips_only_a_trailing_yaml_or_yml() {
+        assert_eq!(normalize_contract_id("foo-v1.yaml"), "foo-v1");
+        assert_eq!(normalize_contract_id("foo-v1.yml"), "foo-v1");
+        assert_eq!(normalize_contract_id("foo-v1"), "foo-v1");
+        assert_eq!(normalize_contract_id("foo.yaml.yml"), "foo.yaml");
+        assert_eq!(normalize_contract_id("foo.json"), "foo.json");
+    }
+
+    /// Three bindings: two for `a-v1` (one as `.yaml`, one as `.yml`) and one for `b-v1`.
+    fn three_binding_registry() -> BindingRegistry {
+        let yaml = r#"
+version: "1.0.0"
+target_crate: aprender
+bindings:
+  - contract: a-v1.yaml
+    equation: f
+    status: implemented
+  - contract: a-v1.yml
+    equation: g
+    status: partial
+  - contract: b-v1.yaml
+    equation: h
+    status: pending
+"#;
+        parse_binding_str(yaml).unwrap()
+    }
+
+    #[test]
+    fn bindings_for_matches_filename_and_stem_on_both_sides() {
+        let reg = three_binding_registry();
+        let equations = |id: &str| -> Vec<String> {
+            reg.bindings_for(id)
+                .iter()
+                .map(|b| b.equation.clone())
+                .collect()
+        };
+        assert_eq!(equations("a-v1.yaml"), vec!["f", "g"]);
+        assert_eq!(equations("a-v1"), vec!["f", "g"]);
+        assert_eq!(equations("b-v1.yml"), vec!["h"]);
+        assert!(equations("c-v1").is_empty());
+    }
+
+    #[test]
+    fn find_binding_needs_both_the_contract_and_the_equation() {
+        let reg = three_binding_registry();
+        let hit = reg.find_binding("a-v1", "g").unwrap();
+        assert_eq!(hit.equation, "g");
+        assert_eq!(hit.status, ImplStatus::Partial);
+        let first = reg.find_binding("a-v1.yaml", "f").unwrap();
+        assert_eq!(first.status, ImplStatus::Implemented);
+        assert!(reg.find_binding("a-v1.yaml", "h").is_none());
+        assert!(reg.find_binding("b-v1", "f").is_none());
+        assert!(reg.find_binding("c-v1", "f").is_none());
+    }
 }
