@@ -77,6 +77,10 @@ const STRUCTURAL_FIELDS: &[(&str, &str)] = &[
         "names a recipe to include; resolved at parse/include time, before \
          params exist",
     ),
+    (
+        "aws_account",
+        "names an AWS account: a literal, read before resolution, never templated",
+    ),
 ];
 
 fn params() -> HashMap<String, serde_yaml_ng::Value> {
@@ -183,6 +187,45 @@ fn every_string_field_on_resource_is_template_resolved() {
         fields.len(),
         unresolved.join("\n  ")
     );
+}
+
+/// Skip-when-unset string fields are absent from `Resource::default()`, so the
+/// reflection above cannot reach them. Each is set by hand, must land, and must
+/// come out resolved.
+const SKIP_WHEN_UNSET_RESOLVED: &[&str] = &["aws_region"];
+
+#[test]
+fn skip_when_unset_resolved_fields_resolve() {
+    let machines = indexmap::IndexMap::new();
+    for field in SKIP_WHEN_UNSET_RESOLVED {
+        let mut base = serde_yaml_ng::to_value(Resource {
+            name: Some("populated".to_string()),
+            ..Default::default()
+        })
+        .expect("serialises");
+        let serde_yaml_ng::Value::Mapping(map) = &mut base else {
+            panic!("Resource is a struct");
+        };
+        map.insert(
+            serde_yaml_ng::Value::String((*field).to_string()),
+            serde_yaml_ng::Value::String(MARK.to_string()),
+        );
+        let r: Resource = serde_yaml_ng::from_value(base).expect("deserialises");
+
+        let landed = serde_yaml_ng::to_value(&r).expect("serialises");
+        assert!(
+            landed.get(*field).is_some_and(|v| yaml_contains(v, MARK)),
+            "`{field}` did not land on `Resource`: no field of that name is declared"
+        );
+
+        let resolved = resolve_resource_templates(&r, &params(), &machines).expect("resolves");
+        let out = serde_yaml_ng::to_value(&resolved).expect("serialises");
+        let v = out.get(*field).expect("field present after resolve");
+        assert!(
+            !yaml_contains(v, MARK),
+            "`{field}` accepts a template but the resolver never expands it: {v:?}"
+        );
+    }
 }
 
 #[test]

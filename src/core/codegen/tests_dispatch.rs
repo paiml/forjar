@@ -355,52 +355,45 @@ fn a_resource_with_no_secrets_still_generates() {
 /// three scripts, and `recipe` refuses all three.
 #[test]
 fn falsify_cd_001_002_every_resource_type_dispatches() {
-    let all = [
-        ResourceType::Package,
-        ResourceType::File,
-        ResourceType::Service,
-        ResourceType::Mount,
-        ResourceType::User,
-        ResourceType::Docker,
-        ResourceType::Pepita,
-        ResourceType::Network,
-        ResourceType::Cron,
+    // The exception list, measured below: a type is listed iff ANY of its three
+    // scripts refuses on `Resource::default()`. A listed type that generates all
+    // three is stale; an unlisted type that refuses any of them is missing.
+    const EXCEPTIONS: &[ResourceType] = &[
+        ResourceType::IamRole,
         ResourceType::Recipe,
-        ResourceType::Model,
-        ResourceType::Gpu,
-        ResourceType::Task,
-        ResourceType::WasmBundle,
-        ResourceType::Image,
-        ResourceType::Build,
-        ResourceType::GithubRelease,
-        ResourceType::OverlayInterface,
-        ResourceType::DiskBudget,
-        ResourceType::BackupSync,
-        ResourceType::NasArchive,
-        ResourceType::TmpReaper,
+        ResourceType::Gate,
+        ResourceType::Action,
+        ResourceType::AmiBake,
+        ResourceType::Function,
+        ResourceType::Queue,
+        ResourceType::Workflow,
+        ResourceType::ServiceIdentity,
+        ResourceType::LogSink,
     ];
 
-    for rt in all {
+    let mut stale = Vec::new();
+    let mut missing = Vec::new();
+    for rt in ResourceType::ALL {
         let r = Resource {
             resource_type: rt.clone(),
             ..Default::default()
         };
-        let dispatchable = rt != ResourceType::Recipe;
-
-        assert_eq!(
-            check_script(&r).is_ok(),
-            dispatchable,
-            "check_script({rt:?}) dispatchability"
-        );
-        assert_eq!(
-            apply_script(&r).is_ok(),
-            dispatchable,
-            "apply_script({rt:?}) dispatchability"
-        );
-        assert_eq!(
-            state_query_script(&r).is_ok(),
-            dispatchable,
-            "state_query_script({rt:?}) dispatchability"
-        );
+        let refuses = [
+            check_script(&r).is_err(),
+            apply_script(&r).is_err(),
+            state_query_script(&r).is_err(),
+        ];
+        let listed = EXCEPTIONS.contains(&rt);
+        let any_refusal = refuses.iter().any(|&e| e);
+        if listed && !any_refusal {
+            stale.push(format!("{rt:?} is listed but dispatches: {refuses:?}"));
+        }
+        if !listed && any_refusal {
+            missing.push(format!("{rt:?} refuses but is not listed: {refuses:?}"));
+        }
     }
+    assert!(
+        stale.is_empty() && missing.is_empty(),
+        "stale exceptions: {stale:#?}\nunlisted refusals: {missing:#?}"
+    );
 }

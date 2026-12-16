@@ -77,6 +77,10 @@ pub(crate) const RESOURCE_FIELDS: &[&str] = &[
     "when",
     "count",
     "for_each",
+    // FJ-CODEBUILD-001 row 1: the AWS target and the adoption flag.
+    "aws_account",
+    "aws_region",
+    "adopt_overwrite",
     "chroot_dir",
     "namespace_uid",
     "namespace_gid",

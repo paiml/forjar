@@ -4,6 +4,7 @@
 //! (by `@sha256` digest) and `tags` reuse the existing `Resource` fields; the
 //! rest live here, `#[serde(flatten)]`-ed so the YAML stays flat.
 
+use super::aws_target_types::AwsTarget;
 use super::iam_role_types::IamSpec;
 
 /// Declaration fields for a `cloud_instance` resource (all optional at the
@@ -201,4 +202,8 @@ pub struct CloudSpec {
     /// W05a: `iam_role` declaration fields. Flattened, so the YAML keys stay top level.
     #[serde(flatten)]
     pub iam: IamSpec,
+    /// FJ-CODEBUILD-001 row 1: `aws_account`, `aws_region`, `adopt_overwrite`.
+    /// Flattened, so the YAML keys stay top level.
+    #[serde(flatten)]
+    pub aws: AwsTarget,
 }
