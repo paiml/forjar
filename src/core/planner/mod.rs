@@ -395,6 +395,8 @@ pub mod why;
 #[cfg(test)]
 mod tests_advanced;
 #[cfg(test)]
+mod tests_buildspec_hash;
+#[cfg(test)]
 mod tests_describe;
 #[cfg(test)]
 mod tests_determine;

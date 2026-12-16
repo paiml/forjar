@@ -149,6 +149,8 @@ fn resource_fields_has_no_stale_entries() {
         // FJ-CODEBUILD-001 row 1: skip when unset, so not on `Resource::default()`.
         "aws_account",
         "aws_region",
+        // FJ-CODEBUILD-001 row 7: skip when unset.
+        "cb_buildspec",
         "s3_bucket",
         "s3_region",
         "s3_private",
