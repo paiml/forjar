@@ -100,4 +100,4 @@ assert_eq!(entry, "/var/lib/forjar/store/abcdef");
 
 | File | Tests | Lines |
 |------|-------|-------|
-| `falsification_chunker_closure_path.rs` | 27 | ~255 |
+| `tests/falsification_group_05/falsification_chunker_closure_path.rs` | 27 | ~255 |

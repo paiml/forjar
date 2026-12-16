@@ -91,5 +91,5 @@ let results = evaluate_event(&event, &config, &mut tracker);
 
 | File | Tests | Lines |
 |------|-------|-------|
-| `falsification_env_promotion.rs` | 27 | ~260 |
-| `falsification_cron_rules.rs` | 36 | ~420 |
+| `tests/falsification_group_05/falsification_env_promotion.rs` | 27 | ~260 |
+| `tests/falsification_group_05/falsification_cron_rules.rs` | 36 | ~420 |

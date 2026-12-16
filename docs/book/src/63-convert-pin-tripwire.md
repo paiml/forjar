@@ -97,4 +97,4 @@ assert!(h.starts_with("blake3:"));
 
 | File | Tests | Lines |
 |------|-------|-------|
-| `falsification_convert_pin_tripwire.rs` | 32 | 420 |
+| `tests/falsification_group_05/falsification_convert_pin_tripwire.rs` | 32 | 420 |

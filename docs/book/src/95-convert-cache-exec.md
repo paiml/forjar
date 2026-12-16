@@ -52,4 +52,4 @@ let push = push_command(&ssh, "blake3:abc123", store_dir);
 
 | File | Tests | Lines |
 |------|-------|-------|
-| `falsification_convert_cache_exec.rs` | 21 | ~280 |
+| `tests/falsification_group_05/falsification_convert_cache_exec.rs` | 21 | ~280 |

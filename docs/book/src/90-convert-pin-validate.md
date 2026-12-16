@@ -69,4 +69,4 @@ println!("Score: {:.1}/100 (Grade {})", rv.score.composite, rv.grade);
 
 | File | Tests | Lines |
 |------|-------|-------|
-| `falsification_convert_pin_validate.rs` | 26 | ~330 |
+| `tests/falsification_group_05/falsification_convert_pin_validate.rs` | 26 | ~330 |

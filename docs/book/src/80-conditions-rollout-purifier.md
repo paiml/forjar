@@ -73,4 +73,4 @@ let result = validate_or_purify("echo hello\n")?; // fast path
 
 | File | Tests | Lines |
 |------|-------|-------|
-| `falsification_conditions_rollout_purifier.rs` | 35 | ~350 |
+| `tests/falsification_group_05/falsification_conditions_rollout_purifier.rs` | 35 | ~350 |

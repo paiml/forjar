@@ -106,4 +106,4 @@ Failure actions: `block` (default), `warn`, `skip_dependents`.
 |------|-------|-------|
 | `falsification_proof_security.rs` | 31 | 389 |
 | `falsification_security_scan.rs` | 18 | 208 |
-| `falsification_compliance_gate.rs` | 40 | 484 |
+| `tests/falsification_group_05/falsification_compliance_gate.rs` | 40 | 484 |

@@ -162,6 +162,6 @@ Demonstrates all four subsystems end-to-end with assertion-guarded output.
 
 | File | Tests | Lines |
 |------|-------|-------|
-| `falsification_cron_conditions_scanner.rs` | 41 | 500 |
-| `falsification_audit_encrypt_rollout.rs` | 30 | 403 |
+| `tests/falsification_group_05/falsification_cron_conditions_scanner.rs` | 41 | 500 |
+| `tests/falsification_group_05/falsification_audit_encrypt_rollout.rs` | 30 | 403 |
 | **Total** | **71** | **903** |

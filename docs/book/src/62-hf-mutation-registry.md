@@ -83,4 +83,4 @@ let stubs = scaffold_contracts(&missing_kernels, "team");
 
 | File | Tests | Lines |
 |------|-------|-------|
-| `falsification_hf_mutation_registry.rs` | 33 | 478 |
+| `tests/falsification_group_05/falsification_hf_mutation_registry.rs` | 33 | 478 |
