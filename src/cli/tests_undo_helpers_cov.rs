@@ -172,12 +172,16 @@ fn replay_entry_refuses_a_guarded_type_with_the_guard_reason() {
     assert!(err.contains("deploy-role"), "{err}");
 }
 
+// Pins failure propagation only: the refused replay is counted and returned as
+// one failed recreate. The guard reason itself is pinned by
+// `replay_entry_refuses_a_guarded_type_with_the_guard_reason`.
 #[test]
-fn undo_destroy_force_reports_failure_for_a_guarded_type() {
+fn undo_destroy_force_reports_one_failed_recreate() {
     let dir = tempfile::tempdir().unwrap();
     let line = make_iam_role_entry().to_jsonl().unwrap();
     std::fs::write(dir.path().join("destroy-log.jsonl"), &line).unwrap();
 
-    let result = cmd_undo_destroy(dir.path(), None, true, false);
-    assert!(result.is_err(), "a refused replay must exit non-zero");
+    let err = cmd_undo_destroy(dir.path(), None, true, false)
+        .expect_err("a refused replay must exit non-zero");
+    assert!(err.contains("1 resource(s) failed to recreate"), "{err}");
 }
