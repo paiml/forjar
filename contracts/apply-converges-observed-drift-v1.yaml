@@ -128,7 +128,7 @@ proof_obligations:
     property: "Live drift is detected for files, across both declaration shapes"
     formal: "∀ shape ∈ {source:, content:}, ∀ t ∈ {content, mode, delete}: drift(tamper(t)) ≠ ∅"
     applies_to: all
-    enforced_by: "tests/falsification_apply_sees_the_target_file.rs::drift_sees_*"
+    enforced_by: "tests/falsification_group_09/falsification_apply_sees_the_target_file.rs::drift_sees_*"
     notes: |
       The obligation quantifies over the MATRIX deliberately. Testing one cell
       is how #305 survived: in a sandbox where controller and target are the
@@ -140,7 +140,7 @@ proof_obligations:
     property: "Apply leaves the declared bytes at the path"
     formal: "∀ shape, ∀ t: read(path) after apply(tamper(t)) = declared_content"
     applies_to: all
-    enforced_by: "tests/falsification_apply_sees_the_target_file.rs::apply_restores_*, apply_recreates_a_deleted_file"
+    enforced_by: "tests/falsification_group_09/falsification_apply_sees_the_target_file.rs::apply_restores_*, apply_recreates_a_deleted_file"
     notes: |
       Asserted on the BYTES AT THE PATH, never on the summary line. `0 converged,
       1 unchanged` is precisely what the defect printed while leaving the tamper
@@ -150,7 +150,7 @@ proof_obligations:
     property: "A converged stack still reports unchanged"
     formal: "apply(converged) ⟹ to_update = 0 ∧ summary contains `unchanged`"
     applies_to: all
-    enforced_by: "tests/falsification_apply_sees_the_target_file.rs::an_untampered_file_still_reports_unchanged"
+    enforced_by: "tests/falsification_group_09/falsification_apply_sees_the_target_file.rs::an_untampered_file_still_reports_unchanged"
     notes: |
       The control, and it is not optional. Without it, "rewrite everything on
       every run" discharges every other obligation here — which is `--force`
@@ -160,7 +160,7 @@ proof_obligations:
     property: "A managed directory does not drift when its contents change"
     formal: "∀ n: drift(mkdir p; touch p/f_1..f_n) = ∅"
     applies_to: all
-    enforced_by: "tests/falsification_apply_sees_the_target_file.rs::a_managed_directory_does_not_drift_when_its_contents_change"
+    enforced_by: "tests/falsification_group_09/falsification_apply_sees_the_target_file.rs::a_managed_directory_does_not_drift_when_its_contents_change"
     notes: "If this obligation fails, the fleet's managed directories are bricked."
 
   - type: completeness
@@ -207,7 +207,7 @@ falsification_tests:
   - id: FALSIFY-CONV-001
     rule: "live_oracle_is_read"
     prediction: "Restoring the ResourceType::File exclusion in detect_nonfile_drift turns the matrix red"
-    test: "tests/falsification_apply_sees_the_target_file.rs"
+    test: "tests/falsification_group_09/falsification_apply_sees_the_target_file.rs"
     if_fails: "The new comparison is not on the decision path and the tests are vacuous"
     measured: |
       Instrument probed 2026-08-23: reverting ONLY the drift/mod.rs exclusion
@@ -217,13 +217,13 @@ falsification_tests:
   - id: FALSIFY-CONV-002
     rule: "observed_drift_plans_update"
     prediction: "A tampered managed file is byte-restored by a plain `apply --yes`, with no --force"
-    test: "tests/falsification_apply_sees_the_target_file.rs::apply_restores_a_tampered_source_file"
+    test: "tests/falsification_group_09/falsification_apply_sees_the_target_file.rs::apply_restores_a_tampered_source_file"
     if_fails: "apply reports on drift instead of converging it — a linter, not an apply"
 
   - id: FALSIFY-CONV-003
     rule: "directory_identity_excludes_entry_count"
     prediction: "400 files created inside a managed directory produce zero drift findings"
-    test: "tests/falsification_apply_sees_the_target_file.rs::a_managed_directory_does_not_drift_when_its_contents_change"
+    test: "tests/falsification_group_09/falsification_apply_sees_the_target_file.rs::a_managed_directory_does_not_drift_when_its_contents_change"
     if_fails: "Every managed directory on the fleet is permanently drifted and un-appliable"
 
   - id: FALSIFY-CONV-004

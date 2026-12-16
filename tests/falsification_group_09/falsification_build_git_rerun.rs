@@ -1,7 +1,7 @@
 //! #639: `build.rs` must re-run when the commit moves, including on an attached
 //! branch (HEAD file unchanged) and in a linked worktree (`.git` is a file).
 
-#[path = "../build_git.rs"]
+#[path = "../../build_git.rs"]
 mod build_git;
 
 use std::path::Path;

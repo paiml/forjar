@@ -9,7 +9,7 @@
 
 // This target does not call every helper in the shared module (build_binding_watches_root does).
 #[allow(dead_code)]
-#[path = "../build_binding.rs"]
+#[path = "../../build_binding.rs"]
 mod build_binding;
 
 use std::path::{Path, PathBuf};

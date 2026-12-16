@@ -67,7 +67,7 @@ fn setup_plugin(dir: &std::path::Path, name: &str, wasm: &[u8]) {
     ).unwrap();
 }
 
-#[path = "common/latency_budget.rs"]
+#[path = "../common/latency_budget.rs"]
 mod latency_budget;
 use latency_budget::latency_budget_ms;
 

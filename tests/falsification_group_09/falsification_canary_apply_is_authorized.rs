@@ -30,7 +30,7 @@
 //! Everything below drives the shipped binary. An in-process test of
 //! `cmd_apply_canary_machine` misses defect 1 entirely: the hole is in which
 //! dispatcher branch reaches the gate, not in the gate.
-#[path = "common/canary_authz.rs"]
+#[path = "../common/canary_authz.rs"]
 mod harness;
 use harness::*;
 

@@ -29,8 +29,6 @@
 //! script eating the machine. And no committed ratchet config may name this
 //! script, so the cycle cannot be re-declared without this test going red.
 
-#![cfg(unix)]
-
 use std::path::PathBuf;
 use std::process::Command;
 
