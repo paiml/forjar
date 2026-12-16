@@ -88,6 +88,6 @@ let finding = check_file_drift("my-config", "/etc/app.conf", &expected_hash);
 
 ```bash
 cargo run --example dag_changeset_resolve
-cargo test --test falsification_dag_changeset
+cargo test --test falsification_group_05 falsification_dag_changeset::
 cargo test --test falsification_template_drift_reconstruct
 ```

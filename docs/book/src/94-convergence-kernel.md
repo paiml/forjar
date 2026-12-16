@@ -60,4 +60,4 @@ assert_eq!(manifest.arch, "noarch");
 
 | File | Tests | Lines |
 |------|-------|-------|
-| `falsification_convergence_kernel.rs` | 22 | ~270 |
+| `tests/falsification_group_05/falsification_convergence_kernel.rs` | 22 | ~270 |

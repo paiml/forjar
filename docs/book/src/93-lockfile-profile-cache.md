@@ -61,4 +61,4 @@ match result {
 
 | File | Tests | Lines |
 |------|-------|-------|
-| `falsification_lockfile_profile_cache.rs` | 37 | ~380 |
+| `tests/falsification_group_05/falsification_lockfile_profile_cache.rs` | 37 | ~380 |
