@@ -197,3 +197,49 @@ fn a_template_marker_in_a_tag_key_is_refused_at_every_position() {
         assert!(m.contains("template"), "{keys:?}: {m}");
     }
 }
+
+/// One role off the control node among three iam_role resources: the refusal
+/// names that resource at every position of the list.
+#[test]
+fn a_role_off_the_control_node_is_refused_at_every_resource_position() {
+    let ids = ["a", "b", "c"];
+    for off_at in 0..3 {
+        let resources: Vec<(&str, Resource)> = ids
+            .iter()
+            .enumerate()
+            .map(|(i, id)| {
+                let mut r = named(&format!("role{i}"), ACCOUNT);
+                if i == off_at {
+                    r.machine = MachineTarget::Single("box".into());
+                }
+                (*id, r)
+            })
+            .collect();
+        let m = refusals(&config_with(&control_node(), resources));
+        let want = format!(
+            "resource '{}' (iam_role): machine 'box' is not the control node",
+            ids[off_at]
+        );
+        assert_eq!(m.len(), 1, "position {off_at}: {m:?}");
+        assert!(m[0].starts_with(&want), "position {off_at}: {m:?}");
+    }
+}
+
+/// One machine off the control node among three machines of one iam_role
+/// resource: the refusal names that machine at every position of the list.
+#[test]
+fn a_machine_off_the_control_node_is_refused_at_every_machine_position() {
+    for off_at in 0..3 {
+        let machines: Vec<String> = (0..3)
+            .map(|i| if i == off_at { "box" } else { "localhost" }.to_string())
+            .collect();
+        let mut r = named("one", ACCOUNT);
+        r.machine = MachineTarget::Multiple(machines);
+        let m = refusals(&config_with(&control_node(), vec![("a", r)]));
+        assert_eq!(m.len(), 1, "position {off_at}: {m:?}");
+        assert!(
+            m[0].starts_with("resource 'a' (iam_role): machine 'box' is not the control node"),
+            "position {off_at}: {m:?}"
+        );
+    }
+}
