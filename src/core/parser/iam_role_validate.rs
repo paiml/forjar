@@ -6,6 +6,49 @@
 use super::*;
 use crate::core::error::ForjarError;
 
+/// Config-level `iam_role` rules: one role name per account, and the control-node
+/// placement. Each refusal is pushed as a `ValidationError` with its reason.
+pub(super) fn validate_iam_role_config(config: &ForjarConfig, errors: &mut Vec<ValidationError>) {
+    let mut declared: Vec<(&str, &str)> = Vec::new();
+    for (id, resource) in &config.resources {
+        if resource.resource_type != ResourceType::IamRole {
+            continue;
+        }
+        let name = resource.cloud.iam.role.as_deref().unwrap_or("");
+        let account = resource.cloud.aws.aws_account.as_deref().unwrap_or("");
+        if declared.contains(&(name, account)) {
+            errors.push(ValidationError {
+                message: format!(
+                    "resource '{id}' (iam_role): role '{name}' is declared twice in account {account}"
+                ),
+            });
+        }
+        declared.push((name, account));
+        if let Some(reason) = control_node_refusal(config, resource) {
+            errors.push(ValidationError {
+                message: format!("resource '{id}' (iam_role): {reason}"),
+            });
+        }
+    }
+}
+
+/// The control-node rule: every machine of the resource is `localhost`, at
+/// `127.0.0.1`, over no container or pepita transport.
+fn control_node_refusal(config: &ForjarConfig, resource: &Resource) -> Option<String> {
+    resource.machine.iter().find_map(|name| {
+        (!is_control_node(config, name)).then(|| {
+            format!("machine '{name}' is not the control node; iam_role runs on localhost at 127.0.0.1 only")
+        })
+    })
+}
+
+fn is_control_node(config: &ForjarConfig, name: &str) -> bool {
+    name == "localhost"
+        && config.machines.get(name).is_some_and(|m| {
+            m.addr == "127.0.0.1" && !m.is_container_transport() && !m.is_pepita_transport()
+        })
+}
+
 /// Validate one `iam_role` resource. The first refusal is returned with its reason.
 pub(super) fn validate_iam_role_resource(id: &str, resource: &Resource) -> Result<(), ForjarError> {
     match refusal_reason(resource) {
