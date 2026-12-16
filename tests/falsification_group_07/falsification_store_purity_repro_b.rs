@@ -22,7 +22,6 @@
 //!   - Clean config passes
 //!
 //! Usage: cargo test --test falsification_store_purity_repro
-#![allow(dead_code)]
 
 use forjar::core::store::meta::{Provenance, StoreMeta};
 use forjar::core::store::secret_scan::{is_encrypted, scan_text, scan_yaml_str};

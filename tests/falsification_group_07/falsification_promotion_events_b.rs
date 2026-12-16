@@ -13,7 +13,6 @@
 //!   - ProvenanceEvent serde roundtrip
 //!
 //! Usage: cargo test --test falsification_promotion_events
-#![allow(dead_code)]
 
 use forjar::core::promotion::evaluate_gates;
 use forjar::core::promotion_events::{log_promotion, log_rollback, PromotionParams};

@@ -1,5 +1,4 @@
 //! Falsification criteria F-3100 through F-3509: competitive features (37 tests).
-#![allow(dead_code)]
 
 use forjar::core::plugin_dispatch;
 use forjar::core::plugin_hot_reload::{PluginCache, ReloadCheck};

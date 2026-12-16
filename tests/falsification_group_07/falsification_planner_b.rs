@@ -1,9 +1,7 @@
-#![allow(dead_code)]
-#![allow(clippy::field_reassign_with_default)]
 //! FJ-1385/1379: Proof obligation labels/safety and why-explain
 //! (split from falsification_planner).
 //!
-//! Usage: cargo test --test falsification_planner_b
+//! Usage: cargo test --test falsification_group_07 falsification_planner_b::
 
 use forjar::core::planner::hash_desired_state;
 use forjar::core::planner::proof_obligation::{self, ProofObligation};

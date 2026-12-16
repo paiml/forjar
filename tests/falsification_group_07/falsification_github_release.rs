@@ -7,9 +7,7 @@
 //! - Absent state (removal script)
 //! - Default values (tag, install_dir)
 //!
-//! Usage: cargo test --test falsification_github_release
-
-#![allow(clippy::field_reassign_with_default)]
+//! Usage: cargo test --test falsification_group_07 falsification_github_release::
 
 use forjar::core::parser::parse_config;
 use forjar::core::types::{Resource, ResourceType};

@@ -9,7 +9,6 @@
 //! - format_boundary_results human-readable output
 //!
 //! Usage: cargo test --test falsification_policy_boundary
-#![allow(dead_code)]
 
 use forjar::core::compliance_pack::{ComplianceCheck, CompliancePack, ComplianceRule};
 use forjar::core::policy_boundary::{

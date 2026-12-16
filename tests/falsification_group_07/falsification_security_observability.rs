@@ -2,7 +2,6 @@
 //!
 //! Each test states conditions under which the security or observability
 //! system would be rejected as invalid.
-#![allow(clippy::field_reassign_with_default)]
 
 use forjar::core::security_scanner::{scan, severity_counts, Severity};
 use forjar::core::types::{

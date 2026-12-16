@@ -1,6 +1,5 @@
 //! FJ-3102: Watch daemon and apply gates falsification tests.
 //! Usage: cargo test --test falsification_watch_daemon
-#![allow(dead_code)]
 
 use forjar::core::cron_source::CronTime;
 use forjar::core::metric_source::{MetricThreshold, ThresholdOp};

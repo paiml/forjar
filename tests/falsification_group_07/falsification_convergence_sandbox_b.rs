@@ -4,7 +4,6 @@
 //! Each test states conditions under which the convergence model or
 //! sandbox isolation would be rejected as invalid.
 
-#![allow(unused_imports)]
 use forjar::core::store::convergence_runner::{
     format_convergence_report, run_convergence_test, ConvergenceResult, ConvergenceSummary,
     ConvergenceTarget, ConvergenceTestConfig, RunnerMode,
