@@ -71,4 +71,4 @@ assert!(check.valid);
 
 | File | Tests | Lines |
 |------|-------|-------|
-| `falsification_refinement_contract_ci.rs` | 41 | ~425 |
+| `tests/falsification_group_06/falsification_refinement_contract_ci.rs` | 41 | ~425 |

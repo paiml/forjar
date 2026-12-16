@@ -25,7 +25,7 @@
 //! was measured answering wrongly about which rules ran, and was withdrawn to
 //! `Bucket::Pending` citing paiml/forjar#369. The row that asserts it stayed
 //! withdrawn — and the measurement that justifies it — is in
-//! `falsification_policy_coverage_withdrawn.rs`. A ledger row is cheaper than a
+//! `tests/falsification_group_06/falsification_policy_coverage_withdrawn.rs`. A ledger row is cheaper than a
 //! tool that is confidently wrong on every transport at once.
 //!
 //! The `workspace` verb's own tests live in

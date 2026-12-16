@@ -13,7 +13,7 @@ routes:
 
 verification:
   cmd="cargo test --test falsification_a_branch_names_its_own_ticket"  claimed_exit=-  rerun_exit=0 (8 passed)  log=docs/audits/logs/PMAT-535-branch-names-its-ticket.log §7
-  cmd="cargo test --test falsification_quorum_gate_{reads_the_pushed_ref,has_a_triage_shape} --test falsification_quorum_anchors_release_shaped --test falsification_dogfood_scripts_declare_mutations"  claimed_exit=-  rerun_exit=0 (5+8+4+4)  log=§8
+  cmd="cargo test --test falsification_quorum_gate_{reads_the_pushed_ref,has_a_triage_shape} --test falsification_dogfood_scripts_declare_mutations && cargo test --test falsification_group_06 falsification_quorum_anchors_release_shaped::"  claimed_exit=-  rerun_exit=0 (5+8+4+4)  log=§8
   cmd="the gate against seven branch shapes, as a shell"  claimed_exit=-  rerun_exit=measured  log=§4 (red), §5 (green), §6 (arm deleted)
   cmd="bashrs lint scripts/quorum-gate.sh"  claimed_exit=-  rerun_exit=1, 0 errors — and 1 with 0 errors on origin/main too  log=§9
   review: 3 agy lanes, verdicts do-not-implement-as-written / FAIL / FAIL, 29 findings; 4 refutations and 2 measured false refusals acted on below

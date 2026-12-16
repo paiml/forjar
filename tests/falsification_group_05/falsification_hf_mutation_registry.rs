@@ -360,7 +360,7 @@ fn push_config_url_rejected() {
 // `--fail-with-body`). There is no curl command any more, so what is left to
 // falsify is the URL the request is aimed at; the HTTP verbs and the
 // status gating they stood in for are pinned behaviourally in
-// tests/falsification_registry_push_needs_no_curl.rs.
+// tests/falsification_group_06/falsification_registry_push_needs_no_curl.rs.
 // ============================================================================
 
 #[test]

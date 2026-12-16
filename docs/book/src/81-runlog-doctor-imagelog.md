@@ -67,4 +67,4 @@ assert_eq!(log.total_log_bytes(), 0);
 
 | File | Tests | Lines |
 |------|-------|-------|
-| `falsification_runlog_doctor_imagelog.rs` | 32 | ~426 |
+| `tests/falsification_group_06/falsification_runlog_doctor_imagelog.rs` | 32 | ~426 |

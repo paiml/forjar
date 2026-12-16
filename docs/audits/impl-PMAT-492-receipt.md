@@ -32,7 +32,7 @@ GREEN, with the new guard:
 - `cargo clippy --test falsification_492_apt_lock_guard -- -D warnings`: rc=0.
 - `cargo test --test falsification_492_apt_lock_guard`: 3 passed, 0 failed.
 - Mutation: with `-o DPkg::Lock::Timeout=600` removed from the first `update` call in `release.yml` on the host copy, the same target ran 0 passed, 3 failed; the file was restored and the host tree removed afterwards.
-- Targets that read the changed workflow files (`cargo test --test <name>`): `falsification_nightly_gate_is_tag_vs_head` 4 passed, `falsification_nightly_ships_every_release_linux_target` 1 passed, `falsification_nightly_windows_openssl_perl` 3 passed, `falsification_release_object` 4 passed, `falsification_release_workflow_fixed_paths` 2 passed, `install_sh_parity` 8 passed; all 0 failed.
+- Targets that read the changed workflow files (`cargo test --test <name>`): `falsification_nightly_gate_is_tag_vs_head` 4 passed, `falsification_nightly_ships_every_release_linux_target` 1 passed, `falsification_nightly_windows_openssl_perl` 3 passed, `falsification_release_object` 4 passed, `falsification_group_06 falsification_release_workflow_fixed_paths::` 2 passed, `install_sh_parity` 8 passed; all 0 failed.
 - Known LAB red `falsification_release_workflow_shape` (forjar#858, no CI job runs it): 7 passed, 1 failed (`rule2_release_yml_is_the_only_v_star_tag_push_producer`) in round 0 at the earlier head; not re-run this round.
 
 ## Not measured

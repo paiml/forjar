@@ -117,4 +117,4 @@ for k in &kernels {
 
 | File | Tests | Lines |
 |------|-------|-------|
-| `falsification_purity_reproscore_refs_hf.rs` | 29 | ~328 |
+| `tests/falsification_group_06/falsification_purity_reproscore_refs_hf.rs` | 29 | ~328 |

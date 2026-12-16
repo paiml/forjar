@@ -138,7 +138,7 @@ let tid = recipe_terminal_id("web", &recipe_file);
 
 | File | Tests | Lines |
 |------|-------|-------|
-| `falsification_parser_format_unknown.rs` | 23 | 427 |
-| `falsification_parser_unknown_fields.rs` | 10 | 170 |
-| `falsification_parser_policy.rs` | 18 | 373 |
+| `tests/falsification_group_06/falsification_parser_format_unknown.rs` | 23 | 427 |
+| `tests/falsification_group_06/falsification_parser_unknown_fields.rs` | 10 | 170 |
+| `tests/falsification_group_06/falsification_parser_policy.rs` | 18 | 373 |
 | **Total** | **51** | **970** |

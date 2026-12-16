@@ -80,4 +80,4 @@ if diff.upstream_changed {
 
 | File | Tests | Lines |
 |------|-------|-------|
-| `falsification_provider_far_diff.rs` | 38 | ~310 |
+| `tests/falsification_group_06/falsification_provider_far_diff.rs` | 38 | ~310 |

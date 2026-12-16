@@ -53,7 +53,7 @@ Not caused by this PR (open, see verdict): see "Remaining reds".
 - `src/cli/tests_apply_selection_closure.rs`: `an_unknown_tag_is_an_error_and_a_known_tag_selects_its_closure`.
 - `src/cli/state_visibility.rs`: `missing_state_dir_errors_and_names_the_flag`, `existing_state_dir_passes`.
 - `src/cli/tests_plan.rs`: `test_fj017_plan_nonexistent_state_dir` (now asserts the refusal).
-- Integration: `falsification_688_failed_resource_action_failed`, `falsification_query_runlog`, `falsification_runlog_doctor_imagelog`, `falsification_store_validate_gc`, `falsification_apply_machine_contradiction`.
+- Integration: `falsification_688_failed_resource_action_failed`, `falsification_group_06 falsification_query_runlog::`, `falsification_group_06 falsification_runlog_doctor_imagelog::`, `falsification_store_validate_gc`, `falsification_apply_machine_contradiction`.
 - No test gave two verdicts on the same inputs (no flips).
 
 ## Review round 1 (three non-author FAILs at cf60cd9)
@@ -100,7 +100,7 @@ All on gx10 through `fc-pre.sh pr-899`.
 - `cargo clippy --all-targets -- -D warnings`: exit 0.
 - `cargo test --lib`: exit 0, 13797 passed, 0 failed, 4 ignored (includes the three new tests, now green).
 - `bash scripts/dogfood/docs.sh` (debug binary, cookbook cloned beside it): exit 0, `GATE D PASS 18 documented invocation(s) ... 98 cookbook config(s) validate`.
-- `cargo test --test` falsification_688_failed_resource_action_failed, falsification_query_runlog, falsification_runlog_doctor_imagelog, falsification_store_validate_gc, falsification_apply_machine_contradiction: exit 0 each.
+- `cargo test --test` falsification_688_failed_resource_action_failed, falsification_group_06 falsification_query_runlog::, falsification_group_06 falsification_runlog_doctor_imagelog::, falsification_store_validate_gc, falsification_apply_machine_contradiction: exit 0 each.
 - `cargo test --test falsification_untyped_error_sites_ratchet`: exit 101 (790 > 778, same on origin/main, LAB).
 - Flips (a test with two verdicts on the same inputs): none observed; the full integration suite was not run.
 

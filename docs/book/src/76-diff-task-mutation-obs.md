@@ -93,4 +93,4 @@ assert_eq!(path.resource_log("pkg", "apply"), "state/intel/runs/r-abc/pkg.apply.
 | File | Tests | Lines |
 |------|-------|-------|
 | `tests/falsification_group_05/falsification_diff_task_coverage.rs` | 38 | ~355 |
-| `falsification_mutation_observability.rs` | 37 | ~330 |
+| `tests/falsification_group_06/falsification_mutation_observability.rs` | 37 | ~330 |

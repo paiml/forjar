@@ -14,7 +14,7 @@ routes:
   ph3  class=orchestration  route=self  w=100.00  basis=absent
 
 verification:
-  cmd="cargo test --test falsification_release_workflow_fixed_paths, with main's workflows checked out (RED: 0 passed, 2 failed) then at HEAD (GREEN: 2 passed, and 8 passed in the sibling shape binary)"  claimed_exit=101(lanes)  rerun_exit=101/0  log_path=docs/audits/logs/PMAT-230-gate-tests.log  sha256=49f44e9b92acef13
+  cmd="cargo test --test falsification_group_06 falsification_release_workflow_fixed_paths::, with main's workflows checked out (RED: 0 passed, 2 failed) then at HEAD (GREEN: 2 passed, and 8 passed in the sibling shape binary)"  claimed_exit=101(lanes)  rerun_exit=101/0  log_path=docs/audits/logs/PMAT-230-gate-tests.log  sha256=49f44e9b92acef13
   cmd="twelve mutation cases: seven evasions of rule 9, two innocent commands that must stay green, three mutations of rule 10's guards"  claimed_exit=-  rerun_exit=0  log_path=docs/audits/logs/PMAT-230-rule9-mutations.log  sha256=937be5e85f88e2bf
 
 ## What broke, and where it had already been written down
@@ -37,7 +37,7 @@ The lesson was already in the file, one job over. `checksums` clears its staging
 
 ## Falsification
 
-Rules 9 and 10 are red together against main's workflows and green here (`docs/audits/logs/PMAT-230-gate-tests.log`). They live in `tests/falsification_release_workflow_fixed_paths.rs`: written beside PMAT-166's rules 1-8 in `falsification_release_workflow_shape.rs`, they pushed that file from 432 to 671 lines, the repository's 500-line ratchet refused it in CI by name, and the split is by subject — the shape of the release object on one side, what a non-ephemeral runner leaves behind on the other. Twelve cases, each applied alone to release.yml's `dist-artifacts` call site and reverted (`docs/audits/logs/PMAT-230-rule9-mutations.log`):
+Rules 9 and 10 are red together against main's workflows and green here (`docs/audits/logs/PMAT-230-gate-tests.log`). They live in `tests/falsification_group_06/falsification_release_workflow_fixed_paths.rs`: written beside PMAT-166's rules 1-8 in `falsification_release_workflow_shape.rs`, they pushed that file from 432 to 671 lines, the repository's 500-line ratchet refused it in CI by name, and the split is by subject — the shape of the release object on one side, what a non-ephemeral runner leaves behind on the other. Twelve cases, each applied alone to release.yml's `dist-artifacts` call site and reverted (`docs/audits/logs/PMAT-230-rule9-mutations.log`):
 
 | case | rule 9 |
 |---|---|
@@ -73,7 +73,7 @@ Two round-3 findings are deliberately **not** acted on, and are named rather tha
 
 | gate | result |
 |---|---|
-| `cargo test --test falsification_release_workflow_fixed_paths` | 2 passed at HEAD; 0 passed / 2 failed against main's workflows |
+| `cargo test --test falsification_group_06 falsification_release_workflow_fixed_paths::` | 2 passed at HEAD; 0 passed / 2 failed against main's workflows |
 | `cargo test --test falsification_release_workflow_shape` | 8 passed, unchanged — the split moved rules, not behaviour |
 | `file-health` (the 500-line ratchet) | refused the unsplit file by name in CI (432 -> 671) and is green after the split |
 | twelve mutation cases | 10 red as designed, 2 innocent commands green |

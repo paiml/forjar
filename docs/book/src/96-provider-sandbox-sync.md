@@ -56,4 +56,4 @@ All 8 providers supported: apt, cargo, uv, nix, docker, tofu, terraform, apr.
 
 | File | Tests | Lines |
 |------|-------|-------|
-| `falsification_provider_sandbox_sync.rs` | 27 | ~230 |
+| `tests/falsification_group_06/falsification_provider_sandbox_sync.rs` | 27 | ~230 |

@@ -3,7 +3,7 @@
 //! # Why this spawns `CARGO_BIN_EXE_forjar` and not the library
 //!
 //! forjar already had two MCP tests — `falsification_mcp_contract_coverage` and
-//! `falsification_mcp_registry_image` — and neither references
+//! `tests/falsification_group_06/falsification_mcp_registry_image.rs` — and neither references
 //! `CARGO_BIN_EXE_`. They call into the library, so they can prove the handlers
 //! agree with the registry while saying nothing about whether `forjar mcp` in a
 //! released binary reaches them at all.

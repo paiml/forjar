@@ -71,4 +71,4 @@ Three sub-components, capped at 100 total:
 
 | File | Tests | Lines |
 |------|-------|-------|
-| `falsification_scoring_runtime.rs` | 31 | 499 |
+| `tests/falsification_group_06/falsification_scoring_runtime.rs` | 31 | 499 |

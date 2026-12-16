@@ -244,7 +244,7 @@ fn dir_size_nonexistent() {
 //
 // GH-228: the four `*_command` assertions here inspected a curl command line
 // that no longer exists. The HTTP behaviour they stood in for is pinned in
-// tests/falsification_registry_push_needs_no_curl.rs against a live registry.
+// tests/falsification_group_06/falsification_registry_push_needs_no_curl.rs against a live registry.
 
 #[test]
 fn blob_url_names_repository_and_digest() {

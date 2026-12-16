@@ -99,5 +99,5 @@ validate_provider_script("#!/bin/bash\necho ok")?; // bashrs + secret lint
 
 | File | Tests | Lines |
 |------|-------|-------|
-| `falsification_namespace_rules.rs` | 33 | ~470 |
-| `falsification_plugin_behavior_dist.rs` | 47 | ~500 |
+| `tests/falsification_group_06/falsification_namespace_rules.rs` | 33 | ~470 |
+| `tests/falsification_group_06/falsification_plugin_behavior_dist.rs` | 47 | ~500 |

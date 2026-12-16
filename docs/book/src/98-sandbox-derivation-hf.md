@@ -90,7 +90,7 @@ All architectures include base kernels: softmax, matmul, embedding_lookup.
 
 ## Rejection Criteria
 
-34 falsification tests in `tests/falsification_sandbox_derivation_hf.rs`:
+34 falsification tests in `tests/falsification_group_06/falsification_sandbox_derivation_hf.rs`:
 
 - **Sandbox**: step counts per level, seccomp rules, overlay config, validation, simulation determinism
 - **Derivation**: store hit/miss detection, DAG execution ordering, invalid derivation rejection
