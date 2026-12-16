@@ -55,6 +55,8 @@ mod tests_format_validation;
 #[cfg(test)]
 mod tests_gate_validate;
 #[cfg(test)]
+mod tests_iam_role_config;
+#[cfg(test)]
 mod tests_iam_role_declared;
 #[cfg(test)]
 mod tests_iam_role_lists;
@@ -238,6 +240,9 @@ pub fn validate_config(config: &ForjarConfig) -> Vec<ValidationError> {
 
     // #1923: an action must be guarded by at least one gate in depends_on.
     action_validate::validate_action_guards(config, &mut errors);
+
+    // FJ-CODEBUILD-001 row 1b: iam_role rules that need the whole config.
+    iam_role_validate::validate_iam_role_config(config, &mut errors);
 
     // FJ-035 QUORUM MUST-1: overlay addresses must be injective across all
     // present overlay_interface resources (plan-time duplicate-IP rejection).
