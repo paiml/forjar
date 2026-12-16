@@ -220,40 +220,71 @@ fn a_plain_receipt_is_never_skipped_by_the_census() {
 
 #[test]
 fn every_mutant_of_the_predicate_flips_its_kill_case() {
-    let src = std::fs::read_to_string(manifest().join(SCRIPT)).expect("script");
+    let real_script = manifest().join(SCRIPT);
+    let src = std::fs::read_to_string(&real_script).expect("script");
     assert!(MUTANTS.len() >= 35, "only {} mutants", MUTANTS.len());
     let dir = tempfile::tempdir().expect("tempdir");
-    let mut bad = Vec::new();
-    for (i, mu) in MUTANTS.iter().enumerate() {
-        let mut text = src.clone();
-        for (needle, repl) in mu.pairs {
-            assert_eq!(
-                text.matches(needle).count(),
-                1,
-                "mutant {i} ({}): needle must occur once: {needle:?}",
-                mu.name
-            );
-            text = text.replacen(needle, repl, 1);
+    let workers = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(4)
+        .min(8)
+        .min(MUTANTS.len().max(1));
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let mut indexed: Vec<(usize, String)> = std::thread::scope(|s| {
+        let handles: Vec<_> = (0..workers)
+            .map(|_| {
+                s.spawn(|| {
+                    let mut local = Vec::new();
+                    loop {
+                        let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        if i >= MUTANTS.len() {
+                            break;
+                        }
+                        let mu = &MUTANTS[i];
+                        let mut text = src.clone();
+                        for (needle, repl) in mu.pairs {
+                            assert_eq!(
+                                text.matches(needle).count(),
+                                1,
+                                "mutant {i} ({}): needle must occur once: {needle:?}",
+                                mu.name
+                            );
+                            text = text.replacen(needle, repl, 1);
+                        }
+                        let p = dir.path().join(format!("m{i}.sh"));
+                        std::fs::write(&p, text).expect("write mutant");
+                        let (got, want) = answer(&p, mu.kill);
+                        // A case that wants "ok" must stop being ok; a refusal must flip.
+                        let flipped = if mu.flip.is_empty() {
+                            // A guard behind another guard: the answer must at least change.
+                            got != answer(&real_script, mu.kill).0
+                        } else if want == "ok" {
+                            got != "ok"
+                        } else {
+                            got == mu.flip
+                        };
+                        if !flipped {
+                            local.push((
+                                i,
+                                format!(
+                                    "mutant {i} ({}): kill case {:?} wanted {want:?}, mutant gave {got:?}",
+                                    mu.name, mu.kill
+                                ),
+                            ));
+                        }
+                    }
+                    local
+                })
+            })
+            .collect();
+        let mut out = Vec::new();
+        for h in handles {
+            out.extend(h.join().unwrap_or_else(|p| std::panic::resume_unwind(p)));
         }
-        let p = dir.path().join(format!("m{i}.sh"));
-        std::fs::write(&p, text).expect("write mutant");
-        let (got, want) = answer(&p, mu.kill);
-        // A case that wants "ok" must stop being ok; a refusal must flip.
-        let flipped = if mu.flip.is_empty() {
-            // A guard behind another guard: the answer must at least change.
-            got != answer(&manifest().join(SCRIPT), mu.kill).0
-        } else if want == "ok" {
-            got != "ok"
-        } else {
-            got == mu.flip
-        };
-        if !flipped {
-            bad.push(format!(
-                "mutant {i} ({}): kill case {:?} wanted {want:?}, mutant gave {got:?}",
-                mu.name, mu.kill
-            ));
-        }
-    }
+        out
+    });
+    indexed.sort_by_key(|(i, _)| *i);
+    let bad: Vec<String> = indexed.into_iter().map(|(_, msg)| msg).collect();
     assert!(
         bad.is_empty(),
         "mutants that did not flip:\n{}",
