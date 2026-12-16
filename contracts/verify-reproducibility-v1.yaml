@@ -74,17 +74,17 @@ enforcement:
     severity: "ERROR"
   divergence_fails_the_command:
     description: "A non-reproducing artifact exits non-zero so CI can gate on it"
-    check: "tests/falsification_verify_cmd.rs::a_nondeterministic_artifact_is_reported_and_exits_nonzero"
+    check: "tests/falsification_group_10/falsification_verify_cmd.rs::a_nondeterministic_artifact_is_reported_and_exits_nonzero"
     severity: "ERROR"
   machine_readable_output:
     description: "--json emits parseable output, so consumers need not scrape prose"
-    check: "tests/falsification_verify_cmd.rs::json_output_is_machine_readable"
+    check: "tests/falsification_group_10/falsification_verify_cmd.rs::json_output_is_machine_readable"
     severity: "ERROR"
   the_gate_is_passable:
     description: |
       A deterministic artifact reports reproduced and exits zero. An unpassable
       gate trains people to bypass it.
-    check: "tests/falsification_verify_cmd.rs::a_deterministic_artifact_reproduces_and_exits_zero"
+    check: "tests/falsification_group_10/falsification_verify_cmd.rs::a_deterministic_artifact_reproduces_and_exits_zero"
     severity: "ERROR"
 
 falsification_tests:
@@ -97,7 +97,7 @@ falsification_tests:
   - id: FALSIFY-VERIFY-002
     rule: "Non-reproducing artifacts are reported"
     prediction: "An opaque non-deterministic generator yields Diverged and a non-zero exit"
-    test: "tests/falsification_verify_cmd.rs::a_nondeterministic_artifact_is_reported_and_exits_nonzero"
+    test: "tests/falsification_group_10/falsification_verify_cmd.rs::a_nondeterministic_artifact_is_reported_and_exits_nonzero"
     if_fails: "A stale artifact passes verification; the verdict is unfalsifiable again"
 
   - id: FALSIFY-VERIFY-003

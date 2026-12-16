@@ -14,7 +14,7 @@
 //! The harness (`tests/common/budget_harness.rs`) stubs `df` through PATH and
 //! runs the generated script for real.
 
-#[path = "common/budget_harness.rs"]
+#[path = "../common/budget_harness.rs"]
 mod harness;
 
 use forjar::core::types::{ReclaimKind, ReclaimRule};

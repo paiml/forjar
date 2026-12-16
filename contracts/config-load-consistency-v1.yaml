@@ -62,11 +62,11 @@ proof_obligations:
 enforcement:
   equivalence:
     description: "plan, apply and codegen must reject what validate rejects"
-    check: "tests/falsification_unknown_field_is_rejected_everywhere.rs"
+    check: "tests/falsification_group_10/falsification_unknown_field_is_rejected_everywhere.rs"
     severity: "ERROR"
   safety:
     description: "apply must refuse before writing"
-    check: "tests/falsification_unknown_field_is_rejected_everywhere.rs::apply_rejects_the_unknown_field_and_writes_nothing"
+    check: "tests/falsification_group_10/falsification_unknown_field_is_rejected_everywhere.rs::apply_rejects_the_unknown_field_and_writes_nothing"
     severity: "ERROR"
 
 falsification_tests:
