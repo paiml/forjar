@@ -39,8 +39,11 @@ const HEAVY: &[&str] = &[
     "async-trait",
     "schemars",
     "rusqlite",
-    "openssl",
 ];
+
+/// Dependencies that must remain `optional = true` (absent from unconditional
+/// deps), even though `default` does not enable them.
+const OPTIONAL_ONLY: &[&str] = &["openssl"];
 
 fn manifest() -> toml::Value {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
@@ -148,6 +151,7 @@ fn every_heavy_dep_is_optional() {
     let unconditional = unconditional_deps(&m);
     let stuck: Vec<&&str> = HEAVY
         .iter()
+        .chain(OPTIONAL_ONLY.iter())
         .filter(|d| unconditional.contains(**d))
         .collect();
     assert!(
@@ -194,7 +198,11 @@ fn encryption_is_in_default_features() {
 fn no_default_features_drops_the_heavy_set() {
     let m = manifest();
     let required = unconditional_deps(&m);
-    let survivors: Vec<&&str> = HEAVY.iter().filter(|d| required.contains(**d)).collect();
+    let survivors: Vec<&&str> = HEAVY
+        .iter()
+        .chain(OPTIONAL_ONLY.iter())
+        .filter(|d| required.contains(**d))
+        .collect();
     assert!(
         survivors.is_empty(),
         "`default-features = false` still drags in {survivors:?} (#237)"
@@ -243,5 +251,16 @@ fn vendored_openssl_still_reaches_openssl() {
          cross-compiled release artifact is built with `--features \
          vendored-openssl` and no `--no-default-features`, so this breaks at tag \
          time, on cross, for musl and darwin only."
+    );
+}
+
+#[test]
+fn default_does_not_enable_openssl() {
+    let m = manifest();
+    let features = table(&m, "features");
+    let enabled = enabled_deps(features, &["default"]);
+    assert!(
+        !enabled.contains("openssl"),
+        "`default` must not enable `openssl` directly"
     );
 }
