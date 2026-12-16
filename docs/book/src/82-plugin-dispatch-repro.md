@@ -54,4 +54,4 @@ assert!(report.reproducible); // all checks passed
 
 | File | Tests | Lines |
 |------|-------|-------|
-| `falsification_plugin_dispatch_repro.rs` | 21 | ~223 |
+| `tests/falsification_group_06/falsification_plugin_dispatch_repro.rs` | 21 | ~223 |

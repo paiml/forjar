@@ -67,4 +67,4 @@ assert!(!should_skip_cached(false, Some("blake3:abc"), Some("blake3:abc")));
 
 | File | Tests | Lines |
 |------|-------|-------|
-| `falsification_pipeline_io_tracking.rs` | 15 | 282 |
+| `tests/falsification_group_06/falsification_pipeline_io_tracking.rs` | 15 | 282 |

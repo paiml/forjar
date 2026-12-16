@@ -115,4 +115,4 @@ assert!(config.older_than_days.is_none());
 
 | File | Tests | Lines |
 |------|-------|-------|
-| `falsification_meta_secret_gc.rs` | 23 | ~256 |
+| `tests/falsification_group_06/falsification_meta_secret_gc.rs` | 23 | ~256 |

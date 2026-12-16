@@ -11,7 +11,7 @@
 //!
 //! FJ-1379 (--why) and FJ-004 (hash_desired_state) are the other half of the
 //! same falsification and live in
-//! `tests/falsification_planner_proof_why_hash.rs`; the split is the 500-line
+//! `tests/falsification_group_06/falsification_planner_proof_why_hash.rs`; the split is the 500-line
 //! file-health limit, which this file reached exactly (PMAT-565).
 //!
 //! Usage: cargo test --test falsification_group_06 falsification_planner_proof_reversibility::

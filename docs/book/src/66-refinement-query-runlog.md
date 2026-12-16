@@ -162,5 +162,5 @@ Also available as JSON via `format_json()` and `format_json_pretty()`.
 
 | File | Tests | Lines |
 |------|-------|-------|
-| `falsification_refinement_types.rs` | 34 | 259 |
-| `falsification_query_runlog.rs` | 28 | 436 |
+| `tests/falsification_group_06/falsification_refinement_types.rs` | 34 | 259 |
+| `tests/falsification_group_06/falsification_query_runlog.rs` | 28 | 436 |

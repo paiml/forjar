@@ -25,7 +25,7 @@
 //! THAT DEFECT IS FIXED. `trigger_split` splits by rule INDEX and names an idle
 //! rule with `PolicyRule::display_id_at`, so `total_rules == rules_triggered +
 //! untriggered_rules.len()` holds structurally;
-//! `tests/falsification_policy_rule_identity.rs` is the falsifier, and the pin
+//! `tests/falsification_group_06/falsification_policy_rule_identity.rs` is the falsifier, and the pin
 //! below is inverted to measure the right answer through the same binary.
 //!
 //! The ROW is still `Bucket::Pending`, and this file still guards that: putting

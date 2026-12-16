@@ -15,7 +15,7 @@
 //! PMAT-230's two rules about FIXED PATHS on these non-ephemeral runners —
 //! every `gh release download` overwriting what the previous release left,
 //! and every fixed `/tmp` directory being cleared before it is written —
-//! live in the sibling binary `falsification_release_workflow_fixed_paths.rs`.
+//! live in the sibling `tests/falsification_group_06/falsification_release_workflow_fixed_paths.rs`.
 //! They were written here and moved out when this file crossed the repository's
 //! 500-line ceiling; the split is by subject, not by convenience.
 //!

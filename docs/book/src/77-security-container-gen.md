@@ -99,4 +99,4 @@ let parsed = DestroyLogEntry::from_jsonl(&jsonl).unwrap();
 
 | File | Tests | Lines |
 |------|-------|-------|
-| `falsification_security_container_gen.rs` | 53 | ~490 |
+| `tests/falsification_group_06/falsification_security_container_gen.rs` | 53 | ~490 |

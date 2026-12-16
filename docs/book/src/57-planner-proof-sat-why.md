@@ -104,6 +104,6 @@ Field diff detection: content_hash, path, version, packages.
 
 | File | Tests | Lines |
 |------|-------|-------|
-| `falsification_planner_proof_rev.rs` | 20 | 369 |
-| `falsification_planner_sat_why.rs` | 22 | 331 |
+| `tests/falsification_group_06/falsification_planner_proof_rev.rs` | 20 | 369 |
+| `tests/falsification_group_06/falsification_planner_sat_why.rs` | 22 | 331 |
 | **Total** | **42** | **700** |

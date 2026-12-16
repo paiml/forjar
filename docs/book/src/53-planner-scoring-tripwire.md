@@ -107,7 +107,7 @@ assert_eq!(*detector.status(), DriftStatus::Stable);
 
 ```bash
 cargo run --example scoring_recipe_planner
-cargo test --test falsification_planner_proof_reversibility
-cargo test --test falsification_scoring_recipe_validation
+cargo test --test falsification_group_06 falsification_planner_proof_reversibility::
+cargo test --test falsification_group_06 falsification_scoring_recipe_validation::
 cargo test --test falsification_tripwire_hasher_anomaly
 ```

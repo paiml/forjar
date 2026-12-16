@@ -107,6 +107,6 @@ Docker → pepita kernel isolation conversion:
 | File | Tests | Lines |
 |------|-------|-------|
 | `falsification_compliance_policy.rs` | 12 | 474 |
-| `falsification_rules_engine_runtime.rs` | 24 | 464 |
+| `tests/falsification_group_06/falsification_rules_engine_runtime.rs` | 24 | 464 |
 | `falsification_ephemeral_mcdc_migrate.rs` | 38 | 470 |
 | **Total** | **74** | **1,408** |

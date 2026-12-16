@@ -81,4 +81,4 @@ output_dir/
 
 | File | Tests | Lines |
 |------|-------|-------|
-| `falsification_mcp_registry_image.rs` | 14 | ~246 |
+| `tests/falsification_group_06/falsification_mcp_registry_image.rs` | 14 | ~246 |

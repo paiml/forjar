@@ -109,7 +109,7 @@ if result.all_passed {
 ## Falsification
 
 ```bash
-cargo test --test falsification_rollout_promotion
+cargo test --test falsification_group_06 falsification_rollout_promotion::
 ```
 
 Key invariants verified:

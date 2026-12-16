@@ -8,7 +8,7 @@
 //!   - determinism: same resource → same hash
 //!   - sensitivity: different content → different hash
 //!
-//! Split from `tests/falsification_planner_proof_reversibility.rs`, which held
+//! Split from `tests/falsification_group_06/falsification_planner_proof_reversibility.rs`, which held
 //! all four falsifications until it reached the 500-line file-health limit
 //! exactly and PMAT-565's one added field pushed it over.
 //!

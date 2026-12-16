@@ -18,7 +18,7 @@ fn new_meta_fields() {
         "apt",
     );
     // GH-236: 1.1 adds output_hash + addressing. A 1.0 meta.yaml on disk still
-    // loads — pinned by tests/falsification_store_output_addressing.rs.
+    // loads — pinned by tests/falsification_group_06/falsification_store_output_addressing.rs.
     assert_eq!(m.schema, "1.1");
     assert_eq!(
         m.output_hash, None,

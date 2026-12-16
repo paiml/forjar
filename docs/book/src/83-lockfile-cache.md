@@ -54,4 +54,4 @@ assert_eq!(ssh_command(&ssh_source).unwrap(), "ssh -p 2222 forjar@cache.example.
 
 | File | Tests | Lines |
 |------|-------|-------|
-| `falsification_staleness_lockfile_cache.rs` | 25 | ~328 |
+| `tests/falsification_group_06/falsification_staleness_lockfile_cache.rs` | 25 | ~328 |

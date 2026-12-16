@@ -89,4 +89,4 @@ assert_eq!(event.event_type, EventType::WebhookReceived);
 
 | File | Tests | Lines |
 |------|-------|-------|
-| `falsification_migrate_webhook.rs` | 29 | 458 |
+| `tests/falsification_group_06/falsification_migrate_webhook.rs` | 29 | 458 |
