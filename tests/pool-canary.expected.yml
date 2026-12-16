@@ -17,6 +17,9 @@ on:
         type: string
 permissions:
   contents: read
+env:
+  CARGO_INCREMENTAL: 0
+
 jobs:
   canary:
     runs-on: [self-hosted, pool-canary]
