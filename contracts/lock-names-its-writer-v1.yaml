@@ -39,7 +39,7 @@ metadata:
     - "src/core/state/mod.rs::writer_stamp — what the binary calls itself"
     - "src/core/types/state_types.rs — StateLock.created_by, serde default"
     - "src/cli/lock_restamp.rs::cmd_lock_restamp — the one-shot"
-    - "tests/falsification_lock_names_its_writer.rs — through the writer and the binary"
+    - "tests/falsification_group_10/falsification_lock_names_its_writer.rs — through the writer and the binary"
     - "prior art: Terraform state carries `terraform_version` and rewrites it on every write; Nix profile generations record the nix version that built them; git objects carry no writer but every ref update is logged with the writer in reflog"
 
   quorum_validation:
@@ -114,38 +114,38 @@ proof_obligations:
     property: "A write stamps the real writer and keeps the creator"
     formal: "L.generator = FAKE; save_lock(L) ⟹ file.generator = writer ∧ file.created_by = FAKE"
     applies_to: all
-    enforced_by: "tests/falsification_lock_names_its_writer.rs::a_write_stamps_the_real_writer_and_keeps_the_creator"
+    enforced_by: "tests/falsification_group_10/falsification_lock_names_its_writer.rs::a_write_stamps_the_real_writer_and_keeps_the_creator"
     notes: "THE REGRESSION. RED before: the file carried FAKE as its generator, exactly as the fleet's locks carry 1.1.1."
 
   - type: invariant
     property: "The creator is set once and the writer every time"
     formal: "two writes with different in-memory generators ⟹ created_by = the first, generator = writer"
     applies_to: all
-    enforced_by: "tests/falsification_lock_names_its_writer.rs::the_creator_is_set_once_and_the_writer_every_time"
+    enforced_by: "tests/falsification_group_10/falsification_lock_names_its_writer.rs::the_creator_is_set_once_and_the_writer_every_time"
 
   - type: invariant
     property: "A legacy lock migrates its stale generator into created_by"
     formal: "file without created_by, generator = 'forjar 1.1.1'; load; save ⟹ generator = writer ∧ created_by = 'forjar 1.1.1'"
     applies_to: all
-    enforced_by: "tests/falsification_lock_names_its_writer.rs::a_legacy_lock_migrates_its_stale_generator_into_created_by"
+    enforced_by: "tests/falsification_group_10/falsification_lock_names_its_writer.rs::a_legacy_lock_migrates_its_stale_generator_into_created_by"
 
   - type: invariant
     property: "The apply path rewrites the writer"
     formal: "forge a legacy lock; forjar apply ⟹ generator = writer ∧ created_by = the forged value"
     applies_to: all
-    enforced_by: "tests/falsification_lock_names_its_writer.rs::apply_rewrites_the_writer"
+    enforced_by: "tests/falsification_group_10/falsification_lock_names_its_writer.rs::apply_rewrites_the_writer"
 
   - type: invariant
     property: "lock --restamp converges every lock in one run, dry-run writes nothing, a second run is a no-op"
     formal: "3 legacy locks; --dry-run ⟹ unchanged; run ⟹ 3 restamped, sidecars present; run ⟹ 0 restamped"
     applies_to: all
-    enforced_by: "tests/falsification_lock_names_its_writer.rs::lock_restamp_converges_every_lock_in_one_run"
+    enforced_by: "tests/falsification_group_10/falsification_lock_names_its_writer.rs::lock_restamp_converges_every_lock_in_one_run"
 
   - type: invariant
     property: "lock-repair writes through the writer, sidecar included"
     formal: "unparseable lock; lock-repair ⟹ generator = writer ∧ created_by = 'forjar-repair' ∧ .b3 exists"
     applies_to: all
-    enforced_by: "tests/falsification_lock_names_its_writer.rs::lock_repair_writes_through_the_writer_sidecar_included"
+    enforced_by: "tests/falsification_group_10/falsification_lock_names_its_writer.rs::lock_repair_writes_through_the_writer_sidecar_included"
     notes: "Found by the review quorum: lock-repair and lock-migrate wrote with a bare fs::write, so the contract's own 'every path' sentence was false when first written, and the sidecar those paths left behind was stale."
 
   - type: invariant
@@ -167,32 +167,32 @@ falsification_tests:
   - id: FALSIFY-WRITER-001
     rule: "every_write_names_its_writer"
     prediction: "Serialising `lock` instead of `stamped_for_write(lock)` in save_lock turns every case in the suite red"
-    test: "tests/falsification_lock_names_its_writer.rs::a_write_stamps_the_real_writer_and_keeps_the_creator"
+    test: "tests/falsification_group_10/falsification_lock_names_its_writer.rs::a_write_stamps_the_real_writer_and_keeps_the_creator"
     if_fails: "The file carries whatever the struct carried — the fleet's 1.1.1, again"
     measured: "5 of 5 RED before src/core/state/mod.rs::stamped_for_write existed (the restamp case for the missing flag, the other four for the stale field). With the suite at six cases, the mutation run against the committed tree kills 6 of 6."
 
   - id: FALSIFY-WRITER-002
     rule: "the_creator_is_kept"
     prediction: "Dropping the `created_by.is_none()` guard (overwriting the creator on every write) turns the set-once case red"
-    test: "tests/falsification_lock_names_its_writer.rs::the_creator_is_set_once_and_the_writer_every_time"
+    test: "tests/falsification_group_10/falsification_lock_names_its_writer.rs::the_creator_is_set_once_and_the_writer_every_time"
     if_fails: "created_by rolls with generator and records nothing generator does not"
 
   - id: FALSIFY-WRITER-003
     rule: "the_creator_is_kept"
     prediction: "Leaving created_by unset when the loaded file had none turns the legacy case red"
-    test: "tests/falsification_lock_names_its_writer.rs::a_legacy_lock_migrates_its_stale_generator_into_created_by"
+    test: "tests/falsification_group_10/falsification_lock_names_its_writer.rs::a_legacy_lock_migrates_its_stale_generator_into_created_by"
     if_fails: "The fleet's first writers are erased on the first restamp"
 
   - id: FALSIFY-WRITER-005
     rule: "every_write_names_its_writer"
     prediction: "Restoring the bare fs::write in src/cli/lock_repair.rs turns the repair case red on the generator and on the missing sidecar"
-    test: "tests/falsification_lock_names_its_writer.rs::lock_repair_writes_through_the_writer_sidecar_included"
+    test: "tests/falsification_group_10/falsification_lock_names_its_writer.rs::lock_repair_writes_through_the_writer_sidecar_included"
     if_fails: "A repaired lock names forjar-repair as its writer forever, and the next apply is refused on integrity"
 
   - id: FALSIFY-WRITER-004
     rule: "one_run_converges_the_fleet"
     prediction: "Writing on --dry-run, or skipping the sidecar by bypassing save_lock, turns the restamp case red"
-    test: "tests/falsification_lock_names_its_writer.rs::lock_restamp_converges_every_lock_in_one_run"
+    test: "tests/falsification_group_10/falsification_lock_names_its_writer.rs::lock_restamp_converges_every_lock_in_one_run"
     if_fails: "A preview that writes, or a restamp that leaves every .b3 stale and the next apply refused on integrity"
 
 # No kani_harnesses. `metadata.kind: pattern`: the property is the content of

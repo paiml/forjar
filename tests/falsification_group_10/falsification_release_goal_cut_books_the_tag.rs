@@ -6,8 +6,7 @@
 //! moved to `release:NEXT` (the plan grill: a goal that missed the cut must
 //! not block it). Then `sync` labels the open window and the gate is green.
 
-#[path = "release_goal_fixture/mod.rs"]
-mod fx;
+use super::release_goal_fixture as fx;
 use fx::*;
 
 #[test]

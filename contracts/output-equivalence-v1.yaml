@@ -80,44 +80,44 @@ enforcement:
       The case from the issue, verified DIFFERENTIALLY: without the declaration
       the correction is destroyed, with it the correction survives. "The
       artifact survived" proves nothing unless the default destroys it.
-    check: "tests/falsification_output_equivalence.rs::declaring_external_preserves_the_human_correction"
+    check: "tests/falsification_group_10/falsification_output_equivalence.rs::declaring_external_preserves_the_human_correction"
     severity: "ERROR"
   the_default_still_destroys_it:
     description: "The precondition that makes the test above meaningful"
-    check: "tests/falsification_output_equivalence.rs::without_the_declaration_a_human_correction_is_destroyed"
+    check: "tests/falsification_group_10/falsification_output_equivalence.rs::without_the_declaration_a_human_correction_is_destroyed"
     severity: "ERROR"
   missing_is_still_staleness:
     description: "Every predicate keeps a missing artifact distinguishable"
-    check: "tests/falsification_output_equivalence.rs::a_missing_artifact_is_still_staleness_under_every_predicate"
+    check: "tests/falsification_group_10/falsification_output_equivalence.rs::a_missing_artifact_is_still_staleness_under_every_predicate"
     severity: "ERROR"
   normaliser_failure_is_an_error:
     description: "A failing normaliser errors rather than reverting to bytes"
-    check: "tests/falsification_output_equivalence.rs::a_failing_normaliser_is_an_error_not_a_silent_fallback"
+    check: "tests/falsification_group_10/falsification_output_equivalence.rs::a_failing_normaliser_is_an_error_not_a_silent_fallback"
     severity: "ERROR"
 
 falsification_tests:
   - id: FALSIFY-OE-001
     rule: "external preserves a human correction on an unforced apply"
     prediction: "apply → human edit → apply reports unchanged and leaves the edit in place"
-    test: "tests/falsification_output_equivalence.rs::declaring_external_preserves_the_human_correction"
+    test: "tests/falsification_group_10/falsification_output_equivalence.rs::declaring_external_preserves_the_human_correction"
     if_fails: "The producer overwrites human work — the exact corruption this ticket reports"
 
   - id: FALSIFY-OE-002
     rule: "Byte-equivalence is unchanged for everything that did not opt in"
     prediction: "An undeclared artifact hashes identically before and after this feature"
-    test: "tests/falsification_output_equivalence.rs::bytes_is_the_default_and_is_unchanged"
+    test: "tests/falsification_group_10/falsification_output_equivalence.rs::bytes_is_the_default_and_is_unchanged"
     if_fails: "A silent cache invalidation across every existing project"
 
   - id: FALSIFY-OE-003
     rule: "A normaliser absorbs an irrelevant difference but not a real one"
     prediction: "A stripped timestamp does not re-trigger; a changed body does"
-    test: "tests/falsification_output_equivalence.rs::a_normaliser_command_absorbs_an_irrelevant_difference"
+    test: "tests/falsification_group_10/falsification_output_equivalence.rs::a_normaliser_command_absorbs_an_irrelevant_difference"
     if_fails: "Either spurious re-runs persist, or the escape hides real changes"
 
   - id: FALSIFY-OE-004
     rule: "Declarations are distinguishable from each other and from bytes"
     prediction: "none, external and bytes produce three different hashes"
-    test: "tests/falsification_output_equivalence.rs::changing_the_declaration_changes_the_hash"
+    test: "tests/falsification_group_10/falsification_output_equivalence.rs::changing_the_declaration_changes_the_hash"
     if_fails: "Re-enabling content-keying produces no re-apply"
 
 qa_gate:

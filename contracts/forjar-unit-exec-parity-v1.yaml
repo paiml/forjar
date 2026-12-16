@@ -47,7 +47,7 @@ metadata:
     - "src/resources/service.rs — the service handler these fragments compose into"
     - "src/core/types/service_exec_types.rs — ExecParity, is_sha256_hex"
     - "src/core/parser/service_exec_validate.rs — parse-time refusal of an unmatchable declaration"
-    - "tests/falsification_unit_exec_parity.rs — executes the generated shell against a fake host"
+    - "tests/falsification_group_10/falsification_unit_exec_parity.rs — executes the generated shell against a fake host"
     - "systemd: `systemctl show -p ExecStart --value` prints `{ path=… ; argv[]=… }`, and an empty line for an unloaded unit"
     - "RFC 2119 keywords used throughout"
 
@@ -144,51 +144,51 @@ proof_obligations:
     property: "A unit executing a different path than declared is not converged"
     formal: "live(u) ≠ p ⟹ check(u) ≠ 0 ∧ stdout ∋ exec_start_diverged:u:…:live=live(u)"
     applies_to: all
-    enforced_by: "tests/falsification_unit_exec_parity.rs::a_unit_executing_a_different_path_is_not_converged"
+    enforced_by: "tests/falsification_group_10/falsification_unit_exec_parity.rs::a_unit_executing_a_different_path_is_not_converged"
     notes: "THE REGRESSION. Fails on 1.30.0: the check exits 0 with only active:/enabled: markers."
 
   - type: invariant
     property: "A unit executing different bytes at the declared path is not converged"
     formal: "live(u) = p ∧ sha256(read(p)) ≠ h ⟹ check(u) ≠ 0 ∧ stdout ∌ exec_start_diverged"
     applies_to: all
-    enforced_by: "tests/falsification_unit_exec_parity.rs::a_unit_executing_the_declared_path_with_different_bytes_is_not_converged"
+    enforced_by: "tests/falsification_group_10/falsification_unit_exec_parity.rs::a_unit_executing_the_declared_path_with_different_bytes_is_not_converged"
 
   - type: invariant
     property: "The digest names the live program's bytes"
     formal: "stdout ∋ exec_sha256_diverged:…:live=sha256(read(live(u)))"
     applies_to: all
-    enforced_by: "tests/falsification_unit_exec_parity.rs::the_digest_is_taken_over_the_live_program_not_the_declared_path"
+    enforced_by: "tests/falsification_group_10/falsification_unit_exec_parity.rs::the_digest_is_taken_over_the_live_program_not_the_declared_path"
 
   - type: invariant
     property: "A converged unit still reports converged"
     formal: "live(u) = p ∧ sha256(read(p)) = h ⟹ check(u) = 0"
     applies_to: all
-    enforced_by: "tests/falsification_unit_exec_parity.rs::a_unit_executing_the_declared_bytes_at_the_declared_path_is_converged"
+    enforced_by: "tests/falsification_group_10/falsification_unit_exec_parity.rs::a_unit_executing_the_declared_bytes_at_the_declared_path_is_converged"
     notes: "The control. Without it, `always diverged` discharges every other obligation here."
 
   - type: invariant
     property: "An unloaded unit is not converged"
     formal: "live(u) = ∅ ⟹ check(u) ≠ 0"
     applies_to: all
-    enforced_by: "tests/falsification_unit_exec_parity.rs::an_unloaded_unit_is_not_converged"
+    enforced_by: "tests/falsification_group_10/falsification_unit_exec_parity.rs::an_unloaded_unit_is_not_converged"
 
   - type: invariant
     property: "An undeclared service is byte-identical in check and query"
     formal: "undeclared(u) ⟹ check(u) ∌ ExecStart ∧ query(u) ∌ exec_"
     applies_to: all
-    enforced_by: "tests/falsification_unit_exec_parity.rs::a_unit_with_no_exec_declaration_keeps_the_presence_check"
+    enforced_by: "tests/falsification_group_10/falsification_unit_exec_parity.rs::a_unit_with_no_exec_declaration_keeps_the_presence_check"
 
   - type: invariant
     property: "Apply exits non-zero over the wrong program and zero over the right one"
     formal: "apply(u) = 0 ⟺ converged(u)"
     applies_to: all
-    enforced_by: "tests/falsification_unit_exec_parity.rs::apply_refuses_to_report_converged_over_the_wrong_executable"
+    enforced_by: "tests/falsification_group_10/falsification_unit_exec_parity.rs::apply_refuses_to_report_converged_over_the_wrong_executable"
 
   - type: invariant
     property: "The state query moves when the program does"
     formal: "query(u | live=v1) ≠ query(u | live=v3)"
     applies_to: all
-    enforced_by: "tests/falsification_unit_exec_parity.rs::the_state_query_reports_the_live_program_and_its_digest"
+    enforced_by: "tests/falsification_group_10/falsification_unit_exec_parity.rs::the_state_query_reports_the_live_program_and_its_digest"
 
   - type: invariant
     property: "An unmatchable declaration is refused at parse time"
@@ -200,13 +200,13 @@ proof_obligations:
     property: "A program path containing a space is read whole"
     formal: "live(u) = '/opt/my app/run.sh' ⟹ O1(u, '/opt/my app/run.sh')"
     applies_to: all
-    enforced_by: "tests/falsification_unit_exec_parity.rs::a_program_path_with_a_space_is_read_whole"
+    enforced_by: "tests/falsification_group_10/falsification_unit_exec_parity.rs::a_program_path_with_a_space_is_read_whole"
 
   - type: invariant
     property: "A divergence is named where the operator reads"
     formal: "¬converged(u) ⟹ stderr(check(u)) ∋ exec_*_diverged ∧ stderr(apply(u)) ∋ exec_*_diverged"
     applies_to: all
-    enforced_by: "tests/falsification_unit_exec_parity.rs::a_divergence_is_named_on_stderr_where_check_and_apply_report_from"
+    enforced_by: "tests/falsification_group_10/falsification_unit_exec_parity.rs::a_divergence_is_named_on_stderr_where_check_and_apply_report_from"
 
   - type: completeness
     property: "Parity holds on the fleet's declared units, through the real transport"
@@ -247,7 +247,7 @@ falsification_tests:
   - id: FALSIFY-EXEC-001
     rule: "parity_reads_the_loaded_unit"
     prediction: "Removing the exec assertions from check_script turns the regression test red while presence tests stay green"
-    test: "tests/falsification_unit_exec_parity.rs::a_unit_executing_a_different_path_is_not_converged"
+    test: "tests/falsification_group_10/falsification_unit_exec_parity.rs::a_unit_executing_a_different_path_is_not_converged"
     if_fails: "The check still asks only is-active/is-enabled; a unit running unreviewed code reports converged (the yoga shape)"
     measured: |
       RED on 1.30.0 before the fix: 8 of 10 tests in the suite failed, the two
@@ -257,39 +257,39 @@ falsification_tests:
   - id: FALSIFY-EXEC-002
     rule: "digest_is_of_the_live_program"
     prediction: "Hashing the declared path instead of $__fj_unit_prog turns this red: the declared path holds the declared bytes while the unit runs v3"
-    test: "tests/falsification_unit_exec_parity.rs::the_digest_is_taken_over_the_live_program_not_the_declared_path"
+    test: "tests/falsification_group_10/falsification_unit_exec_parity.rs::the_digest_is_taken_over_the_live_program_not_the_declared_path"
     if_fails: "The digest confirms the file forjar wrote and proves nothing about the unit"
 
   - id: FALSIFY-EXEC-003
     rule: "each_obligation_is_independent"
     prediction: "Emitting the probe unconditionally moves every fleet service's observed digest and turns this red"
-    test: "tests/falsification_unit_exec_parity.rs::a_unit_with_no_exec_declaration_keeps_the_presence_check"
+    test: "tests/falsification_group_10/falsification_unit_exec_parity.rs::a_unit_with_no_exec_declaration_keeps_the_presence_check"
     if_fails: "Every service on the fleet is re-baselined and reports converged-not-unchanged on its next apply"
 
   - id: FALSIFY-EXEC-004
     rule: "apply_refuses_the_wrong_program"
     prediction: "Dropping the apply tail lets apply exit 0 over a unit running run-v3.sh"
-    test: "tests/falsification_unit_exec_parity.rs::apply_refuses_to_report_converged_over_the_wrong_executable"
+    test: "tests/falsification_group_10/falsification_unit_exec_parity.rs::apply_refuses_to_report_converged_over_the_wrong_executable"
     if_fails: "forjar apply reports converged over the wrong program; the check would catch it later, the apply summary would not"
 
   - id: FALSIFY-EXEC-005
     rule: "parity_reads_the_loaded_unit"
     prediction: "Skipping the path assertion when systemctl show prints nothing — treating exit 0 with empty output as 'nothing to compare' — lets an unloaded unit pass a declared exec_start; the assertion as written compares the empty path and fails"
-    test: "tests/falsification_unit_exec_parity.rs::an_unloaded_unit_is_not_converged"
+    test: "tests/falsification_group_10/falsification_unit_exec_parity.rs::an_unloaded_unit_is_not_converged"
     if_fails: "Absence is read as parity"
 
   - id: FALSIFY-EXEC-006
     rule: "digest_is_of_the_live_program"
     prediction: "An uppercase digest that reached the host would never pass (the host compares strings against lowercase sha256sum output), which is why validate refuses it; both halves are tested — the refusal, and the divergence a bypassed refusal would produce"
     test: "src/core/parser/service_exec_validate.rs::tests::a_malformed_digest_is_refused"
-    test_secondary: "tests/falsification_unit_exec_parity.rs::an_uppercase_digest_would_be_permanently_divergent"
+    test_secondary: "tests/falsification_group_10/falsification_unit_exec_parity.rs::an_uppercase_digest_would_be_permanently_divergent"
     if_fails: "The operator learns of the typo as a check that never passes rather than at validate"
 
   - id: FALSIFY-EXEC-007
     rule: "parity_reads_the_loaded_unit"
     prediction: "Splitting the systemctl line on a bare space instead of ` ; ` reads `/opt/my app/run.sh` as `/opt/my`, and reads a unit running `<dir>/run.sh evil` as running the declared `<dir>/run.sh` — parity, exit 0, over the wrong program"
-    test: "tests/falsification_unit_exec_parity.rs::a_program_path_with_a_space_is_read_whole"
-    test_secondary: "tests/falsification_unit_exec_parity.rs::a_space_split_cannot_turn_the_wrong_program_into_the_declared_one"
+    test: "tests/falsification_group_10/falsification_unit_exec_parity.rs::a_program_path_with_a_space_is_read_whole"
+    test_secondary: "tests/falsification_group_10/falsification_unit_exec_parity.rs::a_space_split_cannot_turn_the_wrong_program_into_the_declared_one"
     if_fails: "A legal program path is misread, and the misread path is what gets hashed"
     measured: |
       The first cut of src/resources/service_exec.rs split on `/[ ;]/`. Two of
@@ -299,7 +299,7 @@ falsification_tests:
   - id: FALSIFY-EXEC-008
     rule: "parity_reads_the_loaded_unit"
     prediction: "Dropping the `>&2` echo leaves `forjar check` printing `exit 1` with no line naming the live program"
-    test: "tests/falsification_unit_exec_parity.rs::a_divergence_is_named_on_stderr_where_check_and_apply_report_from"
+    test: "tests/falsification_group_10/falsification_unit_exec_parity.rs::a_divergence_is_named_on_stderr_where_check_and_apply_report_from"
     if_fails: "The operator sees a failure and not what the unit runs — the yoga investigation, repeated"
 
 # No kani_harnesses. `metadata.kind: pattern`: every obligation here quantifies

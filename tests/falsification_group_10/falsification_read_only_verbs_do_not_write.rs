@@ -27,7 +27,7 @@
 //! a flag and opted in — and REQUIRES the sentinel to appear. If that test ever
 //! goes green-by-inertia, this whole file is worthless and says so.
 
-#[path = "common/mcp_stdio.rs"]
+#[path = "../common/mcp_stdio.rs"]
 mod mcp_stdio;
 
 use mcp_stdio::McpServer;

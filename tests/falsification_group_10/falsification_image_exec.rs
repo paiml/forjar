@@ -7,7 +7,6 @@
 //! not skip, when the runtime is missing. Opt in with `--features container-test`.
 //! Determinism is measured within one run window: `jq` is not version-pinned, so
 //! the package index must not change between the two builds.
-#![cfg(feature = "container-test")]
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};

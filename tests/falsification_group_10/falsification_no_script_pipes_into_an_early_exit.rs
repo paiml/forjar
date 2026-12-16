@@ -31,8 +31,6 @@
 //! accepted is fine — but that has to be written down, not inferred, so the
 //! only escape is a trailing `# sigpipe-ok: <reason>` on the line.
 
-#![cfg(unix)]
-
 use std::path::{Path, PathBuf};
 
 fn repo() -> PathBuf {

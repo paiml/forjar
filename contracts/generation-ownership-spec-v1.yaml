@@ -74,42 +74,42 @@ falsification_tests:
   - id: FALSIFY-GENOWN-001
     rule: "status line names v10 and REVIEWED"
     prediction: "the spec's 'Status:' line contains v10 and REVIEWED"
-    test: tests/falsification_spec_generation_ownership_shape.rs::status_line_names_v10_and_reviewed
+    test: tests/falsification_group_10/falsification_spec_generation_ownership_shape.rs::status_line_names_v10_and_reviewed
     if_fails: "a future edit ships an unreviewed or mis-versioned spec as though it were final"
   - id: FALSIFY-GENOWN-002
     rule: "R1-R9 headings, in order"
     prediction: "R1 through R9 each appear as a `R<n> **` bold heading in §2, in ascending byte order"
-    test: tests/falsification_spec_generation_ownership_shape.rs::rules_r1_through_r9_appear_as_bold_headings_in_order
+    test: tests/falsification_group_10/falsification_spec_generation_ownership_shape.rs::rules_r1_through_r9_appear_as_bold_headings_in_order
     if_fails: "a rule is renumbered, dropped, or reordered without every cross-reference in §5/§9/§11 being re-checked"
   - id: FALSIFY-GENOWN-003
     rule: "falsifier table row per rule"
     prediction: "§9's table has a `| R<n> |` row for every rule R1-R9"
-    test: tests/falsification_spec_generation_ownership_shape.rs::falsifier_table_has_a_row_for_every_rule_r1_through_r9
+    test: tests/falsification_group_10/falsification_spec_generation_ownership_shape.rs::falsifier_table_has_a_row_for_every_rule_r1_through_r9
     if_fails: "a rule ships with no binary-level falsifier, i.e. untestable by construction"
   - id: FALSIFY-GENOWN-004
     rule: "mutation catalog entry per rule"
     prediction: "§9's mutation catalog names a `→ R<n> RED` mutation for every rule R1-R9"
-    test: tests/falsification_spec_generation_ownership_shape.rs::mutation_list_names_a_mutation_for_every_rule_r1_through_r9
+    test: tests/falsification_group_10/falsification_spec_generation_ownership_shape.rs::mutation_list_names_a_mutation_for_every_rule_r1_through_r9
     if_fails: "an implementation can defeat a rule's falsifier via a mutation the spec never named — RED at v10 HEAD: R7 has no `→ R7 RED` entry in the mutation catalog (see qa_gate notes)"
   - id: FALSIFY-GENOWN-005
     rule: "restore_decision / RestoreVerb / RestoreScope named in §5"
     prediction: "§5 names restore_decision with a RestoreVerb parameter and a RestoreScope return"
-    test: tests/falsification_spec_generation_ownership_shape.rs::interfaces_name_restore_decision_with_restore_verb_and_restore_scope
+    test: tests/falsification_group_10/falsification_spec_generation_ownership_shape.rs::interfaces_name_restore_decision_with_restore_verb_and_restore_scope
     if_fails: "1.27's implementation has no single decision function to unit-test rule by rule (R8)"
   - id: FALSIFY-GENOWN-006
     rule: "v9 review recorded 3/3 PASS"
     prediction: "§11's v9 review line contains 3/3 PASS"
-    test: tests/falsification_spec_generation_ownership_shape.rs::review_record_shows_v9_review_three_of_three_pass
+    test: tests/falsification_group_10/falsification_spec_generation_ownership_shape.rs::review_record_shows_v9_review_three_of_three_pass
     if_fails: "the document is merged as REVIEWED without its review record actually showing a passing round"
   - id: FALSIFY-GENOWN-007
     rule: "§4 example carries parent/restores"
     prediction: "§4's `.generation.yaml` example carries both `parent:` and `restores:` keys"
-    test: tests/falsification_spec_generation_ownership_shape.rs::section_4_example_carries_parent_and_restores_keys
+    test: tests/falsification_group_10/falsification_spec_generation_ownership_shape.rs::section_4_example_carries_parent_and_restores_keys
     if_fails: "the schema 1.2 example drifts from R2's lineage fields, the v10 polish this ticket's diff introduced"
   - id: FALSIFY-GENOWN-008
     rule: "no TODO/TBD/owner.yaml"
     prediction: "the document contains no TODO, TBD, or the withdrawn owner.yaml file design"
-    test: tests/falsification_spec_generation_ownership_shape.rs::the_document_has_no_todo_tbd_or_the_withdrawn_owner_yaml_design
+    test: tests/falsification_group_10/falsification_spec_generation_ownership_shape.rs::the_document_has_no_todo_tbd_or_the_withdrawn_owner_yaml_design
     if_fails: "RED at v10 HEAD: `owner.yaml` still appears twice — R1 (§2) names it only to reject it ('No new file: a separate owner.yaml would be copied...'), and the v6 review record (§11) mentions it historically as a fixed defect. Both are prose about a REJECTED alternative, not the current design, but this falsifier is a literal substring check and does not distinguish rejection from adoption (see qa_gate notes)"
 
 qa_gate:

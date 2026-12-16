@@ -85,7 +85,7 @@ enforcement:
       caller. Until a migration exists, the mitigation is that plan NAMES the
       directory it resolved, so a divergent verdict is self-explaining rather
       than mysterious.
-    check: "tests/falsification_plan_names_its_state_dir.rs"
+    check: "tests/falsification_group_10/falsification_plan_names_its_state_dir.rs"
     severity: "WARNING"
 
 falsification_tests:

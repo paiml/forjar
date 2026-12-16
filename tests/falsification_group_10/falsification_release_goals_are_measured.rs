@@ -10,8 +10,7 @@
 //! red for that reason by name — or green. A gate that exited 1 without its
 //! `GATE T FAIL` line is a death, not a verdict, and is a failure here too.
 
-#[path = "release_goal_fixture/mod.rs"]
-mod fx;
+use super::release_goal_fixture as fx;
 use fx::*;
 
 #[test]

@@ -42,9 +42,9 @@
 //! under and `apply --plan-file` re-plans through those. Every test below
 //! carries its legitimate twin for exactly that reason.
 
-#[path = "common/plan_forge.rs"]
+#[path = "../common/plan_forge.rs"]
 mod plan_forge;
-#[path = "common/plan_project.rs"]
+#[path = "../common/plan_project.rs"]
 mod plan_project;
 
 use forjar::core::plan_selectors::PlanSelectors;

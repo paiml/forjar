@@ -275,79 +275,79 @@ falsification_tests:
   - id: FALSIFY-PQ-001
     rule: "The disclosure survives a fully converged plan"
     prediction: "unconsulted(locks) > 0 on a converged sandbox ⇒ plan still discloses"
-    test: "tests/falsification_plan_discloses_its_blind_spot.rs::the_disclosure_survives_a_fully_converged_plan"
+    test: "tests/falsification_group_10/falsification_plan_discloses_its_blind_spot.rs::the_disclosure_survives_a_fully_converged_plan"
     if_fails: "`0 to change` is printed as the state of the world; a mutated host reads as clean"
 
   - id: FALSIFY-PQ-002
     rule: "The disclosure is conditional on there being an observation to be blind to"
     prediction: "no lock ⇒ unconsulted(locks) = 0 ⇒ no disclosure"
-    test: "tests/falsification_plan_discloses_its_blind_spot.rs::no_lock_means_no_disclosure"
+    test: "tests/falsification_group_10/falsification_plan_discloses_its_blind_spot.rs::no_lock_means_no_disclosure"
     if_fails: "An unconditional banner on a first-ever plan trains operators to skip the line"
 
   - id: FALSIFY-PQ-003
     rule: "The biconditional is not qualified to the TTY rendering"
     prediction: "`plan --json` carries the disclosure keys, not only the human output"
-    test: "tests/falsification_plan_json_discloses_its_blind_spot.rs::json_plan_discloses_that_it_did_not_look_at_the_host"
+    test: "tests/falsification_group_10/falsification_plan_json_discloses_its_blind_spot.rs::json_plan_discloses_that_it_did_not_look_at_the_host"
     if_fails: "THE 1.20.1 STATE — the consumers that cannot notice a missing disclosure are the ones handed the undisclosed lock diff"
 
   - id: FALSIFY-PQ-004
     rule: "The verb surface discloses what the CLI discloses"
     prediction: "`verb call plan` carries the same blind-spot fields as `plan --json`"
-    test: "tests/falsification_plan_json_discloses_its_blind_spot.rs::the_verb_surface_discloses_the_same_blind_spot"
+    test: "tests/falsification_group_10/falsification_plan_json_discloses_its_blind_spot.rs::the_verb_surface_discloses_the_same_blind_spot"
     if_fails: "An MCP agent reads a lock diff as host truth on the one surface with no human to notice"
 
   - id: FALSIFY-PQ-005
     rule: "A converged resource this host could not probe is NAMED, with its machine and the instrument that can answer"
     prediction: "a task converged locally, then moved to a TEST-NET address, plans NoOp AND prints `did not measure`, `build@box` and `forjar drift`"
-    test: "tests/falsification_planner_names_what_it_did_not_probe.rs::a_remote_task_whose_inputs_changed_plans_noop_and_says_so"
+    test: "tests/falsification_group_10/falsification_planner_names_what_it_did_not_probe.rs::a_remote_task_whose_inputs_changed_plans_noop_and_says_so"
     if_fails: "A missing probe prints as `unchanged`: unmeasured reads as clean on every SSH target and every namespace"
 
   - id: FALSIFY-PQ-006
     rule: "The census is about MEASUREMENT, not about change"
     prediction: "an unprobed converged resource is disclosed even when its declared inputs did not move"
-    test: "tests/falsification_planner_names_what_it_did_not_probe.rs::the_disclosure_does_not_depend_on_whether_the_inputs_moved"
+    test: "tests/falsification_group_10/falsification_planner_names_what_it_did_not_probe.rs::the_disclosure_does_not_depend_on_whether_the_inputs_moved"
     if_fails: "The disclosure is conditioned on the very fact the planner could not establish, so it fires only when it was not needed"
 
   - id: FALSIFY-PQ-007
     rule: "The suppression at zero, beside a TOTAL machine-readable list"
     prediction: "a probed task is not named on the TTY, and `plan --json` still carries `unprobed: []`"
-    test: "tests/falsification_planner_names_what_it_did_not_probe.rs::a_probed_task_is_not_named_and_the_json_list_is_present_but_empty"
+    test: "tests/falsification_group_10/falsification_planner_names_what_it_did_not_probe.rs::a_probed_task_is_not_named_and_the_json_list_is_present_but_empty"
     if_fails: "Either an unconditional banner operators learn to skip, or an absent key a parser cannot tell from an older binary"
 
   - id: FALSIFY-PQ-008
     rule: "The census reaches the machine-readable surfaces and is folded into the one prose field"
     prediction: "`plan --json` carries `unprobed[0].{resource_id,machine,reason}` and a `disclosure` naming `build@box` and `forjar drift`; the sealed plan file carries the same list"
-    test: "tests/falsification_planner_names_what_it_did_not_probe.rs::json_carries_the_census_as_a_total_list_and_folds_it_into_the_disclosure"
+    test: "tests/falsification_group_10/falsification_planner_names_what_it_did_not_probe.rs::json_carries_the_census_as_a_total_list_and_folds_it_into_the_disclosure"
     if_fails: "The 1.20.1 shape again — the consumers that cannot notice a missing disclosure are the ones handed the unmeasured plan"
 
   - id: FALSIFY-PQ-009
     rule: "A resource that is going to run anyway is never named"
     prediction: "a task whose config changed plans Update and is absent from `unprobed`, on the TTY and in `plan --json`"
-    test: "tests/falsification_planner_names_what_it_did_not_probe.rs::a_task_that_will_run_anyway_is_not_named"
+    test: "tests/falsification_group_10/falsification_planner_names_what_it_did_not_probe.rs::a_task_that_will_run_anyway_is_not_named"
     if_fails: "The disclosure becomes the banner the second invariant forbids"
 
   - id: FALSIFY-PQ-011
     rule: "The census travels with a sealed plan"
     prediction: "`plan --out` over an unprobed converged task writes a top-level `unprobed` array with that resource and its machine into the document"
-    test: "tests/falsification_planner_names_what_it_did_not_probe.rs::a_sealed_plan_file_carries_the_census"
+    test: "tests/falsification_group_10/falsification_planner_names_what_it_did_not_probe.rs::a_sealed_plan_file_carries_the_census"
     if_fails: "A plan reviewed later and applied by someone else hides what it did not measure — the one surface where the reviewer cannot re-run the probe"
 
   - id: FALSIFY-PQ-010
     rule: "The verb/MCP/HTTP PlanOutput carries the census too"
     prediction: "`verb call plan` over an unprobed converged task returns `unprobed` with one entry and a `disclosure` naming `build@box`"
-    test: "tests/falsification_plan_json_discloses_its_blind_spot.rs::the_verb_surface_carries_the_census"
+    test: "tests/falsification_group_10/falsification_plan_json_discloses_its_blind_spot.rs::the_verb_surface_carries_the_census"
     if_fails: "An agent reads `to_update: 0` over a resource nothing measured, on the one surface with no human to notice"
 
   - id: FALSIFY-PQ-012
     rule: "A probe answers only for the tree it was taken on"
     prediction: "a task converged on [box, far] with far then moved to a TEST-NET address and the LOCAL input rewritten plans `1 to change, 1 unchanged`: box is `update`, far is `no_op` and the only `unprobed` row, on the TTY and in `plan --json`"
-    test: "tests/falsification_probe_answers_for_the_tree_it_was_taken_on.rs::a_stale_local_probe_moves_only_the_row_it_measured"
+    test: "tests/falsification_group_10/falsification_probe_answers_for_the_tree_it_was_taken_on.rs::a_stale_local_probe_moves_only_the_row_it_measured"
     if_fails: "The remote row is planned from the controller's hash — a correct hash of the wrong tree, the forjar#485 shape one level up"
 
   - id: FALSIFY-PQ-013
     rule: "The forjar#497 disclosure survives the re-keying"
     prediction: "with the local input fresh both rows plan `no_op` and far is still the one `unprobed` row"
-    test: "tests/falsification_probe_answers_for_the_tree_it_was_taken_on.rs::a_fresh_local_probe_still_says_nothing_about_the_remote_row"
+    test: "tests/falsification_group_10/falsification_probe_answers_for_the_tree_it_was_taken_on.rs::a_fresh_local_probe_still_says_nothing_about_the_remote_row"
     if_fails: "Reading the map alone made the census stop naming the machine the probe never visited"
 
   - id: FALSIFY-PQ-014
