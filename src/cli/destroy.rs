@@ -330,6 +330,10 @@ pub(crate) fn cmd_destroy(
     Ok(())
 }
 
+#[cfg(test)]
+#[path = "tests_destroy_guarded.rs"]
+mod tests_destroy_guarded;
+
 /// Rollback to a previous config revision from git history.
 pub(crate) fn cmd_rollback(
     file: &Path,
