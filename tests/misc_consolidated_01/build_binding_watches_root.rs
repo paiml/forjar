@@ -4,7 +4,7 @@
 // `stage` is used by the other target that includes this module
 // (falsification_build_rerun_root); this binary only needs `watches_package_root`.
 #[allow(dead_code)]
-#[path = "../build_binding.rs"]
+#[path = "../../build_binding.rs"]
 mod build_binding;
 
 use std::path::PathBuf;

@@ -1271,7 +1271,7 @@ falsification_tests:
       raw.githubusercontent.com were byte-identical (sha256 10612b82…), so this
       shipped. `sh -n` cannot catch it by construction — a forward call is
       valid POSIX syntax that fails only at runtime — and all six pins in
-      tests/install_sh_parity.rs were text or byte comparisons, so nothing
+      tests/misc_consolidated_01/install_sh_parity.rs were text or byte comparisons, so nothing
       anywhere executed the artifact. GREEN requires help_exit=0 and
       USAGE_PRINTED, with no DIE_UNDEFINED line.
     if_fails: >-

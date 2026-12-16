@@ -100,7 +100,7 @@ proof_obligations:
       apply(converged, force) → converged=N, forced=N, actual_changes=0   ← C3 holds through --force
       apply(drift_one, force) → converged=N, forced=N, actual_changes=0
     applies_to: all
-    enforced_by: "tests/test_fj129_force_distinguishability.rs"
+    enforced_by: "tests/misc_consolidated_01/test_fj129_force_distinguishability.rs"
     notes: |
       Q1 semantics: forced_noop is computed against the LOCK, not the
       live filesystem. Shape 4 (rm outside forjar then --force) shows
@@ -182,7 +182,7 @@ falsification_tests:
   - id: FALSIFY-ASD-001
     rule: "All four step shapes of #129 hold"
     prediction: "forced/unforced × changed/unchanged each produce their own summary line"
-    test: "tests/test_fj129_force_distinguishability.rs::fj129_force_distinguishability_four_shapes"
+    test: "tests/misc_consolidated_01/test_fj129_force_distinguishability.rs::fj129_force_distinguishability_four_shapes"
     if_fails: "`--force` collapses 'ran and changed nothing' into 'changed something'"
 
   - id: FALSIFY-ASD-002
