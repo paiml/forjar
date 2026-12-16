@@ -328,23 +328,58 @@ pub fn answer(script: &Path, name: &str) -> (String, &'static str) {
 }
 
 /// Every case against `script`; the failures, empty when all hold.
+fn eval_case(script: &Path, name: &str) -> Option<String> {
+    let (got, want) = answer(script, name);
+    let ok = if want == "ok" {
+        got == "ok"
+    } else if want == "!ok" {
+        !got.is_empty() && got != "ok"
+    } else {
+        got.contains(want)
+    };
+    (!ok).then(|| format!("{name}: wanted {want:?}, got {got:?}"))
+}
+
 pub fn failures(script: &Path, stop_at_first: bool) -> Vec<String> {
-    let mut bad = Vec::new();
-    for (name, _, _, _) in all() {
-        let (got, want) = answer(script, name);
-        let ok = if want == "ok" {
-            got == "ok"
-        } else if want == "!ok" {
-            !got.is_empty() && got != "ok"
-        } else {
-            got.contains(want)
-        };
-        if !ok {
-            bad.push(format!("{name}: wanted {want:?}, got {got:?}"));
-            if stop_at_first {
-                return bad;
+    let cases = all();
+    if stop_at_first {
+        for (name, _, _, _) in &cases {
+            if let Some(msg) = eval_case(script, name) {
+                return vec![msg];
             }
         }
+        return Vec::new();
     }
-    bad
+    let workers = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(4)
+        .min(8)
+        .min(cases.len().max(1));
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let mut indexed: Vec<(usize, String)> = std::thread::scope(|s| {
+        let handles: Vec<_> = (0..workers)
+            .map(|_| {
+                s.spawn(|| {
+                    let mut local = Vec::new();
+                    loop {
+                        let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        if i >= cases.len() {
+                            break;
+                        }
+                        if let Some(msg) = eval_case(script, cases[i].0) {
+                            local.push((i, msg));
+                        }
+                    }
+                    local
+                })
+            })
+            .collect();
+        let mut out = Vec::new();
+        for h in handles {
+            out.extend(h.join().unwrap_or_else(|p| std::panic::resume_unwind(p)));
+        }
+        out
+    });
+    indexed.sort_by_key(|(i, _)| *i);
+    indexed.into_iter().map(|(_, msg)| msg).collect()
 }
