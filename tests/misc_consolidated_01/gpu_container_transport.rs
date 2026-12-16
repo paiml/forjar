@@ -5,8 +5,6 @@
 //!
 //! Run: cargo test --features gpu-container-test
 
-#![cfg(feature = "gpu-container-test")]
-
 use forjar::core::types::*;
 use forjar::transport;
 use forjar::transport::container;

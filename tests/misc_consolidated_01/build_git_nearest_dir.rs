@@ -1,8 +1,7 @@
 //! #1699: `nearest_existing_dir` climbs at most `max_up` levels and returns the
 //! first existing directory above the path, or `None` when none is in reach.
 
-#[path = "../build_git.rs"]
-mod build_git;
+use super::build_git;
 
 use std::path::PathBuf;
 

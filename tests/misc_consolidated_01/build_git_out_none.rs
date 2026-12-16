@@ -1,8 +1,7 @@
 //! #1714: `git_out` returns `None` when git fails or prints nothing, so
 //! `rerun_paths` outside a git tree stays empty instead of naming paths.
 
-#[path = "../build_git.rs"]
-mod build_git;
+use super::build_git;
 
 use std::path::PathBuf;
 
