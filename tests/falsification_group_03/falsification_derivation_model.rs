@@ -9,7 +9,7 @@
 //! - FJ-1341: parse_derivation (valid YAML, defaults)
 //! - FJ-1341: compute_depth (from input depths)
 //!
-//! Usage: cargo test --test falsification_derivation_model
+//! Usage: cargo test --test falsification_group_03 falsification_derivation_model
 
 use forjar::core::store::derivation::{
     collect_input_hashes, compute_depth, derivation_closure_hash, derivation_purity,

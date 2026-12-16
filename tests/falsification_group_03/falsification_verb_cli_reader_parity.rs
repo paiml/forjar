@@ -23,7 +23,7 @@
 //! So these tests run the BUILT BINARY. A test that calls the library proves the
 //! library agrees with itself; only the process proves what the command prints.
 //!
-//! Usage: cargo test --test falsification_verb_cli_reader_parity
+//! Usage: cargo test --test falsification_group_03 falsification_verb_cli_reader_parity
 
 use std::path::{Path, PathBuf};
 use std::process::Command;

@@ -12,7 +12,7 @@
 //! - NamespaceResult fields populated correctly
 //! - format_result output for success and failure
 //!
-//! Usage: cargo test --test falsification_secret_namespace
+//! Usage: cargo test --test falsification_group_03 falsification_secret_namespace
 
 use forjar::core::ephemeral::ResolvedEphemeral;
 use forjar::core::secret_audit::{read_audit, SecretEventType};

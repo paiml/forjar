@@ -21,7 +21,7 @@
 //!   - verify_entry, build_inventory
 //!   - ssh_command generation
 //!
-//! Usage: cargo test --test falsification_store_path_lock_deriv
+//! Usage: cargo test --test falsification_group_03 falsification_store_path_lock_deriv_b
 
 use forjar::core::store::cache::{
     build_inventory, parse_cache_config, resolve_substitution, ssh_command, validate_cache_config,
