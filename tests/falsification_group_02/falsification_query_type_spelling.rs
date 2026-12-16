@@ -22,7 +22,7 @@
 //! see. `--type GithubRelease` stops matching; `--type github_release`,
 //! `--type github` and `--type package` all work.
 //!
-//! Usage: cargo test --test falsification_query_type_spelling
+//! Usage: cargo test --test falsification_group_02 falsification_query_type_spelling
 
 use std::path::{Path, PathBuf};
 

@@ -4,7 +4,7 @@
 //! mistral/mixtral, phi/phi3, starcoder2, falcon, internlm2, codellama,
 //! qwen2_moe, gemma2, gpt_neo, gpt_neox.
 //!
-//! Usage: cargo test --test falsification_hf_arch_kernels
+//! Usage: cargo test --test falsification_group_02 falsification_hf_arch_kernels
 
 use forjar::core::store::hf_config::{required_kernels, HfModelConfig};
 

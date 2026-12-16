@@ -9,7 +9,7 @@
 //! first on PATH records that it was reached and fails, so nothing touches the
 //! network. Reaching curl means the download started: the guard let it through.
 //!
-//! Usage: cargo test --test falsification_github_release_never_downgrades
+//! Usage: cargo test --test falsification_group_02 falsification_github_release_never_downgrades
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt;

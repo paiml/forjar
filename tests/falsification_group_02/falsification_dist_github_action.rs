@@ -2,7 +2,7 @@
 //!
 //! Split out of falsification_dist.rs, which is over the 500-line limit.
 //!
-//! Usage: cargo test --test falsification_dist_github_action
+//! Usage: cargo test --test falsification_group_02 falsification_dist_github_action
 
 use forjar::core::types::{DistBinaryTarget, DistConfig};
 

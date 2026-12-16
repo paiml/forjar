@@ -26,7 +26,7 @@
 //! `forjar verb list` and `forjar mcp --schema` are the live answers, derived
 //! from `verbs()` through `schemars`, and cost nothing to keep true.
 //!
-//! Usage: cargo test --test falsification_mcp_surface_has_no_checked_in_copy
+//! Usage: cargo test --test falsification_group_02 falsification_mcp_surface_has_no_checked_in_copy
 
 use std::path::{Path, PathBuf};
 

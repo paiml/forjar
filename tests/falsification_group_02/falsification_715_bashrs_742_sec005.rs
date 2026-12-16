@@ -3,7 +3,7 @@
 //! of `di`+`sk-watch`. The pin lives in `Cargo.toml` (`bashrs = "7.4.2"`), so this
 //! test goes red when the dependency is reverted to 7.4.1.
 //!
-//! Usage: cargo test --test falsification_715_bashrs_742_sec005
+//! Usage: cargo test --test falsification_group_02 falsification_715_bashrs_742_sec005
 
 use forjar::core::purifier::validate_script;
 

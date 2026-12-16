@@ -3,7 +3,7 @@
 //! Split out of falsification_dist.rs to keep that file under the 500-line
 //! file-health limit. Test bodies are unchanged.
 //!
-//! Usage: cargo test --test falsification_dist_deb_arch
+//! Usage: cargo test --test falsification_group_02 falsification_dist_deb_arch
 
 use forjar::core::types::{DistBinaryTarget, DistConfig};
 
