@@ -211,13 +211,13 @@ cli = [
   "dep:async-trait",
   "dep:schemars",
   "db",
-  "tls",
 ]
 # SQLite-backed state store: src/core/store/{db,query,ingest}.rs.
 db = ["dep:rusqlite"]
 # Direct openssl. This crate has no `openssl::` call site — the dependency
 # exists so `vendored-openssl` can reach openssl-sys through the
 # reqwest -> native-tls chain and vendor it for cross-compiled targets.
+# Not in `cli` / `default`: default builds do not need direct `dep:openssl`.
 tls = ["dep:openssl"]
 
 # NOT severable in this change, recorded so the next reader does not retry it:
