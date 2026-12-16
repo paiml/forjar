@@ -134,3 +134,67 @@ fn yaml_parsed_cb_buildspec_hash_moves_with_the_file() {
         "a YAML-declared cb_buildspec whose file changed must change the planned hash"
     );
 }
+
+/// Two different read errors at the same path must fold to different hashes.
+/// The parent directory is absent at first (ENOENT); a directory at the file
+/// path is then present (EISDIR). Folding the error, rather than skipping the
+/// component, is what keeps the two states distinct.
+#[test]
+fn unreadable_buildspec_error_is_folded_into_the_hash() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let scratch = dir.path().join("scratch");
+    let spec = scratch.join("buildspec.yml");
+    let spec_str = spec.to_str().expect("utf8");
+
+    let not_found = hash_desired_state(&with_buildspec(spec_str));
+
+    std::fs::create_dir_all(&spec).expect("create a directory at the buildspec path");
+    let is_directory = hash_desired_state(&with_buildspec(spec_str));
+
+    assert_ne!(
+        not_found, is_directory,
+        "two different unreadable states at one path must not hash the same"
+    );
+}
+
+/// Fixed committed fixtures, RELATIVE to the package root. `cargo test` runs
+/// unit tests with the package root as the process CWD, and the declaration
+/// hashes the path string, so a random temp path could not be pinned.
+const ORDER_SOURCE: &str = "src/core/planner/testdata/buildspec_order/source.txt";
+const ORDER_BUILDSPEC: &str = "src/core/planner/testdata/buildspec_order/buildspec.yml";
+
+/// Pinned from the code at b97e2bd2 (documented order: source, then buildspec).
+const PINNED_SOURCE_AND_BUILDSPEC_HASH: &str =
+    "blake3:d048650bcfeb937d41d86ab8a1ba08a49719684e93bbfab03167183b9453a0bf";
+
+/// A resource declaring BOTH `source:` and `cb_buildspec`.
+fn with_source_and_buildspec() -> Resource {
+    let mut r = pre_row7_resource();
+    r.source = Some(ORDER_SOURCE.to_string());
+    r.cloud.codebuild.cb_buildspec = Some(ORDER_BUILDSPEC.to_string());
+    r
+}
+
+#[test]
+fn source_and_buildspec_components_hash_in_documented_order() {
+    assert_eq!(
+        hash_desired_state(&with_source_and_buildspec()),
+        PINNED_SOURCE_AND_BUILDSPEC_HASH,
+        "the source component precedes the buildspec component in the hashed string"
+    );
+}
+
+/// `cb_buildspec` given as a relative path is read from the process CWD, the
+/// same as `source:`. The CWD is not changed; the package root is used as is.
+#[test]
+fn relative_buildspec_path_is_read_from_the_cwd() {
+    assert_eq!(
+        hash_desired_state(&with_buildspec(ORDER_BUILDSPEC)),
+        PINNED_RELATIVE_BUILDSPEC_HASH,
+        "a relative cb_buildspec must hash the file it names under the CWD"
+    );
+}
+
+/// Pinned from the code at b97e2bd2 (buildspec only, relative path).
+const PINNED_RELATIVE_BUILDSPEC_HASH: &str =
+    "blake3:5a4a023b6161450b382fa3c980e483d5db1a5154bacfdd7ce473e229f3084073";
