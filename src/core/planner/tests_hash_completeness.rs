@@ -188,6 +188,7 @@ fn with_field(base: &Resource, field: &str, value: Value) -> Resource {
 const SKIP_WHEN_UNSET_HASHED: &[(&str, &str)] = &[
     ("aws_account", "\"123456789012\""),
     ("aws_region", "\"us-east-1\""),
+    ("cb_buildspec", "\"buildspec.yml\""),
 ];
 
 #[test]

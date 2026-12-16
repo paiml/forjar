@@ -5,6 +5,7 @@
 //! rest live here, `#[serde(flatten)]`-ed so the YAML stays flat.
 
 use super::aws_target_types::AwsTarget;
+use super::codebuild_types::CodeBuildSpec;
 use super::iam_role_types::IamSpec;
 
 /// Declaration fields for a `cloud_instance` resource (all optional at the
@@ -206,4 +207,7 @@ pub struct CloudSpec {
     /// Flattened, so the YAML keys stay top level.
     #[serde(flatten)]
     pub aws: AwsTarget,
+    /// FJ-CODEBUILD-001 row 7: `cb_buildspec`. Flattened, so the YAML key stays top level.
+    #[serde(flatten)]
+    pub codebuild: CodeBuildSpec,
 }

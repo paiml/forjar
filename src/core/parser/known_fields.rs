@@ -81,6 +81,8 @@ pub(crate) const RESOURCE_FIELDS: &[&str] = &[
     "aws_account",
     "aws_region",
     "adopt_overwrite",
+    // FJ-CODEBUILD-001 row 7: the buildspec file, flattened through CloudSpec.
+    "cb_buildspec",
     "chroot_dir",
     "namespace_uid",
     "namespace_gid",

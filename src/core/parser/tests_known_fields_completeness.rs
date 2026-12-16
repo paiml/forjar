@@ -149,6 +149,8 @@ fn resource_fields_has_no_stale_entries() {
         // FJ-CODEBUILD-001 row 1: skip when unset, so not on `Resource::default()`.
         "aws_account",
         "aws_region",
+        // FJ-CODEBUILD-001 row 7: skip when unset.
+        "cb_buildspec",
         "s3_bucket",
         "s3_region",
         "s3_private",
@@ -266,5 +268,49 @@ fn resource_fields_has_no_stale_entries() {
         stale.is_empty(),
         "`RESOURCE_FIELDS` lists keys that are not fields on `Resource`; a typo matching \
          one of these would be silently accepted:\n  {stale:?}"
+    );
+}
+
+// FJ-CODEBUILD-001 row 7: `cb_buildspec` is a real YAML resource key. It must be
+// in RESOURCE_FIELDS itself; the stale-entries exemption list above only stops
+// the stale check firing and does not make the key declarable.
+#[test]
+fn cb_buildspec_is_not_reported_as_an_unknown_field() {
+    let yaml = r#"
+version: "1.0"
+name: test
+resources:
+  project:
+    type: file
+    machine: local
+    path: /tmp/buildspec-check
+    cb_buildspec: buildspec.yml
+"#;
+    let unknowns = detect_unknown_fields(yaml).unwrap();
+    let keys: Vec<&str> = unknowns.iter().map(|u| u.key.as_str()).collect();
+    assert!(
+        keys.is_empty(),
+        "cb_buildspec must be a known resource key, got unknown fields: {keys:?}"
+    );
+}
+
+// A full YAML parse (not a hand-built struct) must set the flattened field.
+#[test]
+fn cb_buildspec_yaml_parses_into_the_codebuild_field() {
+    let yaml = r#"
+version: "1.0"
+name: test
+resources:
+  project:
+    type: file
+    machine: local
+    path: /tmp/buildspec-check
+    cb_buildspec: buildspec.yml
+"#;
+    let cfg: crate::core::types::ForjarConfig = serde_yaml_ng::from_str(yaml).unwrap();
+    let r = cfg.resources.get("project").expect("resource parsed");
+    assert_eq!(
+        r.cloud.codebuild.cb_buildspec.as_deref(),
+        Some("buildspec.yml")
     );
 }

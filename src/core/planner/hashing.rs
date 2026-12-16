@@ -220,6 +220,23 @@ fn canonical_source_content(resource: &Resource) -> String {
     }
 }
 
+/// FJ-CODEBUILD-001 row 7: fold the CONTENT of a `cb_buildspec` file into the
+/// desired state, the same way `canonical_source_content` does for `source:`.
+///
+/// The buildspec is what CodeBuild runs, so editing the file must move the hash
+/// or `plan` reports `NoOp` over a stale buildspec. Returns an EMPTY string when
+/// `cb_buildspec` is unset, so every existing resource keeps its hash. An
+/// unreadable file is folded in as its error, so it cannot hash as "unchanged".
+fn canonical_buildspec_content(resource: &Resource) -> String {
+    let Some(path) = resource.cloud.codebuild.cb_buildspec.as_deref() else {
+        return String::new();
+    };
+    match hasher::hash_file(std::path::Path::new(path)) {
+        Ok(digest) => format!("buildspec_content:{digest}"),
+        Err(e) => format!("buildspec_unreadable:{path}:{e}"),
+    }
+}
+
 /// FJ-036: canonical form of the reaper a `disk_budget` resource GENERATES.
 ///
 /// Every other resource's desired state is fully described by its declaration.
@@ -274,12 +291,17 @@ pub fn hash_desired_state(resource: &Resource) -> String {
     let declaration = canonical_declaration(resource);
     // Owned; empty when there is no `source:`.
     let source_content_canon = canonical_source_content(resource);
+    // Owned; empty unless `cb_buildspec` is set.
+    let buildspec_canon = canonical_buildspec_content(resource);
     // Owned; empty for every type except disk_budget.
     let generated_script_canon = canonical_generated_script(resource);
 
     let mut components: Vec<&str> = vec![HASH_GENERATION, &declaration];
     if !source_content_canon.is_empty() {
         components.push(&source_content_canon);
+    }
+    if !buildspec_canon.is_empty() {
+        components.push(&buildspec_canon);
     }
     if !generated_script_canon.is_empty() {
         components.push(&generated_script_canon);

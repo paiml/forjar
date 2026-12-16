@@ -78,6 +78,11 @@ const STRUCTURAL_FIELDS: &[(&str, &str)] = &[
          params exist",
     ),
     (
+        "cb_buildspec",
+        "names a file the planner reads before resolution; resolution does not \
+         touch it, so it stays literal (FJ-CODEBUILD-001 section 2)",
+    ),
+    (
         "aws_account",
         "names an AWS account: a literal, read before resolution, never templated",
     ),
