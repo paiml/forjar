@@ -59,10 +59,17 @@ pub(super) fn validate_resource_type(
         ResourceType::NasArchive => validate_nas_archive(id, resource, errors),
         ResourceType::CloudInstance => validate_cloud_instance(id, resource, errors),
         ResourceType::S3Bucket => validate_s3_bucket(id, resource, errors),
-        // W05a part 1 declares the type only; refuse every iam_role until its validator lands (W05a part 2), so nothing unvalidated parses.
-        ResourceType::IamRole => errors.push(ValidationError {
-            message: format!("resource '{id}' (iam_role): not yet validated (W05a part 2)"),
-        }),
+        // Row 1b validates the declared fields; the refusal stays until row 4 lets iam_role parse.
+        ResourceType::IamRole => {
+            if let Err(e) = super::iam_role_validate::validate_iam_role_resource(id, resource) {
+                errors.push(ValidationError {
+                    message: e.into_message(),
+                });
+            }
+            errors.push(ValidationError {
+                message: format!("resource '{id}' (iam_role): not yet validated (W05a part 2)"),
+            });
+        }
         // FJ-SERVERLESS-001 W01d: neutral types are validated by the parser's
         // neutral_validate pass (spec structs, deny_unknown_fields); codegen
         // refuses apply/check/state-query until their provider rows land.

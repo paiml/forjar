@@ -21,6 +21,7 @@ mod cron_network_validate;
 mod ec2_spot_seat_validate;
 mod gate_validate;
 pub use gate_validate::refuse_unrun_gates;
+mod iam_role_validate;
 mod includes;
 mod known_fields;
 mod lambda_function_validate;
@@ -55,6 +56,14 @@ mod tests_format_validation;
 mod tests_gate_validate;
 #[cfg(test)]
 mod tests_iam_role_declared;
+#[cfg(test)]
+mod tests_iam_role_lists;
+#[cfg(test)]
+mod tests_iam_role_rules;
+#[cfg(test)]
+mod tests_iam_role_statements;
+#[cfg(test)]
+mod tests_iam_role_validate;
 #[cfg(test)]
 mod tests_includes;
 #[cfg(test)]
