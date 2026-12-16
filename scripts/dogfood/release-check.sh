@@ -473,7 +473,7 @@ else
       _r_wrc=0
       wait -n || _r_wrc=$?
       if [ "$_r_wrc" -ne 0 ]; then
-        wait || true
+        _r_drain=0; wait || _r_drain=$?
         rm -rf -- "${_r_par_dir:?}"
         exit "$_r_wrc"
       fi
