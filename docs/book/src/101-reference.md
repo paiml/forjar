@@ -50,7 +50,7 @@ tree roughly in half — 360 crates to 191, measured with
 
 | feature | default | what it adds |
 |---|---|---|
-| `cli` | yes | the `forjar` binary, the MCP server and the verb registry — clap, clap_complete, pforge, tokio, async-trait, schemars, and (through them) rustls and `aws-lc-sys`. Implies `db` and `tls`. |
+| `cli` | yes | the `forjar` binary, the MCP server and the verb registry — clap, clap_complete, pforge, tokio, async-trait, schemars, and (through them) rustls and `aws-lc-sys`. Implies `db`. |
 | `db` | via `cli` | `core::store::{db,query,ingest}` — `rusqlite` with bundled SQLite. |
 | `tls` | via `vendored-openssl` | a direct `openssl` dependency. No default dependency links `openssl-sys`; the feature is kept for the `vendored-openssl` flag. |
 | `encryption` | yes | `age` encryption for `forjar secrets` and state; `cargo install forjar` includes it, `default-features = false` drops it. |
