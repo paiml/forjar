@@ -430,7 +430,7 @@ jobs:
     timeout-minutes: 15
     name: Summary
     needs: [ensure-release, build]
-    runs-on: [self-hosted, clean-room, X64]
+    runs-on: [self-hosted, clean-room, X64, release]
     if: always()
     steps:
       - name: Write summary
