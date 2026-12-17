@@ -28,8 +28,6 @@ Patch release after v1.35.0. v1.35.0 was tagged, but it was never published to c
 
 **pmcp moves to 2.27, and pforge-runtime to 0.2.2 (#2209, #2211).** pmcp moves from 1.20 to 2.27, [a security release](https://github.com/paiml/rust-mcp-sdk/releases/tag/v2.27.0). pforge-runtime 0.2.2 drops pmcp 1.20, so Cargo.lock has a single pmcp entry, 2.27.0.
 
-**forjar mcp exits when its client closes stdin (#2209).** A test requires the server to exit with status 0 within 10 seconds of end of input.
-
 **The default cli feature no longer enables the direct openssl dependency (#2188).** The `tls` feature and `vendored-openssl` still enable it.
 
 **iam_role resources are checked when the config is parsed (#2176, #2184, #2183).** A config is refused if two iam_role resources declare the same role name in one account, if an iam_role's machine is not the control node, if its target spans several machines, or if it sets `state: absent` or `sudo: true`. A template marker in an IAM field, a path that is not `/` or `/segment/`, and a session length outside 3600 to 43200 seconds are also refused. The apply script for a guarded type refuses to run (#2183).
@@ -45,12 +43,14 @@ Library code that the CLI does not call yet, so no user-visible change: the gate
 Tests, CI and documentation, with no change to behaviour.
 
 ### Fixed
-- Gate runs build on Apple targets (#2063).
+- Gate runs build on Apple targets (#2063). When the supplementary groups cannot be read there, `gate run` refuses to execute a file that the caller does not own and whose group is not the caller's primary group, unless the group and other classes both grant execute.
 - Release: the musl toolchain step uses an installed `musl-gcc` when present, and installs `musl-tools` only where sudo works (#2093). On the `x86_64` musl leg, the job fails with a clear message when `musl-gcc` is missing.
 
-**The disk-budget reaper fails closed on unmeasured figures (#2070, #2072, #2077, #2082, #2101).** A `df` figure that is not a plain integer is NOT MEASURED, and the pass never counts it as target met. In execute mode, which the systemd unit sets with `FORJAR_BUDGET_EXECUTE=1`, that pass ends with exit 1 and its status record writes null for the unmeasured figure. A dry run exits 0 and writes no status record. The state query reports `disk_budget_tier=unmeasured` instead of ok. Walks are clamped to what is left of the pass deadline (#2070).
+**forjar mcp exits when its client closes stdin (#2209).** A test requires the server to exit with status 0 within 10 seconds of end of input.
 
-**Disk-budget timeouts and clock failures no longer remove the bound (#2075).** A `FORJAR_BUDGET_FIND_TIMEOUT` of 0, with a leading zero, or with ten or more digits falls back to 120 seconds. The pass deadline is measured on the system uptime clock (`/proc/uptime`), so a wall-clock change does not move it. It defaults to 1500 seconds, and `FORJAR_BUDGET_PASS_SECS` overrides it; a value that is not plain digits, has a leading zero, or has ten or more digits falls back to 1500. A clock reading that is not plain digits ends the pass as NOT MEASURED before any walk or delete, with exit 1 in dry runs too.
+**The disk-budget reaper fails closed on unmeasured figures (#2070, #2077, #2082, #2101).** A `df` figure that is not a plain integer is NOT MEASURED, and the pass never counts it as target met. In execute mode, which the systemd unit sets with `FORJAR_BUDGET_EXECUTE=1`, that pass ends with exit 1 and its status record writes null for the unmeasured figure. A dry run exits 0 and writes no status record. The state query reports `disk_budget_tier=unmeasured` instead of ok. Walks are clamped to what is left of the pass deadline (#2070).
+
+**Disk-budget timeouts and clock failures no longer remove the bound (#2075).** A `FORJAR_BUDGET_FIND_TIMEOUT` of 0, with a leading zero, or with ten or more digits falls back to 120 seconds. The pass deadline is measured on the system uptime clock (`/proc/uptime`), so a wall-clock change does not move it. It defaults to 1500 seconds, and `FORJAR_BUDGET_PASS_SECS` overrides it; a value that is not plain digits, has a leading zero, or has ten or more digits falls back to 1500. A value of `0` is accepted and sets the deadline to the start of the pass, so no walk starts. A clock reading that is not plain digits, or has ten or more digits, ends the pass as NOT MEASURED before any walk or delete, with exit 1 in dry runs too.
 
 **A release build leg with no archive fails the release (#2098).** The build upload fails when a leg produces no file, and the checksums job requires an archive for every build target, so a partial asset set is not published.
 
