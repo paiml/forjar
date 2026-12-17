@@ -346,4 +346,43 @@ mod tests {
     fn parallel_flag_false() {
         assert_eq!(parallel_flag(false), None);
     }
+
+    // ── scoped action counts ──
+
+    fn planned(id: &str, action: types::PlanAction) -> types::PlannedChange {
+        types::PlannedChange {
+            resource_id: id.to_string(),
+            machine: "m1".to_string(),
+            resource_type: types::ResourceType::File,
+            action,
+            description: format!("{id}: planned"),
+        }
+    }
+
+    #[test]
+    fn scoped_counts_unscoped_counts_each_action() {
+        let changes = vec![
+            planned("a", types::PlanAction::Create),
+            planned("b", types::PlanAction::Create),
+            planned("c", types::PlanAction::Update),
+            planned("d", types::PlanAction::Destroy),
+        ];
+        assert_eq!(scoped_action_counts(&changes, None), (2, 1, 1));
+    }
+
+    #[test]
+    fn scoped_counts_resource_filter_keeps_one_resource() {
+        let changes = vec![
+            planned("a", types::PlanAction::Create),
+            planned("a", types::PlanAction::Destroy),
+            planned("b", types::PlanAction::Create),
+        ];
+        assert_eq!(scoped_action_counts(&changes, Some("a")), (1, 0, 1));
+    }
+
+    #[test]
+    fn scoped_counts_ignores_noop_changes() {
+        let changes = vec![planned("a", types::PlanAction::NoOp)];
+        assert_eq!(scoped_action_counts(&changes, None), (0, 0, 0));
+    }
 }
