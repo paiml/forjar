@@ -106,3 +106,26 @@ fn parse_is_total_over_junk_without_panicking() {
         let _ = parse_image_ref(reference);
     }
 }
+
+#[test]
+fn rejects_an_empty_repository_path_after_the_host() {
+    for reference in ["ghcr.io/", "ghcr.io/:1"] {
+        let err = parse_image_ref(reference).expect_err(reference);
+        assert!(
+            err.contains("empty repository path"),
+            "for {reference:?}: {err}"
+        );
+    }
+}
+
+#[test]
+fn rejects_a_repository_path_with_a_leading_slash() {
+    let err = parse_image_ref("/app").expect_err("leading slash");
+    assert!(err.contains("empty repository path"), "{err}");
+}
+
+#[test]
+fn rejects_a_repository_path_with_a_trailing_slash() {
+    let err = parse_image_ref("ghcr.io/foo/:1").expect_err("trailing slash");
+    assert!(err.contains("empty repository path"), "{err}");
+}
