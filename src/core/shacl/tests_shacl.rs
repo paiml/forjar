@@ -228,3 +228,21 @@ fn malformed_ntriples_is_a_typed_validation_error() {
     ));
     assert_eq!(err.exit_code(), 3);
 }
+
+#[test]
+fn parse_int_reads_a_signed_integer_literal() {
+    assert_eq!(parse_int(&lit("42", XSD_INTEGER)), Some(42));
+    assert_eq!(parse_int(&lit("-7", XSD_INTEGER)), Some(-7));
+}
+
+#[test]
+fn parse_int_is_none_for_an_iri() {
+    assert_eq!(parse_int(&iri("x")), None);
+}
+
+#[test]
+fn parse_int_is_none_for_a_non_integer_literal() {
+    assert_eq!(parse_int(&lit("abc", XSD_INTEGER)), None);
+    assert_eq!(parse_int(&lit("4.5", XSD_INTEGER)), None);
+    assert_eq!(parse_int(&lit("", XSD_INTEGER)), None);
+}
