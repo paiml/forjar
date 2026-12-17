@@ -2,7 +2,7 @@
 #![allow(clippy::unwrap_used)]
 
 use crate::core::parser::parse_config;
-use crate::core::prove::{prove, Assurance, InvariantResult, ProofReport};
+use crate::core::prove::{normalize_path, prove, Assurance, InvariantResult, ProofReport};
 
 fn report_with(machines: &str, resources: &str) -> ProofReport {
     let yaml = format!("version: \"1.0\"\nname: t\nmachines:\n{machines}resources:\n{resources}");
@@ -123,4 +123,25 @@ fn i6_checked_when_removal_has_no_dependents() {
     let i6 = inv(&r, "I6");
     assert_eq!(i6.state, Assurance::Checked);
     assert_eq!(i6.detail, "0 violations; 1 removal(s) flagged");
+}
+
+#[test]
+fn normalize_path_drops_trailing_slashes_and_dot_segments() {
+    assert_eq!(normalize_path("/etc//./motd/"), "/etc/motd");
+}
+
+#[test]
+fn normalize_path_resolves_parent_segments() {
+    assert_eq!(normalize_path("/a/b/../c"), "/a/c");
+}
+
+#[test]
+fn normalize_path_keeps_a_relative_path_relative() {
+    assert_eq!(normalize_path("./a/b/"), "a/b");
+}
+
+#[test]
+fn normalize_path_keeps_root_and_empty_as_they_are() {
+    assert_eq!(normalize_path("/"), "/");
+    assert_eq!(normalize_path(""), "");
 }
