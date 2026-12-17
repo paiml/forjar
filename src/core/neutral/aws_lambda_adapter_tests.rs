@@ -25,6 +25,18 @@ fn code(key: &str) -> LambdaCode {
 }
 
 #[test]
+fn live_smoke_flag_is_on_only_for_exact_one() {
+    assert!(live_smoke_flag(Some("1")));
+    assert!(!live_smoke_flag(Some("0")));
+    assert!(!live_smoke_flag(Some("true")));
+}
+
+#[test]
+fn live_smoke_flag_is_off_when_unset() {
+    assert!(!live_smoke_flag(None));
+}
+
+#[test]
 fn pinned_layers_regions_and_rejections() {
     let x = pinned_otel_collector_layer("us-east-1", "x86_64").expect("x");
     let a = pinned_otel_collector_layer("eu-west-1", "arm64").expect("a");
