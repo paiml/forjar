@@ -10,13 +10,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.35.1] - 2026-12-17
 
-Patch release after v1.35.0. v1.35.0 was tagged, but it was never published to crates.io and its GitHub release is still a draft. The behaviour changes since v1.35.0 are listed below, grouped by kind. Test, CI and documentation changes are at the end of the Changed section.
+Patch release after v1.35.0. v1.35.0 was tagged but not published to crates.io. Changes since v1.35.0 are listed below by kind.
 
 ### Added
 
 **gate comply reports rule C1 and C2 for each gate (#2073, #2109).** Text output is `GATE <id> C1 PASS` or `GATE <id> C1 FAIL <reason>`, and `--json` prints one row per gate and rule. A gate id and `--all` cannot be combined. The exit code is 1 if any row fails. Otherwise it is 2 if nothing was evaluated or any row is NOT MEASURED, and 0 only when every row passes. Rule C2 is always NOT MEASURED until a generator is named, so no run exits 0 in this release.
 
-**gate verify-proof accepts the expected repository, workflow and ref (#2108), but never verifies a bundle yet.** The new `--repository`, `--workflow` and `--ref` flags name the claims a token must carry. With no flags, a token that claims a real repository is refused. Every run ends with `NOT VERIFIED` and a non-zero exit.
+**gate verify-proof accepts the expected repository, workflow and ref (#2108), but never succeeds.** The new `--repository`, `--workflow` and `--ref` flags name the claims a token must carry. With no flags, a token that claims a real repository is refused. Every run exits non-zero, because the command does not yet verify a bundle.
 
 **Policy metric thresholds warn on apply when `policy.metrics_dir` is set (#2089, #2096).** The keys `metrics_max_apply_duration_s` and `metrics_max_drift` are accepted by the parser (#2096). The warning runs only when `policy.metrics_dir` is set, which is not the default. When it is set and an apply breaches a threshold, forjar prints a warning to stderr. The apply result and exit code do not change, and an unset threshold never breaches.
 
@@ -30,7 +30,7 @@ Patch release after v1.35.0. v1.35.0 was tagged, but it was never published to c
 
 **The default cli feature no longer enables the direct openssl dependency (#2188).** The `tls` feature and `vendored-openssl` still enable it.
 
-**iam_role resources are checked when the config is parsed (#2176, #2184, #2183).** A config is refused if two iam_role resources declare the same role name in one account, if an iam_role's machine is not the control node, if its target spans several machines, or if it sets `state: absent` or `sudo: true`. A template marker in an IAM field, a path that is not `/` or `/segment/`, and a session length outside 3600 to 43200 seconds are also refused. The apply script for a guarded type refuses to run (#2183).
+**iam_role resources are still refused in this release (#2176, #2184, #2183).** Every iam_role resource is refused at parse time, so no iam_role config is accepted yet. The apply script for a guarded type refuses to generate (#2183).
 
 **cb_buildspec content is part of the desired-state hash (#2177).** When `cb_buildspec` names a file, the file's content is hashed, so editing the buildspec changes the planned state of the resource. Resources without `cb_buildspec` keep their hash.
 
@@ -38,21 +38,17 @@ Patch release after v1.35.0. v1.35.0 was tagged, but it was never published to c
 
 **Dev and test builds unwind on panic (#2143, #2159).** The dev profile no longer sets `panic = "abort"`. A panic in the forjar binary still stops the process: its panic hook prints the default message and then aborts. Release builds are unchanged. Local dev and test builds also use incremental compilation (#2159).
 
-Library code that the CLI does not call yet, so no user-visible change: the gate proof pipeline (#2090) and the comply C3 allowlist (#2059).
-
-Tests, CI and documentation, with no change to behaviour.
-
 ### Fixed
-- Gate runs build on Apple targets (#2063). When the supplementary groups cannot be read there, `gate run` refuses to execute a file that the caller does not own and whose group is not the caller's primary group, unless the group and other classes both grant execute.
+- Gate runs build on Apple targets (#2063). For a non-root caller there, when supplementary groups cannot be read, `gate run` is stricter about files that are neither owned by the caller nor in the caller's effective group: it runs them only when the group and other classes both grant execute.
 - Release: the musl toolchain step uses an installed `musl-gcc` when present, and installs `musl-tools` only where sudo works (#2093). On the `x86_64` musl leg, the job fails with a clear message when `musl-gcc` is missing.
 
-**forjar mcp exits when its client closes stdin (#2209).** A test requires the server to exit with status 0 within 10 seconds of end of input.
+**forjar mcp exits with status 0 when its client closes stdin (#2209).**
 
-**The disk-budget reaper fails closed on unmeasured figures (#2070, #2077, #2082, #2101).** A `df` figure that is not a plain integer is NOT MEASURED, and the pass never counts it as target met. In execute mode, which the systemd unit sets with `FORJAR_BUDGET_EXECUTE=1`, that pass ends with exit 1 and its status record writes null for the unmeasured figure. A dry run exits 0 and writes no status record. The state query reports `disk_budget_tier=unmeasured` instead of ok. Walks are clamped to what is left of the pass deadline (#2070).
+**The disk-budget reaper fails closed on unmeasured figures (#2070, #2077, #2082, #2101).** A `df` figure that is not a plain integer is NOT MEASURED, and the pass does not count the budget as met. In execute mode (`FORJAR_BUDGET_EXECUTE=1`, set by the systemd unit), an unmeasured figure ends the pass with exit 1, and its status record writes null for that figure. A dry run exits 0 and writes no status record. The state query reports `disk_budget_tier=unmeasured` when its Use% or Available figure is not a number. Walks are clamped to what is left of the pass deadline (#2070).
 
-**Disk-budget timeouts and clock failures no longer remove the bound (#2075).** A `FORJAR_BUDGET_FIND_TIMEOUT` of 0, with a leading zero, or with ten or more digits falls back to 120 seconds. The pass deadline is measured on the system uptime clock (`/proc/uptime`), so a wall-clock change does not move it. It defaults to 1500 seconds, and `FORJAR_BUDGET_PASS_SECS` overrides it; a value that is not plain digits, has a leading zero, or has ten or more digits falls back to 1500. A value of `0` is accepted and sets the deadline to the start of the pass, so no walk starts. A clock reading that is not plain digits, or has ten or more digits, ends the pass as NOT MEASURED before any walk or delete, with exit 1 in dry runs too.
+**Disk-budget timeouts and clock failures no longer remove the bound (#2075).** An invalid `FORJAR_BUDGET_FIND_TIMEOUT` falls back to 120 seconds. The pass deadline runs on the system uptime clock, so a wall-clock change does not move it. It defaults to 1500 seconds; `FORJAR_BUDGET_PASS_SECS` overrides it, and `0` ends the pass at once. An unreadable clock stops the pass as NOT MEASURED before any walk or delete, with exit 1 in dry runs too.
 
-**A release build leg with no archive fails the release (#2098).** The build upload fails when a leg produces no file, and the checksums job requires an archive for every build target, so a partial asset set is not published.
+**A release build leg with no archive fails the release (#2098).** The build upload fails when a leg produces no file, and the checksums job fails unless there is one archive for every build target.
 
 **`forjar prove` keeps a leading `..` on relative paths (#2194).** `../x` and `x` no longer normalise to the same path.
 
