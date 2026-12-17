@@ -15,7 +15,10 @@ fn script() -> String {
 
 /// Run the gate's own parity program against a stand-in binary whose `mcp` arm is `mcp`.
 fn parity(mcp: &str) -> String {
-    let script = script();
+    parity_of(&script(), mcp)
+}
+
+fn parity_of(script: &str, mcp: &str) -> String {
     let (_, rest) = script
         .split_once("python3 - \"$BIN\" \"$FIXTURE\" <<'PY'\n")
         .expect("parity heredoc");
@@ -58,8 +61,19 @@ fn a_server_that_exits_without_the_reply_still_disagrees() {
     assert!(parity(&mcp).starts_with("DISAGREE"));
 }
 
+/// The case above must be able to fail: with the EOF flush removed (the reader
+/// this replaced), the unterminated reply stays in the buffer.
 #[test]
-fn both_readers_parse_what_is_left_at_eof() {
-    let line = "*lines, pending = (pending + chunk).split(b\"\\n\") if chunk else (pending, b\"\")";
-    assert_eq!(script().matches(line).count(), 2);
+fn a_reader_without_the_eof_flush_loses_the_unterminated_reply() {
+    let flush =
+        "*lines, pending = (pending + chunk).split(b\"\\n\") if chunk else (pending, b\"\")";
+    let script = script();
+    assert_eq!(
+        script.matches(flush).count(),
+        2,
+        "both readers flush at EOF"
+    );
+    let dropping = script.replace(flush, "*lines, pending = (pending + chunk).split(b\"\\n\")");
+    let mcp = format!("printf '%s\\n%s' '{INIT}' '{REPLY}'");
+    assert!(parity_of(&dropping, &mcp).starts_with("DISAGREE"));
 }
