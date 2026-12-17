@@ -232,3 +232,68 @@ mod describe_tests {
         );
     }
 }
+
+#[cfg(test)]
+mod parse_tests {
+    use super::*;
+
+    fn full() -> LockInfo {
+        LockInfo {
+            id: "9f2c-id".into(),
+            host: "box1".into(),
+            boot_id: "boot-7".into(),
+            pid: 4242,
+            starttime: "123456".into(),
+            command: "forjar apply -f site.yaml".into(),
+            started_at: "2026-12-17T08:00:00Z".into(),
+        }
+    }
+
+    #[test]
+    fn parse_round_trips_every_rendered_field() {
+        let info = full();
+        assert_eq!(LockInfo::parse(&info.render()), info);
+    }
+
+    #[test]
+    fn parse_legacy_pid_and_started_at_leave_other_fields_empty() {
+        let want = LockInfo {
+            pid: 42,
+            started_at: "2026-12-01T00:00:00Z".into(),
+            ..Default::default()
+        };
+        assert_eq!(
+            LockInfo::parse("pid: 42\nstarted_at: 2026-12-01T00:00:00Z\n"),
+            want
+        );
+    }
+
+    #[test]
+    fn parse_unparseable_pid_is_zero() {
+        assert_eq!(LockInfo::parse("pid: 42\npid: not-a-number\n").pid, 0);
+    }
+
+    #[test]
+    fn parse_skips_lines_without_a_colon() {
+        let got = LockInfo::parse("id: abc\njunk line\nhost: box1\n");
+        assert_eq!(
+            got,
+            LockInfo {
+                id: "abc".into(),
+                host: "box1".into(),
+                ..Default::default()
+            }
+        );
+    }
+
+    #[test]
+    fn parse_keeps_colons_inside_the_value() {
+        let got = LockInfo::parse("command: forjar apply -f a: b\n");
+        assert_eq!(got.command, "forjar apply -f a: b");
+    }
+
+    #[test]
+    fn parse_trims_spaces_around_key_and_value() {
+        assert_eq!(LockInfo::parse("  id  :   abc  \n").id, "abc");
+    }
+}
