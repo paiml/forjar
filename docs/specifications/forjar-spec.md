@@ -3239,8 +3239,8 @@ clap = { version = "4", features = ["derive"] }
 indexmap = { version = "2.7", features = ["serde"] }
 base64 = "0.22.1"
 bashrs = "6.64.0"                   # Shell script validation + purification (FJ-036)
-pforge-runtime = "0.1.4"            # MCP server runtime (FJ-063)
-pforge-config = "0.1.4"             # MCP configuration types (FJ-063)
+pforge-runtime = "0.2.2"            # MCP server runtime (FJ-063)
+# pforge-config 0.2.2 (MCP configuration types, FJ-063) arrives through pforge-runtime; not a direct dependency
 tokio = { version = "1.35", features = ["rt-multi-thread", "macros"] }  # Async runtime for MCP
 async-trait = "0.1"                 # Async trait support for MCP handlers
 schemars = { version = "0.8", features = ["derive"] }  # JSON schema for MCP tool inputs

@@ -21,7 +21,7 @@ ignore = [
     # #714: unsafe-libyaml 0.2.11 has no patched release; forjar cannot drop it alone (bashrs + pforge are external).
     # tests/falsification_714_unsafe_libyaml_ignore_is_bounded.rs fails if this line outlives the crate in Cargo.lock,
     # if a fifth crate starts pulling it, or if .cargo/audit.toml falls out of sync.
-    { id = "RUSTSEC-2024-0449", reason = "unsafe-libyaml: unmaintained, no fix; via serde_yaml_ng (forjar; bashrs 7.4.1 build-dep) and serde_yaml (forjar-contracts; pforge-config 0.1.4, default cli feature). Delete after bashrs#452 ships, pforge drops serde_yaml and forjar swaps its YAML crate (#714)" },
+    { id = "RUSTSEC-2024-0449", reason = "unsafe-libyaml: unmaintained, no fix; via serde_yaml_ng (forjar; bashrs 7.4.1 build-dep) and serde_yaml (forjar-contracts; pforge-config 0.2.2 via pforge-runtime, default cli feature). Delete after bashrs#452 ships, pforge drops serde_yaml and forjar swaps its YAML crate (#714)" },
     { id = "RUSTSEC-2026-0391", reason = "zstd 0.13.3/zstd-safe 7.2.4 reach forjar only via bashrs 7.4.2 -> batuta-common 0.1.0 (forjar's own zstd is 0.14.3); audited 2026-10-30, removed when bashrs#466/#468 ships and forjar bumps bashrs" },
     { id = "RUSTSEC-2026-0395", reason = "zstd 0.13.3/zstd-safe 7.2.4 reach forjar only via bashrs 7.4.2 -> batuta-common 0.1.0 (forjar's own zstd is 0.14.3); audited 2026-10-30, removed when bashrs#466/#468 ships and forjar bumps bashrs" },
     { id = "RUSTSEC-2026-0396", reason = "zstd 0.13.3/zstd-safe 7.2.4 reach forjar only via bashrs 7.4.2 -> batuta-common 0.1.0 (forjar's own zstd is 0.14.3); audited 2026-10-30, removed when bashrs#466/#468 ships and forjar bumps bashrs" },
