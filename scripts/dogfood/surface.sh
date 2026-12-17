@@ -58,7 +58,7 @@ trap 'rm -f "$derived"' EXIT
 # munging: an MCP handshake is two framed requests on one stdin, and the HTTP
 # arm has to own a child process and kill it on every exit path.
 python3 - "$BIN" "$derived" <<'PY'
-import json, os, socket, subprocess, sys, threading, time, urllib.error, urllib.request
+import json, os, selectors, socket, subprocess, sys, time, urllib.error, urllib.request
 
 BIN, OUT = sys.argv[1], sys.argv[2]
 rows = []
@@ -84,24 +84,32 @@ def mcp_request(binary, request, want_id, timeout=60):
     proc = subprocess.Popen([binary, "mcp"], stdin=subprocess.PIPE,
                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                             text=True, bufsize=1)
-    # Do not select() on proc.stdout: two replies can arrive in one read, and the
-    # second then sits in Python's buffer while the descriptor never turns
-    # readable. Read line by line; the timer's kill ends the loop on a hang.
-    watchdog = threading.Timer(timeout, proc.kill)
-    watchdog.start()
     try:
         proc.stdin.write(json.dumps(init) + "\n" + json.dumps(request) + "\n")
         proc.stdin.flush()
-        for line in proc.stdout:
-            try:
-                msg = json.loads(line)
-            except ValueError:
+        sel = selectors.DefaultSelector()
+        sel.register(proc.stdout, selectors.EVENT_READ)
+        deadline = time.time() + timeout
+        # Read the descriptor, not proc.stdout.readline(): two replies in one
+        # read would leave the second in Python's buffer, where select() cannot
+        # see it.
+        pending = b""
+        while time.time() < deadline:
+            if not sel.select(timeout=max(0.0, deadline - time.time())):
                 continue
-            if msg.get("id") == want_id:
-                return msg
-        raise RuntimeError(f"`{binary} mcp` closed stdout or did not answer id={want_id} within {timeout}s")
+            chunk = os.read(proc.stdout.fileno(), 65536)
+            if not chunk:
+                raise RuntimeError(f"`{binary} mcp` closed stdout before answering id={want_id}")
+            *lines, pending = (pending + chunk).split(b"\n")
+            for line in lines:
+                try:
+                    msg = json.loads(line)
+                except ValueError:
+                    continue
+                if msg.get("id") == want_id:
+                    return msg
+        raise RuntimeError(f"`{binary} mcp` did not answer id={want_id} within {timeout}s")
     finally:
-        watchdog.cancel()
         proc.kill()
         proc.wait(timeout=30)
 
@@ -278,12 +286,12 @@ if [ ! -f "$FIXTURE" ]; then
 fi
 parity="$(
   python3 - "$BIN" "$FIXTURE" <<'PY'
-import json, subprocess, sys, threading
+import json, os, selectors, subprocess, sys, time
 BIN, FIXTURE = sys.argv[1], sys.argv[2]
 
 
 def mcp_call(binary, name, arguments, timeout=60):
-    """`tools/call` over stdio; the server is killed once the reply is read."""
+    """`tools/call` over stdio. `forjar mcp` never exits on EOF — kill it."""
     init = {"jsonrpc": "2.0", "id": 1, "method": "initialize",
             "params": {"protocolVersion": "2024-11-05", "capabilities": {},
                        "clientInfo": {"name": "forjar-dogfood", "version": "1"}}}
@@ -292,27 +300,35 @@ def mcp_call(binary, name, arguments, timeout=60):
     proc = subprocess.Popen([binary, "mcp"], stdin=subprocess.PIPE,
                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                             text=True, bufsize=1)
-    # Same reader as the MCP arm above: no select() on a buffered pipe.
-    watchdog = threading.Timer(timeout, proc.kill)
-    watchdog.start()
     try:
         proc.stdin.write(json.dumps(init) + "\n" + json.dumps(call) + "\n")
         proc.stdin.flush()
-        for line in proc.stdout:
-            try:
-                msg = json.loads(line)
-            except ValueError:
+        sel = selectors.DefaultSelector()
+        sel.register(proc.stdout, selectors.EVENT_READ)
+        deadline = time.time() + timeout
+        # Same reader as the MCP arm above: split lines from the descriptor.
+        pending = b""
+        while time.time() < deadline:
+            if not sel.select(timeout=max(0.0, deadline - time.time())):
                 continue
-            if msg.get("id") == 2:
-                # The verdict is the tool's own payload, which MCP wraps as a
-                # TEXT BLOCK. Comparing `json.dumps(msg)` instead compares the
-                # escaped form (`\"valid\":true`) and never matches, which
-                # reads as "MCP disagrees" about a reply that agrees.
-                blocks = msg.get("result", {}).get("content", [])
-                return "".join(b.get("text", "") for b in blocks)
+            chunk = os.read(proc.stdout.fileno(), 65536)
+            if not chunk:
+                return None
+            *lines, pending = (pending + chunk).split(b"\n")
+            for line in lines:
+                try:
+                    msg = json.loads(line)
+                except ValueError:
+                    continue
+                if msg.get("id") == 2:
+                    # The verdict is the tool's own payload, which MCP wraps as
+                    # a TEXT BLOCK. Comparing `json.dumps(msg)` instead compares
+                    # the escaped form (`\"valid\":true`) and never matches,
+                    # which reads as "MCP disagrees" about a reply that agrees.
+                    blocks = msg.get("result", {}).get("content", [])
+                    return "".join(b.get("text", "") for b in blocks)
         return None
     finally:
-        watchdog.cancel()
         proc.kill()
         proc.wait(timeout=30)
 
