@@ -9,9 +9,9 @@
 //! checked like every other runner.
 //!
 //! Fails closed. A reusable-workflow call (`uses:`) is refused. A `runs-on`
-//! expression is allowed only as exactly `${{ matrix.runner }}`, and then each
-//! matrix `include` entry must carry a `runner` label list. Checked on parsed
-//! YAML, never on lines.
+//! expression is allowed only as exactly `${{ matrix.runner }}`, and then the
+//! matrix may hold only `include` and `exclude`, and each `include` entry must
+//! carry a `runner` label list. Checked on parsed YAML, never on lines.
 
 use std::fs;
 use std::path::Path;
@@ -94,17 +94,37 @@ fn audit_job(at: &str, job: &serde_yaml_ng::Value, a: &mut Audit) {
     }
 }
 
-/// A job whose runs-on is `${{ matrix.runner }}`: each include entry names its seat.
+/// A job whose runs-on is `${{ matrix.runner }}`. Its matrix must be a mapping
+/// whose only keys are `include` (required) and `exclude`, so that every leg
+/// comes from an include entry that names its own seat. Any other axis, or a
+/// matrix given as an expression, could generate legs this audit never reads.
 fn audit_matrix(at: &str, job: &serde_yaml_ng::Value, a: &mut Audit) {
-    let Some(legs) = job
-        .get("strategy")
-        .and_then(|s| s.get("matrix"))
-        .and_then(|m| m.get("include"))
-        .and_then(|i| i.as_sequence())
-    else {
+    let Some(matrix) = job.get("strategy").and_then(|s| s.get("matrix")) else {
         a.problems.push(format!(
-            "{at} runs on `{MATRIX_RUNNER}` but has no matrix.include"
+            "{at} runs on `{MATRIX_RUNNER}` but has no strategy.matrix"
         ));
+        return;
+    };
+    let Some(map) = matrix.as_mapping() else {
+        a.problems.push(format!(
+            "{at} strategy.matrix must be a mapping, not {matrix:?}"
+        ));
+        return;
+    };
+    for key in map.keys() {
+        if !matches!(key.as_str(), Some("include" | "exclude")) {
+            a.problems.push(format!(
+                "{at} strategy.matrix has key {key:?}; only include and exclude are allowed"
+            ));
+        }
+    }
+    let Some(legs) = matrix
+        .get("include")
+        .and_then(|i| i.as_sequence())
+        .filter(|s| !s.is_empty())
+    else {
+        a.problems
+            .push(format!("{at} strategy.matrix.include is missing or empty"));
         return;
     };
     for leg in legs {
