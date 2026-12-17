@@ -29,7 +29,7 @@
 //! deliberately NOT restored — see the last-but-one test below and the header
 //! of `src/mcp/adapter.rs`. Under
 //! MCP 2025-06-18, which this server negotiates, publishing one obligates
-//! `structuredContent`, and pmcp 1.20 sends that only for widget tools. Measured
+//! `structuredContent`, and pmcp sends that only for widget tools (measured on 1.20 and again on 2.27). Measured
 //! against the official `@modelcontextprotocol/sdk` 1.30.0 client: with the
 //! schema published, EVERY `tools/call` came back
 //! `-32600 Tool forjar_validate has an output schema but did not return
@@ -173,7 +173,7 @@ fn the_wire_and_the_schema_agree_per_tool() {
 /// server negotiates, measured — says a server providing one MUST return
 /// structured results conforming to it, and the official
 /// `@modelcontextprotocol/sdk` client caches the schema at `listTools()` and
-/// enforces exactly that on every call. pmcp 1.20 attaches `structuredContent`
+/// enforces exactly that on every call. pmcp (1.20 and 2.27, measured) attaches `structuredContent`
 /// only via `with_widget_enrichment`, i.e. only for tools carrying ChatGPT
 /// widget `_meta`, so nothing a `ToolHandler` returns can reach it.
 ///

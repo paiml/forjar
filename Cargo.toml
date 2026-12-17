@@ -2,7 +2,7 @@
 name = "forjar"
 version = "1.35.1"
 edition.workspace = true
-rust-version = "1.89.0"
+rust-version = "1.91.0"
 authors = ["Pragmatic AI Labs"]
 description = "Rust-native Infrastructure as Code — bare-metal first, BLAKE3 state, provenance tracing"
 license.workspace = true
@@ -93,15 +93,17 @@ forjar-contracts-macros = { path = "crates/forjar-contracts-macros", version = "
 base64 = "0.22.1"
 bashrs = "7.4.2"
 pforge-runtime = { version = "0.1.4", optional = true }
-# pmcp is the MCP protocol crate pforge-runtime itself speaks (it declares
-# `pmcp = "1.8", default-features = false`; the lock resolves 1.20.0), so this
-# adds no crate to the tree. forjar names it directly because pforge's own
+# forjar serves MCP with pmcp 2.x, and names it directly because pforge's own
 # tool adapter builds `ToolInfo::new(..)`, which hard-sets `annotations: None`
 # and `output_schema: None` — so `forjar mcp --schema` published
 # `readOnlyHint` while a connected agent received nothing (paiml/forjar#375).
 # forjar therefore owns the pmcp server construction and leaves DISPATCH with
 # pforge's `HandlerRegistry`, which carries no pmcp type across the boundary.
-pmcp = { version = "1.20", default-features = false, optional = true }
+# pforge-runtime itself still declares `pmcp = "1.8"`, so the lock holds two
+# pmcp versions (1.x for pforge's registry, 2.x for the server forjar runs).
+# pmcp 2.27 declares rust-version 1.91.0, which is why forjar's MSRV is 1.91.0.
+# No pmcp feature is enabled: no HTTP transport, no auth provider, no sessions.
+pmcp = { version = "2.27", default-features = false, optional = true }
 tokio = { version = "1.35", features = ["rt-multi-thread", "macros"], optional = true }
 async-trait = { version = "0.1", optional = true }
 schemars = { version = "0.8", features = ["derive"], optional = true }
