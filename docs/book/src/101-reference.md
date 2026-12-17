@@ -36,9 +36,9 @@ cargo tree --locked -e normal,build -i cmake
 ```
 
 Every package that directly build-depends on `cc` or `cmake` in that output was
-checked by reading its build script or manifest. `cmake` is a normal dependency
-of `cc`, not a build-dependency, so it is not in the table. Its build-dependent
-is `aws-lc-sys`.
+checked by reading its build script or manifest. `cmake` depends on `cc` as a
+normal dependency, and its only build-dependent is `aws-lc-sys`, which is in the
+table.
 
 | crate | pulled in by | compiles C or assembly | what is compiled |
 |---|---|---|---|
