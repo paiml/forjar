@@ -93,7 +93,7 @@ pub fn build_registry() -> HandlerRegistry {
 /// `(v.input_schema)()`.
 ///
 /// `(v.output_schema)()` is NOT handed over: an `outputSchema` on the wire
-/// promises `structuredContent` that pmcp 1.20 only sends for widget tools, and
+/// promises `structuredContent` that pmcp (1.20 and 2.27, measured) only sends for widget tools, and
 /// the official MCP client rejects every call to a tool that promises it and
 /// does not deliver. `--schema` still publishes it, where it documents rather
 /// than promises. See the header of [`super::adapter`].

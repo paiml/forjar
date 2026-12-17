@@ -171,7 +171,7 @@ impl ToolchainPins {
                 LambdaArch::X86_64.target_triple().into(),
                 LambdaArch::Arm64.target_triple().into(),
             ],
-            rust_msrv: "1.89.0".into(),
+            rust_msrv: "1.91.0".into(),
             rust_channel: "1.93.0".into(),
             zig_version: "0.13.0".into(),
             cargo_zigbuild_version: "0.19.8".into(),

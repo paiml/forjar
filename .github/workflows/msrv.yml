@@ -40,18 +40,18 @@ jobs:
       #         (directory override for '/home/noah/data/actions-runner-2/...')
       # RUSTUP_TOOLCHAIN outranks a directory override AND ends with the job.
       # Keep it equal to `rust-version` in Cargo.toml; a test asserts they agree.
-      RUSTUP_TOOLCHAIN: 1.89.0
+      RUSTUP_TOOLCHAIN: 1.91.0
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
 
       - name: Install MSRV toolchain
-        # rust: 1.89.0 (bumped from 1.88 — aprender-contracts 0.30 requires 1.89)
+        # rust: 1.91.0 (bumped from 1.89.0: pmcp 2.27 declares rust-version 1.91.0)
         run: |
           # Clear any override a previous run of this job left in this
           # workspace, so the runner stops poisoning jobs that come after it.
           # Exits 0 when there is none (measured).
           rustup override unset
-          rustup toolchain install 1.89.0 --profile minimal
+          rustup toolchain install 1.91.0 --profile minimal
           rustc --version
 
       - name: Cache cargo

@@ -127,7 +127,7 @@ impl Drop for McpServer {
     fn drop(&mut self) {
         // Close stdin first: a well-behaved stdio server exits on EOF, which is
         // the lifecycle property worth having. Kill only if it does not.
-        // (It does not — see the closing note in `e2e_mcp_stdio_t`.)
+        // (pmcp 2.27 does; `e2e_mcp_stdio_t` asserts it. Kill covers a hung server.)
         let _ = self.child.kill();
         let _ = self.child.wait();
     }

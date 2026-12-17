@@ -29,7 +29,8 @@
 //! It looks free and it is not. MCP 2025-06-18 — the revision this server
 //! negotiates, measured — makes an output schema a PROMISE: *"If an output
 //! schema is provided: Servers MUST provide structured results that conform to
-//! this output schema."* pmcp 1.20 cannot keep it. Its `handle_call_tool` builds
+//! this output schema."* This server cannot keep it: measured on pmcp 1.20 and
+//! unchanged on 2.27, `handle_call_tool` builds
 //! `CallToolResult::new(vec![Content::Text { .. }])` and attaches
 //! `structuredContent` only through `with_widget_enrichment`, which fires solely
 //! for tools carrying ChatGPT widget `_meta`. Nothing a `ToolHandler` returns
@@ -126,7 +127,7 @@ impl pmcp::server::ToolHandler for VerbToolAdapter {
     /// `new()` plus field assignment rather than a struct literal.
     ///
     /// `output_schema` is deliberately left `None` — see the module header: it
-    /// is a promise pmcp 1.20 cannot keep, and the official client rejects every
+    /// is a promise this server does not keep, and the official client rejects every
     /// call to a tool that makes it and does not.
     fn metadata(&self) -> Option<ToolInfo> {
         let mut info = ToolInfo::new(
@@ -167,7 +168,7 @@ mod tests {
     }
 
     /// An `outputSchema` obligates `structuredContent` under MCP 2025-06-18, and
-    /// pmcp 1.20 never sends it for a non-widget tool. Publishing one made the
+    /// this server sends it for no tool (measured on pmcp 1.20 and again on 2.27). Publishing one made the
     /// official TypeScript client reject EVERY call with
     /// "has an output schema but did not return structured content" — so the
     /// field stays absent until the runtime can fill the promise.
@@ -180,7 +181,7 @@ mod tests {
         assert!(
             v.get("outputSchema").is_none_or(serde_json::Value::is_null),
             "an outputSchema on the wire promises structuredContent that pmcp \
-             1.20 does not send, and the official client refuses the call: {v}"
+             2.27 does not send, and the official client refuses the call: {v}"
         );
     }
 

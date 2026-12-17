@@ -140,21 +140,51 @@ fn an_unadvertised_tool_is_refused() {
     );
 }
 
-// ── NOT COVERED, named rather than implied ──────────────────────────────────
-//
-// LIFECYCLE: that the server exits when stdin closes.
-//
-// It does not. Written as a test first, and it FAILED: the process is still
-// alive 10s after EOF, so every disconnected stdio client leaks a server. That
-// is real and is filed as paiml/pforge#18 with the reproduction.
-//
-// It is not asserted here because forjar cannot fix it. `serve()` delegates to
-// `pforge_runtime::McpServer::run()`, which delegates to pmcp's `run_stdio()` —
-// two layers upstream, in crates forjar consumes as published versions. Gating
-// forjar's release on a pmcp fix -> pforge release -> forjar bump chain would
-// make a gate that cannot pass, and an unpassable gate trains people to bypass
-// the whole protocol.
-//
-// Re-arm this the moment pforge#18 lands, by restoring the test that found it:
-// spawn the binary, write one `initialize`, drop stdin, poll `try_wait` for 10s,
-// and require exit 0.
+/// LIFECYCLE: the server exits when its stdin closes.
+///
+/// Under the pmcp 1.20 transport this failed: the process was still alive 10s
+/// after EOF, so every disconnected stdio client leaked a server
+/// (paiml/pforge#18). pmcp 2.27's `run_stdio()` returns on EOF, so the test that
+/// found it is back: spawn the binary, send one `initialize`, drop stdin, poll
+/// `try_wait` for 10s, and require exit 0.
+#[test]
+fn the_server_exits_when_stdin_closes() {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+    use std::time::{Duration, Instant};
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_forjar"))
+        .arg("mcp")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("failed to spawn the release binary — `forjar mcp` is advertised in --help");
+    let mut stdin = child.stdin.take().expect("stdin");
+    writeln!(
+        stdin,
+        r#"{{"jsonrpc":"2.0","id":1,"method":"initialize","params":{{"protocolVersion":"2025-06-18","capabilities":{{}},"clientInfo":{{"name":"e2e","version":"0"}}}}}}"#
+    )
+    .expect("write initialize");
+    drop(stdin);
+
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let status = loop {
+        if let Some(s) = child.try_wait().expect("try_wait") {
+            break Some(s);
+        }
+        if Instant::now() >= deadline {
+            break None;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    if status.is_none() {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+    let status = status.expect("the server was still running 10s after stdin closed");
+    assert!(
+        status.success(),
+        "the server exited with {status} after EOF"
+    );
+}

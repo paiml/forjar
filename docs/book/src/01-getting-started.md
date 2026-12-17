@@ -4,7 +4,7 @@
 
 Forjar ships as a single static binary. Pick whichever method suits you.
 
-**From crates.io** (requires Rust 1.89.0+):
+**From crates.io** (requires Rust 1.91.0+):
 
 ```bash
 cargo install forjar
@@ -21,7 +21,7 @@ curl -fsSL https://raw.githubusercontent.com/paiml/forjar/main/install.sh | sh
 cargo binstall forjar
 ```
 
-**From source** (requires Rust 1.89.0+):
+**From source** (requires Rust 1.91.0+):
 
 ```bash
 git clone https://github.com/paiml/forjar.git

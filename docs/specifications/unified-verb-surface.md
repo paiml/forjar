@@ -137,6 +137,6 @@ gate follows automatically.
 
 * The 184 `Pending`/`CliOnly` leaves keep their current behaviour, including their
   `println!` output and their prose-classified errors, until individually migrated.
-* forjar's MCP transport is `pforge_runtime` → `pmcp`, which does not exit on stdin EOF
-  (paiml/pforge#18). FVS does not replace the transport; that is a separate decision with
+* forjar's MCP transport is `pforge_runtime` → `pmcp`. Under pmcp 1.20 it did not exit on stdin EOF
+  (paiml/pforge#18); under pmcp 2.27 it does. FVS does not replace the transport; that is a separate decision with
   its own cost.

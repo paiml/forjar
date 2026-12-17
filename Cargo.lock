@@ -1154,7 +1154,7 @@ dependencies = [
  "nix",
  "openssl",
  "pforge-runtime",
- "pmcp",
+ "pmcp 2.27.0",
  "proptest",
  "regex",
  "rusqlite",
@@ -2471,7 +2471,7 @@ dependencies = [
  "async-trait",
  "dashmap",
  "pforge-config",
- "pmcp",
+ "pmcp 1.20.0",
  "rand 0.8.8",
  "regex",
  "reqwest 0.12.28",
@@ -2631,10 +2631,52 @@ dependencies = [
 ]
 
 [[package]]
-name = "pmcp-widget-utils"
-version = "0.1.0"
+name = "pmcp"
+version = "2.27.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "634bc0497b4b363d182f278e4a51cf8666a4427f9c2dd7f9dcabee53b4455b7c"
+checksum = "fa03d96cd8414cfff1844ac1ff8b307bd8c30194fd13800be4ce8084edb421f3"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "base64 0.23.1",
+ "chrono",
+ "dashmap",
+ "futures",
+ "futures-channel",
+ "futures-locks",
+ "getrandom 0.4.3",
+ "glob",
+ "http",
+ "http-body-util",
+ "indexmap",
+ "js-sys",
+ "parking_lot",
+ "pmcp-widget-utils",
+ "regex",
+ "serde",
+ "serde_json",
+ "sha2 0.11.0",
+ "smallvec",
+ "thiserror 2.0.20",
+ "tokio",
+ "tokio-stream",
+ "tokio-util",
+ "toml 1.1.5+spec-1.1.0",
+ "tracing",
+ "url",
+ "urlencoding",
+ "uuid",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
+ "web-time",
+]
+
+[[package]]
+name = "pmcp-widget-utils"
+version = "0.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d315a69c9e2b00ba4be58a04ce88fff377f877e7172703cc464ab22dd310b064"
 
 [[package]]
 name = "poly1305"
