@@ -361,4 +361,43 @@ mod tests {
         assert_eq!(s.minutes, [1u8, 11, 21].into_iter().collect());
         assert!(parse_cron("1-30/0 * * * *").is_err());
     }
+
+    #[test]
+    fn matches_rejects_wrong_hour() {
+        let s = parse_cron("30 12 15 6 3").unwrap();
+        let t = CronTime {
+            minute: 30,
+            hour: 13,
+            day: 15,
+            month: 6,
+            weekday: 3,
+        };
+        assert!(!matches(&s, &t));
+    }
+
+    #[test]
+    fn matches_rejects_wrong_day_of_month() {
+        let s = parse_cron("30 12 15 6 3").unwrap();
+        let t = CronTime {
+            minute: 30,
+            hour: 12,
+            day: 16,
+            month: 6,
+            weekday: 3,
+        };
+        assert!(!matches(&s, &t));
+    }
+
+    #[test]
+    fn matches_rejects_wrong_month() {
+        let s = parse_cron("30 12 15 6 3").unwrap();
+        let t = CronTime {
+            minute: 30,
+            hour: 12,
+            day: 15,
+            month: 7,
+            weekday: 3,
+        };
+        assert!(!matches(&s, &t));
+    }
 }
