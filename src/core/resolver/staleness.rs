@@ -91,3 +91,7 @@ fn parse_iso8601_epoch(s: &str) -> Option<u64> {
 fn is_leap(y: i64) -> bool {
     (y % 4 == 0 && y % 100 != 0) || y % 400 == 0
 }
+
+#[cfg(test)]
+#[path = "tests_staleness_epoch.rs"]
+mod staleness_epoch_tests;
