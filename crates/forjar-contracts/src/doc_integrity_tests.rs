@@ -393,3 +393,28 @@ fn validate_document_missing_file() {
     let violations = validate_document(path);
     assert!(violations.iter().any(|v| v.rule == "io-error"));
 }
+
+// =========================================================================
+// Heading recognition: ATX headings stop at six hashes and need a space
+// =========================================================================
+#[test]
+fn heading_with_seven_hashes_is_not_a_heading() {
+    let md = "# Title\n####### seven\n";
+    let violations = validate_heading_hierarchy(md);
+    assert!(
+        violations.is_empty(),
+        "seven hashes must be ignored: {:?}",
+        violations
+    );
+}
+
+#[test]
+fn hash_without_space_is_not_a_heading() {
+    let md = "# Title\n#tag\n";
+    let violations = validate_heading_hierarchy(md);
+    assert!(
+        violations.is_empty(),
+        "#tag must not count as an H1: {:?}",
+        violations
+    );
+}
