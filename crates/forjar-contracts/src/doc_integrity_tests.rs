@@ -418,3 +418,27 @@ fn hash_without_space_is_not_a_heading() {
         violations
     );
 }
+
+// =========================================================================
+// Table column count: outer pipes are optional, blank rows count as zero
+// =========================================================================
+#[test]
+fn count_table_columns_counts_cells_with_and_without_outer_pipes() {
+    assert_eq!(count_table_columns("| A | B |"), 2);
+    assert_eq!(count_table_columns("A | B"), 2);
+    assert_eq!(count_table_columns("| A | B"), 2);
+    assert_eq!(count_table_columns("  | A | B |   "), 2);
+}
+
+#[test]
+fn count_table_columns_blank_row_is_zero() {
+    assert_eq!(count_table_columns("||"), 0);
+    assert_eq!(count_table_columns("|   |"), 0);
+    assert_eq!(count_table_columns(""), 0);
+}
+
+#[test]
+fn count_table_columns_keeps_empty_cells() {
+    assert_eq!(count_table_columns("| | B |"), 2);
+    assert_eq!(count_table_columns("|a||b|"), 3);
+}
