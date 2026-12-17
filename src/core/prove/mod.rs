@@ -20,6 +20,8 @@ use std::collections::{BTreeMap, BTreeSet};
 mod checkers;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_dotdot;
 
 pub use checkers::{
     acyclicity, conflict_freedom, dependency_completeness, has_conflict, input_purity,
@@ -155,17 +157,24 @@ pub fn resource_targets(r: &Resource) -> Option<Vec<String>> {
 /// Canonical path normalization for target subsumption (trailing slash, `.` segments).
 #[must_use]
 pub fn normalize_path(p: &str) -> String {
+    let absolute = p.starts_with('/');
     let mut segs: Vec<&str> = Vec::new();
     for seg in p.split('/') {
         match seg {
             "" | "." => {}
-            ".." => {
-                segs.pop();
-            }
+            ".." => match segs.last() {
+                Some(&last) if last != ".." => {
+                    segs.pop();
+                }
+                // Above the root of an absolute path, `..` is dropped.
+                _ if absolute => {}
+                // A relative path keeps the `..` it cannot cancel.
+                _ => segs.push(".."),
+            },
             s => segs.push(s),
         }
     }
-    let lead = if p.starts_with('/') { "/" } else { "" };
+    let lead = if absolute { "/" } else { "" };
     format!("{lead}{}", segs.join("/"))
 }
 
