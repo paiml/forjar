@@ -256,3 +256,40 @@ pub(crate) fn cmd_run(
         ))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_yaml_ng::Value;
+    use std::collections::HashMap;
+
+    /// Parse a YAML scalar the way a config's `params:` block does.
+    fn yaml(s: &str) -> Value {
+        serde_yaml_ng::from_str(s).expect("valid yaml scalar")
+    }
+
+    #[test]
+    fn yaml_scalar_to_string_renders_string_number_bool_and_null() {
+        assert_eq!(yaml_scalar_to_string(&yaml("bob")), "bob");
+        assert_eq!(yaml_scalar_to_string(&yaml("42")), "42");
+        assert_eq!(yaml_scalar_to_string(&yaml("false")), "false");
+        // Null takes the fallback arm: the serialised form, with no trailing newline.
+        assert_eq!(yaml_scalar_to_string(&yaml("null")), "null");
+    }
+
+    #[test]
+    fn dispatch_params_is_sorted_by_key_with_rendered_values() {
+        let mut params: HashMap<String, Value> = HashMap::new();
+        params.insert("zeta".to_string(), yaml("true"));
+        params.insert("alpha".to_string(), yaml("7"));
+        params.insert("mid".to_string(), yaml("owner"));
+        assert_eq!(
+            dispatch_params(&params),
+            vec![
+                ("alpha".to_string(), "7".to_string()),
+                ("mid".to_string(), "owner".to_string()),
+                ("zeta".to_string(), "true".to_string()),
+            ]
+        );
+    }
+}
