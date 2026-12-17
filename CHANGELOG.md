@@ -8,13 +8,53 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 
-## [1.35.1] - 2026-12-12
+## [1.35.1] - 2026-12-17
 
-Patch release for the failed v1.35.0 release run. The v1.35.0 GitHub release stays a draft and its tag is unchanged.
+Patch release after v1.35.0. v1.35.0 was tagged, but it was never published to crates.io and its GitHub release stays a draft. The v1.35.0 tag is unchanged. The behaviour changes since v1.35.0 are listed below; test-only, CI and documentation changes are grouped at the end.
+
+### Added
+
+**forjar gate comply reports rule C1 and C2 for each gate (#2073, #2109).** Text output is `GATE <id> C1 PASS` or `GATE <id> C1 FAIL <reason>`. `--json` prints one row per gate and rule. A gate id and `--all` conflict. Exit 0 means all pass, 1 means a FAIL, and 2 means nothing was evaluated. Rule C2 is reported NOT MEASURED until a generator is named.
+
+**gate verify-proof checks the expected repository, workflow and ref (#2108).** The new `--repository`, `--workflow` and `--ref` flags name the claims a token must carry. With no flags, a token that claims a real repository is refused.
+
+**Policy metric thresholds warn on apply (#2089, #2096).** The policy keys `metrics_max_apply_duration_s` and `metrics_max_drift` are accepted by the parser (#2096). When an apply breaches one, forjar prints a warning to stderr. The apply result and exit code do not change, and an unset key never breaches.
+
+**AwsTarget accepts aws_account, aws_region and adopt_overwrite (#2122).** `aws_account` and `aws_region` are skipped in the hash when unset, so existing resources keep their desired-state hash. `adopt_overwrite` is not part of the identity hash.
+
+### Changed
+
+**Rust 1.91.0 is the minimum: pmcp 2.27 and the MSRV rise (#2209).** `cargo install forjar` needs Rust 1.91 or later; the minimum was 1.89.0. pmcp moves from 1.20 to 2.27, which is a security release, and forjar builds it with no features. No code changes were needed.
+
+**pforge-runtime 0.2.2 removes pmcp 1.20 and moves reqwest to rustls (#2211).** `cargo tree -i pmcp` now shows only pmcp 2.27.0. reqwest is 0.13 with rustls, so the default build no longer links openssl-sys.
+
+**forjar mcp exits when its client closes stdin (#2209).** On pmcp 1.20 the server kept running after the client closed stdin. It now exits; a test requires exit 0 within 10 seconds of end-of-input.
+
+**The cli feature no longer enables direct openssl (#2188).** The `tls` feature still exists, and `vendored-openssl` still builds with it, so the release lanes are unchanged.
+
+**iam_role resources are validated when the config is parsed (#2176, #2184, #2183).** A config is refused if two iam_role resources declare the same role name in one account, if an iam_role's machine is not the control node, if its target is multi-machine, or if it sets `state: absent` or `sudo: true`. A template marker in an IAM field, a path that is not `/` or `/segment/`, and a session length outside 3600 to 43200 seconds are also refused. `forjar apply` still refuses iam_role: the apply script of a guarded type refuses to run.
+
+**cb_buildspec content is part of the desired-state hash (#2177).** When `cb_buildspec` names a file, the file's content is hashed, so editing the buildspec changes the planned state of the resource.
+
+**The action guard reads only SGR colour and OSC escapes (#2018).** An action whose output contains any other escape sequence, a C1 control or a bidi control is refused. Each output line is judged alone.
+
+**Dev builds no longer set panic = "abort" (#2143, #2159).** Dependencies compile once in the dev profile. A debug panic unwinds to the forjar panic hook, which runs the default hook and then aborts, so the process still ends. Release builds are unchanged. Local dev and test builds use incremental compilation (#2159).
+
+Library code that the CLI does not reach yet, so no user-visible change: the find secret-path excludes and walker (#2085, #2111, #2114, #2116, #2117, #2141), the gate contract reader (#2087), the comply C3 allowlist (#2059), the per-commit index check (#2067), the proof verification pipeline (#2090), the gate pin lookup (#2054) and the apply-history `latest()` method (#2107).
+
+Tests, CI and docs, no behaviour change: test-only pull requests, including the falsification consolidation (#2160 to #2170, #2178, #2179, #2182), the release-check parallelism (#2166), CI config and dogfood scripts (#2145, #2171, #2187), and the merge-queue and gate book chapter (#2148).
 
 ### Fixed
 - Release: the Apple-target build fix (#2063).
 - Release: the musl toolchain step uses an installed `musl-gcc` and fails with a clear message when it is missing, instead of trying to install `musl-tools` on runners where sudo is refused.
+
+**The disk-budget reaper fails closed on unmeasured figures (#2070, #2072, #2077, #2082, #2101).** A `df` figure that is not a plain integer deletes nothing, ends the pass with exit 1, and is reported as null in the heartbeat. The state query publishes `disk_budget_tier=unmeasured` instead of reading the disk as ok. Each pass has a wall-clock deadline of 1500 seconds (`FORJAR_BUDGET_PASS_SECS` overrides it), and the finder's git calls run under that deadline.
+
+**A release build leg with no archive fails the release (#2098).** The build upload fails when a leg produces no file, and the checksums job requires one archive for every build target, so a partial asset set is not published.
+
+**forjar prove keeps a leading `..` on relative paths (#2194).** `normalize_path` dropped a leading `..`, so `../x` and `x` got the same key and I3 reported a false HARD collision. They are now distinct.
+
+**apply --plan-file scopes machine locks to the plan (#2154).** A machine excluded by the plan selectors or PlanScope gets no state directory and no lock.
 
 ## [1.35.0] - 2026-12-12
 
