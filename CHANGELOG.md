@@ -10,7 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.35.1] - 2026-12-17
 
-Patch release after v1.35.0. v1.35.0 was tagged but not published to crates.io. Changes since v1.35.0 are listed below by kind.
+Patch release after v1.35.0. v1.35.0 was tagged but not published to crates.io, and its GitHub release is still a draft. Changes since v1.35.0 are listed below by kind.
 
 ### Added
 
@@ -20,31 +20,31 @@ Patch release after v1.35.0. v1.35.0 was tagged but not published to crates.io. 
 
 **Policy metric thresholds warn on apply when `policy.metrics_dir` is set (#2089, #2096).** The keys `metrics_max_apply_duration_s` and `metrics_max_drift` are accepted by the parser (#2096). The warning runs only when `policy.metrics_dir` is set, which is not the default. When it is set and an apply breaches a threshold, forjar prints a warning to stderr. The apply result and exit code do not change, and an unset threshold never breaches.
 
-**Cloud resources accept aws_account, aws_region and adopt_overwrite (#2174).** An unset `aws_account` or `aws_region` is left out of the serialised resource, so resources that do not set them keep their desired-state hash. `adopt_overwrite` does not change the desired-state hash.
+**Cloud resources accept aws_account, aws_region and adopt_overwrite (#2174).** An unset `aws_account` or `aws_region` is left out of the serialised resource, so resources that do not set them keep their desired-state hash. `adopt_overwrite` does not change the desired-state hash. No apply step acts on these keys yet: `aws_account` is checked only by the `iam_role` validator, which refuses every `iam_role`.
+
+**Resources accept a `cb_buildspec` key that names a buildspec file (#2177).** The file's content is part of the desired-state hash, so editing the file changes the planned state of the resource. A relative path is read from the directory forjar runs in. An unreadable file does not fail the plan; the read error is hashed in place of the content. No apply step reads the key yet, and resources without it keep their hash.
 
 ### Changed
 
 **The minimum Rust version is 1.91.0 (#2209).** `rust-version` moves from 1.89.0 to 1.91.0, so `cargo install forjar` needs Rust 1.91 or later.
 
-**pmcp moves to 2.27, and pforge-runtime to 0.2.2 (#2209, #2211).** pmcp moves from 1.20 to 2.27, [a security release](https://github.com/paiml/rust-mcp-sdk/releases/tag/v2.27.0). pforge-runtime 0.2.2 drops pmcp 1.20, so Cargo.lock has a single pmcp entry, 2.27.0.
+**pmcp moves to 2.27, and pforge-runtime to 0.2.2 (#2209, #2211, re-applied in #2218).** pmcp moves from 1.20 to 2.27, [a security release](https://github.com/paiml/rust-mcp-sdk/releases/tag/v2.27.0). pforge-runtime 0.2.2 drops pmcp 1.20, so Cargo.lock has a single pmcp entry, 2.27.0.
 
-**The default cli feature no longer enables the direct openssl dependency (#2188).** The `tls` feature and `vendored-openssl` still enable it.
+**The default build no longer links openssl-sys (#2188, #2211, re-applied in #2218).** The default `cli` feature no longer enables the direct openssl dependency, and with pforge-runtime 0.2.2 the HTTP client uses rustls. The `tls` and `vendored-openssl` features still enable openssl.
+
+**`forjar mcp` now exits when its client closes stdin (#2209).** Under pmcp 1.20 the server kept running after end of input, so each disconnected stdio client left a process behind. It now exits with status 0.
 
 **iam_role resources are still refused in this release (#2176, #2184, #2183).** Every iam_role resource is refused at parse time, so no iam_role config is accepted yet. The apply script for a guarded type refuses to generate (#2183).
 
-**cb_buildspec content is part of the desired-state hash (#2177).** When `cb_buildspec` names a file, the file's content is hashed, so editing the buildspec changes the planned state of the resource. Resources without `cb_buildspec` keep their hash.
+**The action guard reads only SGR colour and OSC escapes (#2018).** The guard refuses action output that prints a gate verdict. A line that contains any other escape sequence, a C1 control character or a bidi control character is also refused. Other control characters and non-ASCII characters are dropped before a line is read, and a line that had anything dropped, including an SGR or OSC escape, is refused if the rest contains `GATE`. A line with nothing dropped is refused if its first word is `GATE`. Each line is judged alone.
 
-**The action guard reads only SGR colour and OSC escapes (#2018).** A line of action output that contains any other escape sequence, a C1 control character or a bidi control character is refused. Each line is judged alone.
-
-**Dev and test builds unwind on panic (#2143, #2159).** The dev profile no longer sets `panic = "abort"`. A panic in the forjar binary still stops the process: its panic hook prints the default message and then aborts. Release builds are unchanged. Local dev and test builds also use incremental compilation (#2159).
+**Dev and test profiles no longer set `panic = "abort"` (#2143, #2159).** They now unwind, but a panic in the forjar binary still stops the process: its panic hook prints the default message and then aborts. Release builds are unchanged. Local dev and test builds also use incremental compilation (#2159).
 
 ### Fixed
 - Gate runs build on Apple targets (#2063). For a non-root caller there, when supplementary groups cannot be read, `gate run` is stricter about files that are neither owned by the caller nor in the caller's effective group: it runs them only when the group and other classes both grant execute.
 - Release: the musl toolchain step uses an installed `musl-gcc` when present, and installs `musl-tools` only where sudo works (#2093). On the `x86_64` musl leg, the job fails with a clear message when `musl-gcc` is missing.
 
-**forjar mcp exits with status 0 when its client closes stdin (#2209).**
-
-**The disk-budget reaper fails closed on unmeasured figures (#2070, #2077, #2082, #2101).** A `df` figure that is not a plain integer is NOT MEASURED, and the pass does not count the budget as met. In execute mode (`FORJAR_BUDGET_EXECUTE=1`, set by the systemd unit), an unmeasured figure ends the pass with exit 1, and its status record writes null for that figure. A dry run exits 0 and writes no status record. The state query reports `disk_budget_tier=unmeasured` when its Use% or Available figure is not a number. Walks are clamped to what is left of the pass deadline (#2070).
+**The disk-budget reaper fails closed on unmeasured figures (#2070, #2077, #2082, #2101).** A `df` figure that is not a plain integer, or a Use% above 100, is NOT MEASURED, and the pass does not count the budget as met. In execute mode (`FORJAR_BUDGET_EXECUTE=1`, set by the systemd unit), an unmeasured figure ends the pass with exit 1, and its status record writes null for that figure. A dry run exits 0 and writes no status record. The state query reports `disk_budget_tier=unmeasured` when Use% is not a whole number from 0 to 100, or Available is not a number (a negative Available counts as 0). Walks are clamped to what is left of the pass deadline (#2070).
 
 **Disk-budget timeouts and clock failures no longer remove the bound (#2075).** An invalid `FORJAR_BUDGET_FIND_TIMEOUT` falls back to 120 seconds. The pass deadline runs on the system uptime clock, so a wall-clock change does not move it. It defaults to 1500 seconds; `FORJAR_BUDGET_PASS_SECS` overrides it, and `0` ends the pass at once. An unreadable clock stops the pass as NOT MEASURED before any walk or delete, with exit 1 in dry runs too.
 
