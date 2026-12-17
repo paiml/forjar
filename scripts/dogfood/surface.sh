@@ -98,9 +98,8 @@ def mcp_request(binary, request, want_id, timeout=60):
             if not sel.select(timeout=max(0.0, deadline - time.time())):
                 continue
             chunk = os.read(proc.stdout.fileno(), 65536)
-            if not chunk:
-                raise RuntimeError(f"`{binary} mcp` closed stdout before answering id={want_id}")
-            *lines, pending = (pending + chunk).split(b"\n")
+            # At EOF the last reply may have no newline: parse what is left.
+            *lines, pending = (pending + chunk).split(b"\n") if chunk else (pending, b"")
             for line in lines:
                 try:
                     msg = json.loads(line)
@@ -108,6 +107,8 @@ def mcp_request(binary, request, want_id, timeout=60):
                     continue
                 if msg.get("id") == want_id:
                     return msg
+            if not chunk:
+                raise RuntimeError(f"`{binary} mcp` closed stdout before answering id={want_id}")
         raise RuntimeError(f"`{binary} mcp` did not answer id={want_id} within {timeout}s")
     finally:
         proc.kill()
@@ -312,9 +313,7 @@ def mcp_call(binary, name, arguments, timeout=60):
             if not sel.select(timeout=max(0.0, deadline - time.time())):
                 continue
             chunk = os.read(proc.stdout.fileno(), 65536)
-            if not chunk:
-                return None
-            *lines, pending = (pending + chunk).split(b"\n")
+            *lines, pending = (pending + chunk).split(b"\n") if chunk else (pending, b"")
             for line in lines:
                 try:
                     msg = json.loads(line)
@@ -327,6 +326,8 @@ def mcp_call(binary, name, arguments, timeout=60):
                     # which reads as "MCP disagrees" about a reply that agrees.
                     blocks = msg.get("result", {}).get("content", [])
                     return "".join(b.get("text", "") for b in blocks)
+            if not chunk:
+                return None
         return None
     finally:
         proc.kill()
