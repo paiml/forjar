@@ -92,17 +92,18 @@ indexmap = { version = "2.7", features = ["serde"] }
 forjar-contracts-macros = { path = "crates/forjar-contracts-macros", version = "=0.31.2" }
 base64 = "0.22.1"
 bashrs = "7.4.2"
-pforge-runtime = { version = "0.1.4", optional = true }
+pforge-runtime = { version = "0.2.2", default-features = false, features = ["http-handlers"], optional = true }
 # forjar serves MCP with pmcp 2.x, and names it directly because pforge's own
 # tool adapter builds `ToolInfo::new(..)`, which hard-sets `annotations: None`
 # and `output_schema: None` — so `forjar mcp --schema` published
 # `readOnlyHint` while a connected agent received nothing (paiml/forjar#375).
 # forjar therefore owns the pmcp server construction and leaves DISPATCH with
 # pforge's `HandlerRegistry`, which carries no pmcp type across the boundary.
-# pforge-runtime itself still declares `pmcp = "1.8"`, so the lock holds two
-# pmcp versions (1.x for pforge's registry, 2.x for the server forjar runs).
+# pforge-runtime and forjar resolve to the same pmcp 2.x, with no pmcp feature
+# enabled: no HTTP transport, no auth provider, no sessions. pforge-runtime's
+# default features would turn on pmcp's `sse` and `websocket`, so only its
+# `http-handlers` default is kept.
 # pmcp 2.27 declares rust-version 1.91.0, which is why forjar's MSRV is 1.91.0.
-# No pmcp feature is enabled: no HTTP transport, no auth provider, no sessions.
 pmcp = { version = "2.27", default-features = false, optional = true }
 tokio = { version = "1.35", features = ["rt-multi-thread", "macros"], optional = true }
 async-trait = { version = "0.1", optional = true }
@@ -216,9 +217,10 @@ cli = [
 ]
 # SQLite-backed state store: src/core/store/{db,query,ingest}.rs.
 db = ["dep:rusqlite"]
-# Direct openssl. This crate has no `openssl::` call site — the dependency
-# exists so `vendored-openssl` can reach openssl-sys through the
-# reqwest -> native-tls chain and vendor it for cross-compiled targets.
+# Direct openssl. This crate has no `openssl::` call site, and reqwest (through
+# pforge-runtime's `http-handlers`) uses rustls, so the default build does not
+# link openssl-sys. The dependency stays so the `vendored-openssl` flag the
+# release lanes pass keeps resolving.
 # Not in `cli` / `default`: default builds do not need direct `dep:openssl`.
 tls = ["dep:openssl"]
 
