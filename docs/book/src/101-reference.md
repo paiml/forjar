@@ -23,21 +23,34 @@ Forjar") was removed because its cells were never measured (#1564).
 
 ## C dependencies
 
-forjar's own code is Rust, but the default dependency tree links C through three
-transitive `-sys` crates:
+forjar's own code is Rust. Five crates in the default dependency tree
+build-depend on `cc` or `cmake`, and each one compiles C or assembly in the
+default build on Linux (x86_64).
 
-| crate | pulled in by | compiles C | feature |
+The list was measured with these two commands, both run on default features for
+Linux:
+
+```
+cargo tree --locked -e normal,build -i cc
+cargo tree --locked -e normal,build -i cmake
+```
+
+Every package that directly build-depends on `cc` or `cmake` in that output was
+checked by reading its build script or manifest. `cmake` is a normal dependency
+of `cc`, not a build-dependency, so it is not in the table. Its build-dependent
+is `aws-lc-sys`.
+
+| crate | pulled in by | compiles C or assembly | what is compiled |
 |---|---|---|---|
-| `aws-lc-sys` | rustls' default crypto provider | yes | `cli` |
-| `libsqlite3-sys` | `rusqlite`, the state/event store | yes | `db`, `cli` |
-| `zstd-sys` | archive handling in `dist`/store | yes | unconditional |
+| `aws-lc-sys` | `aws-lc-rs`, the crypto provider behind `rustls` | yes | bundled aws-lc C and assembly sources |
+| `blake3` | `bashrs`, `copia`, `forjar` | yes, on x86_64 | SSE2, SSE4.1 and AVX2 assembly, and AVX-512 C |
+| `libsqlite3-sys` | `rusqlite` with its `bundled` feature, which forjar's default features turn on | yes | the bundled `sqlite3.c` |
+| `ring` v0.17.14 | `rustls` and `rustls-webpki`; path `forjar -> pforge-runtime 0.2.2 -> reqwest 0.13.4 -> rustls 0.23.46 -> ring` | yes | C and assembly |
+| `zstd-sys` | `zstd` and `zstd-safe`, pulled in by `bashrs`, `batuta-common`, `forjar` and `zip` | yes | bundled zstd C (default features `legacy` and `zdict_builder`) |
 
-`openssl-sys` is not in the default tree. It is linked only when the `tls`
-feature is on (`--features tls`, or `vendored-openssl`, which implies it).
-
-`libc`, `linux-raw-sys` and `inotify-sys` also appear; those are FFI
-declarations rather than bundled C, so they need no C toolchain. `libbz2-rs-sys`
-(bzip2 in pure Rust) is in the tree too and compiles no C.
+`openssl-sys` is not in the default tree:
+`cargo tree --locked -e normal,build -i openssl-sys` exits 101 with no matching
+package.
 
 The README previously claimed "Pure Rust with zero C dependencies" (GH-238).
 That was false for every build since the store gained SQLite, and it is the kind
