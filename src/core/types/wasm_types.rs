@@ -483,3 +483,7 @@ optimize: true
         assert!(d.is_ok());
     }
 }
+
+#[cfg(test)]
+#[path = "tests_wasm_types_drift.rs"]
+mod drift_tests;
