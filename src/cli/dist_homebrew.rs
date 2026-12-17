@@ -225,4 +225,19 @@ bbbb2222bbbb2222bbbb2222bbbb2222bbbb2222bbbb2222bbbb2222bbbb2222  tool-2.0.0-aar
         let formula = generate_homebrew(&dist, &sample_release()).unwrap();
         assert!(formula.contains(r#"desc "A \"fast\" tool""#));
     }
+
+    #[test]
+    fn ruby_str_doubles_backslashes() {
+        assert_eq!(ruby_str(r"C:\dir"), r"C:\\dir");
+    }
+
+    #[test]
+    fn ruby_str_escapes_quote_after_backslash_without_double_escaping() {
+        assert_eq!(ruby_str(r#"\""#), r#"\\\""#);
+    }
+
+    #[test]
+    fn ruby_str_escapes_interpolation_only_for_hash_brace() {
+        assert_eq!(ruby_str("#{x} #y"), "\\#{x} #y");
+    }
 }
