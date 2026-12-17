@@ -211,4 +211,15 @@ mod tests {
         assert_eq!(latex_escape("a_b"), "a\\_b");
         assert_eq!(latex_escape("100%"), "100\\%");
     }
+
+    #[test]
+    fn latex_escape_maps_each_remaining_special_character() {
+        assert_eq!(latex_escape("&"), "\\&");
+        assert_eq!(latex_escape("$"), "\\$");
+        assert_eq!(latex_escape("#"), "\\#");
+        assert_eq!(latex_escape("{"), "\\{");
+        assert_eq!(latex_escape("}"), "\\}");
+        assert_eq!(latex_escape("~"), "\\textasciitilde{}");
+        assert_eq!(latex_escape("^"), "\\textasciicircum{}");
+    }
 }
