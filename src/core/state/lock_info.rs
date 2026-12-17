@@ -270,16 +270,17 @@ mod parse_tests {
 
     #[test]
     fn parse_unparseable_pid_is_zero() {
-        assert_eq!(LockInfo::parse("pid: not-a-number\n").pid, 0);
+        assert_eq!(LockInfo::parse("pid: 42\npid: not-a-number\n").pid, 0);
     }
 
     #[test]
     fn parse_skips_lines_without_a_colon() {
-        let got = LockInfo::parse("id: abc\njunk line\n");
+        let got = LockInfo::parse("id: abc\njunk line\nhost: box1\n");
         assert_eq!(
             got,
             LockInfo {
                 id: "abc".into(),
+                host: "box1".into(),
                 ..Default::default()
             }
         );
