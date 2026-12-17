@@ -185,3 +185,28 @@ fn every_refusal_says_what_it_refused() {
         assert!(e.reason().len() > 12, "{e:?} has no usable reason");
     }
 }
+
+#[test]
+fn an_escaped_double_quote_does_not_close_a_double_quoted_scalar() {
+    // In a double-quoted YAML scalar `\"` is an escape, so the closing quote is the
+    // last one; the trailing comment is not part of the value.
+    let doc = "resources:\n  web:\n    mode: \"a\\\"b\" # note\n";
+    assert_eq!(span_text(doc, &["resources", "web", "mode"]), "\"a\\\"b\"");
+}
+
+#[test]
+fn a_backslash_is_literal_in_a_single_quoted_scalar() {
+    // Single-quoted YAML has no backslash escape, so `\'` ends the scalar here.
+    let doc = "resources:\n  web:\n    mode: 'C:\\' # dir\n";
+    assert_eq!(span_text(doc, &["resources", "web", "mode"]), "'C:\\'");
+}
+
+#[test]
+fn an_escaped_closing_quote_leaves_a_double_quoted_scalar_unterminated() {
+    // The only quote after the value is escaped, so the scalar runs to end of line.
+    let doc = "resources:\n  web:\n    mode: \"0777\\\"\n";
+    assert_eq!(
+        find_scalar(doc, &["resources", "web", "mode"]),
+        Err(AnchorError::Multiline)
+    );
+}
