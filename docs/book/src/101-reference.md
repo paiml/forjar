@@ -23,18 +23,21 @@ Forjar") was removed because its cells were never measured (#1564).
 
 ## C dependencies
 
-forjar's own code is Rust, but the default dependency tree links C through five
+forjar's own code is Rust, but the default dependency tree links C through three
 transitive `-sys` crates:
 
 | crate | pulled in by | compiles C | feature |
 |---|---|---|---|
-| `openssl-sys` | TLS for registry/OCI operations | yes | `tls`, `cli` |
 | `aws-lc-sys` | rustls' default crypto provider | yes | `cli` |
 | `libsqlite3-sys` | `rusqlite`, the state/event store | yes | `db`, `cli` |
-| `bzip2-sys`, `zstd-sys` | archive handling in `dist`/store | yes | unconditional |
+| `zstd-sys` | archive handling in `dist`/store | yes | unconditional |
+
+`openssl-sys` is not in the default tree. It is linked only when the `tls`
+feature is on (`--features tls`, or `vendored-openssl`, which implies it).
 
 `libc`, `linux-raw-sys` and `inotify-sys` also appear; those are FFI
-declarations rather than bundled C, so they need no C toolchain.
+declarations rather than bundled C, so they need no C toolchain. `libbz2-rs-sys`
+(bzip2 in pure Rust) is in the tree too and compiles no C.
 
 The README previously claimed "Pure Rust with zero C dependencies" (GH-238).
 That was false for every build since the store gained SQLite, and it is the kind
