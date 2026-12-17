@@ -43,7 +43,7 @@ table.
 | crate | pulled in by | compiles C or assembly | what is compiled |
 |---|---|---|---|
 | `aws-lc-sys` | `aws-lc-rs`, the crypto provider behind `rustls` | yes | bundled aws-lc C and assembly sources |
-| `blake3` | `bashrs`, `copia`, `forjar` | yes, on x86_64 | SSE2, SSE4.1 and AVX2 assembly, and AVX-512 C |
+| `blake3` | `bashrs`, `copia`, `forjar` | yes, on x86_64 | SSE2, SSE4.1, AVX2 and AVX-512 assembly |
 | `libsqlite3-sys` | `rusqlite` with its `bundled` feature, which forjar's default features turn on | yes | the bundled `sqlite3.c` |
 | `ring` v0.17.14 | `rustls` and `rustls-webpki`; path `forjar -> pforge-runtime 0.2.2 -> reqwest 0.13.4 -> rustls 0.23.46 -> ring` | yes | C and assembly |
 | `zstd-sys` | `zstd` and `zstd-safe`, pulled in by `bashrs`, `batuta-common`, `forjar` and `zip` | yes | bundled zstd C (default features `legacy` and `zdict_builder`) |
