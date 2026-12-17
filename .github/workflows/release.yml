@@ -45,7 +45,7 @@ jobs:
   # ── Verify: tag-version match + package tarball ─────────
   verify:
     timeout-minutes: 15
-    runs-on: [self-hosted, clean-room, X64]
+    runs-on: [self-hosted, clean-room, X64, release]
     # infra#430: sixteen clean-room runners share one ~/.cargo, and an hourly
     # reaper deletes registry/src entries by mtime -- under a live build, which
     # makes rustc read a source file that has just vanished:
@@ -264,13 +264,13 @@ jobs:
       matrix:
         include:
           - target: x86_64-unknown-linux-gnu
-            runner: [self-hosted, clean-room, X64]
+            runner: [self-hosted, clean-room, X64, release]
           - target: x86_64-unknown-linux-musl
-            runner: [self-hosted, clean-room, X64]
+            runner: [self-hosted, clean-room, X64, release]
           - target: aarch64-unknown-linux-gnu
-            runner: [self-hosted, clean-room, X64]
+            runner: [self-hosted, clean-room, X64, release]
           - target: aarch64-unknown-linux-musl
-            runner: [self-hosted, clean-room, X64]
+            runner: [self-hosted, clean-room, X64, release]
           - target: x86_64-apple-darwin
             runner: [self-hosted, macOS, mini-builder]
           - target: aarch64-apple-darwin
