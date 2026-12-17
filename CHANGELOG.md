@@ -10,51 +10,53 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.35.1] - 2026-12-17
 
-Patch release after v1.35.0. v1.35.0 was tagged, but it was never published to crates.io and its GitHub release stays a draft. The v1.35.0 tag is unchanged. The behaviour changes since v1.35.0 are listed below; test-only, CI and documentation changes are grouped at the end.
+Patch release after v1.35.0. v1.35.0 was tagged, but it was never published to crates.io and its GitHub release is still a draft. The behaviour changes since v1.35.0 are listed below, grouped by kind. Test, CI and documentation changes are at the end of the Changed section.
 
 ### Added
 
-**forjar gate comply reports rule C1 and C2 for each gate (#2073, #2109).** Text output is `GATE <id> C1 PASS` or `GATE <id> C1 FAIL <reason>`. `--json` prints one row per gate and rule. A gate id and `--all` conflict. Exit 0 means all pass, 1 means a FAIL, and 2 means nothing was evaluated. Rule C2 is reported NOT MEASURED until a generator is named.
+**gate comply reports rule C1 and C2 for each gate (#2073, #2109).** Text output is `GATE <id> C1 PASS` or `GATE <id> C1 FAIL <reason>`, and `--json` prints one row per gate and rule. A gate id and `--all` cannot be combined. The exit code is 1 if any row fails. Otherwise it is 2 if nothing was evaluated or any row is NOT MEASURED, and 0 only when every row passes. Rule C2 is always NOT MEASURED until a generator is named, so no run exits 0 in this release.
 
-**gate verify-proof checks the expected repository, workflow and ref (#2108).** The new `--repository`, `--workflow` and `--ref` flags name the claims a token must carry. With no flags, a token that claims a real repository is refused.
+**gate verify-proof accepts the expected repository, workflow and ref (#2108), but never verifies a bundle yet.** The new `--repository`, `--workflow` and `--ref` flags name the claims a token must carry. With no flags, a token that claims a real repository is refused. Every run ends with `NOT VERIFIED` and a non-zero exit.
 
-**Policy metric thresholds warn on apply (#2089, #2096).** The policy keys `metrics_max_apply_duration_s` and `metrics_max_drift` are accepted by the parser (#2096). When an apply breaches one, forjar prints a warning to stderr. The apply result and exit code do not change, and an unset key never breaches.
+**Policy metric thresholds warn on apply when `policy.metrics_dir` is set (#2089, #2096).** The keys `metrics_max_apply_duration_s` and `metrics_max_drift` are accepted by the parser (#2096). The warning runs only when `policy.metrics_dir` is set, which is not the default. When it is set and an apply breaches a threshold, forjar prints a warning to stderr. The apply result and exit code do not change, and an unset threshold never breaches.
 
-**AwsTarget accepts aws_account, aws_region and adopt_overwrite (#2122).** `aws_account` and `aws_region` are skipped in the hash when unset, so existing resources keep their desired-state hash. `adopt_overwrite` is not part of the identity hash.
+**Cloud resources accept aws_account, aws_region and adopt_overwrite (#2174).** An unset `aws_account` or `aws_region` is left out of the serialised resource, so resources that do not set them keep their desired-state hash. `adopt_overwrite` does not change the desired-state hash.
 
 ### Changed
 
-**Rust 1.91.0 is the minimum: pmcp 2.27 and the MSRV rise (#2209).** `cargo install forjar` needs Rust 1.91 or later; the minimum was 1.89.0. pmcp moves from 1.20 to 2.27, which is a security release, and forjar builds it with no features. No code changes were needed.
+**The minimum Rust version is 1.91.0 (#2209).** `rust-version` moves from 1.89.0 to 1.91.0, so `cargo install forjar` needs Rust 1.91 or later.
 
-**pforge-runtime 0.2.2 removes pmcp 1.20 and moves reqwest to rustls (#2211).** `cargo tree -i pmcp` now shows only pmcp 2.27.0. reqwest is 0.13 with rustls, so the default build no longer links openssl-sys.
+**pmcp moves to 2.27, and pforge-runtime to 0.2.2 (#2209, #2211).** pmcp moves from 1.20 to 2.27, [a security release](https://github.com/paiml/rust-mcp-sdk/releases/tag/v2.27.0). pforge-runtime 0.2.2 drops pmcp 1.20, so Cargo.lock has a single pmcp entry, 2.27.0.
 
-**forjar mcp exits when its client closes stdin (#2209).** On pmcp 1.20 the server kept running after the client closed stdin. It now exits; a test requires exit 0 within 10 seconds of end-of-input.
+**forjar mcp exits when its client closes stdin (#2209).** A test requires the server to exit with status 0 within 10 seconds of end of input.
 
-**The cli feature no longer enables direct openssl (#2188).** The `tls` feature still exists, and `vendored-openssl` still builds with it, so the release lanes are unchanged.
+**The default cli feature no longer enables the direct openssl dependency (#2188).** The `tls` feature and `vendored-openssl` still enable it.
 
-**iam_role resources are validated when the config is parsed (#2176, #2184, #2183).** A config is refused if two iam_role resources declare the same role name in one account, if an iam_role's machine is not the control node, if its target is multi-machine, or if it sets `state: absent` or `sudo: true`. A template marker in an IAM field, a path that is not `/` or `/segment/`, and a session length outside 3600 to 43200 seconds are also refused. `forjar apply` still refuses iam_role: the apply script of a guarded type refuses to run.
+**iam_role resources are checked when the config is parsed (#2176, #2184, #2183).** A config is refused if two iam_role resources declare the same role name in one account, if an iam_role's machine is not the control node, if its target spans several machines, or if it sets `state: absent` or `sudo: true`. A template marker in an IAM field, a path that is not `/` or `/segment/`, and a session length outside 3600 to 43200 seconds are also refused. The apply script for a guarded type refuses to run (#2183).
 
-**cb_buildspec content is part of the desired-state hash (#2177).** When `cb_buildspec` names a file, the file's content is hashed, so editing the buildspec changes the planned state of the resource.
+**cb_buildspec content is part of the desired-state hash (#2177).** When `cb_buildspec` names a file, the file's content is hashed, so editing the buildspec changes the planned state of the resource. Resources without `cb_buildspec` keep their hash.
 
-**The action guard reads only SGR colour and OSC escapes (#2018).** An action whose output contains any other escape sequence, a C1 control or a bidi control is refused. Each output line is judged alone.
+**The action guard reads only SGR colour and OSC escapes (#2018).** A line of action output that contains any other escape sequence, a C1 control character or a bidi control character is refused. Each line is judged alone.
 
-**Dev builds no longer set panic = "abort" (#2143, #2159).** Dependencies compile once in the dev profile. A debug panic unwinds to the forjar panic hook, which runs the default hook and then aborts, so the process still ends. Release builds are unchanged. Local dev and test builds use incremental compilation (#2159).
+**Dev and test builds unwind on panic (#2143, #2159).** The dev profile no longer sets `panic = "abort"`. A panic in the forjar binary still stops the process: its panic hook prints the default message and then aborts. Release builds are unchanged. Local dev and test builds also use incremental compilation (#2159).
 
-Library code that the CLI does not reach yet, so no user-visible change: the find secret-path excludes and walker (#2085, #2111, #2114, #2116, #2117, #2141), the gate contract reader (#2087), the comply C3 allowlist (#2059), the per-commit index check (#2067), the proof verification pipeline (#2090), the gate pin lookup (#2054) and the apply-history `latest()` method (#2107).
+Library code that the CLI does not call yet, so no user-visible change: the gate proof pipeline (#2090) and the comply C3 allowlist (#2059).
 
-Tests, CI and docs, no behaviour change: test-only pull requests, including the falsification consolidation (#2160 to #2170, #2178, #2179, #2182), the release-check parallelism (#2166), CI config and dogfood scripts (#2145, #2171, #2187), and the merge-queue and gate book chapter (#2148).
+Tests, CI and documentation, with no change to behaviour.
 
 ### Fixed
-- Release: the Apple-target build fix (#2063).
-- Release: the musl toolchain step uses an installed `musl-gcc` and fails with a clear message when it is missing, instead of trying to install `musl-tools` on runners where sudo is refused.
+- Gate runs build on Apple targets (#2063).
+- Release: the musl toolchain step uses an installed `musl-gcc` when present, and installs `musl-tools` only where sudo works (#2093). On the `x86_64` musl leg, the job fails with a clear message when `musl-gcc` is missing.
 
-**The disk-budget reaper fails closed on unmeasured figures (#2070, #2072, #2077, #2082, #2101).** A `df` figure that is not a plain integer deletes nothing, ends the pass with exit 1, and is reported as null in the heartbeat. The state query publishes `disk_budget_tier=unmeasured` instead of reading the disk as ok. Each pass has a wall-clock deadline of 1500 seconds (`FORJAR_BUDGET_PASS_SECS` overrides it), and the finder's git calls run under that deadline.
+**The disk-budget reaper fails closed on unmeasured figures (#2070, #2072, #2077, #2082, #2101).** A `df` figure that is not a plain integer is NOT MEASURED, and the pass never counts it as target met. In execute mode, which the systemd unit sets with `FORJAR_BUDGET_EXECUTE=1`, that pass ends with exit 1 and its status record writes null for the unmeasured figure. A dry run exits 0 and writes no status record. The state query reports `disk_budget_tier=unmeasured` instead of ok. Walks are clamped to what is left of the pass deadline (#2070).
 
-**A release build leg with no archive fails the release (#2098).** The build upload fails when a leg produces no file, and the checksums job requires one archive for every build target, so a partial asset set is not published.
+**Disk-budget timeouts and clock failures no longer remove the bound (#2075).** A `FORJAR_BUDGET_FIND_TIMEOUT` of 0, with a leading zero, or with ten or more digits falls back to 120 seconds. The pass deadline is measured on the system uptime clock (`/proc/uptime`), so a wall-clock change does not move it. It defaults to 1500 seconds, and `FORJAR_BUDGET_PASS_SECS` overrides it; a value that is not plain digits, has a leading zero, or has ten or more digits falls back to 1500. A clock reading that is not plain digits ends the pass as NOT MEASURED before any walk or delete, with exit 1 in dry runs too.
 
-**forjar prove keeps a leading `..` on relative paths (#2194).** `normalize_path` dropped a leading `..`, so `../x` and `x` got the same key and I3 reported a false HARD collision. They are now distinct.
+**A release build leg with no archive fails the release (#2098).** The build upload fails when a leg produces no file, and the checksums job requires an archive for every build target, so a partial asset set is not published.
 
-**apply --plan-file scopes machine locks to the plan (#2154).** A machine excluded by the plan selectors or PlanScope gets no state directory and no lock.
+**`forjar prove` keeps a leading `..` on relative paths (#2194).** `../x` and `x` no longer normalise to the same path.
+
+**apply --plan-file locks only the machines in the plan (#2154).** Machines outside the plan selectors or PlanScope are no longer locked.
 
 ## [1.35.0] - 2026-12-12
 
