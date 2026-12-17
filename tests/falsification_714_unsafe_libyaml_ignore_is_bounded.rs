@@ -1,7 +1,7 @@
 //! #714 (PMAT-714): `cargo deny check advisories` reds `ci / lint` on
 //! RUSTSEC-2024-0449 — unsafe-libyaml 0.2.11 is unmaintained and has no
 //! patched release. It enters through four crates, two of which forjar does not
-//! own (bashrs 7.4.1, pforge-config 0.1.4), so no change in this repo can drop
+//! own (bashrs 7.4.2, pforge-config 0.2.2), so no change in this repo can drop
 //! it from Cargo.lock today. deny.toml carries ONE scoped ignore for that ID.
 //!
 //! An ignore is only honest while it is bounded, so this test pins both ends:

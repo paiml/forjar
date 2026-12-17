@@ -23,18 +23,34 @@ Forjar") was removed because its cells were never measured (#1564).
 
 ## C dependencies
 
-forjar's own code is Rust, but the default dependency tree links C through five
-transitive `-sys` crates:
+forjar's own code is Rust. Five crates in the default dependency tree
+build-depend on `cc` or `cmake`, and each one compiles C or assembly in the
+default build on Linux (x86_64).
 
-| crate | pulled in by | compiles C | feature |
+The list was measured with these two commands, both run on default features for
+Linux:
+
+```
+cargo tree --locked -e normal,build -i cc
+cargo tree --locked -e normal,build -i cmake
+```
+
+Every package that directly build-depends on `cc` or `cmake` in that output was
+checked by reading its build script or manifest. `cmake` depends on `cc` as a
+normal dependency, and its only build-dependent is `aws-lc-sys`, which is in the
+table.
+
+| crate | pulled in by | compiles C or assembly | what is compiled |
 |---|---|---|---|
-| `openssl-sys` | TLS for registry/OCI operations | yes | `tls`, `cli` |
-| `aws-lc-sys` | rustls' default crypto provider | yes | `cli` |
-| `libsqlite3-sys` | `rusqlite`, the state/event store | yes | `db`, `cli` |
-| `bzip2-sys`, `zstd-sys` | archive handling in `dist`/store | yes | unconditional |
+| `aws-lc-sys` | `aws-lc-rs`, the crypto provider behind `rustls` | yes | bundled aws-lc C and assembly sources |
+| `blake3` | `bashrs`, `copia`, `forjar` | yes, on x86_64 | SSE2, SSE4.1, AVX2 and AVX-512 assembly |
+| `libsqlite3-sys` | `rusqlite` with its `bundled` feature, which forjar's default features turn on | yes | the bundled `sqlite3.c` |
+| `ring` v0.17.14 | `rustls` and `rustls-webpki`; path `forjar -> pforge-runtime 0.2.2 -> reqwest 0.13.4 -> rustls 0.23.46 -> ring` | yes | C and assembly |
+| `zstd-sys` | `zstd` and `zstd-safe`, pulled in by `bashrs`, `batuta-common`, `forjar` and `zip` | yes | bundled zstd C (default features `legacy` and `zdict_builder`) |
 
-`libc`, `linux-raw-sys` and `inotify-sys` also appear; those are FFI
-declarations rather than bundled C, so they need no C toolchain.
+`openssl-sys` is not in the default tree:
+`cargo tree --locked -e normal,build -i openssl-sys` exits 101 with no matching
+package.
 
 The README previously claimed "Pure Rust with zero C dependencies" (GH-238).
 That was false for every build since the store gained SQLite, and it is the kind
@@ -52,7 +68,7 @@ tree roughly in half — 360 crates to 191, measured with
 |---|---|---|
 | `cli` | yes | the `forjar` binary, the MCP server and the verb registry — clap, clap_complete, pforge, tokio, async-trait, schemars, and (through them) rustls and `aws-lc-sys`. Implies `db`. |
 | `db` | via `cli` | `core::store::{db,query,ingest}` — `rusqlite` with bundled SQLite. |
-| `tls` | via `cli` | a direct `openssl` dependency, so `vendored-openssl` can reach `openssl-sys` for cross-compiled targets. |
+| `tls` | via `vendored-openssl` | a direct `openssl` dependency. No default dependency links `openssl-sys`; the feature is kept for the `vendored-openssl` flag. |
 | `encryption` | yes | `age` encryption for `forjar secrets` and state; `cargo install forjar` includes it, `default-features = false` drops it. |
 
 ```toml
