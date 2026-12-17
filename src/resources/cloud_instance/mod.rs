@@ -58,6 +58,8 @@ mod tests_b4;
 #[cfg(test)]
 mod tests_chain;
 #[cfg(test)]
+mod tests_digest;
+#[cfg(test)]
 mod tests_fleet;
 #[cfg(test)]
 mod tests_launch;
