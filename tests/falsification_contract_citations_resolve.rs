@@ -303,6 +303,9 @@ fn test_target_check_rejects_path_like_targets() {
     assert!(is_test_target(&root, "falsification_group_13"));
     assert!(!is_test_target(&root, "../src"));
     assert!(!is_test_target(&root, "../src/lib"));
+    assert!(!is_test_target(&root, ""));
+    assert!(!is_test_target(&root, "tests/falsification_group_13"));
+    assert!(!is_test_target(&root, "tests\\falsification_group_13"));
 }
 
 #[test]

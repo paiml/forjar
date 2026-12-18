@@ -6,7 +6,7 @@
 //! These prove the destination algebra over the whole input space a unit test
 //! can only sample. The deletion-free parts that matter operationally — does a
 //! zero-match verification actually fail? — are proved by execution instead, in
-//! `tests/falsification_backup_sync.rs`, because a bounded model cannot say
+//! `tests/falsification_group_13/falsification_backup_sync.rs`, because a bounded model cannot say
 //! anything useful about what `rclone` reports.
 
 // ── Backup Sync Proofs (FJ-037 / backup-sync-v1) ──────────────────────
