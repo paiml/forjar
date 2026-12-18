@@ -88,3 +88,31 @@ pub fn changed_paths_of_text(before: &str, after: &str) -> Result<BTreeSet<Vec<S
         .map_err(|e| format!("the edit produced YAML that does not parse: {e}"))?;
     Ok(changed_paths(&a, &b))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn key_label_string_key_is_returned_verbatim_even_with_a_dot() {
+        assert_eq!(key_label(&Value::String("a.b".to_string())), "a.b");
+    }
+
+    #[test]
+    fn key_label_non_string_keys_use_their_yaml_spelling() {
+        assert_eq!(key_label(&Value::Bool(true)), "true");
+        assert_eq!(key_label(&Value::Number(1.into())), "1");
+    }
+
+    #[test]
+    fn key_label_null_key_is_spelled_null() {
+        assert_eq!(key_label(&Value::Null), "null");
+    }
+
+    #[test]
+    fn changed_paths_keeps_a_dotted_key_as_one_path_segment() {
+        let changed = changed_paths_of_text("a.b: 1\n", "a.b: 2\n").expect("both parse");
+        let expected: BTreeSet<Vec<String>> = BTreeSet::from([vec!["a.b".to_string()]]);
+        assert_eq!(changed, expected);
+    }
+}
