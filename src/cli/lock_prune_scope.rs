@@ -66,3 +66,51 @@ pub(super) fn refuse_if_owned_by_other(
         )),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::state::stamp::StackStamp;
+
+    /// A global lock in which each named stack owns the listed machines.
+    fn lock_with(owners: &[(&str, &[&str])]) -> types::GlobalLock {
+        let mut lock = crate::core::state::new_global_lock("cfg");
+        for (stack, machines) in owners {
+            lock.stacks.insert(
+                (*stack).to_string(),
+                StackStamp {
+                    file: None,
+                    last_apply: "t".to_string(),
+                    generator: "g".to_string(),
+                    machines: machines.iter().map(|m| m.to_string()).collect(),
+                    outputs: Vec::new(),
+                },
+            );
+        }
+        lock
+    }
+
+    #[test]
+    fn no_stale_entries_means_nothing_to_refuse() {
+        let lock = lock_with(&[("other", &["m1"])]);
+        assert!(refuse_if_owned_by_other(Some(&lock), "mine", "m1", &[]).is_ok());
+    }
+
+    #[test]
+    fn no_global_lock_or_no_other_owner_allows_the_prune() {
+        let stale = vec!["k1".to_string()];
+        assert!(refuse_if_owned_by_other(None, "mine", "m1", &stale).is_ok());
+        let own_only = lock_with(&[("mine", &["m1"]), ("other", &["m2"])]);
+        assert!(refuse_if_owned_by_other(Some(&own_only), "mine", "m1", &stale).is_ok());
+    }
+
+    #[test]
+    fn another_stack_owning_the_machine_refuses_and_names_it() {
+        let lock = lock_with(&[("mine", &["m1"]), ("other", &["m1"])]);
+        let stale = vec!["k1".to_string(), "k2".to_string()];
+        let err = refuse_if_owned_by_other(Some(&lock), "mine", "m1", &stale).unwrap_err();
+        assert!(err.contains("refusing to prune machine 'm1'"));
+        assert!(err.contains("stack 'other' also owns it"));
+        assert!(err.contains("'k1', 'k2'"));
+    }
+}
