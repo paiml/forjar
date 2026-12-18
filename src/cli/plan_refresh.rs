@@ -113,3 +113,53 @@ pub(crate) fn refreshed_scope_disclosure(outcome: &RefreshOutcome) -> Option<Str
         outcome.machines, outcome.unconsulted
     ))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scope_disclosure_is_none_for_the_default_outcome() {
+        assert_eq!(refreshed_scope_disclosure(&RefreshOutcome::default()), None);
+    }
+
+    #[test]
+    fn scope_disclosure_ignores_the_drifted_count() {
+        let outcome = RefreshOutcome {
+            machines: 4,
+            drifted: 9,
+            unconsulted: 0,
+        };
+        assert_eq!(refreshed_scope_disclosure(&outcome), None);
+    }
+
+    #[test]
+    fn scope_disclosure_names_machines_then_unconsulted_counts() {
+        let outcome = RefreshOutcome {
+            machines: 3,
+            drifted: 5,
+            unconsulted: 7,
+        };
+        assert_eq!(
+            refreshed_scope_disclosure(&outcome),
+            Some(String::from(
+                "This plan ran --refresh against 3 machine(s), but 7 locked resource(s)\n\
+                 were not measured (the target did not answer, a detector skipped them, or\n\
+                 their machine is not declared) and are planned from the lock alone — run\n\
+                 `forjar drift` for what those machines actually hold."
+            ))
+        );
+    }
+
+    #[test]
+    fn scope_disclosure_with_zero_machines_still_discloses() {
+        let outcome = RefreshOutcome {
+            machines: 0,
+            drifted: 0,
+            unconsulted: 1,
+        };
+        assert!(refreshed_scope_disclosure(&outcome).unwrap().starts_with(
+            "This plan ran --refresh against 0 machine(s), but 1 locked resource(s)\n"
+        ));
+    }
+}
