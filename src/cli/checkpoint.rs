@@ -196,3 +196,26 @@ fn print_checkpoint_text(checkpoints: &[CheckpointInfo]) {
         println!("  {} No checkpoint artifacts found", dim("(empty)"));
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::human_size;
+
+    #[test]
+    fn bytes_below_one_kib_are_printed_whole() {
+        assert_eq!(human_size(0), "0 B");
+        assert_eq!(human_size(1023), "1023 B");
+    }
+
+    #[test]
+    fn one_kib_to_below_one_mib_is_printed_in_kb_with_one_decimal() {
+        assert_eq!(human_size(1024), "1.0 KB");
+        assert_eq!(human_size(1536), "1.5 KB");
+    }
+
+    #[test]
+    fn one_mib_and_up_is_printed_in_mb_with_one_decimal() {
+        assert_eq!(human_size(1_048_576), "1.0 MB");
+        assert_eq!(human_size(5_767_168), "5.5 MB");
+    }
+}
