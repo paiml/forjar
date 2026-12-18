@@ -260,3 +260,34 @@ fn unknown_gate_type() {
     assert!(!result.passed);
     assert_eq!(result.gate_type, "unknown");
 }
+
+// The threshold is inclusive: a coverage equal to the minimum passes.
+#[test]
+fn coverage_threshold_passes_at_exactly_the_minimum() {
+    let r = coverage_threshold_result(95.0, 95);
+    assert!(r.passed);
+    assert_eq!(r.message, "coverage 95.0% >= 95%");
+}
+
+#[test]
+fn coverage_threshold_fails_just_below_the_minimum() {
+    let r = coverage_threshold_result(94.9, 95);
+    assert!(!r.passed);
+    assert_eq!(r.message, "coverage 94.9% < 95% required");
+}
+
+#[test]
+fn coverage_threshold_passes_above_the_minimum() {
+    let r = coverage_threshold_result(100.0, 95);
+    assert!(r.passed);
+    assert_eq!(r.message, "coverage 100.0% >= 95%");
+}
+
+// The comparison uses the unrounded value; only the message is rounded to one
+// decimal, so 94.96 fails a 95 minimum while its message reads "95.0%".
+#[test]
+fn coverage_threshold_compares_unrounded_value() {
+    let r = coverage_threshold_result(94.96, 95);
+    assert!(!r.passed);
+    assert_eq!(r.message, "coverage 95.0% < 95% required");
+}
