@@ -311,3 +311,33 @@ falsification_tests: []
     // b depends on a, so b should appear in a's dependency graph
     assert!(page.contains('b'));
 }
+
+#[test]
+fn is_code_like_flags_rust_and_logic_syntax() {
+    for s in [
+        "&str",
+        "a && b",
+        "Vec<f32>",
+        "std::mem",
+        "fn main",
+        "### Heading",
+        "a == b",
+        "a != b",
+    ] {
+        assert!(is_code_like(s), "{s}");
+    }
+}
+
+#[test]
+fn is_code_like_leaves_plain_math_alone() {
+    for s in ["x_i", "A_{ij}", "exp(x) / sum", "a = b"] {
+        assert!(!is_code_like(s), "{s}");
+    }
+}
+
+#[test]
+fn has_code_identifiers_needs_two_underscores_in_one_word() {
+    assert!(has_code_identifiers("type_d_pct"));
+    assert!(!has_code_identifiers("x_i"));
+    assert!(!has_code_identifiers("x_i and y_j"));
+}
