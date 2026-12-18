@@ -268,6 +268,17 @@ fn table_separator_mismatch() {
     assert!(violations.iter().any(|v| v.rule == "table-column-parity"));
 }
 
+#[test]
+fn is_table_separator_accepts_only_dash_and_colon_cells() {
+    assert!(is_table_separator("|---|---|"));
+    assert!(is_table_separator("|:---|:---:|---:|"));
+    assert!(is_table_separator("--- | ---"));
+    assert!(!is_table_separator("| a | b |"));
+    assert!(!is_table_separator("| --- x |"));
+    assert!(!is_table_separator("|---| |"));
+    assert!(!is_table_separator("---"));
+}
+
 // =========================================================================
 // Additional coverage: SVG
 // =========================================================================
