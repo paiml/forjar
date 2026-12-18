@@ -341,3 +341,19 @@ fn has_code_identifiers_needs_two_underscores_in_one_word() {
     assert!(!has_code_identifiers("x_i"));
     assert!(!has_code_identifiers("x_i and y_j"));
 }
+
+#[test]
+fn escape_pipe_prefixes_each_pipe_with_a_backslash() {
+    assert_eq!(escape_pipe("a|b"), "a\\|b");
+    assert_eq!(escape_pipe("||"), "\\|\\|");
+    assert_eq!(escape_pipe("no pipes here"), "no pipes here");
+    assert_eq!(escape_pipe(""), "");
+}
+
+#[test]
+fn mermaid_id_replaces_each_hyphen_with_an_underscore() {
+    assert_eq!(mermaid_id("kernel-fused-attn"), "kernel_fused_attn");
+    assert_eq!(mermaid_id("a--b"), "a__b");
+    assert_eq!(mermaid_id("already_clean"), "already_clean");
+    assert_eq!(mermaid_id(""), "");
+}
