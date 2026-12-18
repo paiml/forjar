@@ -380,3 +380,18 @@ pub fn fold_continuations(lines: &[String]) -> Vec<String> {
     }
     out
 }
+
+#[cfg(test)]
+mod tests {
+    use super::ends_with_path;
+
+    #[test]
+    fn ends_with_path_matches_across_spellings_of_the_same_makefile() {
+        assert!(ends_with_path("Makefile", "Makefile"));
+        assert!(ends_with_path("./Makefile", "Makefile"));
+        assert!(ends_with_path("Makefile", "./Makefile"));
+        assert!(ends_with_path("/src/proj/Makefile", "Makefile"));
+        assert!(!ends_with_path("Makefile.bak", "Makefile"));
+        assert!(!ends_with_path("build.mk", "Makefile"));
+    }
+}
