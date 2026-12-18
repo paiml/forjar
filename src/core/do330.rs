@@ -181,6 +181,13 @@ mod tests {
     }
 
     #[test]
+    fn test_tql_display_middle_levels() {
+        assert_eq!(format!("{}", ToolQualLevel::Tql2), "TQL-2");
+        assert_eq!(format!("{}", ToolQualLevel::Tql3), "TQL-3");
+        assert_eq!(format!("{}", ToolQualLevel::Tql4), "TQL-4");
+    }
+
+    #[test]
     fn test_generate_package() {
         let pkg = generate_qualification_package("1.1.1", ToolQualLevel::Tql5);
         assert_eq!(pkg.tool_name, "forjar");
