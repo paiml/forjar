@@ -160,5 +160,6 @@ mod tests {
     fn key_column_rejects_longer_keys_and_inline_values() {
         assert_eq!(key_column("    r2x: 1", "r2"), None);
         assert_eq!(key_column("    depends_on: [r2]", "r2"), None);
+        assert_eq!(key_column("    deps: [x, r2: 1]", "r2"), None);
     }
 }
