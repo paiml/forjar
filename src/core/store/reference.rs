@@ -78,3 +78,58 @@ fn scan_dir_recursive(
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn store_hash(fill: char) -> String {
+        format!("blake3:{}", fill.to_string().repeat(HEX_HASH_LEN))
+    }
+
+    fn known(hashes: &[&str]) -> BTreeSet<String> {
+        hashes.iter().map(|h| h.to_string()).collect()
+    }
+
+    #[test]
+    fn known_hash_inside_text_is_found() {
+        let h = store_hash('a');
+        let content = format!("see {h} for the output");
+        let refs = scan_file_refs(content.as_bytes(), &known(&[&h]));
+        assert_eq!(refs, BTreeSet::from([h.clone()]));
+    }
+
+    #[test]
+    fn hash_missing_from_known_set_is_ignored() {
+        let h = store_hash('a');
+        let content = format!("ref {h}");
+        assert!(scan_file_refs(content.as_bytes(), &known(&[])).is_empty());
+    }
+
+    #[test]
+    fn hash_ending_exactly_at_end_of_text_is_found() {
+        let h = store_hash('b');
+        assert_eq!(scan_file_refs(h.as_bytes(), &known(&[&h])).len(), 1);
+    }
+
+    #[test]
+    fn truncated_hash_is_not_a_reference() {
+        let short = format!("blake3:{}", "c".repeat(HEX_HASH_LEN - 1));
+        let content = format!("tail {short}");
+        assert!(scan_file_refs(content.as_bytes(), &known(&[&short])).is_empty());
+    }
+
+    #[test]
+    fn non_hex_candidate_is_rejected_even_if_known() {
+        let bad = format!("blake3:{}g{}", "d".repeat(10), "d".repeat(53));
+        assert!(!is_valid_blake3_hash(&bad));
+        assert!(scan_file_refs(bad.as_bytes(), &known(&[&bad])).is_empty());
+    }
+
+    #[test]
+    fn repeated_hash_is_recorded_once() {
+        let h = store_hash('e');
+        let content = format!("{h} {h}");
+        assert_eq!(scan_file_refs(content.as_bytes(), &known(&[&h])).len(), 1);
+    }
+}
