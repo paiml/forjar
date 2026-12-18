@@ -245,3 +245,45 @@ fn find_duplicate_paths(config: &types::ForjarConfig) -> Vec<(String, Vec<String
     dupes.sort_by(|a, b| a.0.cmp(&b.0));
     dupes
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cron_token_wildcard_and_plain_number_respect_bounds() {
+        assert!(is_valid_cron_token("*", 0, 59));
+        assert!(is_valid_cron_token("*", 1, 12));
+        assert!(is_valid_cron_token("0", 0, 59));
+        assert!(is_valid_cron_token("59", 0, 59));
+        assert!(!is_valid_cron_token("60", 0, 59));
+        assert!(!is_valid_cron_token("0", 1, 31));
+    }
+
+    #[test]
+    fn cron_token_non_numeric_and_broken_range_are_refused() {
+        assert!(!is_valid_cron_token("mon", 0, 6));
+        assert!(!is_valid_cron_token("-1", 0, 59));
+        assert!(!is_valid_cron_token("a-5", 0, 59));
+        assert!(!is_valid_cron_token("1-", 0, 59));
+        assert!(!is_valid_cron_token("", 0, 59));
+    }
+
+    #[test]
+    fn cron_token_range_must_be_ordered_and_in_bounds() {
+        assert!(is_valid_cron_token("5-5", 0, 59));
+        assert!(is_valid_cron_token("1-5", 1, 12));
+        assert!(!is_valid_cron_token("5-1", 0, 59));
+        assert!(!is_valid_cron_token("0-60", 0, 59));
+        assert!(!is_valid_cron_token("0-5", 1, 31));
+    }
+
+    #[test]
+    fn cron_field_checks_every_comma_part_and_ignores_step() {
+        assert!(validate_cron_field("1,5,10", 0, 59));
+        assert!(!validate_cron_field("1,60", 0, 59));
+        assert!(validate_cron_field("*/15", 0, 59));
+        assert!(validate_cron_field("0-30/5", 0, 59));
+        assert!(!validate_cron_field("0-30/5,99/2", 0, 59));
+    }
+}
