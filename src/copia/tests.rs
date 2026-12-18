@@ -189,6 +189,23 @@ fn patch_script_shell_quotes_path() {
 }
 
 #[test]
+fn shell_quote_always_wraps_in_single_quotes() {
+    assert_eq!(shell_quote("simple"), "'simple'");
+    assert_eq!(shell_quote(""), "''");
+}
+
+#[test]
+fn shell_quote_escapes_an_embedded_single_quote() {
+    assert_eq!(shell_quote("it's"), "'it'\"'\"'s'");
+    assert_eq!(shell_quote("x';reboot;'"), "'x'\"'\"';reboot;'\"'\"''");
+}
+
+#[test]
+fn shell_quote_keeps_command_substitution_literal() {
+    assert_eq!(shell_quote("$(reboot)"), "'$(reboot)'");
+}
+
+#[test]
 fn full_transfer_is_hardened() {
     let dir = tempfile::tempdir().unwrap();
     let src = dir.path().join("s");
