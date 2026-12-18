@@ -483,11 +483,13 @@ mod median_of_tests {
     #[test]
     fn median_of_odd_length_unsorted_input_is_the_middle_of_sorted_values() {
         assert_eq!(median_of(&[5.0, 1.0, 4.0, 2.0, 3.0]), 3.0);
+        assert_eq!(median_of(&[10.0, 1.0, 2.0]), 2.0);
     }
 
     #[test]
     fn median_of_even_length_unsorted_input_averages_the_two_middle_values() {
         assert_eq!(median_of(&[4.0, 1.0, 3.0, 2.0]), 2.5);
+        assert_eq!(median_of(&[10.0, 1.0, 4.0, 2.0]), 3.0);
     }
 
     #[test]
