@@ -12,8 +12,9 @@
 use serde_yaml_ng::Value;
 use std::collections::BTreeSet;
 
-const REQUIRED: [&str; 8] = [
+const REQUIRED: [&str; 9] = [
     "falsification_group_14",
+    "falsification_ci_wires_the_858_falsifiers",
     "falsification_390_one_stream_reporter",
     "falsification_release_workflow_shape",
     "falsification_untyped_error_sites_ratchet",
@@ -320,10 +321,14 @@ fn falsification_group_14_main_is_exact_mod_list() {
     );
     let mut on_disk: Vec<String> = std::fs::read_dir(&dir)
         .unwrap_or_else(|e| panic!("read_dir {dir}: {e}"))
-        .filter_map(|e| e.ok())
-        .filter_map(|e| e.file_name().into_string().ok())
-        .filter(|n| n.ends_with(".rs") && n != "main.rs")
-        .map(|n| n.trim_end_matches(".rs").to_string())
+        .map(|e| e.unwrap_or_else(|err| panic!("read_dir entry in {dir}: {err}")))
+        .map(|e| {
+            e.file_name()
+                .into_string()
+                .unwrap_or_else(|os| panic!("non-UTF-8 filename in {dir}: {os:?}"))
+        })
+        .filter(|n| n != "main.rs")
+        .filter_map(|n| n.strip_suffix(".rs").map(str::to_string))
         .collect();
     on_disk.sort();
     assert_eq!(on_disk.len(), 10, "expected 10 consolidated modules");

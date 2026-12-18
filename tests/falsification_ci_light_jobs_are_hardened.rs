@@ -474,3 +474,76 @@ fn yaml_level_edits_next_to_real_checks_are_accepted() {
         );
     }
 }
+
+/// Cross-file pin: `falsification_group_14_main_is_exact_mod_list` in
+/// `tests/falsification_ci_wires_the_858_falsifiers.rs` must stay active
+/// (not deleted, `#[ignore]`d, `#[cfg(...)]`d, or block-commented out).
+fn preceding_attrs<'a>(lines: &[&'a str], idx: usize) -> Vec<&'a str> {
+    lines[..idx]
+        .iter()
+        .rev()
+        .map(|l| l.trim())
+        .take_while(|l| !l.is_empty() && *l != "}" && !l.starts_with("//"))
+        .collect()
+}
+
+fn group_14_guard_active(src: &str) -> bool {
+    let lines: Vec<&str> = src.lines().collect();
+    let mut in_comment = false;
+    for (i, line) in lines.iter().enumerate() {
+        let t = line.trim();
+        if in_comment {
+            in_comment = !t.contains("*/");
+            continue;
+        }
+        if t.contains("/*") && !t.contains("*/") {
+            in_comment = true;
+            continue;
+        }
+        if t == "fn falsification_group_14_main_is_exact_mod_list() {" {
+            return preceding_attrs(&lines, i) == ["#[test]"];
+        }
+    }
+    false
+}
+
+#[test]
+fn group_14_guard_is_pinned_and_mutants_fail() {
+    let src = read("tests/falsification_ci_wires_the_858_falsifiers.rs");
+    assert!(
+        group_14_guard_active(&src),
+        "falsification_group_14_main_is_exact_mod_list must be an active #[test]"
+    );
+    let needle = "#[test]\nfn falsification_group_14_main_is_exact_mod_list() {";
+    assert_eq!(src.matches(needle).count(), 1);
+    let cases: [(&str, String); 4] = [
+        ("deleted", src.replace(needle, "fn other() {")),
+        (
+            "ignored",
+            src.replace(
+                needle,
+                "#[test]\n#[ignore]\nfn falsification_group_14_main_is_exact_mod_list() {",
+            ),
+        ),
+        (
+            "cfg(any())",
+            src.replace(
+                needle,
+                "#[cfg(any())]\n#[test]\nfn falsification_group_14_main_is_exact_mod_list() {",
+            ),
+        ),
+        (
+            "block-commented",
+            src.replace(
+                needle,
+                "/*\n#[test]\nfn falsification_group_14_main_is_exact_mod_list() {\n*/",
+            ),
+        ),
+    ];
+    for (name, mutated) in cases {
+        assert!(
+            !group_14_guard_active(&mutated),
+            "mutant `{name}` must be refused"
+        );
+    }
+}
