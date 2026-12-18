@@ -220,3 +220,46 @@ fn test_policy_rule_type_serde_new_variants() {
     let l: PolicyRuleType = serde_json::from_str("\"limit\"").unwrap();
     assert_eq!(l, PolicyRuleType::Limit);
 }
+
+fn slug_rule(id: Option<&str>, message: &str) -> PolicyRule {
+    PolicyRule {
+        rule_type: PolicyRuleType::Warn,
+        message: message.into(),
+        id: id.map(Into::into),
+        resource_type: None,
+        tag: None,
+        field: None,
+        condition_field: None,
+        condition_value: None,
+        max_count: None,
+        min_count: None,
+        severity: None,
+        remediation: None,
+        compliance: vec![],
+    }
+}
+
+#[test]
+fn test_display_id_at_explicit_id_ignores_index() {
+    let rule = slug_rule(Some("SEC-9"), "anything");
+    assert_eq!(rule.display_id_at(7), "SEC-9");
+}
+
+#[test]
+fn test_display_id_at_generated_prefixes_index() {
+    let rule = slug_rule(None, "files should have owner");
+    assert_eq!(rule.display_id_at(3), "RULE-3-files-should-have-owner");
+}
+
+#[test]
+fn test_display_id_at_slug_keeps_first_40_chars_only() {
+    let message = format!("{}{}", "x".repeat(40), "tail");
+    let rule = slug_rule(None, &message);
+    assert_eq!(rule.display_id_at(0), format!("RULE-0-{}", "x".repeat(40)));
+}
+
+#[test]
+fn test_display_id_at_slug_maps_non_alnum_to_dash() {
+    let rule = slug_rule(None, "no root: /etc!");
+    assert_eq!(rule.display_id_at(2), "RULE-2-no-root---etc-");
+}
