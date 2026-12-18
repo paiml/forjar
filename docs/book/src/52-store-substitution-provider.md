@@ -76,6 +76,6 @@ assert_eq!(original, data);
 
 ```bash
 cargo run --example store_profile_sandbox_far
-cargo test --test falsification_store_substitution_provider
+cargo test --test falsification_group_12 falsification_store_substitution_provider::
 cargo test --test falsification_group_06 falsification_store_db_chunker_layer::
 ```

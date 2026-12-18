@@ -283,7 +283,7 @@ falsification_tests:
   - id: FALSIFY-BKP-014
     rule: "stale remote files do not affect coverage"
     prediction: "a `-` line (only in remote) leaves a fully-covered backup at 100% and exit 0"
-    test: "tests/falsification_backup_sync.rs::files_only_in_the_remote_are_stale_and_do_not_fail_the_backup"
+    test: "tests/falsification_group_13/falsification_backup_sync.rs::files_only_in_the_remote_are_stale_and_do_not_fail_the_backup"
     if_fails: "Every local deletion reads as a backup failure until the next sync"
 
   - id: FALSIFY-BKP-013
@@ -320,6 +320,6 @@ qa_gate:
   description: |
     An offsite copy is declared state and must prove it exists. Gate fails on
     any falsification test going red.
-  check: "cargo test --lib backup_sync && cargo test --test falsification_backup_sync"
+  check: "cargo test --lib backup_sync && cargo test --test falsification_group_13 falsification_backup_sync::"
   severity: error
   reference: "src/resources/backup_sync/"

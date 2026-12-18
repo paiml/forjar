@@ -307,11 +307,14 @@ fn every_qa_gate_check_names_a_real_test_target() {
                 continue;
             }
             let Some(target) = words.next() else { continue };
-            if root.join("tests").join(format!("{target}.rs")).is_file() {
+            let tests_dir = root.join("tests");
+            if tests_dir.join(format!("{target}.rs")).is_file()
+                || tests_dir.join(target).join("main.rs").is_file()
+            {
                 continue;
             }
             offenders.push(format!(
-                "{name} qa_gate.check runs `--test {target}` — tests/{target}.rs does not exist"
+                "{name} qa_gate.check runs `--test {target}` — neither tests/{target}.rs nor tests/{target}/main.rs exists"
             ));
         }
     }
