@@ -47,27 +47,19 @@ fn parse(text: &str) -> Value {
 /// The examples-validate guard step's `run:`, pinned verbatim.
 const GUARDS_RUN: &str = r####"cargo test --locked \
 --test examples_validate \
---test falsification_no_orphaned_source_files \
+--test falsification_group_14 \
 --test falsification_722_cache_key_arch \
 --test falsification_contract_citations_resolve \
---test falsification_714_unsafe_libyaml_ignore_is_bounded \
---test falsification_chrono_0543_ignore_is_bounded \
 --test falsification_drift_unmeasured_is_not_drift \
 --test e2e_transport_absence_t \
 --test falsification_undo_actually_undoes \
 --test falsification_undo_state_dir_interlock \
 --test falsification_hosted_jobs_do_not_cache_target \
---test falsification_no_tracked_file_is_gitignored \
 --test falsification_quorum_gate_reads_the_pushed_ref \
 --test falsification_quorum_gate_reads_the_receipt_store \
 --test falsification_quorum_gate_bypasses \
---test falsification_quorum_gate_exact_identity \
---test falsification_nightly_gate_is_tag_vs_head \
---test falsification_nightly_windows_openssl_perl \
---test falsification_683_cross_mounts_under_work_root \
 --test falsification_sudo_transport_closefrom_emulated \
 --test falsification_version_matches_manifest \
---test falsification_pr_jobs_name_no_arm64_or_host \
 --test falsification_390_one_stream_reporter \
 --test falsification_release_workflow_shape \
 --test falsification_untyped_error_sites_ratchet \
@@ -76,7 +68,6 @@ const GUARDS_RUN: &str = r####"cargo test --locked \
 --test falsification_io_hash_answers_for_its_machine \
 --test falsification_budget_dry_run \
 --test falsification_ci_wires_the_858_falsifiers \
---test falsification_nightly_linux_legs_need_docker_and_sudo \
 --test falsification_ci_light_jobs_are_hardened
 "####;
 
@@ -366,7 +357,7 @@ fn mutants() -> Vec<Mutant> {
     let verify = "      - name: Verify Cargo.lock is committed and current\n";
     let ex = format!("      - uses: Actions/checkout@{SHA}\n");
     let guards = format!("      - name: {GUARD_NAME}\n");
-    let host = "          --test falsification_nightly_linux_legs_need_docker_and_sudo";
+    let host = "          --test falsification_ci_wires_the_858_falsifiers";
     let last = format!("{host} \\\n          --test {TARGET}");
     let first = "          cargo test --locked \\\n";
     let gate_step = "      - name: Check required jobs\n";
