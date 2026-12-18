@@ -175,6 +175,7 @@ fn impl_status_label(status: ImplStatus) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::binding::KernelBinding;
 
     #[test]
     fn impl_status_label_implemented() {
@@ -197,5 +198,74 @@ mod tests {
     #[test]
     fn impl_status_label_pending() {
         assert_eq!(impl_status_label(ImplStatus::Pending), "pending");
+    }
+
+    fn one_equation_contract() -> Contract {
+        crate::schema::parse_contract_str(
+            r#"
+metadata:
+  version: "1.0.0"
+  description: "t"
+equations:
+  f:
+    formula: "f(x) = x"
+falsification_tests: []
+"#,
+        )
+        .unwrap()
+    }
+
+    fn binding(contract: &str, equation: &str, status: ImplStatus) -> KernelBinding {
+        KernelBinding {
+            contract: contract.to_string(),
+            equation: equation.to_string(),
+            module_path: None,
+            function: None,
+            signature: None,
+            status,
+            notes: None,
+        }
+    }
+
+    fn registry(bindings: Vec<KernelBinding>) -> BindingRegistry {
+        BindingRegistry {
+            version: "1".to_string(),
+            target_crate: "t".to_string(),
+            critical_path: Vec::new(),
+            bindings,
+        }
+    }
+
+    #[test]
+    fn has_contract_bindings_needs_same_file_and_an_equation_of_the_contract() {
+        let contract = one_equation_contract();
+        let matching = registry(vec![binding("k.yaml", "f", ImplStatus::Implemented)]);
+        assert!(has_contract_bindings(&contract, &matching, "k.yaml"));
+        // Same equation name but a different contract file does not count.
+        assert!(!has_contract_bindings(&contract, &matching, "other.yaml"));
+        // A binding for an equation the contract does not define does not count.
+        let other_eq = registry(vec![binding("k.yaml", "g", ImplStatus::Implemented)]);
+        assert!(!has_contract_bindings(&contract, &other_eq, "k.yaml"));
+        assert!(!has_contract_bindings(
+            &contract,
+            &registry(Vec::new()),
+            "k.yaml"
+        ));
+    }
+
+    #[test]
+    fn find_equation_status_returns_label_of_first_matching_binding() {
+        let reg = registry(vec![
+            binding("k.yaml", "f", ImplStatus::Partial),
+            binding("k.yaml", "f", ImplStatus::Implemented),
+        ]);
+        assert_eq!(find_equation_status(&reg, "k.yaml", "f"), "partial");
+    }
+
+    #[test]
+    fn find_equation_status_is_missing_without_a_matching_binding() {
+        let reg = registry(vec![binding("k.yaml", "g", ImplStatus::Pending)]);
+        assert_eq!(find_equation_status(&reg, "k.yaml", "f"), "missing");
+        assert_eq!(find_equation_status(&reg, "other.yaml", "g"), "missing");
     }
 }
