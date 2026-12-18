@@ -125,3 +125,27 @@ fn the_two_disclosures_compose_rather_than_overwrite() {
     );
     assert_eq!(merge_disclosures(None, None), None);
 }
+
+#[test]
+fn provider_executes_is_true_for_sops_and_op() {
+    assert!(provider_executes(Some("sops")));
+    assert!(provider_executes(Some("op")));
+}
+
+#[test]
+fn provider_executes_is_false_for_unset_and_non_subprocess_providers() {
+    for provider in [
+        None,
+        Some("env"),
+        Some("file"),
+        Some(""),
+        Some("SOPS"),
+        Some("sops-cli"),
+        Some("opx"),
+    ] {
+        assert!(
+            !provider_executes(provider),
+            "{provider:?} must not be treated as a subprocess provider"
+        );
+    }
+}
