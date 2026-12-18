@@ -171,3 +171,31 @@ fn impl_status_label(status: ImplStatus) -> &'static str {
         ImplStatus::Pending => "pending",
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn impl_status_label_implemented() {
+        assert_eq!(impl_status_label(ImplStatus::Implemented), "implemented");
+    }
+
+    #[test]
+    fn impl_status_label_partial() {
+        assert_eq!(impl_status_label(ImplStatus::Partial), "partial");
+    }
+
+    #[test]
+    fn impl_status_label_not_implemented() {
+        assert_eq!(
+            impl_status_label(ImplStatus::NotImplemented),
+            "not_implemented"
+        );
+    }
+
+    #[test]
+    fn impl_status_label_pending() {
+        assert_eq!(impl_status_label(ImplStatus::Pending), "pending");
+    }
+}
