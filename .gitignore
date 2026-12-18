@@ -95,7 +95,7 @@ state/*/events.jsonl
 # `scripts/ratchets/cb200-baseline.json`, out of a directory pmat owns and
 # ignores wholesale.
 #
-# tests/falsification_no_tracked_file_is_gitignored.rs pins the invariant: no
+# tests/falsification_group_14/falsification_no_tracked_file_is_gitignored.rs pins the invariant: no
 # path in the index may be matched by any ignore rule in effect, this file's or
 # a nested one's.
 .pmat/context.db

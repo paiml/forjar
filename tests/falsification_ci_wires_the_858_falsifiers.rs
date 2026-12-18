@@ -12,7 +12,8 @@
 use serde_yaml_ng::Value;
 use std::collections::BTreeSet;
 
-const REQUIRED: [&str; 7] = [
+const REQUIRED: [&str; 8] = [
+    "falsification_group_14",
     "falsification_390_one_stream_reporter",
     "falsification_release_workflow_shape",
     "falsification_untyped_error_sites_ratchet",
@@ -302,8 +303,12 @@ fn a_commented_out_target_is_not_wired() {
 #[test]
 fn every_required_target_exists_on_disk() {
     for t in REQUIRED {
-        let p = format!("{}/tests/{t}.rs", env!("CARGO_MANIFEST_DIR"));
-        assert!(std::path::Path::new(&p).exists(), "{p} is missing");
+        let file = format!("{}/tests/{t}.rs", env!("CARGO_MANIFEST_DIR"));
+        let dir_main = format!("{}/tests/{t}/main.rs", env!("CARGO_MANIFEST_DIR"));
+        assert!(
+            std::path::Path::new(&file).is_file() || std::path::Path::new(&dir_main).is_file(),
+            "neither {file} nor {dir_main} exists"
+        );
     }
 }
 
