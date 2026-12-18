@@ -200,7 +200,8 @@ fn is_unambiguous_chromium_profile_dir(name: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::is_excluded_secret_path;
+    use super::{is_excluded_secret_path, last_normal_component};
+    use std::ffi::OsStr;
     use std::path::Path;
 
     #[test]
@@ -412,5 +413,33 @@ mod tests {
             );
         }
         assert!(!is_excluded_secret_path(Path::new("/srv/tls/notes/..")));
+    }
+
+    #[test]
+    fn last_normal_component_skips_trailing_dot_components() {
+        assert_eq!(
+            last_normal_component(Path::new("a/b/c")),
+            Some(OsStr::new("c"))
+        );
+        assert_eq!(
+            last_normal_component(Path::new("a/b/..")),
+            Some(OsStr::new("b"))
+        );
+        assert_eq!(
+            last_normal_component(Path::new("a/b/.")),
+            Some(OsStr::new("b"))
+        );
+        assert_eq!(
+            last_normal_component(Path::new("/srv/tls/server.key/..")),
+            Some(OsStr::new("server.key"))
+        );
+    }
+
+    #[test]
+    fn last_normal_component_is_none_without_a_normal_component() {
+        assert_eq!(last_normal_component(Path::new("/")), None);
+        assert_eq!(last_normal_component(Path::new(".")), None);
+        assert_eq!(last_normal_component(Path::new("../..")), None);
+        assert_eq!(last_normal_component(Path::new("")), None);
     }
 }
