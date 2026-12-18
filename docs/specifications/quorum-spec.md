@@ -108,7 +108,7 @@ The metrics lane, run through the pmat MCP tools rather than by eye:
 
 Run on 2026-09-01 against this tree it examined 17,796 tests and found ~300 vacuous
 ones — including tautologies inside files named `falsification_*`, e.g.
-`tests/falsification_overlay_interface_contract.rs:270`, which asserts
+`tests/falsification_group_13/falsification_overlay_interface_contract.rs:270`, which asserts
 `hash_desired_state(&r) == hash_desired_state(&r)`. A falsification test that cannot
 falsify is the exact disease this document exists to prevent, and it was already in
 the tree, under the right filename, passing.
