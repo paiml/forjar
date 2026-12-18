@@ -475,36 +475,53 @@ fn yaml_level_edits_next_to_real_checks_are_accepted() {
     }
 }
 
-/// Cross-file pin: `falsification_group_14_main_is_exact_mod_list` in
-/// `tests/falsification_ci_wires_the_858_falsifiers.rs` must stay active
-/// (not deleted, `#[ignore]`d, `#[cfg(...)]`d, or block-commented out).
-fn preceding_attrs<'a>(lines: &[&'a str], idx: usize) -> Vec<&'a str> {
-    lines[..idx]
-        .iter()
-        .rev()
-        .map(|l| l.trim())
-        .take_while(|l| !l.is_empty() && *l != "}" && !l.starts_with("//"))
-        .collect()
+/// Exact tail of `tests/falsification_ci_wires_the_858_falsifiers.rs`, pinned verbatim.
+const GROUP_14_GUARD_TAIL: &str = r####"
 }
 
+#[test]
+fn falsification_group_14_main_is_exact_mod_list() {
+    let dir = format!(
+        "{}/tests/falsification_group_14",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let mut on_disk: Vec<String> = std::fs::read_dir(&dir)
+        .unwrap_or_else(|e| panic!("read_dir {dir}: {e}"))
+        .map(|e| e.unwrap_or_else(|err| panic!("read_dir entry in {dir}: {err}")))
+        .map(|e| {
+            e.file_name()
+                .into_string()
+                .unwrap_or_else(|os| panic!("non-UTF-8 filename in {dir}: {os:?}"))
+        })
+        .filter(|n| n != "main.rs")
+        .filter_map(|n| n.strip_suffix(".rs").map(str::to_string))
+        .collect();
+    on_disk.sort();
+    assert_eq!(on_disk.len(), 10, "expected 10 consolidated modules");
+    let expected = std::iter::once(
+        "//! Consolidated falsification test group 14 (10 integration test binaries -> 1).\n"
+            .to_string(),
+    )
+    .chain(on_disk.iter().map(|m| format!("mod {m};")))
+    .collect::<Vec<_>>()
+    .join("\n")
+        + "\n";
+    let actual = std::fs::read_to_string(format!("{dir}/main.rs")).expect("read main.rs");
+    assert_eq!(
+        actual, expected,
+        "tests/falsification_group_14/main.rs must be the exact sorted mod list with no attributes, comments, or omissions"
+    );
+}
+"####;
+
+/// Cross-file pin: `tests/falsification_ci_wires_the_858_falsifiers.rs` has no
+/// file-level inner attributes (`#![...]`), no block comments (`/*` / `*/`),
+/// and ends with `GROUP_14_GUARD_TAIL` verbatim.
 fn group_14_guard_active(src: &str) -> bool {
-    let lines: Vec<&str> = src.lines().collect();
-    let mut in_comment = false;
-    for (i, line) in lines.iter().enumerate() {
-        let t = line.trim();
-        if in_comment {
-            in_comment = !t.contains("*/");
-            continue;
-        }
-        if t.contains("/*") && !t.contains("*/") {
-            in_comment = true;
-            continue;
-        }
-        if t == "fn falsification_group_14_main_is_exact_mod_list() {" {
-            return preceding_attrs(&lines, i) == ["#[test]"];
-        }
-    }
-    false
+    !src.contains("#![")
+        && !src.contains("/*")
+        && !src.contains("*/")
+        && src.ends_with(GROUP_14_GUARD_TAIL)
 }
 
 #[test]
@@ -512,33 +529,33 @@ fn group_14_guard_is_pinned_and_mutants_fail() {
     let src = read("tests/falsification_ci_wires_the_858_falsifiers.rs");
     assert!(
         group_14_guard_active(&src),
-        "falsification_group_14_main_is_exact_mod_list must be an active #[test]"
+        "falsification_group_14_main_is_exact_mod_list must stay verbatim at EOF with no #![ or /* */"
     );
-    let needle = "#[test]\nfn falsification_group_14_main_is_exact_mod_list() {";
-    assert_eq!(src.matches(needle).count(), 1);
-    let cases: [(&str, String); 4] = [
-        ("deleted", src.replace(needle, "fn other() {")),
+    let cases: [(&str, String); 6] = [
+        (
+            "body-emptied",
+            src.replace(
+                "assert_eq!(on_disk.len(), 10, \"expected 10 consolidated modules\");",
+                "return;",
+            ),
+        ),
+        (
+            "cfg-across-blank-line",
+            src.replace(
+                "\n#[test]\nfn falsification_group_14_main_is_exact_mod_list()",
+                "\n#[cfg(any())]\n\n#[test]\nfn falsification_group_14_main_is_exact_mod_list()",
+            ),
+        ),
         (
             "ignored",
             src.replace(
-                needle,
-                "#[test]\n#[ignore]\nfn falsification_group_14_main_is_exact_mod_list() {",
+                "\n#[test]\nfn falsification_group_14_main_is_exact_mod_list()",
+                "\n#[test]\n#[ignore]\nfn falsification_group_14_main_is_exact_mod_list()",
             ),
         ),
-        (
-            "cfg(any())",
-            src.replace(
-                needle,
-                "#[cfg(any())]\n#[test]\nfn falsification_group_14_main_is_exact_mod_list() {",
-            ),
-        ),
-        (
-            "block-commented",
-            src.replace(
-                needle,
-                "/*\n#[test]\nfn falsification_group_14_main_is_exact_mod_list() {\n*/",
-            ),
-        ),
+        ("raw-string-decoy", format!("{src}\nfn trailing() {{}}\n")),
+        ("nested-block-comment", format!("/* /* n */ */\n{src}")),
+        ("file-level-cfg-any", format!("#![cfg(any())]\n{src}")),
     ];
     for (name, mutated) in cases {
         assert!(

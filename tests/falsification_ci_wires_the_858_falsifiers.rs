@@ -12,9 +12,10 @@
 use serde_yaml_ng::Value;
 use std::collections::BTreeSet;
 
-const REQUIRED: [&str; 9] = [
+const REQUIRED: [&str; 10] = [
     "falsification_group_14",
     "falsification_ci_wires_the_858_falsifiers",
+    "falsification_ci_light_jobs_are_hardened",
     "falsification_390_one_stream_reporter",
     "falsification_release_workflow_shape",
     "falsification_untyped_error_sites_ratchet",
@@ -313,40 +314,6 @@ fn every_required_target_exists_on_disk() {
     }
 }
 
-#[test]
-fn falsification_group_14_main_is_exact_mod_list() {
-    let dir = format!(
-        "{}/tests/falsification_group_14",
-        env!("CARGO_MANIFEST_DIR")
-    );
-    let mut on_disk: Vec<String> = std::fs::read_dir(&dir)
-        .unwrap_or_else(|e| panic!("read_dir {dir}: {e}"))
-        .map(|e| e.unwrap_or_else(|err| panic!("read_dir entry in {dir}: {err}")))
-        .map(|e| {
-            e.file_name()
-                .into_string()
-                .unwrap_or_else(|os| panic!("non-UTF-8 filename in {dir}: {os:?}"))
-        })
-        .filter(|n| n != "main.rs")
-        .filter_map(|n| n.strip_suffix(".rs").map(str::to_string))
-        .collect();
-    on_disk.sort();
-    assert_eq!(on_disk.len(), 10, "expected 10 consolidated modules");
-    let expected = std::iter::once(
-        "//! Consolidated falsification test group 14 (10 integration test binaries -> 1).\n"
-            .to_string(),
-    )
-    .chain(on_disk.iter().map(|m| format!("mod {m};")))
-    .collect::<Vec<_>>()
-    .join("\n")
-        + "\n";
-    let actual = std::fs::read_to_string(format!("{dir}/main.rs")).expect("read main.rs");
-    assert_eq!(
-        actual, expected,
-        "tests/falsification_group_14/main.rs must be the exact sorted mod list with no attributes, comments, or omissions"
-    );
-}
-
 fn one_step(run_block: &str) -> String {
     let body: String = run_block
         .lines()
@@ -478,4 +445,38 @@ fn shell_dash_c_is_refused() {
 #[should_panic(expected = "unbalanced quote")]
 fn unbalanced_quote_is_refused() {
     w("cargo test --test a \"b");
+}
+
+#[test]
+fn falsification_group_14_main_is_exact_mod_list() {
+    let dir = format!(
+        "{}/tests/falsification_group_14",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let mut on_disk: Vec<String> = std::fs::read_dir(&dir)
+        .unwrap_or_else(|e| panic!("read_dir {dir}: {e}"))
+        .map(|e| e.unwrap_or_else(|err| panic!("read_dir entry in {dir}: {err}")))
+        .map(|e| {
+            e.file_name()
+                .into_string()
+                .unwrap_or_else(|os| panic!("non-UTF-8 filename in {dir}: {os:?}"))
+        })
+        .filter(|n| n != "main.rs")
+        .filter_map(|n| n.strip_suffix(".rs").map(str::to_string))
+        .collect();
+    on_disk.sort();
+    assert_eq!(on_disk.len(), 10, "expected 10 consolidated modules");
+    let expected = std::iter::once(
+        "//! Consolidated falsification test group 14 (10 integration test binaries -> 1).\n"
+            .to_string(),
+    )
+    .chain(on_disk.iter().map(|m| format!("mod {m};")))
+    .collect::<Vec<_>>()
+    .join("\n")
+        + "\n";
+    let actual = std::fs::read_to_string(format!("{dir}/main.rs")).expect("read main.rs");
+    assert_eq!(
+        actual, expected,
+        "tests/falsification_group_14/main.rs must be the exact sorted mod list with no attributes, comments, or omissions"
+    );
 }
