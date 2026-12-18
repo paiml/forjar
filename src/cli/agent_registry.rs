@@ -150,3 +150,76 @@ pub fn search_agents<'a>(registry: &'a AgentRegistry, query: &str) -> Vec<&'a Ag
         })
         .collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn recipe(name: &str, category: AgentCategory) -> AgentRecipe {
+        AgentRecipe {
+            name: name.to_string(),
+            description: String::new(),
+            category,
+            version: "1.0.0".to_string(),
+            model: String::new(),
+            gpu_required: false,
+            mcp_servers: Vec::new(),
+            health_check: None,
+            tags: Vec::new(),
+        }
+    }
+
+    fn registry(recipes: Vec<AgentRecipe>) -> AgentRegistry {
+        AgentRegistry { recipes }
+    }
+
+    #[test]
+    fn filter_by_category_none_returns_every_recipe_in_order() {
+        let reg = registry(vec![
+            recipe("alpha", AgentCategory::DataAnalyst),
+            recipe("beta", AgentCategory::CodeAssistant),
+        ]);
+        let names: Vec<String> = filter_by_category(&reg, None)
+            .into_iter()
+            .map(|r| r.name)
+            .collect();
+        assert_eq!(names, vec!["alpha", "beta"]);
+    }
+
+    #[test]
+    fn filter_by_category_some_keeps_only_matching_category_in_order() {
+        let reg = registry(vec![
+            recipe("first-analyst", AgentCategory::DataAnalyst),
+            recipe("coder", AgentCategory::CodeAssistant),
+            recipe("second-analyst", AgentCategory::DataAnalyst),
+        ]);
+        let names: Vec<String> = filter_by_category(&reg, Some("data-analyst"))
+            .into_iter()
+            .map(|r| r.name)
+            .collect();
+        assert_eq!(names, vec!["first-analyst", "second-analyst"]);
+    }
+
+    #[test]
+    fn filter_by_category_compares_display_form_exactly() {
+        let reg = registry(vec![recipe("coder", AgentCategory::CodeAssistant)]);
+        assert!(filter_by_category(&reg, Some("CodeAssistant")).is_empty());
+        assert!(filter_by_category(&reg, Some("nonexistent")).is_empty());
+        assert_eq!(filter_by_category(&reg, Some("code-assistant")).len(), 1);
+    }
+
+    #[test]
+    fn collect_categories_sorts_and_removes_duplicates() {
+        let recipes = vec![
+            recipe("support", AgentCategory::CustomerSupport),
+            recipe("coder-a", AgentCategory::CodeAssistant),
+            recipe("coder-b", AgentCategory::CodeAssistant),
+            recipe("misc", AgentCategory::Custom),
+        ];
+        assert_eq!(
+            collect_categories(&recipes),
+            vec!["code-assistant", "custom", "customer-support"]
+        );
+        assert!(collect_categories(&[]).is_empty());
+    }
+}
