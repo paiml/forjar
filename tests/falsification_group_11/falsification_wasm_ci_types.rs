@@ -1,5 +1,5 @@
 //! FJ-2402/2403: WASM types, CI pipeline types — size budgets, drift, MSRV, features.
-//! Usage: cargo test --test falsification_wasm_ci_types
+//! Usage: cargo test --test falsification_group_11 falsification_wasm_ci_types::
 
 use forjar::core::types::*;
 
