@@ -6,7 +6,7 @@
 //! idempotency. Split from falsification_overlay_interface.rs to keep each
 //! file under the 500-line file-health limit (CLAUDE.md).
 //!
-//! Usage: cargo test --test falsification_overlay_interface_contract
+//! Usage: cargo test --test falsification_group_13 falsification_overlay_interface_contract::
 
 #![allow(clippy::field_reassign_with_default)]
 

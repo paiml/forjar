@@ -12,7 +12,7 @@
 //! - Absent-state teardown
 //! - Shell-injection hardening on overlay_ip / interface
 //!
-//! Usage: cargo test --test falsification_overlay_interface
+//! Usage: cargo test --test falsification_group_13 falsification_overlay_interface::
 
 #![allow(clippy::field_reassign_with_default)]
 

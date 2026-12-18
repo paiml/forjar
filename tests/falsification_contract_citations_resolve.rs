@@ -282,6 +282,32 @@ fn every_cited_item_is_in_the_file_that_is_cited() {
     );
 }
 
+/// Whether `target` names a cargo test target under `tests/`: a `tests/<target>.rs`
+/// file or a `tests/<target>/main.rs` directory target.
+fn is_test_target(root: &Path, target: &str) -> bool {
+    if target.is_empty() || target.contains(['/', '\\']) || target.contains("..") {
+        return false;
+    }
+    let tests_dir = root.join("tests");
+    tests_dir.join(format!("{target}.rs")).is_file()
+        || tests_dir.join(target).join("main.rs").is_file()
+}
+
+#[test]
+fn test_target_check_rejects_path_like_targets() {
+    let root = repo_root();
+    assert!(is_test_target(
+        &root,
+        "falsification_contract_citations_resolve"
+    ));
+    assert!(is_test_target(&root, "falsification_group_13"));
+    assert!(!is_test_target(&root, "../src"));
+    assert!(!is_test_target(&root, "../src/lib"));
+    assert!(!is_test_target(&root, ""));
+    assert!(!is_test_target(&root, "tests/falsification_group_13"));
+    assert!(!is_test_target(&root, "tests\\falsification_group_13"));
+}
+
 #[test]
 fn every_qa_gate_check_names_a_real_test_target() {
     // `qa_gate.check` is the command a human runs to decide whether the gate
@@ -307,11 +333,11 @@ fn every_qa_gate_check_names_a_real_test_target() {
                 continue;
             }
             let Some(target) = words.next() else { continue };
-            if root.join("tests").join(format!("{target}.rs")).is_file() {
+            if is_test_target(&root, target) {
                 continue;
             }
             offenders.push(format!(
-                "{name} qa_gate.check runs `--test {target}` — tests/{target}.rs does not exist"
+                "{name} qa_gate.check runs `--test {target}` — neither tests/{target}.rs nor tests/{target}/main.rs exists"
             ));
         }
     }

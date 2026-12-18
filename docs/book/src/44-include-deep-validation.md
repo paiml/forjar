@@ -150,7 +150,7 @@ assert!(result.is_err()); // "dependency cycle detected"
 ## Falsification
 
 ```bash
-cargo test --test falsification_include_deep_validation
+cargo test --test falsification_group_12 falsification_include_deep_validation::
 ```
 
 Key invariants verified:
