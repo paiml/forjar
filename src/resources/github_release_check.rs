@@ -146,3 +146,31 @@ fn checksum_guard(resource: &Resource, bin_path: &str, repo: &str) -> String {
          fi\n"
     )
 }
+
+#[cfg(test)]
+mod tests {
+    use super::pin_prerelease;
+
+    #[test]
+    fn pin_prerelease_is_empty_without_a_suffix() {
+        assert_eq!(pin_prerelease(""), "");
+        assert_eq!(pin_prerelease("latest"), "");
+        assert_eq!(pin_prerelease("v1.2.3"), "");
+        assert_eq!(pin_prerelease("tool-v1.2.3"), "");
+        assert_eq!(pin_prerelease("v1.2.3rc1"), "");
+        assert_eq!(pin_prerelease("10.42.0.11"), "");
+    }
+
+    #[test]
+    fn pin_prerelease_keeps_a_letter_led_suffix() {
+        assert_eq!(pin_prerelease("v1.2.3-rc1"), "-rc1");
+        assert_eq!(pin_prerelease("v1.2.3-rc.1+build.7"), "-rc.1");
+        assert_eq!(pin_prerelease("tool-v1.2.3-beta"), "-beta");
+    }
+
+    #[test]
+    fn pin_prerelease_rejects_digit_led_or_empty_suffix() {
+        assert_eq!(pin_prerelease("v1.2.3-1"), "");
+        assert_eq!(pin_prerelease("v1.2.3-"), "");
+    }
+}
