@@ -266,3 +266,29 @@ mod tests_review;
 #[cfg(test)]
 #[path = "pool_plan_tests_serde.rs"]
 mod tests_serde;
+
+#[cfg(test)]
+mod normalize_labels_pins {
+    use super::normalize_labels;
+
+    #[test]
+    fn trims_whitespace_and_lowercases_tokens() {
+        assert_eq!(normalize_labels(" GPU , ,cuda "), "cuda,gpu");
+    }
+
+    #[test]
+    fn sorts_tokens_into_ascending_order() {
+        assert_eq!(normalize_labels("zeta,alpha"), "alpha,zeta");
+    }
+
+    #[test]
+    fn deduplicates_tokens_that_match_after_lowercasing() {
+        assert_eq!(normalize_labels("gpu,GPU,gpu"), "gpu");
+    }
+
+    #[test]
+    fn returns_empty_when_no_nonempty_token_is_present() {
+        assert_eq!(normalize_labels(""), "");
+        assert_eq!(normalize_labels(" , ,"), "");
+    }
+}
