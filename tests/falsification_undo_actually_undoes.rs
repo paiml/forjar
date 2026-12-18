@@ -32,7 +32,7 @@
 //! the config declares. The summary line is the defect's own output: an undo
 //! that reverted nothing printed "1 converged" and exited 0, so a test that
 //! trusted the summary would have passed over the bug for two releases — which
-//! is exactly what happened. `tests/falsification_undo_advice_is_actionable.rs`
+//! is exactly what happened. `tests/falsification_group_13/falsification_undo_advice_is_actionable.rs`
 //! scoped itself to "undo is reachable and runs" and stayed green throughout;
 //! the lib tests built `generations/N` by hand and never drove an apply.
 //!

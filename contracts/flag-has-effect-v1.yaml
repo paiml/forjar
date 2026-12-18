@@ -1060,10 +1060,10 @@ falsification_tests:
       `--refresh`, `--dry-run`). The refusal names `forjar reseal`, and
       `forjar reseal --all` followed by a plain `apply --yes` converges — the
       escape the message names is exercised, not merely quoted.
-    fixture: none    # tests/falsification_yes_is_not_an_integrity_override.rs
+    fixture: none    # tests/falsification_group_13/falsification_yes_is_not_an_integrity_override.rs
                      # builds its own tempdir sandbox and touches no real host
     command: |
-      cargo test --test falsification_yes_is_not_an_integrity_override
+      cargo test --test falsification_group_13 falsification_yes_is_not_an_integrity_override::
       # equivalently, by hand:
       #   forjar apply --yes                        # converge, then
       #   printf '\n# tampered\n' >> state/<m>/state.lock.yaml
@@ -1289,7 +1289,7 @@ enforcement:
       No flag relaxes a gate its own help text does not name. `--yes` must not
       appear in any gate predicate other than the confirmation prompt itself.
       Where a refusal names a recovery command, that recovery is tested.
-    check: "cargo test --test falsification_yes_is_not_an_integrity_override"
+    check: "cargo test --test falsification_group_13 falsification_yes_is_not_an_integrity_override::"
     severity: "ERROR"
     layer: process
     failure_mode: test_failure

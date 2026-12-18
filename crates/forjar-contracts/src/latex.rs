@@ -222,4 +222,19 @@ mod tests {
         assert_eq!(latex_escape("~"), "\\textasciitilde{}");
         assert_eq!(latex_escape("^"), "\\textasciicircum{}");
     }
+
+    #[test]
+    fn replace_unicode_cmd_inserts_space_only_before_ascii_letter() {
+        assert_eq!(replace_unicode_cmd("x∈S", "∈", "\\in"), "x\\in S");
+        assert_eq!(replace_unicode_cmd("∀X", "∀", "\\forall"), "\\forall X");
+        assert_eq!(replace_unicode_cmd("a∈1", "∈", "\\in"), "a\\in1");
+        assert_eq!(replace_unicode_cmd("a∈", "∈", "\\in"), "a\\in");
+    }
+
+    #[test]
+    fn replace_unicode_cmd_replaces_every_occurrence_and_keeps_text_without_match() {
+        assert_eq!(replace_unicode_cmd("∈∈", "∈", "\\in"), "\\in\\in");
+        assert_eq!(replace_unicode_cmd("x_i", "∈", "\\in"), "x_i");
+        assert_eq!(replace_unicode_cmd("", "∈", "\\in"), "");
+    }
 }

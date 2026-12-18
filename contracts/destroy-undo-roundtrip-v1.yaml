@@ -104,7 +104,7 @@ proof_obligations:
     property: "A real apply, not a hand-built directory, feeds undo"
     formal: "apply(cfg) ∘ apply(cfg') ∘ apply(cfg'') ⟹ cmd_undo(1) = Ok(())"
     applies_to: all
-    enforced_by: "tests/falsification_undo_advice_is_actionable.rs::apply_then_undo_reaches_the_rollback"
+    enforced_by: "tests/falsification_group_13/falsification_undo_advice_is_actionable.rs::apply_then_undo_reaches_the_rollback"
 
 enforcement:
   current_symlink_resolves_to_new_generation:
@@ -149,7 +149,7 @@ falsification_tests:
       `policy.snapshot_generations` — makes `undo --yes` exit 0 and roll back
       to the previous generation. UNDO-001..003 cannot see this: they build
       `state/generations/` themselves.
-    test: "tests/falsification_undo_advice_is_actionable.rs::apply_then_undo_reaches_the_rollback"
+    test: "tests/falsification_group_13/falsification_undo_advice_is_actionable.rs::apply_then_undo_reaches_the_rollback"
     if_fails: "Undo is inert in production while the contract reads green"
 
   - id: FALSIFY-UNDO-005
@@ -160,7 +160,7 @@ falsification_tests:
       `forjar apply` as the remedy is offering the one action that cannot
       help. The message must name the setting instead, and following it must
       make undo run.
-    test: "tests/falsification_undo_advice_is_actionable.rs::misdirection_repro"
+    test: "tests/falsification_group_13/falsification_undo_advice_is_actionable.rs::misdirection_repro"
     if_fails: "Undo misdirects the operator into an unbounded re-apply loop"
 
 qa_gate:

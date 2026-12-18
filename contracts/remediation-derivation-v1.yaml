@@ -82,79 +82,79 @@ proof_obligations:
     property: "The written value equals the rule's condition_value"
     formal: "∀ fix: fix.to = rule.condition_value"
     applies_to: target_is_derived_not_invented
-    enforced_by: "tests/falsification_mcp_remediate.rs::the_target_value_is_read_from_the_policy_not_from_a_builtin"
+    enforced_by: "tests/falsification_group_13/falsification_mcp_remediate.rs::the_target_value_is_read_from_the_policy_not_from_a_builtin"
 
   - type: completeness
     property: "A rule type with no determined value is reported, not guessed"
     formal: "rule.type ∈ {deny, warn, require, limit} ⟹ applied = ∅ ∧ reason ≠ ∅"
     applies_to: target_is_derived_not_invented
-    enforced_by: "tests/falsification_mcp_remediate.rs::a_deny_rule_is_reported_unfixable_never_guessed"
+    enforced_by: "tests/falsification_group_13/falsification_mcp_remediate.rs::a_deny_rule_is_reported_unfixable_never_guessed"
 
   - type: frame
     property: "Exactly one line of the document changes"
     formal: "|{i : before.line(i) ≠ after.line(i)}| = 1"
     applies_to: edits_are_anchored_and_verified
-    enforced_by: "tests/falsification_mcp_remediate.rs::every_untouched_line_survives_byte_for_byte"
+    enforced_by: "tests/falsification_group_13/falsification_mcp_remediate.rs::every_untouched_line_survives_byte_for_byte"
 
   - type: idempotency
     property: "Feeding the corrected document back changes nothing"
     formal: "remediate(remediate(d)) = remediate(d)"
     applies_to: edits_are_anchored_and_verified
-    enforced_by: "tests/falsification_mcp_remediate.rs::remediation_is_idempotent"
+    enforced_by: "tests/falsification_group_13/falsification_mcp_remediate.rs::remediation_is_idempotent"
 
   - type: safety
     property: "An unanchorable value fails closed"
     formal: "anchor = ⊥ ⟹ after = before ∧ reason names the cause"
     applies_to: edits_are_anchored_and_verified
-    enforced_by: "tests/falsification_mcp_remediate.rs::an_unanchorable_value_fails_closed"
+    enforced_by: "tests/falsification_group_13/falsification_mcp_remediate.rs::an_unanchorable_value_fails_closed"
 
   - type: soundness
     property: "remaining_violations is a fresh evaluation"
     formal: "remaining = violations(corrected)"
     applies_to: remaining_is_re_evaluated
-    enforced_by: "tests/falsification_mcp_remediate.rs::remaining_violations_is_re_evaluated_not_asserted"
+    enforced_by: "tests/falsification_group_13/falsification_mcp_remediate.rs::remaining_violations_is_re_evaluated_not_asserted"
 
   - type: invariant
     property: "The verb writes nothing and publishes readOnlyHint"
     formal: "hash(file) unchanged ∧ annotations.readOnlyHint = true"
     applies_to: remediation_never_writes
-    enforced_by: "tests/falsification_mcp_remediate.rs::the_verb_writes_nothing_and_says_so"
+    enforced_by: "tests/falsification_group_13/falsification_mcp_remediate.rs::the_verb_writes_nothing_and_says_so"
 
 falsification_tests:
   - id: FALSIFY-REM-001
     rule: "the target value comes from the policy"
     prediction: "two projects differing only in condition_value produce two different documents"
-    test: "tests/falsification_mcp_remediate.rs::the_target_value_is_read_from_the_policy_not_from_a_builtin"
+    test: "tests/falsification_group_13/falsification_mcp_remediate.rs::the_target_value_is_read_from_the_policy_not_from_a_builtin"
     if_fails: "the agent's guess has been relocated into the tool and given forjar's authority"
 
   - id: FALSIFY-REM-002
     rule: "only assert rules are fixable"
     prediction: "a deny rule yields zero remediations and a byte-identical document"
-    test: "tests/falsification_mcp_remediate.rs::a_deny_rule_is_reported_unfixable_never_guessed"
+    test: "tests/falsification_group_13/falsification_mcp_remediate.rs::a_deny_rule_is_reported_unfixable_never_guessed"
     if_fails: "forjar invents a replacement for a value the policy only forbade"
 
   - id: FALSIFY-REM-003
     rule: "the document is edited, not re-serialised"
     prediction: "replacing the splice with serde_yaml_ng::to_string deletes comments, inlines includes and emits every null field"
-    test: "tests/falsification_mcp_remediate.rs::every_untouched_line_survives_byte_for_byte"
+    test: "tests/falsification_group_13/falsification_mcp_remediate.rs::every_untouched_line_survives_byte_for_byte"
     if_fails: "the paiml/forjar#359 defect returns under a new name"
 
   - id: FALSIFY-REM-004
     rule: "remaining_violations is measured, not bookkept"
     prediction: "a one-character break in the splice leaves the violation present while the report still claims a fix"
-    test: "tests/falsification_mcp_remediate.rs::remaining_violations_is_re_evaluated_not_asserted"
+    test: "tests/falsification_group_13/falsification_mcp_remediate.rs::remaining_violations_is_re_evaluated_not_asserted"
     if_fails: "the report describes an edit that did not land in the document"
 
   - id: FALSIFY-REM-005
     rule: "an unanchorable value fails closed"
     prediction: "a flow-style mapping is refused rather than corrupted by a first-match substitution"
-    test: "tests/falsification_mcp_remediate.rs::an_unanchorable_value_fails_closed"
+    test: "tests/falsification_group_13/falsification_mcp_remediate.rs::an_unanchorable_value_fails_closed"
     if_fails: "a hand-rolled YAML walk corrupts a config file, which is the risk this design exists to bound"
 
   - id: FALSIFY-REM-006
     rule: "the verb is read-only on every transport"
     prediction: "adding a filesystem write, or flipping the row to Effects::Mutating, fails"
-    test: "tests/falsification_mcp_remediate.rs::the_verb_writes_nothing_and_says_so"
+    test: "tests/falsification_group_13/falsification_mcp_remediate.rs::the_verb_writes_nothing_and_says_so"
     if_fails: "an unauthenticated HTTP bind becomes a config-rewrite endpoint while still printing that it is read-only"
 
 qa_gate:
@@ -163,7 +163,7 @@ qa_gate:
   description: |
     Corrections are derived from the config's own policies and written by an
     anchored, verified edit. Gate fails on any falsification test going red.
-  check: "cargo test --test falsification_mcp_remediate --test falsification_lint_fix_preserves_comments"
+  check: "cargo test --test falsification_group_13 falsification_mcp_remediate:: && cargo test --test falsification_group_13 falsification_lint_fix_preserves_comments::"
   severity: error
   reference: "src/core/remediate/"
 

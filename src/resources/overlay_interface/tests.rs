@@ -1,7 +1,7 @@
 //! FJ-035: inline-handler unit tests for the overlay_interface resource.
 //! Extracted from overlay_interface.rs to keep that file under the 500-line
 //! file-health limit (CLAUDE.md). The Popperian *falsification* suite lives in
-//! tests/falsification_overlay_interface.rs.
+//! tests/falsification_group_13/falsification_overlay_interface.rs.
 
 #![allow(clippy::field_reassign_with_default)]
 
