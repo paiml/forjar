@@ -361,3 +361,28 @@ mod strict_reader_tests {
         assert!(load_generation_locks_strict(dir.path(), None).is_err());
     }
 }
+
+#[cfg(test)]
+mod split_top_level_tests {
+    use super::split_top_level;
+
+    #[test]
+    fn splits_on_top_level_commas_in_order() {
+        assert_eq!(split_top_level("a,{b,c},d"), vec!["a", "{b,c}", "d"]);
+    }
+
+    #[test]
+    fn keeps_commas_inside_nested_groups() {
+        assert_eq!(split_top_level("{a,{b,c}},d"), vec!["{a,{b,c}}", "d"]);
+    }
+
+    #[test]
+    fn keeps_empty_alternatives() {
+        assert_eq!(split_top_level("a,,b"), vec!["a", "", "b"]);
+    }
+
+    #[test]
+    fn body_without_commas_is_one_part() {
+        assert_eq!(split_top_level("abc"), vec!["abc"]);
+    }
+}
