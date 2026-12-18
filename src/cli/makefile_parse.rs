@@ -383,7 +383,7 @@ pub fn fold_continuations(lines: &[String]) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::ends_with_path;
+    use super::{ends_with_path, parse_recipe_header};
 
     #[test]
     fn ends_with_path_matches_across_spellings_of_the_same_makefile() {
@@ -393,5 +393,29 @@ mod tests {
         assert!(ends_with_path("/src/proj/Makefile", "Makefile"));
         assert!(!ends_with_path("Makefile.bak", "Makefile"));
         assert!(!ends_with_path("build.mk", "Makefile"));
+    }
+
+    #[test]
+    fn recipe_header_yields_the_makefile_name_and_line() {
+        assert_eq!(
+            parse_recipe_header("#  recipe to execute (from 'Makefile', line 14):"),
+            Some(("Makefile".to_string(), 14))
+        );
+    }
+
+    #[test]
+    fn recipe_header_keeps_a_directory_in_the_file_name() {
+        assert_eq!(
+            parse_recipe_header("#  recipe to execute (from 'mk/build.mk', line 3):"),
+            Some(("mk/build.mk".to_string(), 3))
+        );
+    }
+
+    #[test]
+    fn recipe_header_with_a_non_numeric_line_is_rejected() {
+        assert_eq!(
+            parse_recipe_header("#  recipe to execute (from 'Makefile', line x):"),
+            None
+        );
     }
 }
