@@ -312,6 +312,36 @@ fn every_required_target_exists_on_disk() {
     }
 }
 
+#[test]
+fn falsification_group_14_main_is_exact_mod_list() {
+    let dir = format!(
+        "{}/tests/falsification_group_14",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let mut on_disk: Vec<String> = std::fs::read_dir(&dir)
+        .unwrap_or_else(|e| panic!("read_dir {dir}: {e}"))
+        .filter_map(|e| e.ok())
+        .filter_map(|e| e.file_name().into_string().ok())
+        .filter(|n| n.ends_with(".rs") && n != "main.rs")
+        .map(|n| n.trim_end_matches(".rs").to_string())
+        .collect();
+    on_disk.sort();
+    assert_eq!(on_disk.len(), 10, "expected 10 consolidated modules");
+    let expected = std::iter::once(
+        "//! Consolidated falsification test group 14 (10 integration test binaries -> 1).\n"
+            .to_string(),
+    )
+    .chain(on_disk.iter().map(|m| format!("mod {m};")))
+    .collect::<Vec<_>>()
+    .join("\n")
+        + "\n";
+    let actual = std::fs::read_to_string(format!("{dir}/main.rs")).expect("read main.rs");
+    assert_eq!(
+        actual, expected,
+        "tests/falsification_group_14/main.rs must be the exact sorted mod list with no attributes, comments, or omissions"
+    );
+}
+
 fn one_step(run_block: &str) -> String {
     let body: String = run_block
         .lines()
