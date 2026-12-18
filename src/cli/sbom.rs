@@ -251,3 +251,37 @@ fn chrono_now() -> String {
     // Simple UTC timestamp
     format!("1970-01-01T00:00:00Z+{secs}s")
 }
+
+#[cfg(test)]
+mod parse_image_tag_tests {
+    use super::parse_image_tag;
+
+    #[test]
+    fn parse_image_tag_splits_name_and_tag_on_last_colon() {
+        assert_eq!(
+            parse_image_tag("nginx:1.25-alpine"),
+            ("nginx".to_string(), "1.25-alpine".to_string())
+        );
+        assert_eq!(
+            parse_image_tag("ghcr.io/org/app:sha"),
+            ("ghcr.io/org/app".to_string(), "sha".to_string())
+        );
+        assert_eq!(
+            parse_image_tag("registry:5000/myapp/web:v2"),
+            ("registry:5000/myapp/web".to_string(), "v2".to_string())
+        );
+    }
+
+    #[test]
+    fn parse_image_tag_defaults_to_latest_without_a_tag() {
+        assert_eq!(
+            parse_image_tag("nginx"),
+            ("nginx".to_string(), "latest".to_string())
+        );
+        assert_eq!(
+            parse_image_tag("registry:5000/myapp/web"),
+            ("registry:5000/myapp/web".to_string(), "latest".to_string())
+        );
+        assert_eq!(parse_image_tag(""), (String::new(), "latest".to_string()));
+    }
+}
