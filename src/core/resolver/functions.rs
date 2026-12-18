@@ -232,3 +232,34 @@ fn check_arg_count(func: &str, args: &[String], expected: usize) -> Result<(), S
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod split_call_pins {
+    use super::split_call;
+
+    #[test]
+    fn split_call_trims_the_name_and_keeps_the_raw_argument_text() {
+        assert_eq!(split_call("  upper (a, b)"), Ok(("upper", "a, b")));
+    }
+
+    #[test]
+    fn split_call_with_empty_parentheses_has_empty_argument_text() {
+        assert_eq!(split_call("f()"), Ok(("f", "")));
+    }
+
+    #[test]
+    fn split_call_without_an_open_paren_is_malformed() {
+        assert_eq!(
+            split_call("upper"),
+            Err("malformed function: upper".to_string())
+        );
+    }
+
+    #[test]
+    fn split_call_without_a_closing_paren_is_unclosed() {
+        assert_eq!(
+            split_call("upper(a"),
+            Err("unclosed parenthesis in function: upper(a".to_string())
+        );
+    }
+}
