@@ -149,4 +149,16 @@ mod tests {
         assert!(word_column("    depends_on: [r2x]", "r2").is_none());
         assert_eq!(word_column("    depends_on: [r2]", "r2"), Some(17));
     }
+
+    #[test]
+    fn key_column_finds_plain_and_list_item_keys() {
+        assert_eq!(key_column("r2: 1", "r2"), Some(0));
+        assert_eq!(key_column("  - r2: x", "r2"), Some(4));
+    }
+
+    #[test]
+    fn key_column_rejects_longer_keys_and_inline_values() {
+        assert_eq!(key_column("    r2x: 1", "r2"), None);
+        assert_eq!(key_column("    depends_on: [r2]", "r2"), None);
+    }
 }
