@@ -236,4 +236,24 @@ mod tests {
         assert_eq!(m.dev(), dev);
         assert_eq!(kind, EntryKind::File);
     }
+
+    #[test]
+    fn opaque_store_names_are_opaque_under_any_parent() {
+        assert!(is_opaque_store("sccache", None));
+        assert!(is_opaque_store("target", Some("project")));
+        assert!(is_opaque_store("node_modules", None));
+        assert!(is_opaque_store("overlay2", Some("docker")));
+        assert!(!is_opaque_store("targets", None));
+        assert!(!is_opaque_store("src", Some("project")));
+    }
+
+    #[test]
+    fn objects_and_registry_are_opaque_only_under_their_owner_dir() {
+        assert!(is_opaque_store("objects", Some(".git")));
+        assert!(!is_opaque_store("objects", Some("src")));
+        assert!(!is_opaque_store("objects", None));
+        assert!(is_opaque_store("registry", Some(".cargo")));
+        assert!(!is_opaque_store("registry", Some(".git")));
+        assert!(!is_opaque_store("registry", None));
+    }
 }
