@@ -400,3 +400,22 @@ pub fn emit(targets: &[MakeTarget], dir: &Path, machine: &str) -> String {
     }
     y
 }
+
+#[cfg(test)]
+mod tests {
+    use super::short_digest;
+
+    #[test]
+    fn short_digest_is_the_first_six_hex_digits_of_the_digest() {
+        let digest = crate::tripwire::hasher::hash_string("build");
+        let hex = &digest["blake3:".len()..];
+        let short = short_digest("build");
+        assert_eq!(short.len(), 6);
+        assert_eq!(short, &hex[..6]);
+    }
+
+    #[test]
+    fn short_digest_separates_the_target_names_build_and_test() {
+        assert_ne!(short_digest("build"), short_digest("test"));
+    }
+}
