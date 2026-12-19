@@ -360,4 +360,45 @@ mod tests_pulled {
         let s = apply_script(&pulled(&format!("i';id;'@{DIGEST}")));
         assert!(s.contains("'\"'\"'"), "{s}");
     }
+
+    fn hex_of(digest: &str) -> &str {
+        digest.strip_prefix("sha256:").unwrap()
+    }
+
+    #[test]
+    fn image_digest_returns_sha256_part_of_well_formed_reference() {
+        let r = format!("ghcr.io/paiml/build@{DIGEST}");
+        assert_eq!(image_digest(&r), Some(DIGEST));
+    }
+
+    #[test]
+    fn image_digest_rejects_uppercase_hex_digits() {
+        let upper = format!("img@sha256:{}", hex_of(DIGEST).to_uppercase());
+        assert_eq!(image_digest(&upper), None);
+    }
+
+    #[test]
+    fn image_digest_rejects_hex_of_length_63_or_65() {
+        let hex = hex_of(DIGEST);
+        let short = format!("img@sha256:{}", &hex[..63]);
+        let long = format!("img@sha256:{hex}0");
+        assert_eq!(image_digest(&short), None);
+        assert_eq!(image_digest(&format!("img@{DIGEST}")), Some(DIGEST));
+        assert_eq!(image_digest(&long), None);
+    }
+
+    #[test]
+    fn image_digest_takes_the_part_after_the_last_at_sign() {
+        let r = format!("registry@host/img@{DIGEST}");
+        assert_eq!(image_digest(&r), Some(DIGEST));
+    }
+
+    #[test]
+    fn image_digest_none_for_no_at_sign_or_sha512_prefix() {
+        assert_eq!(image_digest("nginx:latest"), None);
+        assert_eq!(
+            image_digest(&format!("img@sha512:{}", hex_of(DIGEST))),
+            None
+        );
+    }
 }
