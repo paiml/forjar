@@ -163,3 +163,35 @@ fn validate_tags(tags: &std::collections::BTreeMap<String, String>) -> Result<()
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod is_queue_name_tests {
+    use super::is_queue_name;
+
+    #[test]
+    fn length_limit_accepts_80_characters_and_rejects_81() {
+        assert!(is_queue_name(&"a".repeat(80), false));
+        assert!(!is_queue_name(&"a".repeat(81), false));
+    }
+
+    #[test]
+    fn fifo_suffix_must_match_the_fifo_flag() {
+        assert!(is_queue_name("orders.fifo", true));
+        assert!(!is_queue_name("orders.fifo", false));
+        assert!(!is_queue_name("orders", true));
+        assert!(is_queue_name("orders", false));
+    }
+
+    #[test]
+    fn bare_fifo_suffix_is_not_a_queue_name() {
+        assert!(!is_queue_name(".fifo", true));
+        assert!(!is_queue_name(".fifo", false));
+    }
+
+    #[test]
+    fn base_accepts_hyphen_and_underscore_and_refuses_dot_and_space() {
+        assert!(is_queue_name("a-b_c9", false));
+        assert!(!is_queue_name("a.b", false));
+        assert!(!is_queue_name("a b", false));
+    }
+}
