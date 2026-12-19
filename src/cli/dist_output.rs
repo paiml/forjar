@@ -114,3 +114,37 @@ pub(crate) fn print_summary(artifacts: &[GeneratedArtifact]) {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::artifact_path;
+    use std::path::{Path, PathBuf};
+
+    #[test]
+    fn artifact_path_keeps_an_explicit_single_path_unchanged() {
+        let got = artifact_path(
+            Some(Path::new("/out/custom.sh")),
+            Path::new("dist"),
+            "install.sh",
+        );
+        assert_eq!(got, PathBuf::from("/out/custom.sh"));
+    }
+
+    #[test]
+    fn artifact_path_joins_the_default_name_onto_out_dir_without_an_explicit_path() {
+        let got = artifact_path(None, Path::new("/store/dist"), "forjar.rb");
+        assert_eq!(got, PathBuf::from("/store/dist/forjar.rb"));
+    }
+
+    #[test]
+    fn artifact_path_explicit_path_wins_over_out_dir_and_default_name() {
+        let got = artifact_path(Some(Path::new("a/b.sh")), Path::new("other"), "zzz.sh");
+        assert_eq!(got, PathBuf::from("a/b.sh"));
+    }
+
+    #[test]
+    fn artifact_path_with_empty_out_dir_returns_the_bare_default_name() {
+        let got = artifact_path(None, Path::new(""), "x.sh");
+        assert_eq!(got, PathBuf::from("x.sh"));
+    }
+}
