@@ -112,6 +112,16 @@ fn field_suggestion_should_suggest() {
 }
 
 #[test]
+fn field_suggestion_should_suggest_at_distance_zero() {
+    assert!(FieldSuggestion::new("packages", "packages", 0).should_suggest());
+}
+
+#[test]
+fn field_suggestion_should_not_suggest_at_distance_three() {
+    assert!(!FieldSuggestion::new("packges", "packages", 3).should_suggest());
+}
+
+#[test]
 fn field_suggestion_display() {
     let s = FieldSuggestion::new("provder", "provider", 1);
     assert_eq!(s.to_string(), "'provder' -> 'provider' (distance: 1)");
