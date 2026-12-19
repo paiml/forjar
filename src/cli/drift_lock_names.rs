@@ -43,6 +43,38 @@ mod tests {
         assert!(d.contains("/a/m/state.lock.yaml") && d.contains("/b/m/state.lock.yaml"));
     }
 
+    fn lock_for(machine: &str) -> StateLock {
+        let yaml = format!(
+            "schema: \"1\"\nmachine: {machine}\nhostname: {machine}\ngenerated_at: \"2026-02-28T00:00:00Z\"\ngenerator: forjar\nblake3_version: \"1.8\"\nresources: {{}}\n"
+        );
+        serde_yaml_ng::from_str(&yaml).unwrap()
+    }
+
+    #[test]
+    fn lock_paths_follow_the_state_dir_and_the_machine_name() {
+        let two = [
+            ("alpha".to_string(), lock_for("alpha")),
+            ("beta".to_string(), lock_for("beta")),
+        ];
+        assert_eq!(
+            resolved_lock_files(Path::new("/srv/media/state-a"), &two),
+            [
+                "/srv/media/state-a/alpha/state.lock.yaml",
+                "/srv/media/state-a/beta/state.lock.yaml"
+            ]
+        );
+        let one = [("gamma".to_string(), lock_for("gamma"))];
+        assert_eq!(
+            resolved_lock_files(Path::new("/srv/media/state-b"), &one),
+            ["/srv/media/state-b/gamma/state.lock.yaml"]
+        );
+    }
+
+    #[test]
+    fn no_loaded_lock_gives_no_path() {
+        assert!(resolved_lock_files(Path::new("/srv/media/state-a"), &[]).is_empty());
+    }
+
     #[test]
     fn two_state_dirs_give_different_paths() {
         let a = absolute(PathBuf::from("/nonexistent-a/m/state.lock.yaml"));
