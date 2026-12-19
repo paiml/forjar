@@ -189,3 +189,41 @@ fn cache_verdict_json(verdict: &EntryVerdict) -> serde_json::Value {
         "actual": actual,
     })
 }
+
+#[cfg(test)]
+mod entry_path_tests {
+    use super::entry_path;
+    use std::path::Path;
+
+    #[test]
+    fn entry_path_removes_a_leading_blake3_prefix() {
+        assert_eq!(
+            entry_path(Path::new("/store"), "blake3:abc123"),
+            Path::new("/store/abc123")
+        );
+    }
+
+    #[test]
+    fn entry_path_keeps_a_hash_with_no_prefix() {
+        assert_eq!(
+            entry_path(Path::new("/store"), "abc123"),
+            Path::new("/store/abc123")
+        );
+    }
+
+    #[test]
+    fn entry_path_keeps_a_sha256_prefix() {
+        assert_eq!(
+            entry_path(Path::new("/store"), "sha256:abc"),
+            Path::new("/store/sha256:abc")
+        );
+    }
+
+    #[test]
+    fn entry_path_strips_one_blake3_prefix_from_a_doubled_one() {
+        assert_eq!(
+            entry_path(Path::new("/store"), "blake3:blake3:x"),
+            Path::new("/store/blake3:x")
+        );
+    }
+}
