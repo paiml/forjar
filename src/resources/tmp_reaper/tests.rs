@@ -332,3 +332,37 @@ fn name_arg_is_a_find_name_flag_with_the_glob_single_quoted() {
 fn name_arg_keeps_a_space_inside_the_single_quotes() {
     assert_eq!(name_arg(&spec_with_pattern(Some("a b"))), " -name 'a b'");
 }
+
+#[test]
+fn clean_path_strips_trailing_slashes() {
+    assert_eq!(clean_path("/tmp/work/"), Ok("/tmp/work".to_string()));
+    assert_eq!(clean_path("/tmp/work//"), Ok("/tmp/work".to_string()));
+}
+
+#[test]
+fn clean_path_keeps_dots_that_are_not_a_whole_segment() {
+    assert_eq!(clean_path("/tmp/..foo"), Ok("/tmp/..foo".to_string()));
+    assert_eq!(clean_path("/tmp/a..b/c"), Ok("/tmp/a..b/c".to_string()));
+}
+
+#[test]
+fn clean_path_refusals_carry_their_exact_message() {
+    assert_eq!(clean_path(""), Err("path must not be empty".to_string()));
+    assert_eq!(clean_path("  "), Err("path must not be empty".to_string()));
+    assert_eq!(
+        clean_path("relative/dir"),
+        Err("path \"relative/dir\" must be absolute".to_string())
+    );
+    assert_eq!(
+        clean_path("/"),
+        Err("path must not be / (refusing to reap the root)".to_string())
+    );
+    assert_eq!(
+        clean_path("///"),
+        Err("path must not be / (refusing to reap the root)".to_string())
+    );
+    assert_eq!(
+        clean_path("/tmp/../etc"),
+        Err("path \"/tmp/../etc\" must not contain ..".to_string())
+    );
+}
