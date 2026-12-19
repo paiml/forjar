@@ -68,33 +68,42 @@ mod tests {
     #[test]
     fn full_report_lists_findings_in_input_order_with_their_ranges_and_severity() {
         let diags = [
-            diag(
-                (7, 3),
-                (4, 9),
-                DiagnosticSeverity::Warning,
-                "later line first",
-            ),
-            diag(
-                (2, 5),
-                (2, 8),
-                DiagnosticSeverity::Error,
-                "earlier line second",
-            ),
+            diag((7, 3), (9, 4), DiagnosticSeverity::Warning, "middle"),
+            diag((12, 8), (14, 11), DiagnosticSeverity::Information, "zulu"),
+            diag((2, 1), (5, 2), DiagnosticSeverity::Error, "alpha"),
         ];
         let report = full_report(&diags);
         assert_eq!(report["kind"], "full");
-        let items = report["items"].as_array().expect("items array");
-        assert_eq!(items.len(), 2);
-        assert_eq!(items[0]["range"]["start"]["line"], 7);
-        assert_eq!(items[0]["range"]["start"]["character"], 3);
-        assert_eq!(items[0]["range"]["end"]["line"], 4);
-        assert_eq!(items[0]["range"]["end"]["character"], 9);
-        assert_eq!(items[0]["severity"], 2);
-        assert_eq!(items[0]["message"], "later line first");
-        assert_eq!(items[1]["range"]["start"]["line"], 2);
-        assert_eq!(items[1]["range"]["end"]["character"], 8);
-        assert_eq!(items[1]["severity"], 1);
-        assert_eq!(items[1]["message"], "earlier line second");
+        let expected = serde_json::json!([
+            {
+                "range": {
+                    "start": { "line": 7, "character": 3 },
+                    "end": { "line": 9, "character": 4 }
+                },
+                "severity": 2,
+                "source": "forjar-lsp",
+                "message": "middle"
+            },
+            {
+                "range": {
+                    "start": { "line": 12, "character": 8 },
+                    "end": { "line": 14, "character": 11 }
+                },
+                "severity": 3,
+                "source": "forjar-lsp",
+                "message": "zulu"
+            },
+            {
+                "range": {
+                    "start": { "line": 2, "character": 1 },
+                    "end": { "line": 5, "character": 2 }
+                },
+                "severity": 1,
+                "source": "forjar-lsp",
+                "message": "alpha"
+            }
+        ]);
+        assert_eq!(report["items"], expected);
     }
 
     #[test]
