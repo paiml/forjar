@@ -334,6 +334,45 @@ mod tests {
         assert_eq!(format_duration_human(172_800 + 3599), "2d ago");
     }
 
+    #[test]
+    fn test_format_age_from_timestamp_none_or_bad_text_is_unknown() {
+        let now = std::time::UNIX_EPOCH;
+        assert_eq!(format_age_from_timestamp(None, &now), "unknown");
+        assert_eq!(
+            format_age_from_timestamp(Some("not-a-timestamp"), &now),
+            "unknown"
+        );
+        // Month 13 has the right shape but fails the date range check.
+        assert_eq!(
+            format_age_from_timestamp(Some("2024-13-01T00:00:00Z"), &now),
+            "unknown"
+        );
+    }
+
+    #[test]
+    fn test_format_age_from_timestamp_applied_after_now_is_in_future() {
+        let now = std::time::UNIX_EPOCH;
+        assert_eq!(
+            format_age_from_timestamp(Some("2024-01-15T10:30:00Z"), &now),
+            "in future"
+        );
+    }
+
+    #[test]
+    fn test_format_age_from_timestamp_pins_hour_and_day_ages() {
+        // 1970-01-02T00:00:00Z is 86400 seconds after the epoch.
+        let applied_day = Some("1970-01-02T00:00:00Z");
+        let now = std::time::UNIX_EPOCH + std::time::Duration::from_secs(86_400 + 7_205);
+        assert_eq!(format_age_from_timestamp(applied_day, &now), "2h ago");
+        // 1970-01-01T01:00:00Z is 3600 seconds after the epoch.
+        let applied_hour = Some("1970-01-01T01:00:00Z");
+        let now = std::time::UNIX_EPOCH + std::time::Duration::from_secs(3_600 + 3 * 86_400 + 30);
+        assert_eq!(format_age_from_timestamp(applied_hour, &now), "3d ago");
+        // Same instant as the applied time: zero elapsed seconds.
+        let now = std::time::UNIX_EPOCH + std::time::Duration::from_secs(3_600);
+        assert_eq!(format_age_from_timestamp(applied_hour, &now), "0s ago");
+    }
+
     proptest::proptest! {
         /// #26: arbitrary month/day/year must never panic (index-OOB / underflow).
         #[test]
