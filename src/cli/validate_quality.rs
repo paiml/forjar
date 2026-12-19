@@ -265,3 +265,69 @@ pub(crate) fn cmd_validate_check_deprecation(file: &Path, json: bool) -> Result<
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn network_resource(port: &str) -> types::Resource {
+        types::Resource {
+            resource_type: types::ResourceType::Network,
+            port: Some(port.to_string()),
+            ..types::Resource::default()
+        }
+    }
+
+    #[test]
+    fn network_ports_22_and_1023_warn_with_their_number() {
+        let mut warnings = Vec::new();
+        check_privileged_port("web", &network_resource("22"), &mut warnings);
+        check_privileged_port("proxy", &network_resource("1023"), &mut warnings);
+        assert_eq!(
+            warnings,
+            vec![
+                ("web".to_string(), "privileged port: 22".to_string()),
+                ("proxy".to_string(), "privileged port: 1023".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn network_ports_1024_and_65535_do_not_warn() {
+        let mut warnings = Vec::new();
+        check_privileged_port("web", &network_resource("1024"), &mut warnings);
+        check_privileged_port("dns", &network_resource("65535"), &mut warnings);
+        assert!(warnings.is_empty());
+    }
+
+    #[test]
+    fn file_resource_with_port_22_does_not_warn() {
+        let res = types::Resource {
+            resource_type: types::ResourceType::File,
+            port: Some("22".to_string()),
+            ..types::Resource::default()
+        };
+        let mut warnings = Vec::new();
+        check_privileged_port("cfg", &res, &mut warnings);
+        assert!(warnings.is_empty());
+    }
+
+    #[test]
+    fn unparseable_ports_http_and_70000_do_not_warn() {
+        let mut warnings = Vec::new();
+        check_privileged_port("web", &network_resource("http"), &mut warnings);
+        check_privileged_port("web", &network_resource("70000"), &mut warnings);
+        assert!(warnings.is_empty());
+    }
+
+    #[test]
+    fn network_resource_without_port_does_not_warn() {
+        let res = types::Resource {
+            resource_type: types::ResourceType::Network,
+            ..types::Resource::default()
+        };
+        let mut warnings = Vec::new();
+        check_privileged_port("web", &res, &mut warnings);
+        assert!(warnings.is_empty());
+    }
+}
