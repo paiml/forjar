@@ -270,3 +270,39 @@ fn import_cron_splits_on_repeated_whitespace() {
         Some(("0 5 * * *".to_string(), "/usr/bin/backup --all".to_string()))
     );
 }
+
+/// #1407: a line with only four fields is refused.
+#[test]
+fn split_cron_line_refuses_four_fields() {
+    assert_eq!(split_cron_line("0 5 * *"), None);
+}
+
+#[test]
+fn split_cron_line_refuses_empty_line() {
+    assert_eq!(split_cron_line(""), None);
+}
+
+/// #1407: five fields with no command after them are refused, with or without trailing blanks.
+#[test]
+fn split_cron_line_refuses_five_fields_without_command() {
+    assert_eq!(split_cron_line("0 5 * * *"), None);
+    assert_eq!(split_cron_line("0 5 * * *   \t"), None);
+}
+
+/// #1407: leading spaces and tabs before the schedule are skipped.
+#[test]
+fn split_cron_line_skips_leading_blanks() {
+    assert_eq!(
+        split_cron_line(" \t0 5 * * * /bin/true"),
+        Some(("0 5 * * *".to_string(), "/bin/true".to_string()))
+    );
+}
+
+/// #1407: spacing inside the command is kept as written.
+#[test]
+fn split_cron_line_keeps_inner_spacing_in_command() {
+    assert_eq!(
+        split_cron_line("*/5 * * * * echo  a   b"),
+        Some(("*/5 * * * *".to_string(), "echo  a   b".to_string()))
+    );
+}
