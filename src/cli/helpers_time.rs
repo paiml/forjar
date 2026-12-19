@@ -88,3 +88,57 @@ pub(crate) fn estimate_hours_between(start: &str, end: &str) -> f64 {
         _ => 1.0, // default 1 hour if unparseable
     }
 }
+
+#[cfg(test)]
+mod duration_unit_tests {
+    use super::duration_unit_secs;
+
+    #[test]
+    fn each_unit_scales_by_its_seconds_per_unit() {
+        assert_eq!(duration_unit_secs(2, 'm', "2m"), Ok(120));
+        assert_eq!(duration_unit_secs(5, 'm', "5m"), Ok(300));
+        assert_eq!(duration_unit_secs(3, 'h', "3h"), Ok(10_800));
+        assert_eq!(duration_unit_secs(7, 'h', "7h"), Ok(25_200));
+        assert_eq!(duration_unit_secs(4, 'd', "4d"), Ok(345_600));
+        assert_eq!(duration_unit_secs(9, 'd', "9d"), Ok(777_600));
+        assert_eq!(duration_unit_secs(15, 's', "15s"), Ok(15));
+        assert_eq!(duration_unit_secs(40, 's', "40s"), Ok(40));
+    }
+
+    #[test]
+    fn unknown_or_uppercase_unit_is_refused_with_the_accepted_list() {
+        for unit in ['w', 'M', 'D', ' '] {
+            let err = duration_unit_secs(1, unit, "1x").unwrap_err();
+            assert_eq!(
+                err,
+                format!("unknown duration unit '{unit}'. Use s, m, h, or d")
+            );
+        }
+    }
+
+    #[test]
+    fn day_overflow_boundary_is_one_step_either_side() {
+        let max_days = u64::MAX / 86_400;
+        assert_eq!(
+            duration_unit_secs(max_days, 'd', "x"),
+            Ok(max_days * 86_400)
+        );
+        assert!(duration_unit_secs(max_days + 1, 'd', "x").is_err());
+    }
+
+    #[test]
+    fn hour_overflow_boundary_is_one_step_either_side() {
+        let max_hours = u64::MAX / 3_600;
+        assert_eq!(
+            duration_unit_secs(max_hours, 'h', "x"),
+            Ok(max_hours * 3_600)
+        );
+        assert!(duration_unit_secs(max_hours + 1, 'h', "x").is_err());
+    }
+
+    #[test]
+    fn overflow_error_names_the_raw_input() {
+        let err = duration_unit_secs(u64::MAX, 'h', "huge").unwrap_err();
+        assert_eq!(err, "duration overflow: huge");
+    }
+}
