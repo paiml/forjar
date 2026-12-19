@@ -78,3 +78,53 @@ pub fn findings_to_sarif(findings: &[GateFinding], artifact_uri: &str) -> Value 
         }]
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::location_for;
+    use super::message_for;
+    use crate::core::quality_gate::{GateFinding, GateLevel};
+
+    fn finding(resource_id: &str, message: &str, yaml_line: Option<usize>) -> GateFinding {
+        GateFinding {
+            rule_id: "FJQ-CPX-001".into(),
+            level: GateLevel::Warning,
+            resource_id: resource_id.into(),
+            message: message.into(),
+            remediation: None,
+            yaml_line,
+            script_kind: None,
+            script_line: None,
+        }
+    }
+
+    #[test]
+    fn message_gets_a_resource_prefix_when_resource_id_is_non_empty() {
+        let web = finding("web-1", "file mode is 777", None);
+        assert_eq!(message_for(&web), "web-1: file mode is 777");
+        let db = finding("db-main", "port 5432 is open", None);
+        assert_eq!(message_for(&db), "db-main: port 5432 is open");
+        // One character is the smallest non-empty id: it still gets the prefix.
+        let blank = finding(" ", "trailing", None);
+        assert_eq!(message_for(&blank), " : trailing");
+        let config_wide = finding("", "policy tier is 3", None);
+        assert_eq!(message_for(&config_wide), "policy tier is 3");
+    }
+
+    #[test]
+    fn region_start_line_is_the_yaml_line_and_is_absent_when_unknown() {
+        let uri = "forjar.yaml";
+        let first = location_for(&finding("web-1", "m", Some(1)), uri);
+        assert_eq!(
+            first["physicalLocation"]["artifactLocation"]["uri"],
+            "forjar.yaml"
+        );
+        assert_eq!(first["physicalLocation"]["region"]["startLine"], 1);
+        let mid = location_for(&finding("web-2", "m", Some(12)), uri);
+        assert_eq!(mid["physicalLocation"]["region"]["startLine"], 12);
+        let late = location_for(&finding("web-3", "m", Some(407)), uri);
+        assert_eq!(late["physicalLocation"]["region"]["startLine"], 407);
+        let unknown = location_for(&finding("web-4", "m", None), uri);
+        assert!(unknown["physicalLocation"].get("region").is_none());
+    }
+}
