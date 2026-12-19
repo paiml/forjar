@@ -306,3 +306,29 @@ fn clean_pattern_keeps_a_plain_pattern_verbatim() {
     assert_eq!(clean_pattern(Some("*.log")), Ok(Some("*.log".to_string())));
     assert_eq!(clean_pattern(Some("a b")), Ok(Some("a b".to_string())));
 }
+
+fn spec_with_pattern(pattern: Option<&str>) -> Spec {
+    Spec {
+        path: "/var/tmp/work".into(),
+        max_age_min: 10_080,
+        pattern: pattern.map(Into::into),
+    }
+}
+
+#[test]
+fn name_arg_is_empty_when_the_spec_has_no_pattern() {
+    assert_eq!(name_arg(&spec_with_pattern(None)), "");
+}
+
+#[test]
+fn name_arg_is_a_find_name_flag_with_the_glob_single_quoted() {
+    assert_eq!(
+        name_arg(&spec_with_pattern(Some("*.tmp"))),
+        " -name '*.tmp'"
+    );
+}
+
+#[test]
+fn name_arg_keeps_a_space_inside_the_single_quotes() {
+    assert_eq!(name_arg(&spec_with_pattern(Some("a b"))), " -name 'a b'");
+}
