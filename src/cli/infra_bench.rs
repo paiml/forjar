@@ -468,3 +468,31 @@ fn render_bench_table(
     out.flush();
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    fn near(input: &str, expected: f64) {
+        let got = super::parse_target_secs(input);
+        assert!((got - expected).abs() < 1e-12, "{input:?} gave {got}");
+    }
+
+    #[test]
+    fn parse_target_secs_converts_microseconds_and_milliseconds() {
+        near("< 250µs", 0.000_25);
+        near("< 40µs", 0.000_04);
+        near("< 2ms", 0.002);
+        near("< 15ms", 0.015);
+    }
+
+    #[test]
+    fn parse_target_secs_reads_seconds() {
+        near("< 2s", 2.0);
+        near("< 7s", 7.0);
+    }
+
+    #[test]
+    fn parse_target_secs_falls_back_to_one() {
+        near("500", 1.0);
+        near("< xs", 1.0);
+    }
+}
