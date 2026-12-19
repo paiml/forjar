@@ -71,3 +71,49 @@ pub(super) fn mark_undo_progress_final<'a>(
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn in_progress() -> types::UndoProgress {
+        types::UndoProgress {
+            generation_from: 3,
+            generation_to: 2,
+            started_at: "2026-12-19T00:00:00Z".to_string(),
+            status: types::UndoStatus::InProgress,
+            resources: std::collections::HashMap::new(),
+        }
+    }
+
+    #[test]
+    fn final_status_is_completed_on_success_and_partial_on_failure() {
+        let dir = tempfile::tempdir().unwrap();
+        write_undo_progress(dir.path(), "web-1", &in_progress());
+        write_undo_progress(dir.path(), "web-2", &in_progress());
+        mark_undo_progress_final(dir.path(), ["web-1".to_string()].iter(), true);
+        mark_undo_progress_final(dir.path(), ["web-2".to_string()].iter(), false);
+        let done = read_undo_progress(dir.path(), "web-1").unwrap();
+        let failed = read_undo_progress(dir.path(), "web-2").unwrap();
+        assert_eq!(done.status, types::UndoStatus::Completed);
+        assert_eq!(failed.status, types::UndoStatus::Partial);
+    }
+
+    #[test]
+    fn final_status_leaves_unlisted_machines_untouched() {
+        let dir = tempfile::tempdir().unwrap();
+        write_undo_progress(dir.path(), "web-1", &in_progress());
+        write_undo_progress(dir.path(), "web-2", &in_progress());
+        mark_undo_progress_final(dir.path(), ["web-1".to_string()].iter(), false);
+        let other = read_undo_progress(dir.path(), "web-2").unwrap();
+        assert_eq!(other.status, types::UndoStatus::InProgress);
+    }
+
+    #[test]
+    fn final_status_writes_no_ledger_for_a_machine_without_one() {
+        let dir = tempfile::tempdir().unwrap();
+        mark_undo_progress_final(dir.path(), ["web-3".to_string()].iter(), true);
+        assert!(read_undo_progress(dir.path(), "web-3").is_none());
+        assert!(!dir.path().join("web-3").exists());
+    }
+}
