@@ -228,3 +228,26 @@ fn local_machine() -> Machine {
         allowed_operators: vec![],
     }
 }
+
+#[cfg(test)]
+mod human_size_tests {
+    use super::human_size;
+
+    #[test]
+    fn bytes_below_one_kib_are_plain_bytes() {
+        assert_eq!(human_size(0), "0 B");
+        assert_eq!(human_size(1023), "1023 B");
+    }
+
+    #[test]
+    fn kib_range_runs_from_one_kib_to_just_under_one_mib() {
+        assert_eq!(human_size(1024), "1.0 KB");
+        assert_eq!(human_size(1_048_575), "1024.0 KB");
+    }
+
+    #[test]
+    fn mib_range_starts_at_one_mib_and_formats_to_one_decimal() {
+        assert_eq!(human_size(1_048_576), "1.0 MB");
+        assert_eq!(human_size(1_150_000), "1.1 MB");
+    }
+}
