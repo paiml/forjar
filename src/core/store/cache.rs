@@ -192,3 +192,43 @@ pub fn ssh_command(source: &CacheSource) -> Option<String> {
 fn strip_blake3(hash: &str) -> &str {
     hash.strip_prefix("blake3:").unwrap_or(hash)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn strip_blake3_removes_the_prefix() {
+        assert_eq!(strip_blake3("blake3:abc123"), "abc123");
+        assert_eq!(strip_blake3("blake3:"), "");
+    }
+
+    #[test]
+    fn strip_blake3_keeps_input_without_the_prefix() {
+        assert_eq!(strip_blake3("abc123"), "abc123");
+        assert_eq!(strip_blake3("sha256:abc"), "sha256:abc");
+        assert_eq!(strip_blake3("xblake3:abc"), "xblake3:abc");
+    }
+
+    #[test]
+    fn strip_blake3_removes_one_leading_prefix_from_a_repeated_one() {
+        assert_eq!(strip_blake3("blake3:blake3:x"), "blake3:x");
+    }
+
+    #[test]
+    fn strip_blake3_does_not_match_without_colon_or_in_uppercase() {
+        assert_eq!(strip_blake3("blake3abc"), "blake3abc");
+        assert_eq!(strip_blake3("BLAKE3:abc"), "BLAKE3:abc");
+    }
+
+    #[test]
+    fn local_hit_store_path_drops_the_blake3_prefix() {
+        let local = vec!["blake3:abc".to_string()];
+        match resolve_substitution("blake3:abc", &local, &[]) {
+            SubstitutionResult::LocalHit { store_path } => {
+                assert_eq!(store_path, "/var/lib/forjar/store/abc");
+            }
+            _ => panic!("expected a local hit for a locally stored hash"),
+        }
+    }
+}
