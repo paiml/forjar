@@ -309,3 +309,33 @@ fn validate_machine_addr(key: &str, addr: &str, errors: &mut Vec<ValidationError
         });
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cron_range_accepts_both_ends_at_bounds_and_equal_ends() {
+        assert!(validate_cron_range("1-5", 1, 5).is_ok());
+        assert!(validate_cron_range("3-3", 1, 5).is_ok());
+    }
+
+    #[test]
+    fn cron_range_rejects_high_end_below_low_end() {
+        assert!(validate_cron_range("5-3", 1, 10).is_err());
+    }
+
+    #[test]
+    fn cron_range_rejects_low_end_below_min_and_high_end_above_max() {
+        assert!(validate_cron_range("0-5", 1, 10).is_err());
+        assert!(validate_cron_range("5-11", 1, 10).is_err());
+    }
+
+    #[test]
+    fn cron_range_without_dash_is_invalid_range_error() {
+        assert_eq!(
+            validate_cron_range("5", 1, 10),
+            Err("invalid range '5'".to_string())
+        );
+    }
+}
