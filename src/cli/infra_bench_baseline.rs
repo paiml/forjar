@@ -253,4 +253,36 @@ mod tests {
         assert_eq!(parse_duration_to_us("infms"), None);
         assert_eq!(parse_duration_to_us("-inf us"), None);
     }
+
+    #[test]
+    fn baseline_table_reads_valid_rows_between_markers_in_order() {
+        let content = "| before | x | 9ms | 1ms | 1ms | pass |\n\
+<!-- BENCH-TABLE-START -->\n\
+| Operation | Target | Last Run | p50 | p95 | Status |\n\
+|---|---|---|---|---|---|\n\
+| slow op | < 10ms | 2ms | 1ms | 3ms | pass |\n\
+| fast op | < 1ms | 5us | 1ms | 3ms | pass |\n\
+| bad op | < 1ms | soon | 1ms | 3ms | pass |\n\
+| short | 1ms | 2ms\n\
+<!-- BENCH-TABLE-END -->\n\
+| after | x | 9ms | 1ms | 1ms | pass |\n";
+        let rows: Vec<(String, f64)> = parse_baseline_table(content)
+            .into_iter()
+            .map(|e| (e.name, e.avg_us))
+            .collect();
+        assert_eq!(
+            rows,
+            vec![
+                ("slow op".to_string(), 2000.0),
+                ("fast op".to_string(), 5.0)
+            ]
+        );
+    }
+
+    #[test]
+    fn baseline_table_without_start_marker_has_no_rows() {
+        let content = "| slow op | < 10ms | 2ms | 1ms | 3ms | pass |\n\
+<!-- BENCH-TABLE-END -->\n";
+        assert!(parse_baseline_table(content).is_empty());
+    }
 }
