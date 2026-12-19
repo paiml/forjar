@@ -51,3 +51,75 @@ fn sha256_hex(bytes: &[u8]) -> String {
     use sha2::{Digest, Sha256};
     format!("{:x}", Sha256::digest(bytes))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn identity(m: &str) -> Option<String> {
+        Some(m.to_string())
+    }
+
+    fn reject_all(_: &str) -> Option<String> {
+        None
+    }
+
+    fn with_mode(mode: &str) -> Resource {
+        Resource {
+            mode: Some(mode.to_string()),
+            ..Default::default()
+        }
+    }
+
+    fn with_content(content: &str) -> Resource {
+        Resource {
+            content: Some(content.to_string()),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn mode_script_compares_the_stat_output_with_the_declared_mode() {
+        let a = mode(&with_mode("0644"), "/srv/media/a.txt", identity).unwrap();
+        assert!(a.contains("stat -c %a /srv/media/a.txt"));
+        assert!(a.contains("= '0644' ]"));
+        assert!(a.contains("'stale:mode'"));
+        assert!(a.contains("'mode:declared'"));
+        assert!(a.contains("stat -f %Lp /srv/media/a.txt"));
+
+        let b = mode(&with_mode("0600"), "/srv/media/b.txt", identity).unwrap();
+        assert!(b.contains("stat -c %a /srv/media/b.txt"));
+        assert!(b.contains("= '0600' ]"));
+        assert!(!b.contains("'0644'"));
+    }
+
+    #[test]
+    fn mode_is_none_without_a_declared_mode() {
+        assert!(mode(&Resource::default(), "/srv/media/a.txt", identity).is_none());
+    }
+
+    #[test]
+    fn mode_is_none_when_the_octal_mapping_rejects_the_declared_mode() {
+        assert!(mode(&with_mode("0644"), "/srv/media/a.txt", reject_all).is_none());
+        assert!(mode(&with_mode("0644"), "/srv/media/a.txt", identity).is_some());
+    }
+
+    #[test]
+    fn content_script_pins_the_sha256_of_the_declared_bytes() {
+        let abc = content(&with_content("abc"), "/srv/media/a.txt").unwrap();
+        assert!(abc.contains("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"));
+        assert!(abc.contains("'stale:content'"));
+        assert!(abc.contains("'content:declared'"));
+        assert!(abc.contains("sha256sum /srv/media/a.txt"));
+        assert!(abc.contains("shasum -a 256 /srv/media/a.txt"));
+
+        let empty = content(&with_content(""), "/srv/media/a.txt").unwrap();
+        assert!(empty.contains("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"));
+        assert!(!empty.contains("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"));
+    }
+
+    #[test]
+    fn content_is_none_without_source_or_content() {
+        assert!(content(&Resource::default(), "/srv/media/a.txt").is_none());
+    }
+}
