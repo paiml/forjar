@@ -345,6 +345,38 @@ mod tests {
         print_warnings_json("secret_scope_warnings", &warnings);
     }
 
+    #[test]
+    fn test_secret_scope_dollar_template_detected() {
+        let mut r = make_resource("file");
+        r.content = Some("token=${secret.api_token}".to_string());
+        r.machine = types::MachineTarget::Multiple(vec!["a".to_string(), "b".to_string()]);
+        let config = make_config(vec![("token-cfg", r)]);
+        let warnings = find_secret_scope_warnings(&config);
+        assert_eq!(warnings.len(), 1);
+        assert_eq!(warnings[0].0, "token-cfg");
+    }
+
+    #[test]
+    fn test_secret_scope_plain_content_not_flagged() {
+        let mut r = make_resource("file");
+        r.content = Some("password=hunter2".to_string());
+        r.machine = types::MachineTarget::Multiple(vec!["a".to_string(), "b".to_string()]);
+        let config = make_config(vec![("plain-cfg", r)]);
+        let warnings = find_secret_scope_warnings(&config);
+        assert!(warnings.is_empty());
+    }
+
+    #[test]
+    fn test_secret_scope_tag_match_ignores_case() {
+        let mut r = make_resource("file");
+        r.tags = vec!["Secret-Keys".to_string()];
+        r.machine = types::MachineTarget::Multiple(vec!["a".to_string(), "b".to_string()]);
+        let config = make_config(vec![("keys", r)]);
+        let warnings = find_secret_scope_warnings(&config);
+        assert_eq!(warnings.len(), 1);
+        assert_eq!(warnings[0].0, "keys");
+    }
+
     // -- FJ-1057: Deprecation usage tests --
 
     #[test]
