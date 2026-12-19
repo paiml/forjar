@@ -397,3 +397,28 @@ pub fn emit_scalar(value: &str) -> Result<String, AnchorError> {
     }
     Ok(one_line.to_string())
 }
+
+#[cfg(test)]
+mod tests_key_char {
+    use super::is_key_char;
+
+    #[test]
+    fn key_char_accepts_ascii_letters_digits_and_the_listed_punctuation() {
+        for c in ['a', 'Z', '0', '9', '_', '-', '.', '/', '+', '@'] {
+            assert!(is_key_char(c), "expected {c:?} to be a key char");
+        }
+    }
+
+    #[test]
+    fn key_char_accepts_non_ascii_letters() {
+        assert!(is_key_char('é'));
+        assert!(is_key_char('日'));
+    }
+
+    #[test]
+    fn key_char_refuses_separators_and_characters_just_outside_the_accepted_ranges() {
+        for c in [' ', ':', ',', '?', '`', '[', '{', '#', '"', '\''] {
+            assert!(!is_key_char(c), "expected {c:?} to be refused");
+        }
+    }
+}
