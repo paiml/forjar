@@ -277,3 +277,32 @@ fn the_state_count_is_not_fooled_by_a_newline_in_a_filename() {
         "a newline in a name was counted twice"
     );
 }
+
+#[test]
+fn clean_pattern_none_is_no_filter() {
+    assert_eq!(clean_pattern(None), Ok(None));
+}
+
+#[test]
+fn clean_pattern_refuses_an_empty_pattern() {
+    assert_eq!(
+        clean_pattern(Some("")),
+        Err("pattern must not be empty".to_string())
+    );
+}
+
+#[test]
+fn clean_pattern_refuses_a_slash_or_nul_in_the_pattern() {
+    assert_eq!(
+        clean_pattern(Some("a/b")),
+        Err("pattern \"a/b\" must not contain /".to_string())
+    );
+    assert!(clean_pattern(Some("/")).is_err());
+    assert!(clean_pattern(Some("a\0b")).is_err());
+}
+
+#[test]
+fn clean_pattern_keeps_a_plain_pattern_verbatim() {
+    assert_eq!(clean_pattern(Some("*.log")), Ok(Some("*.log".to_string())));
+    assert_eq!(clean_pattern(Some("a b")), Ok(Some("a b".to_string())));
+}
