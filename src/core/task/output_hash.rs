@@ -107,3 +107,64 @@ fn normalised_hash(script: &str, path: &Path, base_dir: &Path) -> Result<String,
     }
     Ok(hasher::hash_string(&String::from_utf8_lossy(&out.stdout)))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rule_for(artifact: &str, rule: OutputEquivalence) -> IndexMap<String, OutputEquivalence> {
+        let mut map = IndexMap::new();
+        map.insert(artifact.to_string(), rule);
+        map
+    }
+
+    // The `external` rule drops the file's content from the hash, so the same
+    // bytes hash differently from the default `bytes` rule.
+    #[test]
+    fn external_rule_hashes_differently_from_the_default_bytes_rule() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("out.bin"), b"same bytes").unwrap();
+        let artifacts = vec!["out.bin".to_string()];
+
+        let external = rule_for("out.bin", OutputEquivalence::External);
+        let declared = hash_outputs_with(&artifacts, dir.path(), &external).unwrap();
+        let by_default = hash_outputs_with(&artifacts, dir.path(), &IndexMap::new()).unwrap();
+
+        assert!(declared.is_some());
+        assert_ne!(declared, by_default);
+    }
+
+    // Under the `none` rule a content change to the file leaves the hash alone.
+    #[test]
+    fn none_rule_ignores_a_content_change_to_the_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("out.bin");
+        std::fs::write(&file, b"v1").unwrap();
+        let artifacts = vec!["out.bin".to_string()];
+        let rules = rule_for("out.bin", OutputEquivalence::None);
+
+        let before = hash_outputs_with(&artifacts, dir.path(), &rules).unwrap();
+        std::fs::write(&file, b"v2").unwrap();
+        let after = hash_outputs_with(&artifacts, dir.path(), &rules).unwrap();
+
+        assert!(before.is_some());
+        assert_eq!(before, after);
+    }
+
+    // An artifact under the `none` rule is still tracked for existence: the hash
+    // changes when it appears, although its content is not keyed.
+    #[test]
+    fn none_rule_artifact_still_changes_the_hash_when_it_appears() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("kept.bin"), b"kept").unwrap();
+        let artifacts = vec!["kept.bin".to_string(), "opt.bin".to_string()];
+        let rules = rule_for("opt.bin", OutputEquivalence::None);
+
+        let absent = hash_outputs_with(&artifacts, dir.path(), &rules).unwrap();
+        std::fs::write(dir.path().join("opt.bin"), b"optional").unwrap();
+        let present = hash_outputs_with(&artifacts, dir.path(), &rules).unwrap();
+
+        assert!(absent.is_some());
+        assert_ne!(absent, present);
+    }
+}
