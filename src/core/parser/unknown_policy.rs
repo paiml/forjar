@@ -14,3 +14,26 @@
 pub const fn rejects_unknown(deny_unknown: bool, unknown_count: usize) -> bool {
     deny_unknown && unknown_count > 0
 }
+
+#[cfg(test)]
+mod tests {
+    use super::rejects_unknown;
+
+    #[test]
+    fn strict_mode_rejects_one_and_three_unknown_fields() {
+        assert!(rejects_unknown(true, 1));
+        assert!(rejects_unknown(true, 3));
+    }
+
+    #[test]
+    fn permissive_mode_does_not_reject_one_or_five_unknown_fields() {
+        assert!(!rejects_unknown(false, 1));
+        assert!(!rejects_unknown(false, 5));
+    }
+
+    #[test]
+    fn zero_unknown_fields_are_not_rejected_in_either_mode() {
+        assert!(!rejects_unknown(true, 0));
+        assert!(!rejects_unknown(false, 0));
+    }
+}
