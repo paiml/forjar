@@ -411,4 +411,24 @@ mod tests {
         assert_eq!(slugify_identifier(""), "task");
         assert_eq!(slugify_identifier("///"), "task");
     }
+
+    #[test]
+    fn overlay_ip_accepts_prefix_bounds_0_and_32() {
+        assert!(is_valid_overlay_ip("10.42.0.11/24"));
+        assert!(is_valid_overlay_ip("0.0.0.0/0"));
+        assert!(is_valid_overlay_ip("255.255.255.255/32"));
+    }
+
+    #[test]
+    fn overlay_ip_rejects_octet_256_and_prefix_33() {
+        assert!(!is_valid_overlay_ip("10.0.0.256/24"));
+        assert!(!is_valid_overlay_ip("10.0.0.1/33"));
+    }
+
+    #[test]
+    fn overlay_ip_rejects_missing_prefix_and_wrong_octet_count() {
+        assert!(!is_valid_overlay_ip("10.0.0/24"));
+        assert!(!is_valid_overlay_ip("10.0.0.1.5/24"));
+        assert!(!is_valid_overlay_ip("10.0.0.1"));
+    }
 }
