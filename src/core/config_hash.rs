@@ -173,4 +173,31 @@ mod tests {
             .expect("hashable")
             .starts_with("blake3:"));
     }
+
+    /// A numeric mapping key is ordered by its YAML text, so `10` sorts before
+    /// `9` (the text "10" is less than "9"), and both sort before the string key `x`.
+    #[test]
+    fn numeric_key_orders_by_its_yaml_text() {
+        let v: Value = serde_yaml_ng::from_str("9: b\n10: a\nx: c\n").expect("yaml");
+        let Value::Mapping(m) = canonicalize(&v) else {
+            panic!("canonical form of a mapping must stay a mapping");
+        };
+        let keys: Vec<Value> = m.keys().cloned().collect();
+        let expected: Vec<Value> = serde_yaml_ng::from_str("[10, 9, x]").expect("yaml");
+        assert_eq!(keys, expected);
+    }
+
+    /// Canonicalising a mapping with the numeric keys 9 and 10 keeps both entries and their values.
+    #[test]
+    fn numeric_key_entries_keep_their_values() {
+        let v: Value = serde_yaml_ng::from_str("9: b\n10: a\n").expect("yaml");
+        let Value::Mapping(m) = canonicalize(&v) else {
+            panic!("canonical form of a mapping must stay a mapping");
+        };
+        assert_eq!(m.len(), 2);
+        let ten: Value = serde_yaml_ng::from_str("10").expect("yaml");
+        let nine: Value = serde_yaml_ng::from_str("9").expect("yaml");
+        assert_eq!(m.get(&ten), Some(&Value::String("a".into())));
+        assert_eq!(m.get(&nine), Some(&Value::String("b".into())));
+    }
 }
