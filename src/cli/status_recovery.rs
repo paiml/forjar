@@ -432,3 +432,56 @@ fn compute_mttr_from_events(content: &str) -> String {
 }
 
 pub(super) use super::status_recovery_b::*;
+
+#[cfg(test)]
+mod format_recovery_tests {
+    use super::format_recovery;
+
+    #[test]
+    fn under_sixty_seconds_prints_seconds() {
+        assert_eq!(
+            format_recovery(59.0, 1),
+            "59.0s avg recovery (1 incident(s))"
+        );
+        assert_eq!(
+            format_recovery(12.34, 3),
+            "12.3s avg recovery (3 incident(s))"
+        );
+    }
+
+    #[test]
+    fn from_sixty_seconds_prints_minutes() {
+        assert_eq!(
+            format_recovery(60.0, 2),
+            "1.0m avg recovery (2 incident(s))"
+        );
+        assert_eq!(
+            format_recovery(90.0, 5),
+            "1.5m avg recovery (5 incident(s))"
+        );
+    }
+
+    #[test]
+    fn under_one_hour_prints_minutes() {
+        assert_eq!(
+            format_recovery(3599.0, 4),
+            "60.0m avg recovery (4 incident(s))"
+        );
+        assert_eq!(
+            format_recovery(600.0, 1),
+            "10.0m avg recovery (1 incident(s))"
+        );
+    }
+
+    #[test]
+    fn from_one_hour_prints_hours() {
+        assert_eq!(
+            format_recovery(3600.0, 7),
+            "1.0h avg recovery (7 incident(s))"
+        );
+        assert_eq!(
+            format_recovery(5400.0, 2),
+            "1.5h avg recovery (2 incident(s))"
+        );
+    }
+}
