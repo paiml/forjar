@@ -147,4 +147,46 @@ mod tests {
         let changes = crate::cli::destroy::compute_rollback_changes(&config, &config, 1);
         assert!(changes.is_empty());
     }
+
+    // ── compute_undo_diff: a machine the target generation does not hold ──
+
+    #[test]
+    fn absent_machine_with_no_resources_lists_nothing() {
+        let mut current = HashMap::new();
+        current.insert("m1".to_string(), make_lock(vec![]));
+        let changes = crate::cli::undo::compute_undo_diff(&current, &HashMap::new());
+        assert!(changes.is_empty());
+    }
+
+    #[test]
+    fn absent_machine_with_one_resource_lists_one_destroy_line() {
+        let mut current = HashMap::new();
+        current.insert("m1".to_string(), make_lock(vec![("a", "h1")]));
+        let changes = crate::cli::undo::compute_undo_diff(&current, &HashMap::new());
+        assert_eq!(changes, vec!["  - a (m1): will be destroyed".to_string()]);
+    }
+
+    #[test]
+    fn absent_machine_lists_every_resource_once() {
+        let mut current = HashMap::new();
+        current.insert(
+            "web".to_string(),
+            make_lock(vec![("nginx", "h1"), ("tls", "h2")]),
+        );
+        let changes = crate::cli::undo::compute_undo_diff(&current, &HashMap::new());
+        assert_eq!(changes.len(), 2);
+        assert!(changes.contains(&"  - nginx (web): will be destroyed".to_string()));
+        assert!(changes.contains(&"  - tls (web): will be destroyed".to_string()));
+    }
+
+    #[test]
+    fn destroy_lines_come_only_from_the_machine_missing_from_target() {
+        let mut current = HashMap::new();
+        current.insert("db".to_string(), make_lock(vec![("pg", "h1")]));
+        current.insert("app".to_string(), make_lock(vec![("api", "h2")]));
+        let mut target = HashMap::new();
+        target.insert("app".to_string(), make_lock(vec![("api", "h2")]));
+        let changes = crate::cli::undo::compute_undo_diff(&current, &target);
+        assert_eq!(changes, vec!["  - pg (db): will be destroyed".to_string()]);
+    }
 }
