@@ -411,3 +411,50 @@ fn collect_staleness_indices(sd: &Path, targets: &[&String]) -> Vec<(String, f64
     indices.sort_by(|a, b| a.0.cmp(&b.0));
     indices
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn health_score_is_zero_for_an_empty_fleet() {
+        assert_eq!(compute_health_score(0, 0, 0, 0), 0.0);
+        assert_eq!(compute_health_score(0, 5, 0, 0), 0.0);
+    }
+
+    #[test]
+    fn health_score_one_resource_is_computed_not_zeroed() {
+        assert_eq!(compute_health_score(1, 1, 0, 0), 100.0);
+        assert_eq!(compute_health_score(1, 0, 0, 1), 0.0);
+    }
+
+    #[test]
+    fn health_score_rounds_the_percentage_for_two_fleets() {
+        assert_eq!(compute_health_score(4, 2, 1, 0), 38.0);
+        assert_eq!(compute_health_score(8, 6, 1, 1), 56.0);
+    }
+
+    #[test]
+    fn health_score_clamps_at_zero_when_penalties_exceed_convergence() {
+        assert_eq!(compute_health_score(2, 0, 2, 0), 0.0);
+        assert_eq!(compute_health_score(2, 0, 0, 2), 0.0);
+    }
+
+    #[test]
+    fn velocity_ratio_is_zero_when_nothing_is_tracked() {
+        assert_eq!(velocity_ratio(0, 0), 0.0);
+        assert_eq!(velocity_ratio(3, 0), 0.0);
+    }
+
+    #[test]
+    fn velocity_ratio_is_one_for_a_single_drifted_resource() {
+        assert_eq!(velocity_ratio(1, 1), 1.0);
+        assert_eq!(velocity_ratio(0, 1), 0.0);
+    }
+
+    #[test]
+    fn velocity_ratio_divides_drifted_by_total_for_two_inputs() {
+        assert_eq!(velocity_ratio(1, 4), 0.25);
+        assert_eq!(velocity_ratio(3, 8), 0.375);
+    }
+}
