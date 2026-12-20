@@ -77,3 +77,46 @@ pub fn expand_tilde(path: &str) -> String {
     }
     path.to_string()
 }
+
+#[cfg(test)]
+mod tests_expand_tilde {
+    use super::expand_tilde;
+
+    /// What `expand_tilde` must return for `rest` after `~/`: `$HOME/rest`, or
+    /// the path unchanged when `HOME` is not set.
+    fn expected_home_path(rest: &str) -> String {
+        match std::env::var("HOME") {
+            Ok(home) => format!("{home}/{rest}"),
+            Err(_) => format!("~/{rest}"),
+        }
+    }
+
+    #[test]
+    fn tilde_slash_prefix_becomes_home_joined_with_the_rest() {
+        assert_eq!(
+            expand_tilde("~/.ssh/id_ed25519"),
+            expected_home_path(".ssh/id_ed25519")
+        );
+        assert_eq!(
+            expand_tilde("~/keys/deploy.pem"),
+            expected_home_path("keys/deploy.pem")
+        );
+    }
+
+    #[test]
+    fn tilde_slash_alone_expands_to_home_with_a_trailing_slash() {
+        assert_eq!(expand_tilde("~/"), expected_home_path(""));
+    }
+
+    #[test]
+    fn bare_tilde_and_tilde_user_are_left_unchanged() {
+        assert_eq!(expand_tilde("~"), "~");
+        assert_eq!(expand_tilde("~user/key"), "~user/key");
+    }
+
+    #[test]
+    fn inner_tilde_in_absolute_or_relative_path_is_left_unchanged() {
+        assert_eq!(expand_tilde("/srv/~/keys"), "/srv/~/keys");
+        assert_eq!(expand_tilde("keys/~/deploy.pem"), "keys/~/deploy.pem");
+    }
+}
