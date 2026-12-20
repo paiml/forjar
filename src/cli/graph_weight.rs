@@ -414,4 +414,24 @@ mod tests {
         assert_eq!(layers[1].resources, vec!["mid"]);
         assert_eq!(layers[2].resources, vec!["leaf"]);
     }
+
+    #[test]
+    fn test_fan_in_map_counts_each_known_dependent() {
+        let yaml = "version: \"1.0\"\nname: t\nmachines:\n  m:\n    hostname: m\n    addr: 127.0.0.1\nresources:\n  base:\n    type: file\n    machine: m\n    path: /srv/media/base\n    content: base\n  x:\n    type: file\n    machine: m\n    path: /srv/media/x\n    content: x\n    depends_on: [base]\n  y:\n    type: file\n    machine: m\n    path: /srv/media/y\n    content: y\n    depends_on: [base, x]\n";
+        let config: types::ForjarConfig = serde_yaml_ng::from_str(yaml).unwrap();
+        let fan_in = compute_fan_in_map(&config);
+        // base has two dependents (x, y), x has one (y), y has none.
+        assert_eq!(fan_in["base"], 2);
+        assert_eq!(fan_in["x"], 1);
+        assert_eq!(fan_in["y"], 0);
+    }
+
+    #[test]
+    fn test_fan_in_map_does_not_count_unknown_dependency() {
+        let yaml = "version: \"1.0\"\nname: t\nmachines:\n  m:\n    hostname: m\n    addr: 127.0.0.1\nresources:\n  solo:\n    type: file\n    machine: m\n    path: /srv/media/solo\n    content: solo\n    depends_on: [ghost]\n";
+        let config: types::ForjarConfig = serde_yaml_ng::from_str(yaml).unwrap();
+        let fan_in = compute_fan_in_map(&config);
+        assert_eq!(fan_in.get("solo"), Some(&0));
+        assert!(!fan_in.contains_key("ghost"));
+    }
 }
