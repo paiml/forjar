@@ -13,7 +13,7 @@ fn df_stub(dir: &Path, data_line: &str) -> PathBuf {
     std::fs::create_dir_all(&dfdir).unwrap();
     let df = dfdir.join("df");
     let body = format!(
-        "#!/bin/sh\necho 'Filesystem 1024-blocks Used Available Capacity Mounted on'\necho '{data_line}'\n"
+        "#!/bin/sh\ncase \" $* \" in *\" -i \"*) echo 'Filesystem Inodes IUsed IFree IUse% Mounted on'; echo '/dev/stub 1000000 1 999999 1% /'; exit 0;; esac\necho 'Filesystem 1024-blocks Used Available Capacity Mounted on'\necho '{data_line}'\n"
     );
     std::fs::write(&df, body).unwrap();
     std::fs::set_permissions(&df, std::fs::Permissions::from_mode(0o755)).unwrap();

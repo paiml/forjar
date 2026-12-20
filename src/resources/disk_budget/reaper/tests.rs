@@ -21,7 +21,7 @@ fn triggered_pass_that_misses_target_exits_nonzero() {
     let s = script(&budget(vec![rule()]), "/run/x.json", "budget");
     assert!(
         s.contains(
-            r#"[ "$FB_DRY" != "1" ] && [ "$FB_MET_FINAL" != "1" ] && { [ "$FB_TRIGGERED" = "1" ] || fb_bytes_unm; }"#
+            r#"[ "$FB_DRY" != "1" ] && [ "$FB_MET_FINAL" != "1" ] && { [ "$FB_TRIGGERED" = "1" ] || fb_bytes_unm || fb_inodes_unm; }"#
         ),
         "missing the anti-inertness exit"
     );

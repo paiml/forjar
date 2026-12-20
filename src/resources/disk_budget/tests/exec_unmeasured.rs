@@ -11,7 +11,16 @@ pub(super) fn df_stub(dir: &Path, body: &str) -> PathBuf {
     let dfdir = dir.join("dfstub");
     std::fs::create_dir_all(&dfdir).unwrap();
     let df = dfdir.join("df");
-    std::fs::write(&df, format!("#!/bin/sh\n{body}\n")).unwrap();
+    // These cases are about the BYTE figure. `df -i` answers healthy here so the
+    // inode tier cannot change what they measure (inode cases live in the
+    // falsification_disk_budget_inodes integration test).
+    std::fs::write(
+        &df,
+        format!(
+            "#!/bin/sh\ncase \" $* \" in *\" -i \"*) echo 'Filesystem Inodes IUsed IFree IUse% Mounted on'; echo '/dev/stub 1000000 1 999999 1% /'; exit 0;; esac\n{body}\n"
+        ),
+    )
+    .unwrap();
     std::fs::set_permissions(&df, std::fs::Permissions::from_mode(0o755)).unwrap();
     dfdir
 }
