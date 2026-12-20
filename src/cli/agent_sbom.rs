@@ -234,3 +234,56 @@ fn print_agent_sbom_text(components: &[AgentComponent], name: &str) {
         );
     }
 }
+
+#[cfg(test)]
+mod tests_is_agent_container {
+    use super::*;
+
+    fn container(image: Option<&str>) -> types::Resource {
+        types::Resource {
+            image: image.map(str::to_string),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn id_keyword_marks_container_without_image() {
+        assert!(is_agent_container("model-runner", &container(None)));
+        // One step short of the "model" keyword.
+        assert!(!is_agent_container("mode-runner", &container(None)));
+    }
+
+    #[test]
+    fn id_keyword_matches_anywhere_in_id() {
+        assert!(is_agent_container("web-llm", &container(None)));
+        assert!(is_agent_container("mcp-gateway", &container(None)));
+        // One step short of the "llm" keyword.
+        assert!(!is_agent_container("web-ll", &container(None)));
+    }
+
+    #[test]
+    fn image_keyword_marks_container_with_plain_id() {
+        let agent = container(Some("ghcr.io/acme/agent-base:1.0"));
+        let model = container(Some("registry.local/model-server:2"));
+        assert!(is_agent_container("web", &agent));
+        assert!(is_agent_container("web", &model));
+    }
+
+    #[test]
+    fn image_without_keyword_is_not_agent() {
+        assert!(!is_agent_container("web", &container(None)));
+        assert!(!is_agent_container(
+            "web",
+            &container(Some("ghcr.io/acme/nginx:1.25"))
+        ));
+        // One step short of the "llm" keyword in the image name.
+        assert!(!is_agent_container(
+            "web",
+            &container(Some("ghcr.io/acme/lm-base:1"))
+        ));
+        assert!(is_agent_container(
+            "web",
+            &container(Some("ghcr.io/acme/llm-base:1"))
+        ));
+    }
+}
