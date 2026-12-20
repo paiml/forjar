@@ -167,3 +167,27 @@ fn applied_under_before(state_dir: &Path, name: &str) -> bool {
             .is_some_and(|n| n == name)
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::quoted;
+
+    #[test]
+    fn one_name_is_wrapped_in_single_quotes() {
+        assert_eq!(quoted(&["alpha".to_string()]), "'alpha'");
+        assert_eq!(quoted(&["stack-bravo".to_string()]), "'stack-bravo'");
+    }
+
+    #[test]
+    fn two_or_more_names_keep_their_order_and_are_joined_with_comma_space() {
+        let two = ["alpha", "beta"].map(str::to_string);
+        assert_eq!(quoted(&two), "'alpha', 'beta'");
+        let three = ["gamma", "alpha", "beta"].map(str::to_string);
+        assert_eq!(quoted(&three), "'gamma', 'alpha', 'beta'");
+    }
+
+    #[test]
+    fn no_names_gives_an_empty_string() {
+        assert_eq!(quoted(&[]), "");
+    }
+}
