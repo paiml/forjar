@@ -69,3 +69,40 @@ impl OutputEquivalence {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::OutputEquivalence;
+
+    #[test]
+    fn as_str_gives_each_plain_variant_its_own_token() {
+        assert_eq!(OutputEquivalence::Bytes.as_str(), "bytes");
+        assert_eq!(OutputEquivalence::None.as_str(), "none");
+        assert_eq!(OutputEquivalence::External.as_str(), "external");
+    }
+
+    #[test]
+    fn as_str_is_command_for_any_normaliser_script() {
+        let strip = OutputEquivalence::Command("strip-timestamp".to_string());
+        let sort = OutputEquivalence::Command("sort-manifest --stable".to_string());
+        assert_eq!(strip.as_str(), "command");
+        assert_eq!(sort.as_str(), "command");
+    }
+
+    #[test]
+    fn only_bytes_and_command_contribute_content() {
+        assert!(OutputEquivalence::Bytes.contributes_content());
+        assert!(OutputEquivalence::Command("a".to_string()).contributes_content());
+        assert!(OutputEquivalence::Command("b".to_string()).contributes_content());
+        assert!(!OutputEquivalence::None.contributes_content());
+        assert!(!OutputEquivalence::External.contributes_content());
+    }
+
+    #[test]
+    fn only_external_blocks_the_producer_from_overwriting() {
+        assert!(OutputEquivalence::Bytes.producer_may_overwrite());
+        assert!(OutputEquivalence::None.producer_may_overwrite());
+        assert!(OutputEquivalence::Command("x".to_string()).producer_may_overwrite());
+        assert!(!OutputEquivalence::External.producer_may_overwrite());
+    }
+}
