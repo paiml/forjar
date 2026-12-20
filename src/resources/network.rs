@@ -200,3 +200,47 @@ mod fj154_tests {
         }
     }
 }
+
+#[cfg(test)]
+mod safe_action_tests {
+    use super::*;
+    use crate::core::types::{MachineTarget, ResourceType};
+
+    fn rule(action: Option<&str>) -> Resource {
+        Resource {
+            resource_type: ResourceType::Network,
+            machine: MachineTarget::Single("m1".to_string()),
+            port: Some("8080".to_string()),
+            protocol: Some("tcp".to_string()),
+            action: action.map(str::to_string),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn unset_action_defaults_to_allow() {
+        let script = apply_script(&rule(None));
+        assert!(script.contains("$SUDO ufw allow "), "{script}");
+        assert!(!script.contains("ufw deny"), "{script}");
+    }
+
+    #[test]
+    fn fixed_verbs_pass_through_and_a_case_variant_falls_back() {
+        let script = apply_script(&rule(Some("deny")));
+        assert!(script.contains("$SUDO ufw deny "), "{script}");
+        let script = apply_script(&rule(Some("limit")));
+        assert!(script.contains("$SUDO ufw limit "), "{script}");
+        let script = apply_script(&rule(Some("DENY")));
+        assert!(script.contains("$SUDO ufw allow "), "{script}");
+        assert!(!script.contains("DENY"), "{script}");
+    }
+
+    #[test]
+    fn a_non_verb_one_step_past_a_fixed_verb_falls_back_to_allow() {
+        for bad in ["drop", "limits"] {
+            let script = apply_script(&rule(Some(bad)));
+            assert!(script.contains("$SUDO ufw allow "), "{bad}: {script}");
+            assert!(!script.contains(bad), "{bad}: {script}");
+        }
+    }
+}
