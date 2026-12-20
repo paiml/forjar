@@ -89,3 +89,47 @@ fn unprobed_reason(
          inputs and artifacts of {resource_id} were not measured"
     ))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A task resource built from the YAML fields it declares.
+    fn task(fields: &str) -> Resource {
+        serde_yaml_ng::from_str(&format!("type: task\ncommand: \"true\"\n{fields}"))
+            .expect("fixture resource")
+    }
+
+    #[test]
+    fn a_declared_file_input_alone_is_build_io() {
+        assert!(declares_build_io(&task("task_inputs: [src.txt]\n")));
+    }
+
+    #[test]
+    fn a_declared_ambient_input_alone_is_build_io() {
+        assert!(declares_build_io(&task("ambient_inputs: [\"echo v1\"]\n")));
+    }
+
+    #[test]
+    fn a_declared_artifact_alone_is_build_io() {
+        assert!(declares_build_io(&task("output_artifacts: [out.txt]\n")));
+    }
+
+    #[test]
+    fn two_artifacts_alone_are_build_io() {
+        assert!(declares_build_io(&task(
+            "output_artifacts: [a.txt, b.txt]\n"
+        )));
+    }
+
+    #[test]
+    fn nothing_declared_is_not_build_io() {
+        assert!(!declares_build_io(&task("")));
+    }
+
+    #[test]
+    fn the_artifact_boundary_is_zero_versus_one() {
+        assert!(!declares_build_io(&task("output_artifacts: []\n")));
+        assert!(declares_build_io(&task("output_artifacts: [out.txt]\n")));
+    }
+}
