@@ -257,6 +257,8 @@ mod tests_is_agent_container {
     fn id_keyword_matches_anywhere_in_id() {
         assert!(is_agent_container("web-llm", &container(None)));
         assert!(is_agent_container("mcp-gateway", &container(None)));
+        // Keyword strictly inside the id: neither a prefix nor a suffix.
+        assert!(is_agent_container("web-llm-x", &container(None)));
         // One step short of the "llm" keyword.
         assert!(!is_agent_container("web-ll", &container(None)));
     }
