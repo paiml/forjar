@@ -443,3 +443,29 @@ fn print_complexity_table(results: &[serde_json::Value]) {
         println!("  {m}: resources={total}, types={types}, complexity={score}",);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::count_resources_with_status;
+
+    #[test]
+    fn count_status_matches_value_case_insensitively_and_unquoted() {
+        let lock = "  status: \"drifted\"\nstatus: converged\nstatus: Drifted\nname: drifted\n";
+        assert_eq!(count_resources_with_status(lock, "drifted"), 2);
+        assert_eq!(count_resources_with_status(lock, "converged"), 1);
+    }
+
+    #[test]
+    fn count_status_ignores_other_keys_comments_and_longer_values() {
+        let lock = "status_extra: drifted\n# status: drifted\nstatusdrifted\nstatus: drifte\nstatus: drifteds\n";
+        assert_eq!(count_resources_with_status(lock, "drifted"), 0);
+        assert_eq!(count_resources_with_status("", "drifted"), 0);
+    }
+
+    #[test]
+    fn count_status_counts_every_matching_line_in_a_second_fixture() {
+        let lock = "status: failed\nstatus: failed\nstatus: failed\n";
+        assert_eq!(count_resources_with_status(lock, "failed"), 3);
+        assert_eq!(count_resources_with_status(lock, "drifted"), 0);
+    }
+}
