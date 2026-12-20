@@ -431,4 +431,23 @@ mod tests {
         assert!(!is_valid_overlay_ip("10.0.0.1.5/24"));
         assert!(!is_valid_overlay_ip("10.0.0.1"));
     }
+
+    #[test]
+    fn iface_length_boundary_is_15_bytes() {
+        // Linux IFNAMSIZ is 16 including the NUL, so 15 is the longest name.
+        assert!(is_valid_iface("enp9s0"));
+        assert!(is_valid_iface("abcdefghijklmno"));
+        assert!(!is_valid_iface("abcdefghijklmnop"));
+        assert!(!is_valid_iface("enp9s0-extra-long"));
+    }
+
+    #[test]
+    fn iface_rejects_empty_and_metacharacters() {
+        assert!(!is_valid_iface(""));
+        assert!(!is_valid_iface("eth 0"));
+        assert!(!is_valid_iface("eth/0"));
+        assert!(!is_valid_iface("eth0;reboot"));
+        assert!(is_valid_iface("br_1.5-x"));
+        assert!(is_valid_iface("wlan0"));
+    }
 }
