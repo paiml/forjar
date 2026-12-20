@@ -383,7 +383,55 @@ pub fn fold_continuations(lines: &[String]) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{ends_with_path, parse_recipe_header};
+    use super::{ends_with_path, is_target_header, parse_recipe_header, MakeTarget};
+
+    #[test]
+    fn has_recipe_needs_at_least_one_expanded_recipe_line() {
+        let source = MakeTarget {
+            name: "main.c".to_string(),
+            ..Default::default()
+        };
+        assert!(!source.has_recipe(), "a source file has no recipe");
+
+        let one_line = MakeTarget {
+            name: "a.o".to_string(),
+            recipe: vec!["cc -c a.c".to_string()],
+            ..Default::default()
+        };
+        assert!(one_line.has_recipe(), "one recipe line is enough");
+
+        let three_lines = MakeTarget {
+            name: "report".to_string(),
+            recipe: vec![
+                "cd build".to_string(),
+                "make".to_string(),
+                "echo".to_string(),
+            ],
+            ..Default::default()
+        };
+        assert!(three_lines.has_recipe());
+    }
+
+    #[test]
+    fn target_header_is_a_column_zero_name_with_a_colon() {
+        assert!(is_target_header("build/app: build/main.o"));
+        assert!(is_target_header("nested: x"), "column zero is the boundary");
+        assert!(is_target_header("clean:"), "a colon may end the line");
+        assert!(!is_target_header("clean"), "no colon, no header");
+        assert!(!is_target_header(""), "an empty line is not a header");
+        assert!(
+            !is_target_header("# Files: x"),
+            "a comment is never a header"
+        );
+        assert!(
+            !is_target_header("\trm -rf out: x"),
+            "a recipe line is tab-prefixed"
+        );
+        assert!(
+            !is_target_header("  nested: x"),
+            "a space-indented line is not column zero"
+        );
+    }
 
     #[test]
     fn ends_with_path_matches_across_spellings_of_the_same_makefile() {
