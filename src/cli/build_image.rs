@@ -481,3 +481,18 @@ pub(crate) fn test_split_paths_by_type(paths: &[String]) -> (Vec<String>, Vec<St
 
 // Distribution functions (load/push/far) extracted to build_distribution.rs.
 use super::build_distribution::{cmd_build_far, cmd_build_load, cmd_build_push};
+
+#[cfg(test)]
+mod json_conflict_tests {
+    use super::*;
+
+    #[test]
+    fn json_names_the_first_blocking_flag_in_fixed_order() {
+        assert!(reject_json_stdout_conflicts(false, false, false, false).is_ok());
+        let msg = |l, p, f, s| reject_json_stdout_conflicts(l, p, f, s).unwrap_err();
+        assert!(msg(true, true, true, true).contains("--load"));
+        assert!(msg(false, true, true, true).contains("--push"));
+        assert!(msg(false, false, true, true).contains("--far"));
+        assert!(msg(false, false, false, true).contains("--sandbox"));
+    }
+}
