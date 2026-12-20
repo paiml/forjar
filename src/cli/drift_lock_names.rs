@@ -84,4 +84,39 @@ mod tests {
             describe(&[b.display().to_string()])
         );
     }
+
+    #[test]
+    fn absolute_resolves_dot_dot_of_two_existing_files_to_their_canonical_paths() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+        std::fs::create_dir(root.join("sub")).unwrap();
+        std::fs::write(root.join("a.lock.yaml"), "").unwrap();
+        std::fs::write(root.join("b.lock.yaml"), "").unwrap();
+        for name in ["a.lock.yaml", "b.lock.yaml"] {
+            let spelled = root.join("sub").join("..").join(name);
+            assert_eq!(absolute(spelled), root.join(name), "{name}");
+        }
+    }
+
+    #[test]
+    fn absolute_joins_two_missing_relative_paths_onto_the_working_directory() {
+        let cwd = std::env::current_dir().unwrap();
+        let one = PathBuf::from("no-such-dir-x/a.lock.yaml");
+        let two = PathBuf::from("no-such-dir-y/b/state.lock.yaml");
+        assert_eq!(absolute(one.clone()), cwd.join(&one));
+        assert_eq!(absolute(two.clone()), cwd.join(&two));
+    }
+
+    #[test]
+    fn dot_dot_path_is_canonicalised_only_while_it_exists() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+        std::fs::create_dir(root.join("sub")).unwrap();
+        let spelled = root.join("sub").join("..").join("c.lock.yaml");
+        // One step short of existing: the path comes back exactly as spelled.
+        assert_eq!(absolute(spelled.clone()), spelled);
+        std::fs::write(root.join("c.lock.yaml"), "").unwrap();
+        // Once it exists, `..` is resolved.
+        assert_eq!(absolute(spelled), root.join("c.lock.yaml"));
+    }
 }
