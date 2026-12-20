@@ -30,3 +30,36 @@ pub(super) fn key_of(s: &CloudInstance) -> String {
 pub(super) fn owner_of(s: &CloudInstance) -> String {
     format!("{}@{}", s.name, s.region)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::type_tail;
+
+    fn types(names: &[&str]) -> Vec<String> {
+        names.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn no_type_and_one_type_add_no_tail() {
+        assert_eq!(type_tail(&types(&[])), "");
+        assert_eq!(type_tail(&types(&["m5.large"])), "");
+    }
+
+    #[test]
+    fn two_types_add_the_first_twelve_digits_of_their_list_hash() {
+        // blake3 of "m5.large,c5.xlarge" starts eb9343a6611a6b58.
+        assert_eq!(
+            type_tail(&types(&["m5.large", "c5.xlarge"])),
+            "@teb9343a6611a"
+        );
+    }
+
+    #[test]
+    fn three_types_hash_their_comma_joined_list() {
+        // blake3 of "t3.micro,t3a.micro,m6i.large" starts 571827200e91b9cb.
+        assert_eq!(
+            type_tail(&types(&["t3.micro", "t3a.micro", "m6i.large"])),
+            "@t571827200e91"
+        );
+    }
+}
