@@ -96,3 +96,73 @@ pub(crate) fn cmd_drift_dry_run(
 
     print_dry_run_report(json, total, &checks)
 }
+
+#[cfg(test)]
+mod tests_record_checks {
+    use super::*;
+
+    /// A lock holding one converged file resource per id, each with the hash
+    /// `hash-<id>`. An empty `ids` gives a lock with no resources.
+    fn lock_with(ids: &[&str]) -> types::StateLock {
+        let resources = if ids.is_empty() {
+            "resources: {}\n".to_string()
+        } else {
+            let mut s = String::from("resources:\n");
+            for id in ids {
+                s.push_str(&format!(
+                    "  {id}:\n    type: file\n    status: converged\n    hash: \"hash-{id}\"\n"
+                ));
+            }
+            s
+        };
+        let yaml = format!(
+            "schema: \"1\"\nmachine: m\nhostname: m\ngenerated_at: \"2026-02-28T00:00:00Z\"\ngenerator: forjar\nblake3_version: \"1.8\"\n{resources}"
+        );
+        serde_yaml_ng::from_str(&yaml).unwrap()
+    }
+
+    #[test]
+    fn json_mode_appends_one_check_per_resource_with_its_hash() {
+        let mut checks = Vec::new();
+        let n = record_dry_run_checks("m", &lock_with(&["alpha", "beta"]), true, &mut checks);
+        assert_eq!(n, 2);
+        assert_eq!(checks.len(), 2);
+        let beta = checks
+            .iter()
+            .find(|c| c["resource"] == "beta")
+            .expect("a check for beta");
+        assert_eq!(beta["machine"], "m");
+        assert_eq!(beta["status"], "converged");
+        assert_eq!(beta["hash"], "hash-beta");
+    }
+
+    #[test]
+    fn text_mode_returns_the_count_and_appends_nothing() {
+        let mut checks = Vec::new();
+        assert_eq!(
+            record_dry_run_checks("m", &lock_with(&["alpha"]), false, &mut checks),
+            1
+        );
+        assert_eq!(
+            record_dry_run_checks("m", &lock_with(&["alpha", "beta"]), false, &mut checks),
+            2
+        );
+        assert!(checks.is_empty());
+    }
+
+    #[test]
+    fn json_mode_counts_zero_and_one_resource_at_the_boundary() {
+        let mut checks = Vec::new();
+        assert_eq!(
+            record_dry_run_checks("m", &lock_with(&[]), true, &mut checks),
+            0
+        );
+        assert!(checks.is_empty());
+        assert_eq!(
+            record_dry_run_checks("m", &lock_with(&["alpha"]), true, &mut checks),
+            1
+        );
+        assert_eq!(checks.len(), 1);
+        assert_eq!(checks[0]["resource"], "alpha");
+    }
+}
