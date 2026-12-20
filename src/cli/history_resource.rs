@@ -108,3 +108,95 @@ fn describe_resource_event(event: &types::ProvenanceEvent) -> String {
         other => format!("{other:?}"),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::types::ProvenanceEvent as E;
+
+    #[test]
+    fn started_line_names_the_machine_and_the_action() {
+        let create = E::ResourceStarted {
+            machine: "web-1".into(),
+            resource: "nginx".into(),
+            action: "create".into(),
+        };
+        assert_eq!(describe_resource_event(&create), "started   web-1 (create)");
+        let update = E::ResourceStarted {
+            machine: "db-2".into(),
+            resource: "pg".into(),
+            action: "update".into(),
+        };
+        assert_eq!(describe_resource_event(&update), "started   db-2 (update)");
+    }
+
+    #[test]
+    fn converged_line_prints_the_duration_to_three_decimal_places() {
+        let slow = E::ResourceConverged {
+            machine: "web-1".into(),
+            resource: "nginx".into(),
+            duration_seconds: 2.5,
+            hash: "h1".into(),
+            previous_hash: None,
+        };
+        assert_eq!(
+            describe_resource_event(&slow),
+            "converged web-1 (2.500s, h1)"
+        );
+        let fast = E::ResourceConverged {
+            machine: "db-2".into(),
+            resource: "pg".into(),
+            duration_seconds: 0.125,
+            hash: "h2".into(),
+            previous_hash: Some("h0".into()),
+        };
+        assert_eq!(
+            describe_resource_event(&fast),
+            "converged db-2 (0.125s, h2)"
+        );
+    }
+
+    #[test]
+    fn failed_line_carries_the_error_text() {
+        let e = E::ResourceFailed {
+            machine: "web-1".into(),
+            resource: "nginx".into(),
+            error: "exit 1".into(),
+        };
+        assert_eq!(describe_resource_event(&e), "FAILED    web-1 — exit 1");
+    }
+
+    #[test]
+    fn drift_line_puts_the_expected_hash_before_the_actual_one() {
+        let first = E::DriftDetected {
+            machine: "web-1".into(),
+            resource: "nginx".into(),
+            expected_hash: "aaa".into(),
+            actual_hash: "bbb".into(),
+        };
+        assert_eq!(
+            describe_resource_event(&first),
+            "drift     web-1 (expected aaa, actual bbb)"
+        );
+        let second = E::DriftDetected {
+            machine: "db-2".into(),
+            resource: "pg".into(),
+            expected_hash: "ccc".into(),
+            actual_hash: "ddd".into(),
+        };
+        assert_eq!(
+            describe_resource_event(&second),
+            "drift     db-2 (expected ccc, actual ddd)"
+        );
+    }
+
+    #[test]
+    fn other_events_fall_back_to_their_debug_form_under_the_variant_name() {
+        let e = E::RollbackTriggered {
+            environment: "prod".into(),
+            failed_step: 3,
+            reason: "health".into(),
+        };
+        assert!(describe_resource_event(&e).starts_with("RollbackTriggered"));
+    }
+}
