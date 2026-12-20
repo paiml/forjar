@@ -86,3 +86,53 @@ pub(crate) fn discover_machines(state_dir: &Path) -> Vec<String> {
     machines.sort();
     machines
 }
+
+#[cfg(test)]
+mod tests_sidecar_machine_name {
+    use super::*;
+    use crate::core::state::integrity::IntegrityResult;
+    use std::path::PathBuf;
+
+    const STATE: &str = "/srv/media/state";
+
+    #[test]
+    fn lock_in_a_machine_directory_is_named_by_that_directory() {
+        let web =
+            IntegrityResult::MissingSidecar(PathBuf::from("/srv/media/state/web1/state.lock.yaml"));
+        assert_eq!(sidecar_machine_name(Path::new(STATE), &web), "web1");
+        let db = IntegrityResult::HashMismatch {
+            file: PathBuf::from("/srv/media/state/db-2/state.lock.yaml"),
+            expected: "aa".to_string(),
+            actual: "bb".to_string(),
+        };
+        assert_eq!(sidecar_machine_name(Path::new(STATE), &db), "db-2");
+    }
+
+    #[test]
+    fn lock_two_directories_below_the_root_is_named_by_its_immediate_parent() {
+        let nested = IntegrityResult::InvalidYaml(
+            PathBuf::from("/srv/media/state/a/db-2/state.lock.yaml"),
+            "bad".to_string(),
+        );
+        assert_eq!(sidecar_machine_name(Path::new(STATE), &nested), "db-2");
+        let deeper =
+            IntegrityResult::MissingLock(PathBuf::from("/srv/media/state/a/b/c/state.lock.yaml"));
+        assert_eq!(sidecar_machine_name(Path::new(STATE), &deeper), "c");
+    }
+
+    #[test]
+    fn lock_directly_in_the_state_root_and_ok_results_are_global() {
+        let root = IntegrityResult::MissingLock(PathBuf::from("/srv/media/state/forjar.lock.yaml"));
+        assert_eq!(sidecar_machine_name(Path::new(STATE), &root), "<global>");
+        let root_sidecar =
+            IntegrityResult::MissingSidecar(PathBuf::from("/srv/media/state/forjar.lock.yaml"));
+        assert_eq!(
+            sidecar_machine_name(Path::new(STATE), &root_sidecar),
+            "<global>"
+        );
+        assert_eq!(
+            sidecar_machine_name(Path::new(STATE), &IntegrityResult::Ok),
+            "<global>"
+        );
+    }
+}
