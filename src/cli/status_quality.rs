@@ -294,6 +294,7 @@ pub(crate) fn cmd_status_fleet_resource_convergence_window_analysis(
 
 #[cfg(test)]
 mod tests {
+    use super::classify_drift;
     use super::safe_pct;
 
     #[test]
@@ -318,5 +319,35 @@ mod tests {
     fn safe_pct_zero_numerator_is_zero_for_a_positive_denominator() {
         assert_eq!(safe_pct(0, 3), 0.0);
         assert_eq!(safe_pct(0, 9), 0.0);
+    }
+
+    #[test]
+    fn classify_drift_low_percentages_are_stable() {
+        assert_eq!(classify_drift(0.0), "stable");
+        assert_eq!(classify_drift(5.0), "stable");
+    }
+
+    #[test]
+    fn classify_drift_just_below_ten_percent_is_stable() {
+        assert_eq!(classify_drift(9.9), "stable");
+        assert_eq!(classify_drift(9.0), "stable");
+    }
+
+    #[test]
+    fn classify_drift_ten_percent_is_the_first_transient_value() {
+        assert_eq!(classify_drift(10.0), "transient");
+        assert_eq!(classify_drift(25.0), "transient");
+    }
+
+    #[test]
+    fn classify_drift_fifty_percent_is_still_transient() {
+        assert_eq!(classify_drift(50.0), "transient");
+        assert_eq!(classify_drift(40.0), "transient");
+    }
+
+    #[test]
+    fn classify_drift_just_above_fifty_percent_is_chronic() {
+        assert_eq!(classify_drift(50.1), "chronic");
+        assert_eq!(classify_drift(100.0), "chronic");
     }
 }
