@@ -194,6 +194,13 @@ mod tests_to_json {
             remaining[1]["reason"].as_str(),
             Some("no scalar value to rewrite")
         );
+        for entry in remaining {
+            assert_eq!(entry["policy_id"].as_str(), Some("POL-2"));
+            assert_eq!(entry["resource_id"].as_str(), Some("db"));
+            assert_eq!(entry["message"].as_str(), Some("must be owned by root"));
+            assert_eq!(entry["rule_type"].as_str(), Some("assert"));
+            assert_eq!(entry["reason"].as_str(), Some("no scalar value to rewrite"));
+        }
     }
 
     #[test]
