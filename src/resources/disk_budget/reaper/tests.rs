@@ -48,7 +48,9 @@ fn reads_df_before_and_after_each_delete() {
 #[test]
 fn stops_as_soon_as_target_is_met() {
     let s = script(&budget(vec![rule()]), "/run/x.json", "budget");
-    assert!(s.contains(r#"[ "$FB_USED_PCT" -le "$FB_TARGET_USED" ]"#));
+    // The per-candidate stop tests BOTH resources, not bytes alone.
+    assert!(s.contains("if fb_met; then"));
+    assert!(s.contains(r#"[ "$FB_IUSED_PCT" -le "$FB_INODE_TARGET_USED" ]"#));
     assert!(s.contains("break"));
 }
 

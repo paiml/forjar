@@ -45,9 +45,18 @@ fb_read_df() {{
   if [ "$FB_NEG" = 1 ] && [ -n "$FB_FREE_KB" ]; then FB_FREE_KB=0; fi
   case "$FB_TOTAL_KB" in ''|*[!0-9]*|????????????????*) FB_TOTAL_KB="" ;; *) FB_TOTAL_KB=$(fb_int "$FB_TOTAL_KB") ;; esac
   if [ -n "$FB_FREE_KB" ]; then FB_FREE_GB=$((FB_FREE_KB / 1024 / 1024)); else FB_FREE_GB=""; fi
+  # INODES are the second budget (a filesystem can be 90% bytes and 100% inodes):
+  # `df -P -i` IUse% and IFree, the same fail-closed integer rule as the bytes above.
+  set -- $(df -P -i {p} 2>/dev/null | awk 'NR==2{{gsub(/%/,"",$5); print $5, $4}}')
+  FB_IUSED_PCT="${{1-}}"
+  FB_IFREE="${{2-}}"
+  case "$FB_IUSED_PCT" in ''|*[!0-9]*|????*) FB_IUSED_PCT="" ;; *) FB_IUSED_PCT=$(fb_int "$FB_IUSED_PCT") ;; esac
+  if [ -n "$FB_IUSED_PCT" ] && [ "$FB_IUSED_PCT" -gt 100 ]; then FB_IUSED_PCT=""; fi
+  case "$FB_IFREE" in ''|*[!0-9]*|????????????????*) FB_IFREE="" ;; *) FB_IFREE=$(fb_int "$FB_IFREE") ;; esac
 }}
 fb_bytes_unm() {{ [ -z "$FB_USED_PCT" ] || [ -z "$FB_FREE_KB" ] || [ -z "$FB_TOTAL_KB" ]; }}
-fb_met() {{ ! fb_bytes_unm && [ "$FB_USED_PCT" -le "$FB_TARGET_USED" ]; }}
+fb_inodes_unm() {{ [ -z "$FB_IUSED_PCT" ] || [ -z "$FB_IFREE" ]; }}
+fb_met() {{ ! fb_bytes_unm && ! fb_inodes_unm && [ "$FB_USED_PCT" -le "$FB_TARGET_USED" ] && [ "$FB_IUSED_PCT" -le "$FB_INODE_TARGET_USED" ]; }}
 "#
     )
 }
@@ -162,13 +171,13 @@ if [ "$FB_MET" != "1" ] && [ "$FB_UNREACH" != "1" ] && [ "$FB_HALT" != "1" ] && 
     [ -n "$cand" ] || continue
     fb_read_df
     # FAIL CLOSED mid-pass: an unmeasured re-read stops BEFORE any rm; no later rule runs.
-    if fb_bytes_unm; then
+    if fb_bytes_unm || fb_inodes_unm; then
       FB_UNMEASURED=1
       FB_HALT=1
-      fb_log "  byte budget NOT MEASURED mid-pass: nothing further is deleted in {name}"
+      fb_log "  budget NOT MEASURED mid-pass (bytes or inodes): nothing further is deleted in {name}"
       break
     fi
-    if [ "$FB_USED_PCT" -le "$FB_TARGET_USED" ]; then
+    if fb_met; then
       FB_MET=1
       break
     fi
@@ -220,6 +229,8 @@ pub(super) fn script(budget: &DiskBudget, status_json: &str, log_tag: &str) -> S
     let tag = sh_squote(log_tag);
     let high = budget.high_watermark_pct;
     let target_used = budget.target_used_pct();
+    let inode_high = budget.inode_high_watermark_pct;
+    let inode_target = budget.inode_target_used_pct;
     let crit = budget.critical_free_gb;
     let rules: String = budget.reclaim.iter().map(rule_block).collect();
     let reach: String = budget.reclaim.iter().map(reach_block).collect();
@@ -232,6 +243,8 @@ set -u
 
 FB_TARGET_USED={target_used}
 FB_HIGH={high}
+FB_INODE_TARGET_USED={inode_target}
+FB_INODE_HIGH={inode_high}
 FB_CRIT_GB={crit}
 # DELETING IS THE OPT-IN, NOT THE DEFAULT.
 #
@@ -285,14 +298,21 @@ fb_clock=$(fb_now); case "$fb_clock" in ''|*[!0-9]*|??????????*) fb_log "clock u
 fb_read_df
 FB_USED_BEFORE="$FB_USED_PCT"
 FB_FREE_GB_BEFORE="$FB_FREE_GB"
-fb_log "start: {path_q} at ${{FB_USED_PCT}}% used, ${{FB_FREE_GB}}G free (trigger ${{FB_HIGH}}%, target ${{FB_TARGET_USED}}%) mode=$FB_MODE"
+FB_IUSED_BEFORE="$FB_IUSED_PCT"
+FB_IFREE_BEFORE="$FB_IFREE"
+fb_log "start: {path_q} at ${{FB_USED_PCT}}% used, ${{FB_FREE_GB}}G free, inodes_used=${{FB_IUSED_PCT}}% inodes_free=${{FB_IFREE}} (trigger ${{FB_HIGH}}%/${{FB_INODE_HIGH}}%, target ${{FB_TARGET_USED}}%/${{FB_INODE_TARGET_USED}}%) mode=$FB_MODE"
 
-if fb_bytes_unm; then
-  # FAIL CLOSED: never "under watermark" or "met"; no rule runs, the pass exits 1.
+if fb_bytes_unm || fb_inodes_unm; then
+  # FAIL CLOSED: never "under watermark" or "met"; no rule runs, the pass exits (2 for inodes).
   FB_TRIGGERED=1
   FB_UNMEASURED=1
-  fb_log "byte budget NOT MEASURED: df -k gave Use%='${{FB_USED_PCT:-}}' free='${{FB_FREE_KB:-}}' total='${{FB_TOTAL_KB:-}}': no reclaim rule runs, nothing is deleted"
-elif [ "$FB_USED_PCT" -lt "$FB_HIGH" ]; then
+  if fb_bytes_unm; then
+    fb_log "byte budget NOT MEASURED: df -k gave Use%='${{FB_USED_PCT:-}}' free='${{FB_FREE_KB:-}}' total='${{FB_TOTAL_KB:-}}': no reclaim rule runs, nothing is deleted"
+  fi
+  if fb_inodes_unm; then
+    fb_log "inode budget NOT MEASURED: df -i gave IUse%='${{FB_IUSED_PCT:-}}' IFree='${{FB_IFREE:-}}': no reclaim rule runs, nothing is deleted"
+  fi
+elif [ "$FB_USED_PCT" -lt "$FB_HIGH" ] && [ "$FB_IUSED_PCT" -lt "$FB_INODE_HIGH" ]; then
   fb_log "under watermark - no reclaim needed"
   FB_TRIGGERED=0
 else
@@ -318,14 +338,14 @@ FB_WOULD_BYTES=$(awk '{{s+=$1}} END{{printf "%.0f", s}}' "$FB_WOULD" 2>/dev/null
 FB_MET_FINAL=0
 if fb_met && [ "$FB_HALT" != "1" ] && [ "$FB_UNMEASURED" != "1" ]; then FB_MET_FINAL=1; fi
 
-if fb_bytes_unm || [ "$FB_HALT" = "1" ] || [ "$FB_UNMEASURED" = "1" ]; then FB_TIER=unmeasured
+if fb_bytes_unm || fb_inodes_unm || [ "$FB_HALT" = "1" ] || [ "$FB_UNMEASURED" = "1" ]; then FB_TIER=unmeasured
 elif [ "$FB_FREE_GB" -lt "$FB_CRIT_GB" ]; then FB_TIER=critical
-elif [ "$FB_USED_PCT" -ge "$FB_HIGH" ]; then FB_TIER=pressure
+elif [ "$FB_USED_PCT" -ge "$FB_HIGH" ] || [ "$FB_IUSED_PCT" -ge "$FB_INODE_HIGH" ]; then FB_TIER=pressure
 else FB_TIER=ok
 fi
 
 # A triggered pass that reclaimed nothing is the inertness signature.
-if fb_bytes_unm || [ "$FB_HALT" = "1" ] || [ "$FB_UNMEASURED" = "1" ]; then
+if fb_bytes_unm || fb_inodes_unm || [ "$FB_HALT" = "1" ] || [ "$FB_UNMEASURED" = "1" ]; then
   FB_HEALTH=unmeasured
 elif [ "$FB_TRIGGERED" = "1" ] && [ "$FB_RECLAIMED" -eq 0 ]; then
   FB_HEALTH=inert
@@ -342,7 +362,7 @@ fi
 # machine's own health record, which is the thing drift trusts.
 if [ "$FB_DRY" != "1" ]; then
 cat >"$FB_STATUS" <<EOF
-{{"path":"{path_json}","used_pct_before":${{FB_USED_BEFORE:-null}},"used_pct_after":${{FB_USED_PCT:-null}},"free_gb_before":${{FB_FREE_GB_BEFORE:-null}},"free_gb_after":${{FB_FREE_GB:-null}},"reclaimed_bytes":$FB_RECLAIMED,"triggered":$FB_TRIGGERED,"target_met":$FB_MET_FINAL,"tier":"$FB_TIER","health":"$FB_HEALTH","dry_run":0}}
+{{"path":"{path_json}","used_pct_before":${{FB_USED_BEFORE:-null}},"used_pct_after":${{FB_USED_PCT:-null}},"free_gb_before":${{FB_FREE_GB_BEFORE:-null}},"free_gb_after":${{FB_FREE_GB:-null}},"inodes_used_pct_before":${{FB_IUSED_BEFORE:-null}},"inodes_used_pct_after":${{FB_IUSED_PCT:-null}},"inodes_free_before":${{FB_IFREE_BEFORE:-null}},"inodes_free_after":${{FB_IFREE:-null}},"reclaimed_bytes":$FB_RECLAIMED,"triggered":$FB_TRIGGERED,"target_met":$FB_MET_FINAL,"tier":"$FB_TIER","health":"$FB_HEALTH","dry_run":0}}
 EOF
 else
   fb_log "preview: heartbeat not written; would reclaim ${{FB_WOULD_BYTES}} bytes"
@@ -350,7 +370,7 @@ fi
 
 # "complete", not "done": bashrs reads a leading `done` inside the string
 # as the loop keyword (SC1035) and rejects the script.
-fb_log "complete: ${{FB_USED_PCT}}% used, ${{FB_FREE_GB}}G free, unmeasured=$FB_UNMEASURED, reclaimed ${{FB_RECLAIMED}} bytes, would_reclaim ${{FB_WOULD_BYTES}} bytes, tier=$FB_TIER health=$FB_HEALTH mode=$FB_MODE"
+fb_log "complete: ${{FB_USED_PCT}}% used, ${{FB_FREE_GB}}G free, inodes_used=${{FB_IUSED_PCT}}% inodes_free=${{FB_IFREE}}, unmeasured=$FB_UNMEASURED, reclaimed ${{FB_RECLAIMED}} bytes, would_reclaim ${{FB_WOULD_BYTES}} bytes, tier=$FB_TIER health=$FB_HEALTH mode=$FB_MODE"
 
 # Exit non-zero when a triggered pass failed to reach target. systemd marks the
 # unit failed, `forjar drift` sees it, and an inert reaper stops being invisible.
@@ -359,11 +379,21 @@ fb_log "complete: ${{FB_USED_PCT}}% used, ${{FB_FREE_GB}}G free, unmeasured=$FB_
 # nothing; a preview achieving nothing is the correct outcome, and failing it
 # would make `sh /usr/local/sbin/forjar-disk-budget-*.sh` exit 1 on every
 # healthy-but-over-watermark machine an operator inspected.
-if [ "$FB_DRY" != "1" ] && [ "$FB_MET_FINAL" != "1" ] && {{ [ "$FB_TRIGGERED" = "1" ] || fb_bytes_unm; }}; then
+if [ "$FB_DRY" != "1" ] && [ "$FB_MET_FINAL" != "1" ] && {{ [ "$FB_TRIGGERED" = "1" ] || fb_bytes_unm || fb_inodes_unm; }}; then
+  if fb_inodes_unm; then
+    # Exit 2 for an unmeasured inode figure: a distinct code from the byte class below.
+    fb_log "FAILED: inode budget NOT MEASURED (df -i gave no integer percentage), inode target ${{FB_INODE_TARGET_USED}}% not claimed met"
+    exit 2
+  fi
   if fb_bytes_unm || [ "$FB_HALT" = "1" ] || [ "$FB_UNMEASURED" = "1" ]; then
     fb_log "FAILED: byte budget NOT MEASURED (df -k gave no integer percentage), target ${{FB_TARGET_USED}}% not claimed met"
   else
-    fb_log "FAILED: still ${{FB_USED_PCT}}% used after reclaim; budget target ${{FB_TARGET_USED}}% not met"
+    FB_MISSED=""
+    if [ "$FB_USED_PCT" -gt "$FB_TARGET_USED" ]; then FB_MISSED=bytes; fi
+    if [ "$FB_IUSED_PCT" -gt "$FB_INODE_TARGET_USED" ]; then
+      if [ -n "$FB_MISSED" ]; then FB_MISSED=bytes+inodes; else FB_MISSED=inodes; fi
+    fi
+    fb_log "FAILED: $FB_MISSED target missed after reclaim: bytes ${{FB_USED_PCT}}% used (target ${{FB_TARGET_USED}}%), inodes ${{FB_IUSED_PCT}}% used (target ${{FB_INODE_TARGET_USED}}%)"
   fi
   exit 1
 fi

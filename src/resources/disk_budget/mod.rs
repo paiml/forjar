@@ -51,7 +51,8 @@
 use crate::core::shell_escape::sh_squote;
 use crate::core::types::{DiskBudget, Resource};
 use crate::core::types::{
-    DEFAULT_CRITICAL_FREE_GB, DEFAULT_HIGH_WATERMARK_PCT, DEFAULT_SCHEDULE, DEFAULT_TARGET_FREE_PCT,
+    DEFAULT_CRITICAL_FREE_GB, DEFAULT_HIGH_WATERMARK_PCT, DEFAULT_INODE_HIGH_WATERMARK_PCT,
+    DEFAULT_INODE_TARGET_USED_PCT, DEFAULT_SCHEDULE, DEFAULT_TARGET_FREE_PCT,
 };
 
 mod detect;
@@ -96,6 +97,16 @@ pub fn budget_of(resource: &Resource) -> Result<DiskBudget, String> {
             .as_deref()
             .unwrap_or(DEFAULT_SCHEDULE),
         resource.budget.reclaim.clone(),
+    )?
+    .with_inode_watermarks(
+        resource
+            .budget
+            .inode_high_watermark_pct
+            .unwrap_or(DEFAULT_INODE_HIGH_WATERMARK_PCT),
+        resource
+            .budget
+            .inode_target_used_pct
+            .unwrap_or(DEFAULT_INODE_TARGET_USED_PCT),
     )?;
     for rule in &budget.reclaim {
         ttl::validate_rule(rule).map_err(|e| e.to_string())?;
@@ -281,6 +292,7 @@ pub fn state_query_script(resource: &Resource) -> String {
     // Must match the reaper's own tier logic exactly, or `forjar drift` and the
     // status file disagree about the same machine in the hysteresis band.
     let high = budget.high_watermark_pct;
+    let ihigh = budget.inode_high_watermark_pct;
     let crit = budget.critical_free_gb;
     let stale_min = stale_secs(&budget.schedule) / 60;
     let scr = script_path(&budget.path);
@@ -297,9 +309,13 @@ pub fn state_query_script(resource: &Resource) -> String {
          FREEKB=$(awk -v v=\"${{2-}}\" 'BEGIN{{neg = (substr(v, 1, 1) == \"-\"); if (neg) v = substr(v, 2); if (v ~ /^[0-9]+$/ && length(v) <= 15) printf \"%d\", (neg ? 0 : v)}}')\n\
          FREEGB=\"\"\n\
          if [ -n \"$FREEKB\" ]; then FREEGB=$((FREEKB / 1024 / 1024)); fi\n\
-         if [ -z \"$USED\" ] || [ -z \"$FREEGB\" ]; then echo 'disk_budget_tier=unmeasured'\n\
+         # Inodes are the second resource: `df -P -i` IUse%, same fail-closed integer rule.\n\
+         set -- $(df -P -i {p} 2>/dev/null | awk 'NR==2{{gsub(/%/,\"\",$5); print $5, $4}}')\n\
+         IUSED=$(awk -v v=\"${{1-}}\" 'BEGIN{{if (v ~ /^[0-9]+$/ && length(v) <= 3 && v + 0 <= 100) printf \"%d\", v}}')\n\
+         IFREE=$(awk -v v=\"${{2-}}\" 'BEGIN{{if (v ~ /^[0-9]+$/ && length(v) <= 15) printf \"%d\", v}}')\n\
+         if [ -z \"$USED\" ] || [ -z \"$FREEGB\" ] || [ -z \"$IUSED\" ] || [ -z \"$IFREE\" ]; then echo 'disk_budget_tier=unmeasured'\n\
          elif [ \"$FREEGB\" -lt {crit} ]; then echo 'disk_budget_tier=critical'\n\
-         elif [ \"$USED\" -ge {high} ]; then echo 'disk_budget_tier=pressure'\n\
+         elif [ \"$USED\" -ge {high} ] || [ \"$IUSED\" -ge {ihigh} ]; then echo 'disk_budget_tier=pressure'\n\
          else echo 'disk_budget_tier=ok'; fi\n\
          echo \"disk_budget_installed=$([ -f {scr} ] && echo yes || echo no)\"\n\
          # Hash the DEPLOYED reaper. Without this, the state hash is computed\n\

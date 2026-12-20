@@ -23,6 +23,12 @@ pub const DEFAULT_HIGH_WATERMARK_PCT: u8 = 85;
 pub const DEFAULT_TARGET_FREE_PCT: u8 = 20;
 /// Default free-GiB below which the budget is CRITICAL (hard drift failure).
 pub const DEFAULT_CRITICAL_FREE_GB: u64 = 50;
+/// Default used-% of INODES at or above which a reclaim pass is triggered.
+/// Inodes are a second, independent budget: a filesystem can be 90% by bytes
+/// and 100% by inodes, and an inode-blind reaper then reclaims nothing.
+pub const DEFAULT_INODE_HIGH_WATERMARK_PCT: u8 = 85;
+/// Default used-% of inodes a reclaim pass must get at or below before it stops.
+pub const DEFAULT_INODE_TARGET_USED_PCT: u8 = 80;
 /// Default reaper cadence. Hourly, not daily: a box that can burn 250G/day
 /// cannot be defended by a once-a-day pass.
 /// Hourly is the default; a faster cadence (e.g. `*:0/15`) is an explicit
@@ -87,6 +93,15 @@ pub struct DiskBudgetSpec {
     /// Must satisfy `100 - target_free_pct < high_watermark_pct` (hysteresis).
     #[serde(rename = "budget_target_free_pct", default)]
     pub target_free_pct: Option<u8>,
+
+    /// Inode used-% at or above which a reclaim pass is triggered (default 85).
+    #[serde(rename = "budget_inode_high_watermark_pct", default)]
+    pub inode_high_watermark_pct: Option<u8>,
+
+    /// Inode used-% a reclaim pass must get at or below (default 80).
+    /// Must sit strictly below `inode_high_watermark_pct` (hysteresis).
+    #[serde(rename = "budget_inode_target_used_pct", default)]
+    pub inode_target_used_pct: Option<u8>,
 
     /// Free-GiB below which the budget is CRITICAL — hard drift failure.
     #[serde(rename = "budget_critical_free_gb", default)]
@@ -222,9 +237,36 @@ pub struct DiskBudget {
     pub schedule: String,
     /// Ordered reclaim rules.
     pub reclaim: Vec<ReclaimRule>,
+    /// Inode used-% at or above which a reclaim pass runs.
+    pub inode_high_watermark_pct: u8,
+    /// Inode used-% a reclaim pass must get at or below before stopping.
+    pub inode_target_used_pct: u8,
 }
 
 impl DiskBudget {
+    /// Apply the inode watermark pair, rejecting an incoherent one.
+    ///
+    /// `new` sets the shipped inode defaults (85 / 80); a resource that declares
+    /// its own pair replaces them here, so the byte constructor keeps its shape.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Err` when either percentage is out of `1..=99`, or when the
+    /// target is not strictly below the trigger.
+    pub fn with_inode_watermarks(mut self, high: u8, target_used: u8) -> Result<Self, String> {
+        validate_pct("inode_high_watermark_pct", high)?;
+        validate_pct("inode_target_used_pct", target_used)?;
+        if target_used >= high {
+            return Err(format!(
+                "disk_budget inode hysteresis violated: target {target_used}% used must be \
+                 strictly below the {high}% high watermark"
+            ));
+        }
+        self.inode_high_watermark_pct = high;
+        self.inode_target_used_pct = target_used;
+        Ok(self)
+    }
+
     /// Used-% the reclaim pass must get at or below to satisfy the target.
     ///
     /// ```
@@ -264,6 +306,8 @@ impl DiskBudget {
             critical_free_gb,
             schedule: schedule.to_string(),
             reclaim,
+            inode_high_watermark_pct: DEFAULT_INODE_HIGH_WATERMARK_PCT,
+            inode_target_used_pct: DEFAULT_INODE_TARGET_USED_PCT,
         })
     }
 

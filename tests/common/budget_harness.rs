@@ -68,26 +68,62 @@ pub fn install_df_stub(bin: &Path, sequence: &[(u32, u64)]) {
 /// As `install_df_stub`, with the filesystem size (1K-blocks) given. forjar#669:
 /// reachability is computed from this, so a test can build an unreachable target.
 pub fn install_df_stub_total(bin: &Path, sequence: &[(u32, u64)], total_kb: u64) {
+    install_df_stub_full(bin, sequence, total_kb, &[]);
+}
+
+/// The full stub: bytes (`df -P -k`) from `sequence`, inodes (`df -P -i`) from
+/// `inodes`. Each inode entry is `"IUse% IFree"`, popped one per call; the token
+/// is printed with a `%` appended, so `"x"` makes IUse% non-numeric (fail-closed
+/// tests). With no inode entries `df -i` reports a healthy 1% used.
+pub fn install_df_stub_full(
+    bin: &Path,
+    sequence: &[(u32, u64)],
+    total_kb: u64,
+    inodes: &[(&str, u64)],
+) {
     fs::create_dir_all(bin).unwrap();
     let state = bin.join("df.state");
+    let istate = bin.join("df.istate");
     let mut s = String::new();
     for (used, free_kb) in sequence {
         s.push_str(&format!("{used} {free_kb}\n"));
     }
     fs::write(&state, s).unwrap();
-    let shim = format!(
-        "#!/bin/sh\n\
-         S={state:?}\n\
-         L=$(head -1 \"$S\")\n\
-         if [ \"$(wc -l <\"$S\")\" -gt 1 ]; then tail -n +2 \"$S\" >\"$S.tmp\" && mv \"$S.tmp\" \"$S\"; fi\n\
-         set -- $L\n\
-         echo 'Filesystem 1024-blocks Used Available Capacity Mounted on'\n\
-         echo \"/dev/stub {total_kb} 1 $2 $1% /\"\n"
-    );
+    let mut i = String::new();
+    for (used, free) in inodes {
+        i.push_str(&format!("{used} {free}\n"));
+    }
+    fs::write(&istate, i).unwrap();
+    let shim = SHIM
+        .replace("@STATE@", &format!("{:?}", state.display().to_string()))
+        .replace("@ISTATE@", &format!("{:?}", istate.display().to_string()))
+        .replace("@TOTAL@", &total_kb.to_string());
     let p = bin.join("df");
     fs::write(&p, shim).unwrap();
     fs::set_permissions(&p, fs::Permissions::from_mode(0o755)).unwrap();
 }
+
+/// `df` shim. `-i` answers from the inode state (healthy when empty); anything
+/// else answers from the byte state, exactly as before.
+const SHIM: &str = r#"#!/bin/sh
+S=@STATE@
+N=@ISTATE@
+case " $* " in
+  *" -i "*)
+    echo 'Filesystem Inodes IUsed IFree IUse% Mounted on'
+    if [ ! -s "$N" ]; then echo '/dev/stub 1000000 1 999999 1% /'; exit 0; fi
+    L=$(head -1 "$N")
+    if [ "$(wc -l <"$N")" -gt 1 ]; then tail -n +2 "$N" >"$N.tmp" && mv "$N.tmp" "$N"; fi
+    set -- $L
+    echo "/dev/stub 1000000 1 $2 $1% /"
+    exit 0 ;;
+esac
+L=$(head -1 "$S")
+if [ "$(wc -l <"$S")" -gt 1 ]; then tail -n +2 "$S" >"$S.tmp" && mv "$S.tmp" "$S"; fi
+set -- $L
+echo 'Filesystem 1024-blocks Used Available Capacity Mounted on'
+echo "/dev/stub @TOTAL@ 1 $2 $1% /"
+"#;
 
 pub fn budget_resource(path: &Path, rules: Vec<ReclaimRule>) -> Resource {
     Resource {
