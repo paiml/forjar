@@ -89,3 +89,155 @@ fn to_json(report: &Report) -> Result<String, String> {
     }))
     .map_err(|e| format!("JSON error: {e}"))
 }
+
+#[cfg(test)]
+mod tests_to_json {
+    use super::*;
+    use crate::core::remediate::{ScalarFix, Unfixable};
+
+    fn make_fix(from: Option<&str>, to: &str, line: usize) -> ScalarFix {
+        ScalarFix {
+            policy_id: "POL-1".to_string(),
+            resource_id: "web".to_string(),
+            field: "mode".to_string(),
+            from: from.map(str::to_string),
+            to: to.to_string(),
+            line,
+        }
+    }
+
+    fn make_unfixable(hint: Option<&str>, severity: &str) -> Unfixable {
+        Unfixable {
+            policy_id: "POL-2".to_string(),
+            resource_id: "db".to_string(),
+            message: "must be owned by root".to_string(),
+            severity: severity.to_string(),
+            rule_type: "assert".to_string(),
+            remediation_hint: hint.map(str::to_string),
+            reason: "no scalar value to rewrite".to_string(),
+        }
+    }
+
+    fn make_report(
+        applied: Vec<ScalarFix>,
+        remaining: Vec<Unfixable>,
+        changed: bool,
+        scope_note: Option<&str>,
+    ) -> Report {
+        Report {
+            applied,
+            updated_yaml: "k: v\n".to_string(),
+            remaining,
+            changed,
+            hash_before: "aaa111".to_string(),
+            hash_after: "bbb222".to_string(),
+            scope_note: scope_note.map(str::to_string),
+        }
+    }
+
+    fn parse(report: &Report) -> serde_json::Value {
+        serde_json::from_str(&to_json(report).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn applied_fix_carries_from_to_and_line_per_entry() {
+        let report = make_report(
+            vec![
+                make_fix(Some("0644"), "0600", 7),
+                make_fix(None, "0755", 42),
+            ],
+            vec![],
+            true,
+            None,
+        );
+        let v = parse(&report);
+        let applied = v["remediations_applied"].as_array().unwrap();
+        assert_eq!(applied.len(), 2);
+        assert_eq!(applied[0]["policy_id"].as_str(), Some("POL-1"));
+        assert_eq!(applied[0]["resource_id"].as_str(), Some("web"));
+        assert_eq!(applied[0]["field"].as_str(), Some("mode"));
+        assert_eq!(applied[0]["from"].as_str(), Some("0644"));
+        assert_eq!(applied[0]["to"].as_str(), Some("0600"));
+        assert_eq!(applied[0]["line"].as_u64(), Some(7));
+        assert!(applied[1]["from"].is_null());
+        assert_eq!(applied[1]["to"].as_str(), Some("0755"));
+        assert_eq!(applied[1]["line"].as_u64(), Some(42));
+    }
+
+    #[test]
+    fn unfixable_hint_is_null_when_absent_and_text_when_present() {
+        let report = make_report(
+            vec![],
+            vec![
+                make_unfixable(Some("set mode to 0600"), "error"),
+                make_unfixable(None, "warning"),
+            ],
+            false,
+            None,
+        );
+        let v = parse(&report);
+        let remaining = v["remaining_violations"].as_array().unwrap();
+        assert_eq!(remaining.len(), 2);
+        assert_eq!(
+            remaining[0]["message"].as_str(),
+            Some("must be owned by root")
+        );
+        assert_eq!(remaining[0]["rule_type"].as_str(), Some("assert"));
+        assert_eq!(remaining[0]["severity"].as_str(), Some("error"));
+        assert_eq!(
+            remaining[0]["remediation_hint"].as_str(),
+            Some("set mode to 0600")
+        );
+        assert_eq!(remaining[1]["severity"].as_str(), Some("warning"));
+        assert!(remaining[1]["remediation_hint"].is_null());
+        assert_eq!(
+            remaining[1]["reason"].as_str(),
+            Some("no scalar value to rewrite")
+        );
+    }
+
+    #[test]
+    fn changed_and_scope_note_follow_the_report() {
+        let untouched = parse(&make_report(vec![], vec![], false, None));
+        assert_eq!(untouched["changed"].as_bool(), Some(false));
+        assert!(untouched["scope_note"].is_null());
+        assert!(untouched["remediations_applied"]
+            .as_array()
+            .unwrap()
+            .is_empty());
+        assert!(untouched["remaining_violations"]
+            .as_array()
+            .unwrap()
+            .is_empty());
+
+        let edited = parse(&make_report(
+            vec![make_fix(Some("0644"), "0600", 3)],
+            vec![],
+            true,
+            Some("compliance packs were not evaluated"),
+        ));
+        assert_eq!(edited["changed"].as_bool(), Some(true));
+        assert_eq!(
+            edited["scope_note"].as_str(),
+            Some("compliance packs were not evaluated")
+        );
+    }
+
+    #[test]
+    fn hashes_and_corrected_document_map_to_their_keys() {
+        let cases = [
+            ("aaa111", "bbb222", "k: v\n"),
+            ("ccc333", "ddd444", "x: 1\n"),
+        ];
+        for (before, after, yaml) in cases {
+            let mut report = make_report(vec![], vec![], false, None);
+            report.hash_before = before.to_string();
+            report.hash_after = after.to_string();
+            report.updated_yaml = yaml.to_string();
+            let v = parse(&report);
+            assert_eq!(v["config_hash_before"].as_str(), Some(before));
+            assert_eq!(v["config_hash_after"].as_str(), Some(after));
+            assert_eq!(v["updated_yaml_content"].as_str(), Some(yaml));
+        }
+    }
+}
