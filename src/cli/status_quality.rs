@@ -291,3 +291,32 @@ pub(crate) fn cmd_status_fleet_resource_convergence_window_analysis(
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::safe_pct;
+
+    #[test]
+    fn safe_pct_divides_then_scales_by_one_hundred() {
+        assert_eq!(safe_pct(1, 4), 25.0);
+        assert_eq!(safe_pct(3, 4), 75.0);
+    }
+
+    #[test]
+    fn safe_pct_is_zero_when_the_denominator_is_zero() {
+        assert_eq!(safe_pct(5, 0), 0.0);
+        assert_eq!(safe_pct(0, 0), 0.0);
+    }
+
+    #[test]
+    fn safe_pct_denominator_one_is_the_first_non_zero_boundary() {
+        assert_eq!(safe_pct(1, 1), 100.0);
+        assert_eq!(safe_pct(7, 1), 700.0);
+    }
+
+    #[test]
+    fn safe_pct_zero_numerator_is_zero_for_a_positive_denominator() {
+        assert_eq!(safe_pct(0, 3), 0.0);
+        assert_eq!(safe_pct(0, 9), 0.0);
+    }
+}
