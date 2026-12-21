@@ -314,3 +314,90 @@ fn absolute_failure_rate_boundaries() {
         }
     }
 }
+
+// ── Drift status of findings (score thresholds 0.5 and 0.8) ─
+
+/// One resource with no peers, so the population scores are 0 and the score
+/// comes from the absolute failure rate or the drift-event floor.
+fn lone_finding(converge: u32, fail: u32, drift: u32) -> (f64, DriftStatus) {
+    let mut findings = detect_anomalies(&[("r".to_string(), converge, fail, drift)], 1);
+    assert_eq!(
+        findings.len(),
+        1,
+        "({converge}, {fail}, {drift}) should give one finding"
+    );
+    let f = findings.remove(0);
+    (f.score, f.status)
+}
+
+#[test]
+fn status_at_exactly_0_8_is_warning_not_drift() {
+    // 3 of 5 and 6 of 10 both fail at 60%: score 0.5 + 0.6 / 2 = 0.8.
+    for (converge, fail) in [(2, 3), (4, 6)] {
+        let (score, status) = lone_finding(converge, fail, 0);
+        assert!((score - 0.8).abs() < 1e-9, "score {score} != 0.8");
+        assert_eq!(
+            status,
+            DriftStatus::Warning,
+            "score {score} is not above 0.8"
+        );
+    }
+}
+
+#[test]
+fn status_just_above_0_8_is_drift() {
+    // 4 of 6 is 2/3, score 0.8333; 4 of 5 is 80%, score 0.9.
+    for (converge, fail, want) in [(2, 4, 0.5 + (2.0 / 3.0) / 2.0), (1, 4, 0.9)] {
+        let (score, status) = lone_finding(converge, fail, 0);
+        assert!((score - want).abs() < 1e-9, "score {score} != {want}");
+        assert_eq!(status, DriftStatus::Drift, "score {score} is above 0.8");
+    }
+}
+
+#[test]
+fn quarter_failure_rate_is_warning() {
+    // The 25% floor of the absolute detector: score 0.5 + 0.25 / 2 = 0.625.
+    for (converge, fail) in [(3, 1), (9, 3)] {
+        let (score, status) = lone_finding(converge, fail, 0);
+        assert!((score - 0.625).abs() < 1e-9, "score {score} != 0.625");
+        assert_eq!(status, DriftStatus::Warning);
+    }
+}
+
+#[test]
+fn drift_events_alone_score_0_7_and_are_warning() {
+    // Any drift event floors the score at 0.7: above 0.5, not above 0.8.
+    for drift in [1, 3] {
+        let (score, status) = lone_finding(10, 0, drift);
+        assert!((score - 0.7).abs() < 1e-9, "score {score} != 0.7");
+        assert_eq!(status, DriftStatus::Warning);
+    }
+}
+
+#[test]
+fn total_failure_is_drift_with_score_one() {
+    // Every attempt failed: score 0.5 + 1.0 / 2 = 1.0.
+    for (converge, fail) in [(0, 3), (0, 7)] {
+        let (score, status) = lone_finding(converge, fail, 0);
+        assert!((score - 1.0).abs() < 1e-9, "score {score} != 1.0");
+        assert_eq!(status, DriftStatus::Drift);
+    }
+}
+
+#[test]
+fn duration_outlier_status_follows_its_score() {
+    // Six samples, median 1.0, MAD 0: the ratio test. 5x gives
+    // 0.5 + 5 / 20 = 0.75 (Warning); 10x gives 0.5 + 10 / 20 = 1.0 (Drift).
+    let cases = [
+        (5.0, 0.75, DriftStatus::Warning),
+        (10.0, 1.0, DriftStatus::Drift),
+    ];
+    for (worst, want, status) in cases {
+        let durations = [("slow".to_string(), vec![1.0, 1.0, 1.0, 1.0, 1.0, worst])];
+        let mut findings = detect_duration_anomalies(&durations, 1);
+        assert_eq!(findings.len(), 1, "worst {worst} should give one finding");
+        let f = findings.remove(0);
+        assert!((f.score - want).abs() < 1e-9, "score {} != {want}", f.score);
+        assert_eq!(f.status, status);
+    }
+}
