@@ -107,3 +107,40 @@ pub(super) fn check_c16(
     }
     None
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn c14_blank_tested_sha_is_a_violation_even_when_it_matches_pushed() {
+        assert!(check_c14("repo", 1, "", "").is_some());
+        assert!(check_c14("repo", 1, "   ", "   ").is_some());
+    }
+
+    #[test]
+    fn c14_padded_tested_sha_is_a_violation_even_when_it_matches_pushed() {
+        assert!(check_c14("repo", 1, " abc", " abc").is_some());
+        assert!(check_c14("repo", 1, "abc ", "abc ").is_some());
+    }
+
+    #[test]
+    fn c14_clean_matching_sha_passes_for_two_different_inputs() {
+        assert!(check_c14("repo", 1, "abc111", "abc111").is_none());
+        assert!(check_c14("repo", 9, "0123456789abcdef", "0123456789abcdef").is_none());
+    }
+
+    #[test]
+    fn c14_boundary_one_character_is_valid_and_one_space_is_blank() {
+        assert!(check_c14("repo", 1, "a", "a").is_none());
+        assert!(check_c14("repo", 1, " ", " ").is_some());
+    }
+
+    #[test]
+    fn c18_blank_or_padded_tested_head_is_a_violation_even_when_live_matches() {
+        assert!(check_c18("repo", 2, "  ", "  ").is_some());
+        assert!(check_c18("repo", 2, " deadbeef", " deadbeef").is_some());
+        assert!(check_c18("repo", 2, "deadbeef", "deadbeef").is_none());
+        assert!(check_c18("repo", 2, "cafe0001", "cafe0001").is_none());
+    }
+}
