@@ -113,3 +113,50 @@ pub(super) fn timeout_wrapped(command: &str, timeout_secs: u64) -> String {
     let d = heredoc_delimiter("FORJAR_TIMEOUT", command);
     format!("timeout {timeout_secs} bash /dev/fd/3 3<<'{d}'\nset -euo pipefail\n{command}\n{d}\n")
 }
+
+#[cfg(test)]
+mod tests_extract_absolute_binary {
+    use super::extract_absolute_binary;
+
+    #[test]
+    fn each_prefix_word_is_skipped_before_the_binary() {
+        assert_eq!(
+            extract_absolute_binary("sudo /usr/bin/nginx -g x"),
+            Some("/usr/bin/nginx")
+        );
+        assert_eq!(
+            extract_absolute_binary("sudo /opt/bin/srv"),
+            Some("/opt/bin/srv")
+        );
+        for prefix in ["bash", "sh", "env", "exec", "nohup"] {
+            let cmd = format!("{prefix} /srv/bin/app");
+            assert_eq!(extract_absolute_binary(&cmd), Some("/srv/bin/app"), "{cmd}");
+            let cmd = format!("{prefix} /opt/tools/run --flag");
+            assert_eq!(
+                extract_absolute_binary(&cmd),
+                Some("/opt/tools/run"),
+                "{cmd}"
+            );
+        }
+    }
+
+    #[test]
+    fn first_plain_word_ends_the_scan() {
+        assert_eq!(extract_absolute_binary("python /opt/bin/x"), None);
+        assert_eq!(extract_absolute_binary("node /srv/app/main.js"), None);
+        assert_eq!(extract_absolute_binary("nohup python /opt/bin/x"), None);
+        assert_eq!(extract_absolute_binary(""), None);
+    }
+
+    #[test]
+    fn absolute_path_containing_equals_is_not_read_as_an_assignment() {
+        assert_eq!(
+            extract_absolute_binary("/srv/a=b/bin/x"),
+            Some("/srv/a=b/bin/x")
+        );
+        assert_eq!(
+            extract_absolute_binary("FOO=1 /srv/c=2/run"),
+            Some("/srv/c=2/run")
+        );
+    }
+}
