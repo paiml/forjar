@@ -239,3 +239,71 @@ pub(crate) fn cmd_status_fleet_machine_health_score(
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::parse_rfc3339_to_epoch;
+
+    #[test]
+    fn rfc3339_epoch_origin_is_zero() {
+        assert_eq!(parse_rfc3339_to_epoch("1970-01-01T00:00:00"), Some(0));
+    }
+
+    #[test]
+    fn rfc3339_length_boundary_is_nineteen_chars() {
+        assert_eq!(parse_rfc3339_to_epoch("1970-01-01T00:00:0"), None);
+        assert_eq!(parse_rfc3339_to_epoch("1970-01-01T00:00:00"), Some(0));
+    }
+
+    #[test]
+    fn rfc3339_computes_known_instants() {
+        assert_eq!(
+            parse_rfc3339_to_epoch("2000-01-01T00:00:00Z"),
+            Some(946_684_800)
+        );
+        assert_eq!(
+            parse_rfc3339_to_epoch("2024-03-01T12:30:45Z"),
+            Some(1_709_296_245)
+        );
+    }
+
+    #[test]
+    fn rfc3339_time_of_day_units_are_hours_minutes_seconds() {
+        assert_eq!(
+            parse_rfc3339_to_epoch("1970-01-02T01:02:03"),
+            Some(86_400 + 3_600 + 120 + 3)
+        );
+        assert_eq!(parse_rfc3339_to_epoch("1970-01-01T00:59:59"), Some(3_599));
+    }
+
+    #[test]
+    fn rfc3339_month_boundaries_include_december() {
+        assert_eq!(
+            parse_rfc3339_to_epoch("1970-02-01T00:00:00"),
+            Some(31 * 86_400)
+        );
+        assert_eq!(
+            parse_rfc3339_to_epoch("1970-12-31T23:59:59"),
+            Some(364 * 86_400 + 86_399)
+        );
+    }
+
+    #[test]
+    fn rfc3339_leap_day_follows_century_and_400_rules() {
+        let feb_to_mar = |y: &str| {
+            let feb = parse_rfc3339_to_epoch(&format!("{y}-02-28T00:00:00")).unwrap();
+            let mar = parse_rfc3339_to_epoch(&format!("{y}-03-01T00:00:00")).unwrap();
+            mar - feb
+        };
+        // 2100 is not a leap year (century, not divisible by 400).
+        assert_eq!(feb_to_mar("2100"), 86_400);
+        // 2000 is a leap year (divisible by 400).
+        assert_eq!(feb_to_mar("2000"), 2 * 86_400);
+    }
+
+    #[test]
+    fn rfc3339_rejects_non_numeric_fields() {
+        assert_eq!(parse_rfc3339_to_epoch("abcd-01-01T00:00:00"), None);
+        assert_eq!(parse_rfc3339_to_epoch("1970-0x-01T00:00:00"), None);
+    }
+}
