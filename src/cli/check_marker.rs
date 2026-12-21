@@ -131,4 +131,41 @@ mod tests {
         let want = ["  ok web (m)", "       warn: volume-tags-unreadable:k1"];
         assert_eq!(lines, want);
     }
+
+    #[test]
+    fn fail_with_exit_code_names_the_code_and_indents_each_detail_line() {
+        let lines = check_outcome_lines("web", "m", "fail", false, Some(3), "boom\n\n  x");
+        let want: Vec<String> = vec![
+            "  FAIL web (m) — exit 3".to_string(),
+            format!("       {}", "boom"),
+            format!("       {}", "  x"),
+        ];
+        assert_eq!(lines, want);
+        let lines = check_outcome_lines("web", "m", "fail", false, Some(7), "bad");
+        let want: Vec<String> = vec![
+            "  FAIL web (m) — exit 7".to_string(),
+            format!("       {}", "bad"),
+        ];
+        assert_eq!(lines, want);
+    }
+
+    #[test]
+    fn fail_detail_drops_only_empty_lines_and_keeps_whitespace_only_lines() {
+        let lines = check_outcome_lines("web", "m", "fail", false, Some(2), "a\n \n\nb");
+        let want: Vec<String> = vec![
+            "  FAIL web (m) — exit 2".to_string(),
+            format!("       {}", "a"),
+            format!("       {}", " "),
+            format!("       {}", "b"),
+        ];
+        assert_eq!(lines, want);
+    }
+
+    #[test]
+    fn fail_without_exit_code_uses_detail_as_message_and_prints_no_detail_lines() {
+        let lines = check_outcome_lines("web", "m", "fail", false, None, "no route");
+        assert_eq!(lines, vec!["  FAIL web (m) — no route".to_string()]);
+        let lines = check_outcome_lines("web", "m", "fail", false, None, "auth refused");
+        assert_eq!(lines, vec!["  FAIL web (m) — auth refused".to_string()]);
+    }
 }
