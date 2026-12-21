@@ -126,3 +126,77 @@ fn verify_proof(
     };
     Err(ForjarError::validation(format!("NOT VERIFIED: {reason}")))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn row(gate: &str, rule: &'static str, outcome: Outcome) -> Row {
+        Row {
+            gate: gate.to_string(),
+            rule,
+            outcome,
+        }
+    }
+
+    #[test]
+    fn row_line_pass_names_the_gate_then_the_rule() {
+        assert_eq!(
+            row_line(&row("C1", "unit", Outcome::Pass)),
+            "GATE C1 unit PASS"
+        );
+        assert_eq!(
+            row_line(&row("C2", "lint", Outcome::Pass)),
+            "GATE C2 lint PASS"
+        );
+    }
+
+    #[test]
+    fn row_line_fail_appends_the_reason() {
+        assert_eq!(
+            row_line(&row("C1", "unit", Outcome::Fail("3 red".to_string()))),
+            "GATE C1 unit FAIL 3 red"
+        );
+        assert_eq!(
+            row_line(&row("C2", "lint", Outcome::Fail("no waiver".to_string()))),
+            "GATE C2 lint FAIL no waiver"
+        );
+    }
+
+    #[test]
+    fn row_line_not_measured_says_so_and_appends_the_reason() {
+        assert_eq!(
+            row_line(&row(
+                "C2",
+                "gen",
+                Outcome::NotMeasured("no generator named")
+            )),
+            "GATE C2 gen NOT MEASURED no generator named"
+        );
+    }
+
+    #[test]
+    fn row_json_pass_has_a_null_reason() {
+        let v = row_json(&row("C1", "unit", Outcome::Pass));
+        assert_eq!(v["gate"], "C1");
+        assert_eq!(v["rule"], "unit");
+        assert_eq!(v["result"], "pass");
+        assert!(v["reason"].is_null());
+    }
+
+    #[test]
+    fn row_json_fail_and_not_measured_carry_their_reason() {
+        let f = row_json(&row("C1", "unit", Outcome::Fail("3 red".to_string())));
+        assert_eq!(f["gate"], "C1");
+        assert_eq!(f["result"], "fail");
+        assert_eq!(f["reason"], "3 red");
+        let n = row_json(&row(
+            "C2",
+            "gen",
+            Outcome::NotMeasured("no generator named"),
+        ));
+        assert_eq!(n["rule"], "gen");
+        assert_eq!(n["result"], "not_measured");
+        assert_eq!(n["reason"], "no generator named");
+    }
+}
