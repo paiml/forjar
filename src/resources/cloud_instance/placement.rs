@@ -159,3 +159,72 @@ impl Placement {
         format!("@p{}", &h["blake3:".len()..][..12])
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::Placement;
+
+    fn with_subnet(s: &str) -> Placement {
+        Placement {
+            subnet: Some(s.into()),
+            ..Placement::default()
+        }
+    }
+
+    fn with_groups(g: &[&str]) -> Placement {
+        Placement {
+            groups: g.iter().map(|s| s.to_string()).collect(),
+            ..Placement::default()
+        }
+    }
+
+    fn with_zone(z: &str) -> Placement {
+        Placement {
+            zones: vec![z.into()],
+            ..Placement::default()
+        }
+    }
+
+    /// The suffix is `@p` followed by exactly twelve lowercase hex digits.
+    fn assert_twelve_hex(suffix: &str) {
+        let hex = suffix.strip_prefix("@p").expect(suffix);
+        assert_eq!(hex.len(), 12, "{suffix}");
+        assert!(
+            hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')),
+            "{suffix}"
+        );
+    }
+
+    #[test]
+    fn nothing_declared_gives_an_empty_suffix() {
+        assert_eq!(Placement::default().key_suffix(), "");
+    }
+
+    #[test]
+    fn one_declared_field_is_enough_for_a_twelve_digit_suffix() {
+        // Boundary one step above the empty placement: each field alone is non-empty.
+        assert_twelve_hex(&with_subnet("subnet-0123abcd").key_suffix());
+        assert_twelve_hex(&with_zone("eu-south-2a").key_suffix());
+        assert_twelve_hex(&with_groups(&["sg-89abcdef"]).key_suffix());
+    }
+
+    #[test]
+    fn two_different_placements_give_two_different_twelve_digit_suffixes() {
+        let a = with_subnet("subnet-0123abcd").key_suffix();
+        let b = with_subnet("subnet-0123456789abcdef0").key_suffix();
+        assert_twelve_hex(&a);
+        assert_twelve_hex(&b);
+        assert_ne!(a, b);
+    }
+
+    #[test]
+    fn group_order_is_ignored_but_the_group_set_is_not() {
+        let ab = with_groups(&["sg-0123abcd", "sg-89abcdef"]).key_suffix();
+        let ba = with_groups(&["sg-89abcdef", "sg-0123abcd"]).key_suffix();
+        assert_eq!(ab, ba);
+        assert_twelve_hex(&ab);
+        let a_only = with_groups(&["sg-0123abcd"]).key_suffix();
+        assert_twelve_hex(&a_only);
+        assert_ne!(a_only, ab);
+    }
+}
