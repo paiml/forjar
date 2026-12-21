@@ -100,4 +100,20 @@ mod tests {
         assert_eq!(truncate_with_ellipsis("abcдефг", 7), "abc...");
         assert_eq!(truncate_with_ellipsis("ab🎉cdef", 8), "ab...");
     }
+
+    #[test]
+    fn ellipsis_at_max_four_is_the_first_size_with_dots() {
+        // max 4 leaves one char plus "..."; two inputs so a hardcoded value fails.
+        assert_eq!(truncate_with_ellipsis("abcdefgh", 4), "a...");
+        assert_eq!(truncate_with_ellipsis("wxyz1234", 4), "w...");
+    }
+
+    #[test]
+    fn ellipsis_at_max_three_is_chars_and_max_five_is_dots() {
+        // One step below the switch (max 3) takes chars; one step above (max 5) uses dots.
+        assert_eq!(truncate_with_ellipsis("wxyz1234", 3), "wxy");
+        assert_eq!(truncate_with_ellipsis("abcdefgh", 3), "abc");
+        assert_eq!(truncate_with_ellipsis("abcdefgh", 5), "ab...");
+        assert_eq!(truncate_with_ellipsis("wxyz1234", 5), "wx...");
+    }
 }
