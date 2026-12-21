@@ -350,3 +350,29 @@ fn throughput_structs_deny_unknown_fields() {
     assert_strict(&sample, "extra_sample");
     assert_strict(&metrics, "extra_metrics");
 }
+
+#[test]
+fn nearest_rank_rounds_a_fractional_rank_up_to_the_next_sample() {
+    // Samples of 1, 2, ..., n whole minutes, given in reverse so the sort is exercised.
+    let minutes = |n: u64| -> RepoCiMetrics {
+        let samples: Vec<CiRunSample> = (1..=n)
+            .rev()
+            .map(|k| CiRunSample {
+                duration_secs: k * 60,
+                passed: true,
+            })
+            .collect();
+        measure_repo_ci_metrics("paiml/forjar", &samples).expect("metrics")
+    };
+
+    // n=2: 50% of 2 is exactly rank 1, so the first sample (the boundary).
+    approx(minutes(2).p50_wall_min, 1.0, 1e-12, "p50 n=2");
+    // n=3: 50% of 3 is rank 1.5, which rounds up to rank 2 (one step past the boundary).
+    approx(minutes(3).p50_wall_min, 2.0, 1e-12, "p50 n=3");
+    // n=7: p50 is rank 3.5 -> 4; p95 is rank 6.65 -> 7.
+    let m7 = minutes(7);
+    approx(m7.p50_wall_min, 4.0, 1e-12, "p50 n=7");
+    approx(m7.p95_wall_min, 7.0, 1e-12, "p95 n=7");
+    // n=21: p95 is rank 19.95 -> 20 (n=20 is exact at rank 19, one step below).
+    approx(minutes(21).p95_wall_min, 20.0, 1e-12, "p95 n=21");
+}
