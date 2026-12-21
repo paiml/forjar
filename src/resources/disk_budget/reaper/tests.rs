@@ -233,3 +233,61 @@ fn reach_sum_dedupes_paths_and_nested_paths() {
     let i = "100\t/a\n100\t/a\n40\t/a/target\n7\t/b c\n";
     assert_eq!(sum_reach(i), "107");
 }
+
+#[test]
+fn label_keeps_ascii_letters_digits_hyphen_underscore_and_space() {
+    assert_eq!(label("agent-targets"), "agent-targets");
+    assert_eq!(label("Nightly 2_b"), "Nightly 2_b");
+}
+
+#[test]
+fn label_replaces_every_other_character_with_a_hyphen() {
+    assert_eq!(label("x/y:z"), "x-y-z");
+    assert_eq!(label("a\nb#c"), "a-b-c");
+    // A non-ASCII letter is outside the kept set: one character becomes one hyphen.
+    assert_eq!(label("caf\u{e9}"), "caf-");
+}
+
+#[test]
+fn label_boundaries_sit_one_code_point_outside_the_kept_ranges() {
+    // (kept character at a range edge, the code point just below its range,
+    // the code point just above its range)
+    for (kept, below, above) in [
+        ('0', '/', ':'),
+        ('9', '/', ':'),
+        ('A', '@', '['),
+        ('Z', '@', '['),
+        ('a', '`', '{'),
+        ('z', '`', '{'),
+        ('-', ',', '.'),
+        ('_', '^', '`'),
+        (' ', '\u{1f}', '!'),
+    ] {
+        assert_eq!(
+            label(&kept.to_string()),
+            kept.to_string(),
+            "{kept:?} is kept"
+        );
+        assert_eq!(label(&below.to_string()), "-", "{below:?} is replaced");
+        assert_eq!(label(&above.to_string()), "-", "{above:?} is replaced");
+    }
+}
+
+#[test]
+fn a_rule_name_cannot_break_out_of_the_script_comment_or_the_log_line() {
+    let r = ReclaimRule {
+        name: "nightly\nrm -rf x".into(),
+        roots: vec!["/srv/media/*".into()],
+        kind: ReclaimKind::CargoTarget,
+        min_idle_minutes: 60,
+        max_age: None,
+        idle_days: None,
+    };
+    let s = script(&budget(vec![r]), "/run/x.json", "budget");
+    assert!(s.contains("# -- rule: nightly-rm -rf x ("), "{s}");
+    assert!(s.contains("rule nightly-rm -rf x: scanning"), "{s}");
+    assert!(
+        !s.contains("\nrm -rf x"),
+        "a name newline started a line: {s}"
+    );
+}
