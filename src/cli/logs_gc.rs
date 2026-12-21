@@ -144,3 +144,77 @@ fn dir_size(path: &Path) -> u64 {
     }
     size
 }
+
+#[cfg(test)]
+mod group_runs_tests {
+    use super::super::logs::DiscoveredRun;
+    use super::group_runs_by_machine;
+    use crate::core::types::RunMeta;
+    use std::path::PathBuf;
+
+    fn run(machine: &str, run_id: &str) -> DiscoveredRun {
+        let yaml = format!("run_id: {run_id}\nmachine: {machine}\ncommand: apply\n");
+        DiscoveredRun {
+            machine: machine.to_string(),
+            run_id: run_id.to_string(),
+            meta: serde_yaml_ng::from_str::<RunMeta>(&yaml).unwrap(),
+            run_dir: PathBuf::from(format!("/srv/media/runs/{machine}/{run_id}")),
+        }
+    }
+
+    fn ids(
+        groups: &std::collections::HashMap<String, Vec<&DiscoveredRun>>,
+        m: &str,
+    ) -> Vec<String> {
+        groups[m].iter().map(|r| r.run_id.clone()).collect()
+    }
+
+    #[test]
+    fn each_machine_gets_one_bucket_holding_only_its_own_runs() {
+        let runs = [
+            run("alpha", "a1"),
+            run("beta", "b1"),
+            run("alpha", "a2"),
+            run("gamma", "c1"),
+        ];
+        let groups = group_runs_by_machine(&runs);
+        assert_eq!(groups.len(), 3, "one key per machine, not per run");
+        assert_eq!(ids(&groups, "alpha"), ["a1", "a2"]);
+        assert_eq!(ids(&groups, "beta"), ["b1"]);
+        assert_eq!(ids(&groups, "gamma"), ["c1"]);
+    }
+
+    #[test]
+    fn a_second_input_gives_its_own_buckets() {
+        let runs = [run("north", "n9"), run("north", "n8"), run("south", "s1")];
+        let groups = group_runs_by_machine(&runs);
+        assert_eq!(groups.len(), 2);
+        assert_eq!(ids(&groups, "north"), ["n9", "n8"]);
+        assert_eq!(ids(&groups, "south"), ["s1"]);
+        assert!(
+            !groups.contains_key("alpha"),
+            "a machine with no runs has no bucket"
+        );
+    }
+
+    #[test]
+    fn input_order_is_kept_within_each_bucket() {
+        // The retention cut is "everything after the first N", so the input
+        // order must survive inside each bucket.
+        let runs = [
+            run("alpha", "a3"),
+            run("beta", "b2"),
+            run("alpha", "a2"),
+            run("alpha", "a1"),
+        ];
+        let groups = group_runs_by_machine(&runs);
+        assert_eq!(ids(&groups, "alpha"), ["a3", "a2", "a1"]);
+        assert_eq!(ids(&groups, "beta"), ["b2"]);
+    }
+
+    #[test]
+    fn no_runs_gives_no_buckets() {
+        let groups = group_runs_by_machine(&[]);
+        assert!(groups.is_empty());
+    }
+}
