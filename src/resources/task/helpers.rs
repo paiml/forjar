@@ -160,3 +160,77 @@ mod tests_extract_absolute_binary {
         );
     }
 }
+
+#[cfg(test)]
+mod tests_heredoc_delimiter {
+    use super::heredoc_delimiter;
+
+    #[test]
+    fn a_body_without_the_base_keeps_the_base() {
+        assert_eq!(heredoc_delimiter("FORJAR_TIMEOUT", ""), "FORJAR_TIMEOUT");
+        assert_eq!(heredoc_delimiter("FORJAR_SUDO", "echo hi\n"), "FORJAR_SUDO");
+    }
+
+    #[test]
+    fn a_body_containing_the_base_gets_one_suffix() {
+        assert_eq!(
+            heredoc_delimiter("FORJAR_TIMEOUT", "echo one\nFORJAR_TIMEOUT\necho two\n"),
+            "FORJAR_TIMEOUT_X"
+        );
+        assert_eq!(
+            heredoc_delimiter("FORJAR_SUDO", "FORJAR_SUDO"),
+            "FORJAR_SUDO_X"
+        );
+    }
+
+    #[test]
+    fn a_body_containing_the_suffixed_base_gets_two_suffixes() {
+        assert_eq!(
+            heredoc_delimiter("FORJAR_TIMEOUT", "FORJAR_TIMEOUT\nFORJAR_TIMEOUT_X\n"),
+            "FORJAR_TIMEOUT_X_X"
+        );
+        assert_eq!(
+            heredoc_delimiter("FORJAR_SUDO", "FORJAR_SUDO_X\n"),
+            "FORJAR_SUDO_X_X"
+        );
+    }
+
+    #[test]
+    fn containment_mid_line_is_a_collision_not_only_a_whole_line() {
+        assert_eq!(
+            heredoc_delimiter("FORJAR_TIMEOUT", "echo xFORJAR_TIMEOUTx"),
+            "FORJAR_TIMEOUT_X"
+        );
+        assert_eq!(
+            heredoc_delimiter("FORJAR_SUDO", "x FORJAR_SUDO"),
+            "FORJAR_SUDO_X"
+        );
+    }
+
+    #[test]
+    fn one_character_short_of_the_base_is_not_a_collision() {
+        assert_eq!(
+            heredoc_delimiter("FORJAR_TIMEOUT", "FORJAR_TIMEOU\nFORJAR_TIMEO_\n"),
+            "FORJAR_TIMEOUT"
+        );
+        assert_eq!(
+            heredoc_delimiter("FORJAR_SUDO", "FORJAR_SUD\nforjar_sudo\n"),
+            "FORJAR_SUDO"
+        );
+    }
+
+    #[test]
+    fn the_returned_delimiter_never_occurs_in_its_body() {
+        let cases = [
+            (
+                "FORJAR_TIMEOUT",
+                "FORJAR_TIMEOUT FORJAR_TIMEOUT_X FORJAR_TIMEOUT_X_X",
+            ),
+            ("FORJAR_SUDO", "FORJAR_SUDO_X"),
+        ];
+        for (base, body) in cases {
+            let d = heredoc_delimiter(base, body);
+            assert!(!body.contains(&d), "{d} occurs in its own body {body:?}");
+        }
+    }
+}
