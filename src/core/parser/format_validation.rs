@@ -338,4 +338,35 @@ mod tests {
             Err("invalid range '5'".to_string())
         );
     }
+
+    fn addr_errors(addr: &str) -> Vec<ValidationError> {
+        let mut errors = Vec::new();
+        validate_machine_addr("m", addr, &mut errors);
+        errors
+    }
+
+    #[test]
+    fn machine_addr_plain_hostname_and_ip_accepted() {
+        assert!(addr_errors("10.0.0.1").is_empty());
+        assert!(addr_errors("db-01.internal").is_empty());
+    }
+
+    #[test]
+    fn machine_addr_empty_rejected_and_one_char_accepted() {
+        assert_eq!(addr_errors("").len(), 1);
+        assert!(addr_errors("x").is_empty());
+    }
+
+    #[test]
+    fn machine_addr_space_rejected_and_no_space_accepted() {
+        assert_eq!(addr_errors("web 01").len(), 1);
+        assert_eq!(addr_errors("a b").len(), 1);
+        assert!(addr_errors("web-01").is_empty());
+    }
+
+    #[test]
+    fn machine_addr_template_expression_skipped() {
+        assert!(addr_errors("{{ params.host }}").is_empty());
+        assert!(addr_errors("{{ host").is_empty());
+    }
 }
