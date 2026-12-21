@@ -95,3 +95,73 @@ mod tests_cache_hit_miss {
         assert!(check_build_cache(dir.path(), "aaaa").is_some());
     }
 }
+
+#[cfg(test)]
+mod tests_layer_input_hash {
+    use super::*;
+    use crate::core::store::layer_builder::LayerEntry;
+
+    fn entry(path: &str, content: &[u8], mode: u32) -> LayerEntry {
+        LayerEntry {
+            path: path.to_string(),
+            content: content.to_vec(),
+            mode,
+            is_dir: false,
+            link_target: None,
+        }
+    }
+
+    fn hash_of(layers: Vec<Vec<LayerEntry>>) -> String {
+        compute_layer_input_hash(&layers, None, None, &[])
+    }
+
+    #[test]
+    fn no_layers_hash_to_the_empty_blake3_digest() {
+        let empty = blake3::Hasher::new().finalize().to_hex().to_string();
+        assert_eq!(hash_of(vec![]), empty);
+    }
+
+    #[test]
+    fn identical_layers_hash_identically() {
+        let a = hash_of(vec![vec![entry("etc/app/config.yaml", b"port=80", 0o644)]]);
+        let b = hash_of(vec![vec![entry("etc/app/config.yaml", b"port=80", 0o644)]]);
+        assert_eq!(a, b);
+    }
+
+    #[test]
+    fn mode_one_step_either_side_changes_the_hash() {
+        let below = hash_of(vec![vec![entry("srv/media/run.sh", b"echo", 0o643)]]);
+        let at = hash_of(vec![vec![entry("srv/media/run.sh", b"echo", 0o644)]]);
+        let above = hash_of(vec![vec![entry("srv/media/run.sh", b"echo", 0o645)]]);
+        assert_ne!(below, at, "0o643 and 0o644 must key differently");
+        assert_ne!(at, above, "0o644 and 0o645 must key differently");
+        assert_ne!(below, above, "0o643 and 0o645 must key differently");
+    }
+
+    #[test]
+    fn path_changes_the_hash_with_content_and_mode_held() {
+        let a = hash_of(vec![vec![entry("etc/app/a.conf", b"same", 0o600)]]);
+        let b = hash_of(vec![vec![entry("srv/media/b.conf", b"same", 0o600)]]);
+        assert_ne!(a, b);
+    }
+
+    #[test]
+    fn content_changes_the_hash_with_path_and_mode_held() {
+        let a = hash_of(vec![vec![entry("srv/media/x", b"alpha", 0o600)]]);
+        let b = hash_of(vec![vec![entry("srv/media/x", b"beta", 0o600)]]);
+        assert_ne!(a, b);
+    }
+
+    #[test]
+    fn entry_order_within_a_layer_changes_the_hash() {
+        let ab = hash_of(vec![vec![
+            entry("srv/media/a", b"1", 0o644),
+            entry("srv/media/b", b"2", 0o644),
+        ]]);
+        let ba = hash_of(vec![vec![
+            entry("srv/media/b", b"2", 0o644),
+            entry("srv/media/a", b"1", 0o644),
+        ]]);
+        assert_ne!(ab, ba);
+    }
+}
