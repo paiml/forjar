@@ -405,6 +405,9 @@ mod tests {
 
     #[test]
     fn risk_level_label_high_is_strictly_above_half() {
+        let _color_guard = crate::cli::colors::COLOR_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         assert_eq!(risk_level_label(0.5), yellow("MEDIUM"));
         assert_eq!(risk_level_label(0.5 + f64::EPSILON), red("HIGH"));
         assert_eq!(risk_level_label(0.9), red("HIGH"));
@@ -412,6 +415,9 @@ mod tests {
 
     #[test]
     fn risk_level_label_medium_is_above_quarter_up_to_half() {
+        let _color_guard = crate::cli::colors::COLOR_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         assert_eq!(risk_level_label(0.25 + f64::EPSILON), yellow("MEDIUM"));
         assert_eq!(risk_level_label(0.3), yellow("MEDIUM"));
         assert_eq!(risk_level_label(0.45), yellow("MEDIUM"));
