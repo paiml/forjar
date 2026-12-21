@@ -139,3 +139,108 @@ pub(crate) fn apply_machine_filter(plan: &mut ExecutionPlan, machine_filter: Opt
     plan.changes.retain(|c| c.machine == m);
     recount(plan);
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::types::{PlannedChange, ResourceType};
+
+    fn change(id: &str, machine: &str, action: PlanAction) -> PlannedChange {
+        PlannedChange {
+            resource_id: id.to_string(),
+            machine: machine.to_string(),
+            resource_type: ResourceType::File,
+            action,
+            description: String::new(),
+        }
+    }
+
+    fn plan_of(changes: Vec<PlannedChange>) -> ExecutionPlan {
+        ExecutionPlan {
+            name: "sel".into(),
+            changes,
+            execution_order: Vec::new(),
+            to_create: 9,
+            to_update: 9,
+            to_destroy: 9,
+            unchanged: 9,
+            unprobed: Vec::new(),
+        }
+    }
+
+    fn counts(p: &ExecutionPlan) -> (u32, u32, u32, u32) {
+        (p.to_create, p.to_update, p.to_destroy, p.unchanged)
+    }
+
+    fn ids(p: &ExecutionPlan) -> Vec<&str> {
+        p.changes.iter().map(|c| c.resource_id.as_str()).collect()
+    }
+
+    /// Every action kind on `local`, one Create on `other`. The counters start
+    /// at 9, as stale pre-filter values, so a reset that never runs shows.
+    fn mixed_plan() -> ExecutionPlan {
+        plan_of(vec![
+            change("a", "local", PlanAction::Create),
+            change("b", "local", PlanAction::Update),
+            change("c", "local", PlanAction::Destroy),
+            change("d", "local", PlanAction::NoOp),
+            change("e", "other", PlanAction::Create),
+        ])
+    }
+
+    #[test]
+    fn none_leaves_the_plan_and_its_counters_alone() {
+        let mut p = mixed_plan();
+        apply_machine_filter(&mut p, None);
+        assert_eq!(ids(&p), ["a", "b", "c", "d", "e"]);
+        assert_eq!(counts(&p), (9, 9, 9, 9));
+    }
+
+    #[test]
+    fn keeps_only_the_named_machine_and_recounts_each_action() {
+        let mut p = mixed_plan();
+        apply_machine_filter(&mut p, Some("local"));
+        assert_eq!(ids(&p), ["a", "b", "c", "d"]);
+        assert_eq!(counts(&p), (1, 1, 1, 1));
+    }
+
+    #[test]
+    fn the_other_machine_gets_its_own_counts() {
+        let mut p = mixed_plan();
+        apply_machine_filter(&mut p, Some("other"));
+        assert_eq!(ids(&p), ["e"]);
+        assert_eq!(counts(&p), (1, 0, 0, 0));
+    }
+
+    #[test]
+    fn a_machine_with_only_noops_counts_only_unchanged() {
+        let mut p = plan_of(vec![
+            change("n1", "m", PlanAction::NoOp),
+            change("n2", "m", PlanAction::NoOp),
+            change("x", "z", PlanAction::Destroy),
+        ]);
+        apply_machine_filter(&mut p, Some("m"));
+        assert_eq!(ids(&p), ["n1", "n2"]);
+        assert_eq!(counts(&p), (0, 0, 0, 2));
+    }
+
+    #[test]
+    fn machine_match_is_exact_not_a_prefix_or_superstring() {
+        let mut p = plan_of(vec![
+            change("a", "local", PlanAction::Create),
+            change("b", "locals", PlanAction::Create),
+            change("c", "loca", PlanAction::Create),
+        ]);
+        apply_machine_filter(&mut p, Some("local"));
+        assert_eq!(ids(&p), ["a"]);
+        assert_eq!(counts(&p), (1, 0, 0, 0));
+    }
+
+    #[test]
+    fn unknown_machine_empties_the_plan_and_zeroes_every_counter() {
+        let mut p = mixed_plan();
+        apply_machine_filter(&mut p, Some("ghost"));
+        assert!(p.changes.is_empty());
+        assert_eq!(counts(&p), (0, 0, 0, 0));
+    }
+}
