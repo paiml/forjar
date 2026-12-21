@@ -382,6 +382,47 @@ mod tests {
     }
 
     #[test]
+    fn test_secs_to_bucket_first_hour_boundary() {
+        // Different inputs below the 1h edge, then one second either side of it.
+        assert_eq!(secs_to_bucket(0), "<1h");
+        assert_eq!(secs_to_bucket(1_800), "<1h");
+        assert_eq!(secs_to_bucket(3_599), "<1h");
+        assert_eq!(secs_to_bucket(3_600), "<1d");
+    }
+
+    #[test]
+    fn test_secs_to_bucket_each_edge_is_exact() {
+        // One second either side of the 1d, 7d and 30d edges.
+        assert_eq!(secs_to_bucket(86_399), "<1d");
+        assert_eq!(secs_to_bucket(86_400), "<7d");
+        assert_eq!(secs_to_bucket(604_799), "<7d");
+        assert_eq!(secs_to_bucket(604_800), "<30d");
+        assert_eq!(secs_to_bucket(2_591_999), "<30d");
+        assert_eq!(secs_to_bucket(2_592_000), ">30d");
+        assert_eq!(secs_to_bucket(u64::MAX), ">30d");
+    }
+
+    #[test]
+    fn test_age_bucket_uses_elapsed_seconds() {
+        // 2023-11-14T22:13:20Z is Unix epoch 1_700_000_000.
+        let ts = "2023-11-14T22:13:20Z";
+        // Two different elapsed times: 2 hours -> "<1d", 20 days -> "<30d".
+        assert_eq!(age_bucket(ts, 1_700_000_000 + 7_200), "<1d");
+        assert_eq!(age_bucket(ts, 1_700_000_000 + 1_728_000), "<30d");
+    }
+
+    #[test]
+    fn test_age_bucket_zero_age_and_future_timestamp() {
+        let ts = "2023-11-14T22:13:20Z";
+        // now == epoch is age 0, which is still "<1h"; the 1h edge is exact.
+        assert_eq!(age_bucket(ts, 1_700_000_000), "<1h");
+        assert_eq!(age_bucket(ts, 1_700_000_000 + 3_599), "<1h");
+        assert_eq!(age_bucket(ts, 1_700_000_000 + 3_600), "<1d");
+        // One second before the timestamp is in the future: "unknown".
+        assert_eq!(age_bucket(ts, 1_699_999_999), "unknown");
+    }
+
+    #[test]
     fn test_is_leap() {
         assert!(is_leap(2000));
         assert!(is_leap(2024));
