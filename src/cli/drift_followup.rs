@@ -113,4 +113,33 @@ mod typed_tests {
             )
         );
     }
+
+    /// A follow-up with no alert command and no notification target, so `run`
+    /// reaches only the version-pin branch and nothing that touches a host.
+    fn follow_up(auto_remediate: bool) -> DriftFollowUp<'static> {
+        DriftFollowUp {
+            config_path: Path::new("/srv/media/forjar.yaml"),
+            state_dir: Path::new("/srv/media/state"),
+            machine_filter: None,
+            alert_cmd: None,
+            auto_remediate,
+            json: false,
+            verbose: false,
+        }
+    }
+
+    #[test]
+    fn auto_remediate_refuses_a_version_pin_finding_and_names_the_count() {
+        let refused = follow_up(true).run(None, 0, 1).unwrap_err();
+        assert!(refused.starts_with("refusing --auto-remediate: 1 version-pin finding(s);"));
+        assert!(refused.ends_with("Update the pin in the config instead"));
+        let refused = follow_up(true).run(None, 2, 4).unwrap_err();
+        assert!(refused.starts_with("refusing --auto-remediate: 4 version-pin finding(s);"));
+    }
+
+    #[test]
+    fn version_findings_without_auto_remediate_are_reported_not_refused() {
+        assert!(follow_up(false).run(None, 0, 1).is_ok());
+        assert!(follow_up(false).run(None, 3, 2).is_ok());
+    }
 }
