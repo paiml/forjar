@@ -250,7 +250,8 @@ fn label_replaces_every_other_character_with_a_hyphen() {
 
 #[test]
 fn label_boundaries_sit_one_code_point_outside_the_kept_ranges() {
-    // (kept, the code point just below it, the code point just above it)
+    // (kept character at a range edge, the code point just below its range,
+    // the code point just above its range)
     for (kept, below, above) in [
         ('0', '/', ':'),
         ('9', '/', ':'),
