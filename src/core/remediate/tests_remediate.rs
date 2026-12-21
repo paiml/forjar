@@ -319,3 +319,36 @@ fn two_rules_that_demand_different_values_are_both_refused() {
         );
     }
 }
+
+fn emitter_plain(value: &str) -> Result<String, String> {
+    crate::core::yaml_edit::emit_scalar(value).map_err(|e| e.reason().to_string())
+}
+
+#[test]
+fn emit_in_style_keeps_double_quotes_when_the_document_used_them() {
+    assert_eq!(emit_in_style("\"0777\"", "0644").as_deref(), Ok("\"0644\""));
+    assert_eq!(emit_in_style("\"0777\"", "0600").as_deref(), Ok("\"0600\""));
+    assert_eq!(emit_in_style("\"x\"", "hello").as_deref(), Ok("\"hello\""));
+}
+
+#[test]
+fn emit_in_style_uses_the_emitter_when_the_document_did_not_use_double_quotes() {
+    assert_eq!(emit_in_style("'0777'", "hello"), emitter_plain("hello"));
+    assert_eq!(emit_in_style("0777", "0644"), emitter_plain("0644"));
+    assert_ne!(emit_in_style("'0777'", "0644").as_deref(), Ok("\"0644\""));
+}
+
+#[test]
+fn emit_in_style_falls_back_to_the_emitter_when_the_candidate_parses_to_another_value() {
+    // `"a\b"` parses (a YAML escape) but not to the text `a\b`, so the emitter's
+    // rendering stands; the hand-quoted candidate is refused.
+    let value = "a\\b";
+    let got = emit_in_style("\"x\"", value);
+    assert_eq!(got, emitter_plain(value));
+    assert_ne!(got.as_deref(), Ok("\"a\\b\""));
+    let quote_value = "a\"b";
+    assert_eq!(
+        emit_in_style("\"x\"", quote_value),
+        emitter_plain(quote_value)
+    );
+}
