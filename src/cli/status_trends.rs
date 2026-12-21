@@ -398,3 +398,29 @@ pub(crate) fn cmd_status_mttr(
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn risk_level_label_high_is_strictly_above_half() {
+        assert_eq!(risk_level_label(0.5), yellow("MEDIUM"));
+        assert_eq!(risk_level_label(0.5 + f64::EPSILON), red("HIGH"));
+        assert_eq!(risk_level_label(0.9), red("HIGH"));
+    }
+
+    #[test]
+    fn risk_level_label_medium_is_above_quarter_up_to_half() {
+        assert_eq!(risk_level_label(0.25 + f64::EPSILON), yellow("MEDIUM"));
+        assert_eq!(risk_level_label(0.3), yellow("MEDIUM"));
+        assert_eq!(risk_level_label(0.45), yellow("MEDIUM"));
+    }
+
+    #[test]
+    fn risk_level_label_low_at_and_below_quarter() {
+        assert_eq!(risk_level_label(0.25), "LOW");
+        assert_eq!(risk_level_label(0.1), "LOW");
+        assert_eq!(risk_level_label(0.0), "LOW");
+    }
+}
