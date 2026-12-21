@@ -33,3 +33,40 @@ pub(super) fn resolve_or_fallback(
         &config.secrets,
     )
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tagged(tags: &[&str]) -> Resource {
+        Resource {
+            tags: tags.iter().map(|t| t.to_string()).collect(),
+            ..Resource::default()
+        }
+    }
+
+    #[test]
+    fn no_filter_passes_a_tagged_and_an_untagged_resource() {
+        assert!(passes_tag_filter(&Resource::default(), None));
+        assert!(passes_tag_filter(&tagged(&["web"]), None));
+    }
+
+    #[test]
+    fn filter_passes_a_resource_that_carries_the_tag_among_others() {
+        assert!(passes_tag_filter(&tagged(&["api", "web"]), Some("web")));
+        assert!(passes_tag_filter(&tagged(&["web"]), Some("web")));
+    }
+
+    #[test]
+    fn filter_refuses_a_resource_without_the_tag() {
+        assert!(!passes_tag_filter(&tagged(&["api"]), Some("web")));
+        assert!(!passes_tag_filter(&Resource::default(), Some("web")));
+    }
+
+    #[test]
+    fn tag_match_is_exact_one_step_on_each_side() {
+        assert!(!passes_tag_filter(&tagged(&["webs"]), Some("web")));
+        assert!(!passes_tag_filter(&tagged(&["we"]), Some("web")));
+        assert!(passes_tag_filter(&tagged(&["web"]), Some("web")));
+    }
+}
