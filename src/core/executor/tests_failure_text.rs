@@ -218,3 +218,40 @@ fn a_transport_error_keeps_its_prefix_and_clips_from_the_head() {
     assert!(msg.contains("no run log exist"), "{msg}");
     assert!(msg.len() < 5_000, "unbounded: {}", msg.len());
 }
+
+#[test]
+fn hook_error_names_the_hook_and_passes_a_short_error_through() {
+    assert_eq!(
+        hook_error("pre_apply", "exit 2: boom"),
+        "pre_apply hook error: exit 2: boom"
+    );
+    assert_eq!(
+        hook_error("post_apply", "spawn refused"),
+        "post_apply hook error: spawn refused"
+    );
+}
+
+#[test]
+fn hook_error_clips_only_past_4096_bytes_and_states_the_drop() {
+    let at_limit = "a".repeat(4096);
+    assert_eq!(
+        hook_error("pre_apply", &at_limit),
+        format!("pre_apply hook error: {at_limit}")
+    );
+    let one_over = "a".repeat(4097);
+    assert_eq!(
+        hook_error("pre_apply", &one_over),
+        format!(
+            "pre_apply hook error: {}\n[… 1 bytes elided …]",
+            "a".repeat(4096)
+        )
+    );
+    let long = "b".repeat(6000);
+    assert_eq!(
+        hook_error("post_apply", &long),
+        format!(
+            "post_apply hook error: {}\n[… 1904 bytes elided …]",
+            "b".repeat(4096)
+        )
+    );
+}
