@@ -114,3 +114,29 @@ fn print_json(
         low
     );
 }
+
+#[cfg(test)]
+mod tests {
+    use super::severity_symbol;
+    use crate::core::security_scanner::Severity;
+
+    #[test]
+    fn severity_symbol_maps_each_severity_to_its_label() {
+        assert_eq!(severity_symbol(Severity::Critical), "CRIT");
+        assert_eq!(severity_symbol(Severity::High), "HIGH");
+        assert_eq!(severity_symbol(Severity::Medium), "MED ");
+        assert_eq!(severity_symbol(Severity::Low), "LOW ");
+    }
+
+    #[test]
+    fn severity_symbol_labels_are_all_four_columns_wide() {
+        for s in [
+            Severity::Critical,
+            Severity::High,
+            Severity::Medium,
+            Severity::Low,
+        ] {
+            assert_eq!(severity_symbol(s).len(), 4);
+        }
+    }
+}
