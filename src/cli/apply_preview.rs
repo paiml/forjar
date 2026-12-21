@@ -141,4 +141,32 @@ mod tests {
         let b = preview_block("b", &cfg.resources["b"], &cfg);
         assert!(!b.contains("script withheld"), "{b}");
     }
+
+    /// The header `preview_block` prints for one resource whose `machine:` is `machine`.
+    fn preview_header(machine: &str) -> String {
+        let yaml = format!(
+            "version: \"1.0\"\nname: t\nresources:\n  r1:\n    type: file\n    machine: {machine}\n    path: /srv/media/r1.txt\n    content: \"x\"\n"
+        );
+        let cfg = crate::core::parser::parse_config(&yaml).expect("parse");
+        preview_block("r1", &cfg.resources["r1"], &cfg)
+    }
+
+    #[test]
+    fn a_single_machine_is_named_verbatim_in_the_header() {
+        assert!(preview_header("solo-host").starts_with("\n# ── r1 (solo-host) ──\n"));
+        assert!(preview_header("alpha-1").starts_with("\n# ── r1 (alpha-1) ──\n"));
+    }
+
+    #[test]
+    fn a_machine_list_is_joined_with_commas_and_no_space() {
+        assert!(preview_header("[web, db]").starts_with("\n# ── r1 (web,db) ──\n"));
+        assert!(
+            preview_header("[alpha, beta, gamma]").starts_with("\n# ── r1 (alpha,beta,gamma) ──\n")
+        );
+    }
+
+    #[test]
+    fn a_one_machine_list_has_no_separator() {
+        assert!(preview_header("[lone]").starts_with("\n# ── r1 (lone) ──\n"));
+    }
 }
