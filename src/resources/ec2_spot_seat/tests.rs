@@ -267,3 +267,86 @@ fn spot_phase_refusal_messages_are_pinned() {
         "unexpected unknown-phase message: {unknown_phase:?}"
     );
 }
+
+// ── parse_pin: computed fields, length boundaries, charset, empty and prefix rows ──
+
+/// A pin text whose three `image` rows are the given values.
+fn pin_with(id: &str, sha: &str, s3: &str) -> String {
+    format!("image\tid\t{id}\nimage\ttar_sha256\t{sha}\nimage\ts3_key\t{s3}\n")
+}
+
+fn parse_rows(text: &str) -> Result<Pin, crate::core::error::ForjarError> {
+    parse_pin(text, "id", "s3_key", "tar_sha256")
+}
+
+#[test]
+fn pin_fields_come_from_their_own_rows() {
+    let id_a = format!("sha256:{}", "a".repeat(64));
+    let sha_a = "1".repeat(64);
+    let p = parse_rows(&pin_with(&id_a, &sha_a, "image/runner_a.tar.zst")).unwrap();
+    assert_eq!(p.id, id_a);
+    assert_eq!(p.sha256, sha_a);
+    assert_eq!(p.s3_key, "image/runner_a.tar.zst");
+
+    let id_b = format!("sha256:{}", "0123456789abcdef".repeat(4));
+    let sha_b = "fedcba9876543210".repeat(4);
+    let p = parse_rows(&pin_with(&id_b, &sha_b, "image/runner-b.tar.zst")).unwrap();
+    assert_eq!(p.id, id_b);
+    assert_eq!(p.sha256, sha_b);
+    assert_eq!(p.s3_key, "image/runner-b.tar.zst");
+}
+
+#[test]
+fn image_id_length_is_exactly_sixty_four_hex() {
+    let text = |n: usize| pin_with(&format!("sha256:{}", "a".repeat(n)), SHA, "image/x.tar.zst");
+    assert!(parse_rows(&text(64)).is_ok());
+    for n in [63, 65] {
+        let msg = parse_rows(&text(n)).unwrap_err().message().to_string();
+        assert!(msg.contains("image id"), "{n} hex digits: {msg}");
+    }
+}
+
+#[test]
+fn tar_sha256_length_is_exactly_sixty_four_hex() {
+    let text = |n: usize| pin_with(ID, &"b".repeat(n), "image/x.tar.zst");
+    assert!(parse_rows(&text(64)).is_ok());
+    for n in [63, 65] {
+        let msg = parse_rows(&text(n)).unwrap_err().message().to_string();
+        assert!(msg.contains("64 hex"), "{n} hex digits: {msg}");
+    }
+}
+
+#[test]
+fn s3_key_charset_accepts_underscores_and_refuses_shell_characters() {
+    let p = parse_rows(&pin_with(ID, SHA, "image/runner_a-1.0.tar.zst")).unwrap();
+    assert_eq!(p.s3_key, "image/runner_a-1.0.tar.zst");
+    for bad in ["image/runner a.tar.zst", "image/a;b.tar.zst"] {
+        let msg = parse_rows(&pin_with(ID, SHA, bad))
+            .unwrap_err()
+            .message()
+            .to_string();
+        assert!(msg.contains("unsafe"), "{bad:?}: {msg}");
+    }
+}
+
+#[test]
+fn empty_pin_value_is_missing_not_unsafe() {
+    let msg = parse_rows(&pin_with(ID, SHA, ""))
+        .unwrap_err()
+        .message()
+        .to_string();
+    assert!(msg.contains("`s3_key` is missing"), "{msg}");
+    let msg = parse_rows(&pin_with("", SHA, "image/x.tar.zst"))
+        .unwrap_err()
+        .message()
+        .to_string();
+    assert!(msg.contains("`id` is missing"), "{msg}");
+}
+
+#[test]
+fn rows_without_the_image_prefix_are_ignored() {
+    let decoy = format!("pin\tid\tsha256:{}\n", "0".repeat(64));
+    let text = format!("{decoy}{}", pin_with(ID, SHA, "image/x.tar.zst"));
+    let p = parse_rows(&text).unwrap();
+    assert_eq!(p.id, ID);
+}
