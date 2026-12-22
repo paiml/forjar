@@ -84,4 +84,46 @@ mod tests {
             .success();
         assert!(!ok);
     }
+
+    #[test]
+    fn exact_pin_counts_exactly_three_parts() {
+        // Two parts and four parts are both refused; three parts are accepted
+        // for two different versions, so a hardcoded answer fails one of them.
+        for v in ["3.48", "3.48.0.1", "1.2"] {
+            assert!(!is_exact_pin(v), "{v:?}");
+        }
+        for v in ["3.48.0", "10.2.15"] {
+            assert!(is_exact_pin(v), "{v:?}");
+        }
+    }
+
+    #[test]
+    fn exact_pin_refuses_an_empty_part() {
+        // Each input has three parts, so the count check passes and only the
+        // emptiness check can refuse it: an empty part at the start, middle or end.
+        for v in ["3..0", ".48.0", "3.48.", ".."] {
+            assert!(!is_exact_pin(v), "{v:?}");
+        }
+        for v in ["3.48.1", "0.1.0"] {
+            assert!(is_exact_pin(v), "{v:?}");
+        }
+    }
+
+    #[test]
+    fn pin_sites_emit_no_readback_for_a_non_exact_pin() {
+        for v in ["3.48.0.1", "3..0", ".48.0", "3.48."] {
+            let (hit, staged, installed) = pin_sites(Some(v));
+            assert!(
+                hit.is_empty() && staged.is_empty() && installed.is_empty(),
+                "{v:?}"
+            );
+        }
+        for v in ["10.2.15", "0.1.0"] {
+            let (hit, staged, installed) = pin_sites(Some(v));
+            for site in [&hit, &staged, &installed] {
+                assert!(site.contains("_fj_verify_pin"), "{v:?}");
+                assert!(site.contains(v), "{v:?}");
+            }
+        }
+    }
 }
