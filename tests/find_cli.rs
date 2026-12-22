@@ -47,6 +47,20 @@ fn find_prints_matches_and_prints_nothing_when_nothing_matches() {
 }
 
 #[test]
+fn find_needs_every_word_and_ignores_letter_case() {
+    let dir = tempfile::tempdir().unwrap();
+    touch(dir.path(), "Report-March.txt", b"x");
+    touch(dir.path(), "report-april.txt", b"x");
+    for words in [&["REPORT", "march"][..], &["march report"][..]] {
+        let o = find_in(dir.path(), words);
+        assert!(o.status.success(), "{}", stderr(&o));
+        let out = stdout(&o);
+        assert!(out.contains("Report-March.txt"), "{words:?}: {out}");
+        assert_eq!(out.lines().count(), 1, "{words:?}: {out}");
+    }
+}
+
+#[test]
 fn find_refuses_a_term_it_does_not_know_and_prints_nothing() {
     let dir = tempfile::tempdir().unwrap();
     touch(dir.path(), "notes.txt", b"hello");

@@ -21,10 +21,10 @@ pub(crate) fn cmd_find(args: &FindArgs) -> Result<(), String> {
     }
     let entries = walk_root(&root, &mirrors_below(&root, &table)).map_err(|e| e.to_string())?;
     let mut out = std::io::stdout().lock();
-    for e in entries.iter().filter(|e| name_has_all(&e.path, &words)) {
-        if names.is_secret(&e.path) {
-            continue;
-        }
+    for e in entries
+        .iter()
+        .filter(|e| is_listed(&e.path, &words, &names))
+    {
         match writeln!(out, "{:<7} {}", kind_name(e.kind), one_line(&e.path)) {
             Ok(()) => {}
             // A reader that stopped early (`| head`) is a normal end, not an error.
@@ -33,6 +33,11 @@ pub(crate) fn cmd_find(args: &FindArgs) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// A match is printed only when no name of it is secret.
+fn is_listed(path: &Path, words: &[String], names: &Names) -> bool {
+    name_has_all(path, words) && !names.is_secret(path)
 }
 
 /// Splits the arguments at white space into lower-case words.

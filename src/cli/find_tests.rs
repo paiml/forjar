@@ -75,6 +75,15 @@ fn a_folder_is_secret_when_another_mount_shows_it_as_secret() {
 }
 
 #[test]
+fn a_match_that_a_mount_shows_under_a_harmless_name_is_not_listed() {
+    let table = format!("{TABLE}33 1 8:2 /home/ann/.claude /srv/c rw - ext4 /dev/sda2 rw\n");
+    let names = Names::of(Path::new("/srv/c"), "33", &table).expect("the mount is in the table");
+    let listed = |path: &str| is_listed(Path::new(path), &["s".to_string()], &names);
+    assert!(listed("/srv/c/sessions"));
+    assert!(!listed("/srv/c/auth.json"));
+}
+
+#[test]
 fn a_file_name_cannot_forge_a_row() {
     let shown = |name: &str| one_line(&Path::new("/d").join(name));
     assert_eq!(shown("a\nfile b\x1b[2J"), "/d/a\\nfile b\\u{1b}[2J");
