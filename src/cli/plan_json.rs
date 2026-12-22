@@ -123,3 +123,94 @@ pub(crate) fn print_plan_json(
     );
     Ok(())
 }
+
+#[cfg(test)]
+mod change_entry_tests {
+    use super::*;
+    use crate::core::types::{PlanAction, Resource, ResourceType};
+
+    fn change(id: &str) -> types::PlannedChange {
+        types::PlannedChange {
+            resource_id: id.to_string(),
+            machine: "web-1".to_string(),
+            resource_type: ResourceType::Package,
+            action: PlanAction::Create,
+            description: format!("{id} changes"),
+        }
+    }
+
+    fn config_with(id: &str, res: Resource) -> types::ForjarConfig {
+        let mut config = types::ForjarConfig::default();
+        config.resources.insert(id.to_string(), res);
+        config
+    }
+
+    #[test]
+    fn change_entry_carries_base_fields_and_no_metadata_for_an_unknown_resource() {
+        let entry = change_entry(&change("pkg-a"), &types::ForjarConfig::default());
+        assert_eq!(entry["resource_id"], "pkg-a");
+        assert_eq!(entry["machine"], "web-1");
+        assert_eq!(entry["description"], "pkg-a changes");
+        assert_eq!(entry["action"], serde_json::json!(PlanAction::Create));
+        assert_eq!(
+            entry["resource_type"],
+            serde_json::json!(ResourceType::Package)
+        );
+        assert!(entry.get("resource_group").is_none());
+        assert!(entry.get("tags").is_none());
+        assert!(entry.get("depends_on").is_none());
+    }
+
+    #[test]
+    fn change_entry_adds_resource_group_only_when_declared() {
+        let declared = Resource {
+            resource_group: Some("edge".to_string()),
+            ..Default::default()
+        };
+        let entry = change_entry(&change("a"), &config_with("a", declared));
+        assert_eq!(entry["resource_group"], "edge");
+
+        let undeclared = change_entry(&change("b"), &config_with("b", Resource::default()));
+        assert!(undeclared.get("resource_group").is_none());
+    }
+
+    #[test]
+    fn change_entry_adds_tags_from_one_tag_upward_and_omits_them_when_empty() {
+        let none = change_entry(&change("c"), &config_with("c", Resource::default()));
+        assert!(none.get("tags").is_none());
+
+        let one = Resource {
+            tags: vec!["db".to_string()],
+            ..Default::default()
+        };
+        let entry = change_entry(&change("d"), &config_with("d", one));
+        assert_eq!(entry["tags"], serde_json::json!(["db"]));
+
+        let two = Resource {
+            tags: vec!["api".to_string(), "web".to_string()],
+            ..Default::default()
+        };
+        let entry = change_entry(&change("e"), &config_with("e", two));
+        assert_eq!(entry["tags"], serde_json::json!(["api", "web"]));
+    }
+
+    #[test]
+    fn change_entry_adds_depends_on_from_one_dependency_upward_and_omits_it_when_empty() {
+        let none = change_entry(&change("f"), &config_with("f", Resource::default()));
+        assert!(none.get("depends_on").is_none());
+
+        let one = Resource {
+            depends_on: vec!["base".to_string()],
+            ..Default::default()
+        };
+        let entry = change_entry(&change("g"), &config_with("g", one));
+        assert_eq!(entry["depends_on"], serde_json::json!(["base"]));
+
+        let two = Resource {
+            depends_on: vec!["net".to_string(), "dns".to_string()],
+            ..Default::default()
+        };
+        let entry = change_entry(&change("h"), &config_with("h", two));
+        assert_eq!(entry["depends_on"], serde_json::json!(["net", "dns"]));
+    }
+}
