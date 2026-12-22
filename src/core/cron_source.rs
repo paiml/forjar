@@ -425,4 +425,32 @@ mod tests {
         assert!(parse_cron("* * * 0 *").is_err());
         assert!(parse_cron("* * * * 7").is_err());
     }
+
+    #[test]
+    fn step_expansion_includes_the_field_maximum_when_a_step_lands_on_it() {
+        // dow 0-6 with */3 lands on 6 (= max); months 1-12 with */11 lands on 12 (= max).
+        let dow = parse_cron("* * * * */3").unwrap();
+        assert_eq!(dow.days_of_week, BTreeSet::from([0, 3, 6]));
+        let month = parse_cron("* * * */11 *").unwrap();
+        assert_eq!(month.months, BTreeSet::from([1, 12]));
+    }
+
+    #[test]
+    fn step_expansion_stops_at_the_last_multiple_within_the_field() {
+        // dow 0-6 with */5: 5 is in range, the next step (10) is not; 6 (= max) is not a multiple.
+        let dow = parse_cron("* * * * */5").unwrap();
+        assert_eq!(dow.days_of_week, BTreeSet::from([0, 5]));
+        // hours 0-23 with */7: 21 is the last multiple in range; 28 is out.
+        let hours = parse_cron("* */7 * * *").unwrap();
+        assert_eq!(hours.hours, BTreeSet::from([0, 7, 14, 21]));
+    }
+
+    #[test]
+    fn step_expansion_starts_at_the_field_minimum() {
+        // months 1-12 with */4 starts at 1 (not 4); dow 0-6 with */2 starts at 0.
+        let month = parse_cron("* * * */4 *").unwrap();
+        assert_eq!(month.months, BTreeSet::from([1, 5, 9]));
+        let dow = parse_cron("* * * * */2").unwrap();
+        assert_eq!(dow.days_of_week, BTreeSet::from([0, 2, 4, 6]));
+    }
 }
