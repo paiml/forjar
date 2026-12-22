@@ -46,6 +46,7 @@ cli,command,export,yes,yes
 cli,command,extract,yes,yes
 cli,command,facts,yes,yes
 cli,command,fault-inject,yes,yes
+cli,command,find,yes,yes
 cli,command,fmt,yes,yes
 cli,command,gate,yes,yes
 cli,command,generation,yes,yes

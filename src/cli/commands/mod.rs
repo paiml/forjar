@@ -1,6 +1,7 @@
 mod apply_args;
 mod apply_lock_args;
 mod dist_args;
+mod find_args;
 mod gate_args;
 mod graph_args;
 mod lint_args;
@@ -27,6 +28,7 @@ pub use apply_args::*;
 pub use apply_lock_args::*;
 use clap::Subcommand;
 pub use dist_args::*;
+pub use find_args::*;
 pub use gate_args::*;
 pub use graph_args::*;
 pub use lint_args::*;
@@ -177,6 +179,8 @@ pub enum Commands {
     Exec(ExecArgs),
     /// #446: Report what is true about a machine (disk, inodes, PATH, tools)
     Facts(FactsArgs),
+    /// Scan one filesystem for file names that contain every given word
+    Find(FindArgs),
     /// Read this machine once and print one JSON line per value
     Observe(ObserveArgs),
     /// FJ-327: Re-run only previously failed resources
