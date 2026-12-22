@@ -91,3 +91,53 @@ pub(crate) fn validate_input_type(
         _ => Err(format!("unknown input type '{type_name}' for '{name}'")),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn text(s: &str) -> serde_yaml_ng::Value {
+        serde_yaml_ng::Value::String(s.to_string())
+    }
+
+    #[test]
+    fn path_returns_an_absolute_string_unchanged() {
+        assert_eq!(
+            validate_path("data_dir", &text("/srv/media")),
+            Ok("/srv/media".to_string())
+        );
+        assert_eq!(
+            validate_path("data_dir", &text("/var/lib/forjar")),
+            Ok("/var/lib/forjar".to_string())
+        );
+    }
+
+    #[test]
+    fn path_boundary_a_lone_slash_is_absolute_and_dot_slash_is_not() {
+        assert_eq!(validate_path("p", &text("/")), Ok("/".to_string()));
+        assert_eq!(
+            validate_path("p", &text("./srv")),
+            Err("input 'p' must be an absolute path".to_string())
+        );
+    }
+
+    #[test]
+    fn path_relative_and_empty_strings_are_refused_by_name() {
+        assert_eq!(
+            validate_path("data_dir", &text("srv/media")),
+            Err("input 'data_dir' must be an absolute path".to_string())
+        );
+        assert_eq!(
+            validate_path("cache", &text("")),
+            Err("input 'cache' must be an absolute path".to_string())
+        );
+    }
+
+    #[test]
+    fn path_non_string_value_is_refused_as_not_a_path_string() {
+        assert_eq!(
+            validate_path("data_dir", &serde_yaml_ng::Value::Bool(true)),
+            Err("input 'data_dir' must be a path string".to_string())
+        );
+    }
+}
