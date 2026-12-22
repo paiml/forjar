@@ -133,4 +133,40 @@ mod typed_tests {
         write_or_print(Some(&path), "hello").unwrap();
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "hello");
     }
+
+    #[test]
+    fn build_filter_desc_is_empty_without_any_filter() {
+        assert_eq!(build_filter_desc(None, None, None), "");
+    }
+
+    #[test]
+    fn build_filter_desc_names_each_filter_alone_under_its_own_key() {
+        assert_eq!(build_filter_desc(Some("alpha"), None, None), "tags=alpha");
+        assert_eq!(build_filter_desc(Some("beta-2"), None, None), "tags=beta-2");
+        assert_eq!(build_filter_desc(None, Some("web"), None), "group=web");
+        assert_eq!(build_filter_desc(None, Some("db"), None), "group=db");
+        assert_eq!(build_filter_desc(None, None, Some("*.yaml")), "glob=*.yaml");
+        assert_eq!(build_filter_desc(None, None, Some("cache*")), "glob=cache*");
+    }
+
+    #[test]
+    fn build_filter_desc_joins_present_filters_in_tag_group_glob_order() {
+        assert_eq!(
+            build_filter_desc(Some("alpha"), Some("web"), Some("*.yaml")),
+            "tags=alpha, group=web, glob=*.yaml"
+        );
+        assert_eq!(
+            build_filter_desc(None, Some("db"), Some("cache*")),
+            "group=db, glob=cache*"
+        );
+    }
+
+    #[test]
+    fn build_filter_desc_leaves_out_absent_filters_and_their_separator() {
+        assert_eq!(
+            build_filter_desc(Some("beta-2"), None, Some("cache*")),
+            "tags=beta-2, glob=cache*"
+        );
+        assert_eq!(build_filter_desc(Some("alpha"), None, None), "tags=alpha");
+    }
 }

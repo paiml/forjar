@@ -102,3 +102,70 @@ pub(crate) fn lint_auto_fix(file: &Path) -> Result<AutoFix, String> {
     }
     Ok(out)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sorted_text(outcome: SortOutcome) -> Option<String> {
+        match outcome {
+            SortOutcome::Sorted(text) => Some(text),
+            _ => None,
+        }
+    }
+
+    fn config_with_resources(first: &str, second: &str) -> String {
+        format!(
+            "version: \"1.0\"\nname: t\nmachines:\n  m:\n    hostname: m\n    addr: 127.0.0.1\nresources:\n  {first}:\n    type: file\n    machine: m\n    path: /srv/media/{first}\n    content: x\n  {second}:\n    type: file\n    machine: m\n    path: /srv/media/{second}\n    content: y\n"
+        )
+    }
+
+    fn temp_config(yaml: &str) -> tempfile::NamedTempFile {
+        let f = tempfile::NamedTempFile::new().unwrap();
+        std::fs::write(f.path(), yaml).unwrap();
+        f
+    }
+
+    #[test]
+    fn document_without_a_resources_mapping_is_unchanged() {
+        let yaml = "name: demo\nmachines:\n  m:\n    hostname: m\n    addr: 127.0.0.1\n";
+        assert!(matches!(sort_resources(yaml), SortOutcome::Unchanged));
+    }
+
+    #[test]
+    fn lint_auto_fix_leaves_a_document_without_resources_untouched() {
+        let yaml = "name: demo\nmachines:\n  m:\n    hostname: m\n    addr: 127.0.0.1\n";
+        let f = temp_config(yaml);
+        let fixes = lint_auto_fix(f.path()).unwrap();
+        assert!(fixes.applied.is_empty());
+        assert!(fixes.refused.is_empty());
+        assert_eq!(std::fs::read_to_string(f.path()).unwrap(), yaml);
+    }
+
+    #[test]
+    fn pair_in_order_is_unchanged_and_pair_out_of_order_is_sorted() {
+        let in_order = config_with_resources("a-res", "b-res");
+        assert!(matches!(sort_resources(&in_order), SortOutcome::Unchanged));
+
+        let out_of_order = config_with_resources("b-res", "a-res");
+        let text = sorted_text(sort_resources(&out_of_order)).unwrap();
+        assert!(text.find("a-res:").unwrap() < text.find("b-res:").unwrap());
+    }
+
+    #[test]
+    fn sorting_moves_each_pair_into_key_order_for_different_names() {
+        let pairs = [("zulu-res", "alpha-res"), ("mike-res", "bravo-res")];
+        for (first, second) in pairs {
+            let yaml = config_with_resources(first, second);
+            let text = sorted_text(sort_resources(&yaml)).unwrap();
+            let (lo, hi) = if first < second {
+                (first, second)
+            } else {
+                (second, first)
+            };
+            assert!(text.find(&format!("{lo}:")).unwrap() < text.find(&format!("{hi}:")).unwrap());
+            assert!(text.contains(&format!("path: /srv/media/{first}")));
+            assert!(text.contains(&format!("path: /srv/media/{second}")));
+        }
+    }
+}

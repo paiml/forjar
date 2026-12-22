@@ -475,3 +475,24 @@ fn find_provider_version_issues(config: &types::ForjarConfig) -> Vec<(String, St
     issues.sort_by(|a, b| a.0.cmp(&b.0));
     issues
 }
+
+#[cfg(test)]
+mod tests_naming_pattern {
+    use super::matches_naming_pattern;
+
+    #[test]
+    fn caret_prefix_matches_only_at_the_start() {
+        assert!(matches_naming_pattern("web-01", "^web-"));
+        assert!(matches_naming_pattern("web-", "^web-"));
+        assert!(!matches_naming_pattern("db-web-01", "^web-"));
+        assert!(!matches_naming_pattern("web", "^web-"));
+    }
+
+    #[test]
+    fn plain_pattern_matches_anywhere_in_the_name() {
+        assert!(matches_naming_pattern("web-db-01", "db"));
+        assert!(matches_naming_pattern("db", "db"));
+        assert!(!matches_naming_pattern("d", "db"));
+        assert!(!matches_naming_pattern("web-01", "db"));
+    }
+}
