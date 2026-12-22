@@ -1,4 +1,5 @@
 use super::*;
+use crate::core::find_walker::EntryKind;
 
 /// /srv/copy shows /data/src of the device mounted whole at /data; /srv/keys shows a .ssh folder.
 const TABLE: &str = "29 1 8:2 / / rw - ext4 /dev/sda2 rw\n\
@@ -95,7 +96,14 @@ fn a_match_that_a_mount_shows_under_a_harmless_name_is_not_printed() {
     let names = Names::of(Path::new("/srv/c"), "33", &table).expect("the mount is in the table");
     let entries = ["sessions", "auth.json", "other"].map(|n| entry(&format!("/srv/c/{n}")));
     let mut out = Vec::new();
-    print_matches(&mut out, &entries, &["s".to_string()], &names).unwrap();
+    print_matches(
+        &mut out,
+        &entries,
+        &Query::parse("s").unwrap(),
+        &names,
+        false,
+    )
+    .unwrap();
     assert_eq!(String::from_utf8(out).unwrap(), "file    /srv/c/sessions\n");
 }
 
@@ -114,4 +122,16 @@ fn a_file_name_cannot_forge_a_row() {
     // The right-to-left mark is escaped; an ordinary dash, quote and accent are not.
     assert_eq!(shown("\u{202e}gpj.exe"), "/d/\\u{202e}gpj.exe");
     assert_eq!(shown("a – b’s é…"), "/d/a – b’s é…");
+}
+
+#[test]
+fn a_json_row_says_when_its_path_is_not_the_real_name() {
+    use std::os::unix::ffi::OsStringExt;
+    let mut e = entry("/d/a\nb");
+    let parse = |e: &WalkEntry| serde_json::from_str::<serde_json::Value>(&row(e, true)).unwrap();
+    let want = serde_json::json!({"path": "/d/a\nb", "path_lossy": false, "kind": "file", "mtime": 7, "uid": 1000});
+    assert_eq!(parse(&e), want);
+    assert_eq!(row(&e, true).lines().count(), 1);
+    e.path = std::ffi::OsString::from_vec(b"/d/\xff".to_vec()).into();
+    assert_eq!(parse(&e)["path_lossy"], true);
 }
