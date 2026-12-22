@@ -13,6 +13,7 @@ mod misc_analysis_args;
 mod misc_args;
 mod misc_ops_args;
 mod misc_policy_args;
+mod observe_args;
 mod ops_intel_args;
 mod plan_args;
 mod platform_args;
@@ -39,6 +40,7 @@ pub use misc_analysis_args::*;
 pub use misc_args::*;
 pub use misc_ops_args::*;
 pub use misc_policy_args::*;
+pub use observe_args::*;
 pub use ops_intel_args::*;
 pub use plan_args::*;
 pub use platform_args::*;
@@ -179,6 +181,8 @@ pub enum Commands {
     Facts(FactsArgs),
     /// Scan one filesystem for file names that contain every given word
     Find(FindArgs),
+    /// Read this machine once and print one JSON line per value
+    Observe(ObserveArgs),
     /// FJ-327: Re-run only previously failed resources
     RetryFailed(RetryFailedArgs),
     /// FJ-324: Rolling deployment — apply N machines at a time

@@ -180,6 +180,7 @@ static PARTITION: &[Leaf] = &[
     Leaf { path: &["model-card"], bucket: Bucket::Pending("paiml/forjar#288") },
     Leaf { path: &["model-eval"], bucket: Bucket::Pending("paiml/forjar#288") },
     Leaf { path: &["multi-apply"], bucket: Bucket::Pending("paiml/forjar#288") },
+    Leaf { path: &["observe"], bucket: Bucket::CliOnly("reads the machine the binary runs on, so a remote caller would get readings of the server instead of its own machine") },
     Leaf { path: &["oci-pack"], bucket: Bucket::Pending("paiml/forjar#288") },
     Leaf { path: &["output"], bucket: Bucket::Pending("paiml/forjar#288") },
     Leaf { path: &["parallel-apply"], bucket: Bucket::Pending("paiml/forjar#288") },

@@ -701,6 +701,20 @@ use and inode use, and whether `bash sh curl wget git python3 systemctl
 apt-get dnf yum tar sudo` are on the PATH. A value the host cannot report
 is left unset — a uid that does not parse is `?`, never `0`.
 
+### forjar observe
+
+```bash
+forjar observe --host host-a
+```
+
+Reads this machine once and prints one JSON line per value, with the fields
+`host`, `signal`, `entity`, `value_num`, `value_text`, `unit`, `ts`, `src` and
+`status`. The signals are `host.load1`, `host.load5`, `host.tasks`,
+`host.mem_avail`, `host.mem_total`, `host.swap_used`, `host.uptime`,
+`host.boot_id` and `host.cpus`. A value that cannot be read is printed with
+status `not_measured`, null values and the reason on stderr; it is never 0.
+Off Linux the `/proc` signals are `not_applicable`.
+
 ### forjar doctor --machine
 
 ```bash

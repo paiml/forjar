@@ -77,6 +77,7 @@ pub(crate) fn dispatch_misc_cmd(cmd: Commands, verbose: bool) -> Result<(), Stri
         | Commands::PolicyCoverage(..)
         | Commands::PolicyInstall(..)) => super::dispatch_misc_c::dispatch_misc_ops(cmd, verbose),
         Commands::Find(a) => super::find::cmd_find(&a),
+        Commands::Observe(a) => super::host_observe::cmd_observe(&a),
         Commands::Bootstrap(a) => bootstrap_cmd::cmd_bootstrap(
             &a.addr,
             &a.user,
