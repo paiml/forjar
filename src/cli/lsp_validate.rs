@@ -113,3 +113,42 @@ pub(super) fn make_diag(
         source: "forjar-lsp".to_string(),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unlocatable_message_falls_back_to_the_first_line() {
+        let d = located_diag(
+            "alpha: 1\nbeta: 2\n",
+            DiagnosticSeverity::Warning,
+            "missing 'zzz'",
+        );
+        assert_eq!((d.line, d.character), (0, 0));
+        assert_eq!((d.end_line, d.end_character), (0, 8));
+        assert_eq!(d.message, "missing 'zzz'");
+    }
+
+    #[test]
+    fn fallback_width_is_the_first_lines_length() {
+        let d = located_diag(
+            "  gamma: x\nbeta: 2\n",
+            DiagnosticSeverity::Error,
+            "nothing quoted",
+        );
+        assert_eq!((d.line, d.end_line), (0, 0));
+        assert_eq!((d.character, d.end_character), (0, 10));
+    }
+
+    #[test]
+    fn a_located_message_is_anchored_at_its_key() {
+        let d = located_diag(
+            "resources:\n  r2:\n    type: file\n",
+            DiagnosticSeverity::Error,
+            "resource 'r2' is bad",
+        );
+        assert_eq!((d.line, d.end_line), (1, 1));
+        assert_eq!((d.character, d.end_character), (2, 4));
+    }
+}
