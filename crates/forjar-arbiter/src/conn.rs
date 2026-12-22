@@ -19,7 +19,8 @@ enum Head {
 }
 
 /// Serves one connection: reads the head, routes it, writes one reply and drains the client.
-/// Every step shares `deadline`; a clock or body failure answers 500 with no body.
+/// The head has one `deadline`; the reply and its drain share a second one. A clock or body
+/// failure answers 500 with no body.
 pub fn handle(
     mut stream: TcpStream,
     deadline: Duration,
