@@ -255,3 +255,40 @@ policies:
     assert!(json.contains("6.1.2"));
     assert!(json.contains("\"passed\": false"));
 }
+
+/// Number of violations for one resource holding `packages` under one `limit` rule line.
+fn limit_violation_count(packages: &str, rule_line: &str) -> usize {
+    let yaml = format!(
+        r#"
+version: "1.0"
+name: test
+machines:
+  m1:
+    hostname: m1
+    addr: 1.2.3.4
+resources:
+  pkg:
+    type: package
+    machine: m1
+    provider: apt
+    packages: {packages}
+policies:
+  - type: limit
+    message: "package list bound"
+    field: packages
+    {rule_line}
+"#
+    );
+    let config = parse_config(&yaml).unwrap();
+    evaluate_policies(&config).len()
+}
+
+#[test]
+fn limit_max_count_is_inclusive_at_the_bound() {
+    // Exactly at the maximum passes; one item over fails.
+    assert_eq!(limit_violation_count("[a, b, c]", "max_count: 3"), 0);
+    assert_eq!(limit_violation_count("[a, b, c, d]", "max_count: 3"), 1);
+    // A second bound and input, so a hardcoded result cannot satisfy both.
+    assert_eq!(limit_violation_count("[a]", "max_count: 1"), 0);
+    assert_eq!(limit_violation_count("[a, b]", "max_count: 1"), 1);
+}
