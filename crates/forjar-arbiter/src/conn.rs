@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 const MAX_HEAD: usize = 8 * 1024;
 const DRAIN_MAX: usize = 1 << 20;
 const JSON: &str = "Content-Type: application/json\r\n";
-const TEXT: &str = "Content-Type: text/plain; charset=utf-8\r\n";
+pub(crate) const TEXT: &str = "Content-Type: text/plain; charset=utf-8\r\n";
 const ALLOW: &str = "Allow: GET\r\nContent-Type: text/plain; charset=utf-8\r\n";
 
 enum Head {
@@ -19,7 +19,8 @@ enum Head {
 }
 
 /// Serves one connection: reads the head, routes it, writes one reply and drains the client.
-/// Every step shares `deadline`; a clock or body failure answers 500 with no body.
+/// The head has one `deadline`; the reply and its drain share a second one. A clock or body
+/// failure answers 500 with no body.
 pub fn handle(
     mut stream: TcpStream,
     deadline: Duration,
@@ -81,7 +82,7 @@ fn read_head(stream: &mut TcpStream, deadline: Instant) -> Head {
 }
 
 /// The bytes of one reply, with the headers every reply carries.
-fn response(line: &str, extra: &str, body: &str) -> Vec<u8> {
+pub(crate) fn response(line: &str, extra: &str, body: &str) -> Vec<u8> {
     let head = format!(
         "HTTP/1.1 {line}\r\n{extra}Content-Length: {}\r\nConnection: close\r\n\
          Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n\r\n",
