@@ -68,3 +68,54 @@ impl ResourceLock {
         self.observed = Some(d);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::ResourceLock;
+    use crate::core::types::{ResourceStatus, ResourceType};
+    use std::collections::HashMap;
+
+    fn lock_with_details(details: HashMap<String, serde_yaml_ng::Value>) -> ResourceLock {
+        ResourceLock {
+            resource_type: ResourceType::Package,
+            status: ResourceStatus::Converged,
+            applied_at: None,
+            duration_seconds: None,
+            hash: "blake3:spec".to_string(),
+            observed: None,
+            details,
+        }
+    }
+
+    #[test]
+    fn detail_str_returns_the_string_under_its_own_key() {
+        let mut details = HashMap::new();
+        details.insert(
+            "alpha".to_string(),
+            serde_yaml_ng::Value::String("one".to_string()),
+        );
+        details.insert(
+            "beta".to_string(),
+            serde_yaml_ng::Value::String("two".to_string()),
+        );
+        let lock = lock_with_details(details);
+        assert_eq!(lock.detail_str("alpha"), Some("one"));
+        assert_eq!(lock.detail_str("beta"), Some("two"));
+    }
+
+    #[test]
+    fn detail_str_is_none_for_a_missing_key() {
+        let lock = lock_with_details(HashMap::new());
+        assert_eq!(lock.detail_str("alpha"), None);
+    }
+
+    #[test]
+    fn detail_str_is_none_for_a_non_string_value() {
+        let mut details = HashMap::new();
+        details.insert("flag".to_string(), serde_yaml_ng::Value::Bool(true));
+        details.insert("empty".to_string(), serde_yaml_ng::Value::Null);
+        let lock = lock_with_details(details);
+        assert_eq!(lock.detail_str("flag"), None);
+        assert_eq!(lock.detail_str("empty"), None);
+    }
+}
