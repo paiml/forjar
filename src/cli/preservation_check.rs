@@ -150,3 +150,71 @@ fn print_preservation_report(report: &PreservationReport) {
         }
     }
 }
+
+#[cfg(test)]
+mod has_package_conflict_tests {
+    use super::has_package_conflict;
+    use crate::core::types::{Resource, ResourceType};
+
+    fn pkg(names: &[&str]) -> Resource {
+        Resource {
+            resource_type: ResourceType::Package,
+            packages: names.iter().map(|s| s.to_string()).collect(),
+            ..Default::default()
+        }
+    }
+
+    fn file_with(names: &[&str]) -> Resource {
+        Resource {
+            resource_type: ResourceType::File,
+            packages: names.iter().map(|s| s.to_string()).collect(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn shared_package_between_two_package_resources_conflicts() {
+        assert!(has_package_conflict(
+            &pkg(&["curl", "wget"]),
+            &pkg(&["curl", "vim"])
+        ));
+        assert!(has_package_conflict(&pkg(&["git"]), &pkg(&["htop", "git"])));
+    }
+
+    #[test]
+    fn disjoint_package_lists_do_not_conflict() {
+        assert!(!has_package_conflict(
+            &pkg(&["curl", "wget"]),
+            &pkg(&["vim", "htop"])
+        ));
+        assert!(!has_package_conflict(&pkg(&["git"]), &pkg(&["htop"])));
+    }
+
+    #[test]
+    fn one_shared_package_out_of_many_conflicts_and_none_does_not() {
+        assert!(has_package_conflict(
+            &pkg(&["a", "b", "c", "d"]),
+            &pkg(&["d"])
+        ));
+        assert!(!has_package_conflict(
+            &pkg(&["a", "b", "c", "d"]),
+            &pkg(&["e"])
+        ));
+    }
+
+    #[test]
+    fn a_non_package_resource_never_conflicts_on_its_packages() {
+        assert!(!has_package_conflict(
+            &file_with(&["curl"]),
+            &pkg(&["curl"])
+        ));
+        assert!(!has_package_conflict(
+            &pkg(&["curl"]),
+            &file_with(&["curl"])
+        ));
+        assert!(!has_package_conflict(
+            &file_with(&["curl"]),
+            &file_with(&["curl"])
+        ));
+    }
+}
