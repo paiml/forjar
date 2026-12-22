@@ -7,36 +7,14 @@ metadata:
 equations:
   feed_shape:
     formula: |
-      parse(text) = Ok(feed) iff text is JSON of the Feed and Fact shapes,
-      no field missing or unknown, schema = "board/feed-v1", and no fact
-      holds {"measured": null}; otherwise Err(Shape) or Err(Schema)
+      parse(text) = Ok(feed) iff text is one JSON object of the Feed and Fact shapes:
+      no field missing, unknown or repeated, no array for an object, no fact name
+      repeated, schema = "board/feed-v1", no {"measured": null}; else Err(Shape) or Err(Schema)
     domain: "one UTF-8 JSON document"
     invariants:
       - "No field is defaulted, and an error never echoes the document's values"
-  age_rule:
-    formula: |
-      state(feed, fact, now) = NotMeasured if fact.value is not_measured
-      Fresh(a) iff a <= fact.max_age_s and now - feed.generated_at <= 45
-      otherwise Stale(a), a = now - fact.measured_at, None if unknown
-    domain: "a fact, its feed and the caller's clock (unix seconds)"
-    invariants:
-      - "Only a measured fact is fresh; a timestamp after now is stale with unknown age"
-    postconditions:
-      - '!matches!(ret, State::Fresh(_)) || (matches!(fact.value, Reading::Measured(_)) && now.checked_sub(fact.measured_at).is_some_and(|a| a <= fact.max_age_s) && now.checked_sub(feed.generated_at).is_some_and(|f| f <= FEED_STALE_S))'
 
 falsification_tests:
-  - id: FALSIFY-LIVE-BOARD-001
-    prediction: "a value exactly at its max age is fresh; one second more is stale"
-    test: crates/forjar-arbiter/tests/feed.rs::age_boundary_is_fresh_and_one_more_second_is_stale
-    if_fails: "a value is shown fresh past its limit"
-  - id: FALSIFY-LIVE-BOARD-002
-    prediction: "a feed older than 45 s makes every measured fact stale"
-    test: crates/forjar-arbiter/tests/feed.rs::feed_older_than_45s_stales_every_measured_fact
-    if_fails: "a stopped feed keeps showing its last values as healthy"
-  - id: FALSIFY-LIVE-BOARD-003
-    prediction: "a timestamp after now is stale with unknown age"
-    test: crates/forjar-arbiter/tests/feed.rs::future_timestamps_are_stale_with_unknown_age
-    if_fails: "a skewed future time shows as fresh, or as age 0"
   - id: FALSIFY-LIVE-BOARD-005
     prediction: "a document holding a measured null is refused"
     test: crates/forjar-arbiter/tests/feed.rs::measured_null_is_refused_as_shape
@@ -45,9 +23,17 @@ falsification_tests:
     prediction: "unknown, missing or wrong-schema fields are refused; errors never echo the document"
     test: crates/forjar-arbiter/tests/feed.rs::unknown_and_missing_fields_are_refused_and_never_echoed
     if_fails: "a defaulted field, a foreign schema or an echoed value is accepted"
+  - id: FALSIFY-LIVE-BOARD-007
+    prediction: "a fact name given twice is refused, whatever the order of its values"
+    test: crates/forjar-arbiter/tests/feed.rs::duplicate_fact_name_is_refused_whatever_the_order
+    if_fails: "the last of two values for one name is shown as the board's value"
+  - id: FALSIFY-LIVE-BOARD-008
+    prediction: "an array in place of the feed or a fact is refused"
+    test: crates/forjar-arbiter/tests/feed.rs::array_in_place_of_object_is_refused_at_feed_and_fact_level
+    if_fails: "a positional array is read as a feed or a fact"
 
 qa_gate:
   id: F-LIVE-BOARD-001
-  name: Live board feed v1, feed shape and age rule
-  checks: [feed_shape, age_rule]
-  pass_criteria: "FALSIFY-LIVE-BOARD-001 to 006 pass; a renamed equation is a compile error."
+  name: Live board feed v1, strict document shape
+  checks: [feed_shape]
+  pass_criteria: "FALSIFY-LIVE-BOARD-005 to 008 pass; a renamed equation is a compile error."

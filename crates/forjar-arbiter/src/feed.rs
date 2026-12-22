@@ -1,16 +1,17 @@
-//! The `board/feed-v1` document: measured values with their age, for a read-only fleet board.
+//! The `board/feed-v1` document: strict parsing for a read-only fleet board.
 //!
-//! Pure data and rules. No I/O and no clock: every caller passes `now`.
+//! Pure data and rules. No I/O and no clock.
 //! Bound to `contracts/live-board-v1.yaml`.
 
 use provable_contracts_macros::contract;
+use serde::de::{self, value::MapAccessDeserializer, Deserializer, MapAccess, Visitor};
 use serde::Deserialize;
 use std::collections::BTreeMap;
+use std::fmt;
+use std::marker::PhantomData;
 
 /// The only schema a feed may carry.
 pub const SCHEMA: &str = "board/feed-v1";
-/// A feed older than this many seconds makes every measured fact stale.
-pub const FEED_STALE_S: u64 = 45;
 
 /// One value: measured JSON, or not measured.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -44,38 +45,16 @@ pub struct Feed {
     pub schema: String,
     /// When the feed was written (unix seconds).
     pub generated_at: u64,
-    /// Facts by name.
+    /// Facts by name; a name given twice is refused.
+    #[serde(deserialize_with = "unique_facts")]
     pub facts: BTreeMap<String, Fact>,
-}
-
-/// The state of one fact at a given `now`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum State {
-    /// Measured and within its limit; the value's age in seconds.
-    Fresh(u64),
-    /// Stale; the age in seconds, or `None` when a timestamp is after `now`.
-    Stale(Option<u64>),
-    /// The source was not measured.
-    NotMeasured,
-}
-
-/// The age rule: fresh only if measured, within its limit and the feed is within 45 s.
-#[contract("live-board-v1", equation = "age_rule")]
-pub fn state(feed: &Feed, fact: &Fact, now: u64) -> State {
-    let measured = matches!(fact.value, Reading::Measured(_));
-    let feed_age = now.checked_sub(feed.generated_at);
-    let age = feed_age.and(now.checked_sub(fact.measured_at));
-    match (measured, age, feed_age) {
-        (false, _, _) => State::NotMeasured,
-        (true, Some(a), Some(f)) if f <= FEED_STALE_S && a <= fact.max_age_s => State::Fresh(a),
-        (true, age, _) => State::Stale(age),
-    }
 }
 
 /// Why a document was refused. Never carries the document's own text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FeedError {
-    /// Not JSON, a field is missing, unknown or mistyped, or a fact holds a measured null.
+    /// Not a JSON object, a field missing, unknown, repeated or mistyped, a fact name
+    /// repeated, or a fact holding a measured null.
     Shape,
     /// The schema is not `board/feed-v1`.
     Schema,
@@ -84,7 +63,9 @@ pub enum FeedError {
 /// Parses and checks one feed document; the error never echoes serde's message.
 #[contract("live-board-v1", equation = "feed_shape")]
 pub fn parse(text: &str) -> Result<Feed, FeedError> {
-    let feed: Feed = serde_json::from_str(text).map_err(|_| FeedError::Shape)?;
+    let feed = serde_json::from_str::<Object<Feed>>(text)
+        .map_err(|_| FeedError::Shape)?
+        .0;
     if feed.schema != SCHEMA {
         return Err(FeedError::Schema);
     }
@@ -93,4 +74,44 @@ pub fn parse(text: &str) -> Result<Feed, FeedError> {
         return Err(FeedError::Shape);
     }
     Ok(feed)
+}
+
+/// A JSON object and nothing else: an array in its place is refused.
+struct Object<T>(T);
+
+impl<'de, T: Deserialize<'de>> Deserialize<'de> for Object<T> {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct Obj<T>(PhantomData<T>);
+        impl<'de, T: Deserialize<'de>> Visitor<'de> for Obj<T> {
+            type Value = Object<T>;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("a JSON object")
+            }
+            fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Object<T>, A::Error> {
+                T::deserialize(MapAccessDeserializer::new(map)).map(Object)
+            }
+        }
+        d.deserialize_map(Obj(PhantomData))
+    }
+}
+
+/// The facts object, refusing a name that appears twice in any order.
+fn unique_facts<'de, D: Deserializer<'de>>(d: D) -> Result<BTreeMap<String, Fact>, D::Error> {
+    struct Facts;
+    impl<'de> Visitor<'de> for Facts {
+        type Value = BTreeMap<String, Fact>;
+        fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.write_str("a JSON object of facts")
+        }
+        fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+            let mut out = BTreeMap::new();
+            while let Some((name, fact)) = map.next_entry::<String, Object<Fact>>()? {
+                if out.insert(name, fact.0).is_some() {
+                    return Err(de::Error::custom("fact name repeated"));
+                }
+            }
+            Ok(out)
+        }
+    }
+    d.deserialize_map(Facts)
 }
