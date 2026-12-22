@@ -179,7 +179,7 @@ pub enum Commands {
     Exec(ExecArgs),
     /// #446: Report what is true about a machine (disk, inodes, PATH, tools)
     Facts(FactsArgs),
-    /// Scan one filesystem for file names that contain every given word
+    /// Scan one filesystem for files that match every given term
     Find(FindArgs),
     /// Read this machine once and print one JSON line per value
     Observe(ObserveArgs),

@@ -78,7 +78,7 @@ fn find_refuses_an_empty_word_instead_of_widening_the_search() {
     for empty in ["", " \t"] {
         let o = find_in(dir.path(), &[empty, "notes"]);
         assert!(!o.status.success(), "{empty:?} must be refused");
-        assert!(stderr(&o).contains("a word is empty"), "{}", stderr(&o));
+        assert!(stderr(&o).contains("a term is empty"), "{}", stderr(&o));
         assert_eq!(stdout(&o), "");
     }
 }
@@ -135,4 +135,18 @@ fn find_ends_quietly_when_the_reader_closes_the_pipe() {
     let o = child.wait_with_output().expect("wait for forjar find");
     assert!(o.status.success(), "{}", stderr(&o));
     assert!(!stderr(&o).contains("write stdout"), "{}", stderr(&o));
+}
+
+#[test]
+fn find_by_kind_as_json_prints_one_object_per_match() {
+    let dir = tempfile::tempdir().unwrap();
+    touch(dir.path(), "notes/notes.txt", b"hello");
+    let o = find_in(dir.path(), &["kind:file", "name:notes", "--json"]);
+    assert!(o.status.success(), "{}", stderr(&o));
+    let out = stdout(&o);
+    assert_eq!(out.lines().count(), 1, "{out}");
+    let row: serde_json::Value = serde_json::from_str(out.trim()).expect("a JSON object");
+    assert!(row["path"].as_str().unwrap().ends_with("notes/notes.txt"));
+    assert_eq!(row["kind"], "file", "{row}");
+    assert!(row["mtime"].as_i64().is_some_and(|t| t > 0), "{row}");
 }

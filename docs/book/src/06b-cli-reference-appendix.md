@@ -39,13 +39,15 @@ which is what keeps a repeated `forjar apply` idempotent.
 ### forjar find
 
 ```bash
-forjar find notes 2026 --root /srv
+forjar find kind:file notes 2026 --root /srv --json
 ```
 
-Scans one filesystem, live, and prints the kind and path of each entry whose file name
-contains every word, in any letter case. Words are split at white space, also inside
-quotes. An empty word, or one with `:`, `<` or `>`, is refused. A store is a build or
-package folder such as `target`; it is reported once and its contents are not listed.
+Scans one filesystem, live, and prints the kind and path of each entry that matches every
+term. `kind:` takes file, dir, symlink or store, and `name:` or a bare word matches part of
+the file name in any letter case. Terms are split at white space, also inside quotes. An
+empty or unknown term is refused. `--json` prints one object per line with `path`,
+`path_lossy` (true when the path is not valid UTF-8), `kind`, `mtime` and `uid`. A store is a
+build or package folder such as `target`; it is reported once and its contents are not listed.
 On Linux, a mount that shows only part of a filesystem (a bind mount, or a btrfs subvolume)
 is skipped unless `--root` names it or a folder below it. Entries that look secret by name
 are left out, also when a mount shows them under another name. Folders this user cannot

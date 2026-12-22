@@ -1,16 +1,19 @@
-//! `forjar find`: a live scan of one filesystem for file names that contain every given word.
+//! `forjar find`: a live scan of one filesystem for files that match every given term.
 
 use super::commands::FindArgs;
 use crate::core::find_exclude::is_excluded_secret_path;
-use crate::core::find_walker::{
-    decode_mount_path, parse_bind_mirrors, walk_root, EntryKind, WalkEntry,
-};
+use crate::core::find_query::{kind_name, Query};
+use crate::core::find_walker::{decode_mount_path, parse_bind_mirrors, walk_root, WalkEntry};
 use std::collections::HashSet;
 use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 
 pub(crate) fn cmd_find(args: &FindArgs) -> Result<(), String> {
-    let words = parse_words(&args.words)?;
+    // An unset shell variable must not widen the search.
+    if args.terms.iter().any(|t| t.trim().is_empty()) {
+        return Err("find: a term is empty".into());
+    }
+    let query = Query::parse(&args.terms.join(" ")).map_err(|e| format!("find: {e}"))?;
     let shown = args.root.display();
     let root = std::fs::canonicalize(&args.root)
         .map_err(|e| format!("find: cannot read root {shown}: {e}"))?;
@@ -22,19 +25,26 @@ pub(crate) fn cmd_find(args: &FindArgs) -> Result<(), String> {
         return Err(format!("find: {shown} is excluded: it is a secret path"));
     }
     let entries = walk_root(&root, &mirrors_below(&root, &table)).map_err(|e| e.to_string())?;
-    print_matches(&mut std::io::stdout().lock(), &entries, &words, &names)
+    print_matches(
+        &mut std::io::stdout().lock(),
+        &entries,
+        &query,
+        &names,
+        args.json,
+    )
 }
 
-/// Prints each entry whose name has every word, unless one of its names is secret.
+/// Prints each entry that matches the query, unless one of its names is secret.
 fn print_matches(
     out: &mut impl Write,
     entries: &[WalkEntry],
-    words: &[String],
+    query: &Query,
     names: &Names,
+    json: bool,
 ) -> Result<(), String> {
-    let listed = |e: &&WalkEntry| name_has_all(&e.path, words) && !names.is_secret(&e.path);
+    let listed = |e: &&WalkEntry| query.matches(e) && !names.is_secret(&e.path);
     for e in entries.iter().filter(listed) {
-        match writeln!(out, "{:<7} {}", kind_name(e.kind), one_line(&e.path)) {
+        match writeln!(out, "{}", row(e, json)) {
             Ok(()) => {}
             // A reader that stopped early (`| head`) is a normal end, not an error.
             Err(e) if e.kind() == ErrorKind::BrokenPipe => return Ok(()),
@@ -42,31 +52,6 @@ fn print_matches(
         }
     }
     Ok(())
-}
-
-/// Splits the arguments at white space into lower-case words.
-fn parse_words(args: &[String]) -> Result<Vec<String>, String> {
-    // An unset shell variable must not widen the search.
-    if args.iter().any(|a| a.trim().is_empty()) {
-        return Err("find: a word is empty".into());
-    }
-    let words = || args.iter().flat_map(|a| a.split_whitespace());
-    // Reserved for terms such as `size>1G`, so that one is never taken for a file name.
-    match words().find(|w| w.contains([':', '<', '>'])) {
-        Some(w) => Err(format!(
-            "find: `{w}` is not a plain word (`:`, `<` and `>` are reserved)"
-        )),
-        None => Ok(words().map(str::to_lowercase).collect()),
-    }
-}
-
-fn name_has_all(path: &Path, words: &[String]) -> bool {
-    let name = path
-        .file_name()
-        .unwrap_or_default()
-        .to_string_lossy()
-        .to_lowercase();
-    words.iter().all(|w| name.contains(w.as_str()))
 }
 
 /// The id of the mount that shows `root`, and the mount table. The kernel is asked for the id,
@@ -143,19 +128,23 @@ fn mirrors_below(root: &Path, mountinfo: &str) -> HashSet<PathBuf> {
     mirrors
 }
 
-fn kind_name(kind: EntryKind) -> &'static str {
-    match kind {
-        EntryKind::File => "file",
-        EntryKind::Dir => "dir",
-        EntryKind::Symlink => "symlink",
-        EntryKind::OpaqueStore => "store",
-        EntryKind::Other => "other",
-    }
-}
-
 /// Unicode marks that change the direction of the text around them, or end a line.
 fn reorders_text(c: char) -> bool {
     matches!(c, '\u{61C}' | '\u{200E}' | '\u{200F}' | '\u{2028}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
+}
+
+/// One match as text, or as a JSON object. `path_lossy` says that the path is not valid UTF-8,
+/// so the text in `path` does not name the file.
+fn row(e: &WalkEntry, json: bool) -> String {
+    let kind = kind_name(e.kind);
+    if !json {
+        return format!("{kind:<7} {}", one_line(&e.path));
+    }
+    serde_json::json!({
+        "path": e.path.to_string_lossy(), "path_lossy": e.path.to_str().is_none(),
+        "kind": kind, "mtime": e.mtime, "uid": e.uid,
+    })
+    .to_string()
 }
 
 /// The path with control characters and marks that reorder text escaped, so a file name
