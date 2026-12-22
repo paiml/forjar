@@ -387,6 +387,50 @@ mod tests {
     }
 
     #[test]
+    fn purification_overhead_ratio_divides_purify_by_validate() {
+        let slower = PurificationBenchmark {
+            resource_type: "file".into(),
+            validate_us: 20.0,
+            purify_us: 50.0,
+            sample_count: 1,
+        };
+        assert!((slower.overhead_ratio() - 2.5).abs() < 1e-9);
+        let faster = PurificationBenchmark {
+            resource_type: "file".into(),
+            validate_us: 50.0,
+            purify_us: 20.0,
+            sample_count: 1,
+        };
+        assert!((faster.overhead_ratio() - 0.4).abs() < 1e-9);
+    }
+
+    #[test]
+    fn purification_overhead_ratio_is_zero_only_for_zero_validate_time() {
+        let zero_validate = PurificationBenchmark {
+            resource_type: "file".into(),
+            validate_us: 0.0,
+            purify_us: 75.0,
+            sample_count: 1,
+        };
+        assert!(zero_validate.overhead_ratio().abs() < 1e-9);
+        let zero_purify = PurificationBenchmark {
+            resource_type: "file".into(),
+            validate_us: 0.0,
+            purify_us: 0.0,
+            sample_count: 1,
+        };
+        assert!(zero_purify.overhead_ratio().abs() < 1e-9);
+        // One step above zero: the ratio is computed, not guarded to 0.0.
+        let smallest_positive = PurificationBenchmark {
+            resource_type: "file".into(),
+            validate_us: f64::MIN_POSITIVE,
+            purify_us: 1.0,
+            sample_count: 1,
+        };
+        assert!(smallest_positive.overhead_ratio() > 1e300);
+    }
+
+    #[test]
     fn model_integrity_check_valid() {
         let c = ModelIntegrityCheck::check("llama3", "abc", "abc", 1024 * 1024);
         assert!(c.valid);
