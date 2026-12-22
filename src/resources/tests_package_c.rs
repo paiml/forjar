@@ -201,8 +201,8 @@ fn test_fj51_cargo_multi_package_separate_cache_keys() {
 // GH-90 regression: `dpkg -l <pkg>` exits 0 even when the package is known
 // but not installed (rc/un states), so apt scripts must never trust the
 // dpkg exit code — every install-state probe must pipe through
-// `grep -q '^ii '` to require the installed state.
-const GH90_II_GUARD: &str = "| grep -q '^ii '";
+// `grep '^ii '` to require the installed state.
+const GH90_II_GUARD: &str = "| grep '^ii ' >/dev/null";
 
 /// check_script probes install state via grep '^ii ', not dpkg exit code.
 #[test]
@@ -247,7 +247,7 @@ fn gh90_apt_absent_guard_greps_ii() {
     r.state = Some("absent".to_string());
     let script = apply_script(&r);
     assert!(
-        script.contains("| grep -q '^ii ' && NEED_REMOVE=1"),
+        script.contains("| grep '^ii ' >/dev/null && NEED_REMOVE=1"),
         "absent guard must grep '^ii ': {script}"
     );
 }

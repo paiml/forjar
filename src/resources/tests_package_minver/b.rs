@@ -226,8 +226,8 @@ fn mutant_pin_query_without_guard_is_detected() {
 
 #[test]
 fn mutant_postcondition_without_named_diagnostic_is_detected() {
-    let from = "if ! dpkg -l \"$pkg\" 2>/dev/null | grep -q '^ii '; then echo \"forjar: $pkg is not installed\" >&2; exit 1; fi";
-    let to = "dpkg -l \"$pkg\" 2>/dev/null | grep -q '^ii '";
+    let from = "if ! dpkg -l \"$pkg\" 2>/dev/null | grep '^ii ' >/dev/null; then echo \"forjar: $pkg is not installed\" >&2; exit 1; fi";
+    let to = "dpkg -l \"$pkg\" 2>/dev/null | grep '^ii ' >/dev/null";
     for (name, script) in [
         ("m-post-present", min_script()),
         ("m-post-latest", latest_script()),
@@ -318,4 +318,31 @@ fn the_generated_apt_scripts_survive_the_bashrs_gate() {
         crate::core::purifier::validate_script(&script)
             .unwrap_or_else(|e| panic!("bashrs refused a generated apt script: {e}\n{script}"));
     }
+}
+
+/// `dpkg -l` that is still printing its second architecture after the first one matched. A
+/// `grep -q` has left by then, and under pipefail the package would count as absent.
+#[test]
+fn a_slow_second_architecture_does_not_make_the_package_absent() {
+    let two = format!("{}{}", row(PIN), row(PIN));
+    let slow = [("SLOW", "0.2")];
+    let r = run_env("slow-min", &min_script(), &two, &two, false, &slow);
+    assert!(r.out.status.success(), "{}", stderr(&r));
+    assert!(installed_nothing(&r), "no install: {:?}", r.log);
+
+    let r = run_env("slow-latest", &latest_script(), &two, &two, false, &slow);
+    assert!(r.out.status.success(), "{}", stderr(&r));
+
+    let mut absent = make_apt_resource(&["tmux"]);
+    absent.state = Some("absent".to_string());
+    let r = run_env(
+        "slow-absent",
+        &apply_script(&absent),
+        &two,
+        &two,
+        false,
+        &slow,
+    );
+    assert!(r.out.status.success(), "{}", stderr(&r));
+    assert!(r.log.contains("remove"), "it must be removed: {:?}", r.log);
 }
