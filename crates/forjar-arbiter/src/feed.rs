@@ -5,7 +5,7 @@
 
 use provable_contracts_macros::contract;
 use serde::de::{self, value::MapAccessDeserializer, Deserializer, MapAccess, Visitor};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::fmt;
@@ -17,7 +17,7 @@ pub const SCHEMA: &str = "board/feed-v1";
 pub const DEMO: &str = include_str!("../demo/feed.json");
 
 /// One value: measured JSON, or not measured.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Reading {
     /// A value read from its source.
@@ -36,7 +36,7 @@ pub fn reading_of(value: Option<Value>) -> Reading {
 }
 
 /// One named value with its own timestamp and freshness limit.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Fact {
     /// The value, or not measured.
@@ -50,7 +50,7 @@ pub struct Fact {
 }
 
 /// A whole board document.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Feed {
     /// Must equal [`SCHEMA`].
@@ -100,6 +100,33 @@ pub fn parse(text: &str) -> Result<Feed, FeedError> {
 /// The bundled demo feed, parsed.
 pub fn demo_feed() -> Result<Feed, FeedError> {
     parse(DEMO)
+}
+
+/// A feed older than this, measured from its own `generated_at`, stales every measured fact.
+pub const FEED_STALE_S: u64 = 45;
+
+/// What the board shows for one fact at a given clock.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum State {
+    /// Measured and within its limit; the value's age in seconds.
+    Fresh(u64),
+    /// Stale; the age in seconds, or `None` when a timestamp is after `now`.
+    Stale(Option<u64>),
+    /// The source was not measured.
+    NotMeasured,
+}
+
+/// The state of one fact at `now` (unix seconds).
+#[contract("live-board-v1", equation = "age_rule")]
+pub fn state(feed: &Feed, fact: &Fact, now: u64) -> State {
+    let measured = matches!(fact.value, Reading::Measured(_));
+    let feed_age = now.checked_sub(feed.generated_at);
+    let age = feed_age.and(now.checked_sub(fact.measured_at));
+    match (measured, age, feed_age) {
+        (false, _, _) => State::NotMeasured,
+        (true, Some(a), Some(f)) if f <= FEED_STALE_S && a <= fact.max_age_s => State::Fresh(a),
+        (true, age, _) => State::Stale(age),
+    }
 }
 
 /// A JSON object and nothing else: an array in its place is refused.
