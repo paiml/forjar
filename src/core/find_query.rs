@@ -1,5 +1,6 @@
 //! Query grammar for `forjar find`: whitespace-separated terms that must all hold.
 
+use crate::core::error::ForjarError;
 use crate::core::find_walker::{EntryKind, WalkEntry};
 
 /// One parsed term of a query.
@@ -18,13 +19,15 @@ pub struct Query {
 
 impl Query {
     /// Parses a whitespace-separated query. A term that is not understood is an error.
-    pub fn parse(text: &str) -> Result<Query, String> {
+    pub fn parse(text: &str) -> Result<Query, ForjarError> {
         let terms: Vec<Term> = text
             .split_whitespace()
             .map(parse_term)
             .collect::<Result<_, _>>()?;
         if terms.is_empty() {
-            return Err("empty query: give a term such as kind:file or name:notes".into());
+            return Err(ForjarError::other(
+                "empty query: give a term such as kind:file or name:notes",
+            ));
         }
         Ok(Query { terms })
     }
@@ -52,7 +55,7 @@ pub fn kind_name(kind: EntryKind) -> &'static str {
     }
 }
 
-fn parse_term(tok: &str) -> Result<Term, String> {
+fn parse_term(tok: &str) -> Result<Term, ForjarError> {
     match tok.split_once([':', '<', '>']) {
         None => Ok(Term::Name(tok.to_lowercase())),
         Some(("name", val)) if tok.starts_with("name:") && !val.is_empty() => {
@@ -63,13 +66,13 @@ fn parse_term(tok: &str) -> Result<Term, String> {
             "dir" => Ok(Term::Kind(EntryKind::Dir)),
             "symlink" => Ok(Term::Kind(EntryKind::Symlink)),
             "store" => Ok(Term::Kind(EntryKind::OpaqueStore)),
-            _ => Err(format!(
+            _ => Err(ForjarError::other(format!(
                 "kind must be file, dir, symlink or store, not `{val}`"
-            )),
+            ))),
         },
-        Some(_) => Err(format!(
+        Some(_) => Err(ForjarError::other(format!(
             "unknown term `{tok}`: use kind:KIND, name:TEXT or a bare word"
-        )),
+        ))),
     }
 }
 
