@@ -8,6 +8,8 @@ use crate::core::{state, types};
 // ── Helpers ─────────────────────────────────────────────────────────────────
 
 // RFC-3339 parser: the one copy lives in `status_fleet_insight`.
+use super::status_fleet_insight::age_secs;
+#[cfg(test)]
 pub(super) use super::status_fleet_insight::parse_rfc3339_to_epoch;
 
 /// Return current Unix epoch in seconds.
@@ -56,19 +58,16 @@ pub(crate) fn cmd_status_fleet_apply_cadence(
 ) -> Result<(), String> {
     let machines = filtered_machines(state_dir, machine);
     let now = now_epoch();
-    let mut rows: Vec<(String, String, f64)> = Vec::new();
+    let mut rows: Vec<(String, String, Option<u64>)> = Vec::new();
     for m in &machines {
         if let Ok(Some(lock)) = state::load_lock(state_dir, m) {
-            let age_hours = match parse_rfc3339_to_epoch(&lock.generated_at) {
-                Some(epoch) if now >= epoch => (now - epoch) as f64 / 3600.0,
-                _ => 0.0,
-            };
+            let age_hours = age_secs(&lock.generated_at, now).map(|secs| secs / 3600);
             rows.push((m.clone(), lock.generated_at.clone(), age_hours));
         }
     }
     if json {
         let entries: Vec<serde_json::Value> = rows.iter().map(|(m, ts, age)| {
-            serde_json::json!({"machine": m, "last_apply": ts, "age_hours": (*age as u64)})
+            serde_json::json!({"machine": m, "last_apply": ts, "age_hours": age})
         }).collect();
         println!(
             "{}",
@@ -83,7 +82,10 @@ pub(crate) fn cmd_status_fleet_apply_cadence(
             println!("  No machine state found.");
         }
         for (m, _ts, age) in &rows {
-            println!("  {}: last apply {}h ago", m, *age as u64);
+            match age {
+                Some(hours) => println!("  {m}: last apply {hours}h ago"),
+                None => println!("  {m}: last apply unknown"),
+            }
         }
     }
     Ok(())

@@ -64,6 +64,12 @@ pub(super) fn now_epoch() -> u64 {
         .unwrap_or(0)
 }
 
+/// Seconds from `timestamp` to `now`: 0 for a time in the future, `None` when
+/// the timestamp cannot be read, so a bad date is never shown as a fresh one.
+pub(super) fn age_secs(timestamp: &str, now: u64) -> Option<u64> {
+    parse_rfc3339_to_epoch(timestamp).map(|epoch| now.saturating_sub(epoch))
+}
+
 /// Filter machines by optional name.
 pub(super) fn filtered_machines(state_dir: &Path, machine: Option<&str>) -> Vec<String> {
     let all = discover_machines(state_dir);
@@ -95,18 +101,16 @@ const STALENESS_THRESHOLD_SECS: u64 = 7 * 24 * 3600;
 
 // ── FJ-1069: Fleet Resource Staleness Report ────────────────────────────────
 
-/// Compute staleness for a single machine lock file.
+/// Compute staleness for a single machine lock file. An unknown age counts as stale.
 pub(super) fn staleness_row(
     state_dir: &Path,
     m: &str,
     now: u64,
-) -> Option<(String, String, u64, bool)> {
+) -> Option<(String, String, Option<u64>, bool)> {
     let lock = state::load_lock(state_dir, m).ok()??;
-    let age_secs = parse_rfc3339_to_epoch(&lock.generated_at)
-        .filter(|&epoch| now >= epoch)
-        .map_or(0, |epoch| now - epoch);
-    let stale = age_secs >= STALENESS_THRESHOLD_SECS;
-    Some((m.to_string(), lock.generated_at.clone(), age_secs, stale))
+    let age = age_secs(&lock.generated_at, now);
+    let stale = age.is_none_or(|secs| secs >= STALENESS_THRESHOLD_SECS);
+    Some((m.to_string(), lock.generated_at.clone(), age, stale))
 }
 
 /// FJ-1069: `status --fleet-resource-staleness-report`
@@ -123,7 +127,7 @@ pub(crate) fn cmd_status_fleet_resource_staleness_report(
         .collect();
     if json {
         let entries: Vec<serde_json::Value> = rows.iter().map(|(m, ts, age, stale)| {
-            serde_json::json!({"machine": m, "generated_at": ts, "age_days": *age / 86_400, "stale": *stale})
+            serde_json::json!({"machine": m, "generated_at": ts, "age_days": age.map(|secs| secs / 86_400), "stale": *stale})
         }).collect();
         println!(
             "{}",
@@ -137,7 +141,10 @@ pub(crate) fn cmd_status_fleet_resource_staleness_report(
         }
         for (m, _ts, age, stale) in &rows {
             let label = if *stale { " [STALE]" } else { "" };
-            println!("  {}: {}d old{}", m, *age / 86_400, label);
+            match age {
+                Some(secs) => println!("  {m}: {}d old{label}", secs / 86_400),
+                None => println!("  {m}: age unknown{label}"),
+            }
         }
     }
     Ok(())
@@ -259,7 +266,7 @@ pub(crate) fn cmd_status_fleet_machine_health_score(
 
 #[cfg(test)]
 mod tests {
-    use super::parse_rfc3339_to_epoch;
+    use super::{age_secs, parse_rfc3339_to_epoch, staleness_row};
 
     #[test]
     fn rfc3339_epoch_origin_is_zero() {
@@ -388,6 +395,42 @@ mod tests {
         assert_eq!(parse_rfc3339_to_epoch("2026-05-15T00:60:00Z"), None);
         assert_eq!(parse_rfc3339_to_epoch("2026-05-15T00:00:61Z"), None);
         assert!(parse_rfc3339_to_epoch("2026-05-15T23:59:60Z").is_some());
+    }
+
+    #[test]
+    fn age_is_unknown_for_an_unreadable_date_and_zero_for_a_future_one() {
+        assert_eq!(age_secs("2020-02-30T00:00:00Z", 1_800_000_000), None);
+        assert_eq!(age_secs("not a date", 1_800_000_000), None);
+        assert_eq!(age_secs("1970-01-02T00:00:00Z", 86_460), Some(60));
+        assert_eq!(age_secs("1970-01-02T00:00:00Z", 60), Some(0));
+    }
+
+    #[test]
+    fn a_lock_with_an_impossible_date_is_stale_with_no_age() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut lock = crate::core::state::new_lock("web", "web");
+        lock.generated_at = "2020-02-30T00:00:00Z".to_string();
+        crate::core::state::save_lock(dir.path(), &lock).unwrap();
+        let row = staleness_row(dir.path(), "web", 1_800_000_000).unwrap();
+        assert_eq!((row.2, row.3), (None, true));
+
+        lock.generated_at = "2027-01-15T07:00:00Z".to_string();
+        crate::core::state::save_lock(dir.path(), &lock).unwrap();
+        let row = staleness_row(dir.path(), "web", 1_800_000_000).unwrap();
+        assert_eq!((row.2, row.3), (Some(3600), false));
+    }
+
+    #[test]
+    fn the_freshness_score_refuses_an_impossible_month() {
+        let bad = "2026-13-01T00:00:00Z";
+        assert_eq!(
+            crate::cli::status_security::parse_rfc3339_to_epoch(bad),
+            None
+        );
+        assert_eq!(
+            crate::cli::status_security::freshness_score(bad, 1_800_000_000),
+            0
+        );
     }
 
     #[test]

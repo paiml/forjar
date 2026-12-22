@@ -8,6 +8,8 @@ use crate::core::{state, types};
 // ── Helpers ─────────────────────────────────────────────────────────────────
 
 // RFC-3339 parser: the one copy lives in `status_fleet_insight`.
+use super::status_fleet_insight::age_secs;
+#[cfg(test)]
 pub(super) use super::status_fleet_insight::parse_rfc3339_to_epoch;
 
 /// Return current Unix epoch in seconds.
@@ -156,13 +158,11 @@ pub(crate) fn cmd_status_fleet_resource_apply_lag(
 ) -> Result<(), String> {
     let machines = filtered_machines(state_dir, machine);
     let now = now_epoch();
-    let mut rows: Vec<(String, String, u64)> = Vec::new();
+    let mut rows: Vec<(String, String, Option<u64>)> = Vec::new();
     for m in &machines {
         if let Ok(Some(lock)) = state::load_lock(state_dir, m) {
-            let age_secs = parse_rfc3339_to_epoch(&lock.generated_at)
-                .filter(|&epoch| now >= epoch)
-                .map_or(0, |epoch| now - epoch);
-            rows.push((m.clone(), lock.generated_at.clone(), age_secs));
+            let age = age_secs(&lock.generated_at, now);
+            rows.push((m.clone(), lock.generated_at.clone(), age));
         }
     }
     if json {
@@ -173,7 +173,7 @@ pub(crate) fn cmd_status_fleet_resource_apply_lag(
                     "machine": m,
                     "last_apply": ts,
                     "age_seconds": age,
-                    "age_days": *age / 86_400,
+                    "age_days": age.map(|secs| secs / 86_400),
                 })
             })
             .collect();
@@ -188,8 +188,12 @@ pub(crate) fn cmd_status_fleet_resource_apply_lag(
             println!("  No machine state found.");
         }
         for (m, _ts, age) in &rows {
-            let days = *age / 86_400;
-            let hours = (*age % 86_400) / 3600;
+            let Some(secs) = age else {
+                println!("  {m}: last apply unknown");
+                continue;
+            };
+            let days = secs / 86_400;
+            let hours = (secs % 86_400) / 3600;
             println!("  {m}: {days}d {hours}h ago");
         }
     }
