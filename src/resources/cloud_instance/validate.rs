@@ -156,3 +156,49 @@ pub(super) fn gates_of(r: &Resource) -> Result<(String, String, String), Vec<&'s
         .collect()),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::is_tag;
+
+    #[test]
+    fn key_length_accepts_128_characters_and_refuses_129() {
+        assert!(is_tag(&format!("{}=v", "k".repeat(127))));
+        assert!(is_tag(&format!("{}=v", "k".repeat(128))));
+        assert!(!is_tag(&format!("{}=v", "k".repeat(129))));
+    }
+
+    #[test]
+    fn value_length_accepts_128_characters_and_refuses_129() {
+        assert!(is_tag(&format!("k={}", "v".repeat(127))));
+        assert!(is_tag(&format!("k={}", "v".repeat(128))));
+        assert!(!is_tag(&format!("k={}", "v".repeat(129))));
+    }
+
+    #[test]
+    fn a_tag_needs_a_separator_and_a_non_empty_key_and_value() {
+        assert!(!is_tag("no-separator"));
+        assert!(!is_tag("=value"));
+        assert!(!is_tag("key="));
+        assert!(!is_tag(""));
+    }
+
+    #[test]
+    fn a_bad_key_is_refused_even_with_a_good_value() {
+        assert!(!is_tag("bad key=ok"));
+        assert!(is_tag("good.key=ok"));
+    }
+
+    #[test]
+    fn a_bad_value_is_refused_even_with_a_good_key() {
+        assert!(!is_tag("ok=a b"));
+        assert!(!is_tag("ok=a=b"));
+        assert!(is_tag("ok=a/b:c-d_e.f"));
+    }
+
+    #[test]
+    fn two_different_valid_tags_are_both_accepted() {
+        assert!(is_tag("team=platform"));
+        assert!(is_tag("env-prod=us:1.2"));
+    }
+}
