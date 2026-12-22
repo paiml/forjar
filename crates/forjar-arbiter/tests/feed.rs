@@ -190,6 +190,10 @@ fn token_cases() -> Vec<String> {
         concat!("github", "_pat_", "abcdefghijklmnop"),
         concat!("xox", "b-", "abcdefghijklmnop"),
         concat!("sk", "-ant-api03-", "abcdefghijklmnop"),
+        concat!("gh", "u_", "abcdefghijklmnop"),
+        concat!("gh", "r_", "abcdefghijklmnop"),
+        concat!("xox", "p-", "abcdefghijklmnop"),
+        concat!("AK", "IA", "ABCDEFGHIJKLMNOP"),
     ]
     .iter()
     .flat_map(|t| [format!("token={t}"), format!("\"{t}\"")])
@@ -242,6 +246,25 @@ fn address_shapes_in_context_are_refused() {
 }
 
 #[test]
+fn non_ascii_local_parts_are_refused() {
+    for text in ["ü@example.com", "naïve.é@example.com", "jürgen@example.com"] {
+        let body = doc(
+            "demo-a.load",
+            &json!({ "measured": text }).to_string(),
+            "src",
+        );
+        let err = parse(&body).expect_err("non-ASCII address refused");
+        assert_eq!(
+            err,
+            FeedError::Secret {
+                path: "facts[0].value".into()
+            },
+            "{text}"
+        );
+    }
+}
+
+#[test]
 fn near_misses_pass() {
     // A prefix after a letter, a token run under 16, an empty local part, and a domain with no dot.
     for text in [
@@ -250,6 +273,8 @@ fn near_misses_pass() {
         "@example.com",
         "ops@localhost",
         "ops@localhost.",
+        "AKIArbitrary",
+        "é @example.com",
     ] {
         let body = doc(
             "demo-a.load",

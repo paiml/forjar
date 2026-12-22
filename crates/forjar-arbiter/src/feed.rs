@@ -178,18 +178,22 @@ fn json_has_secret(v: &Value) -> bool {
 }
 
 /// Token prefixes, built from parts so the source holds no token-shaped literal.
-const TOKEN_PREFIXES: [&str; 6] = [
+const TOKEN_PREFIXES: [&str; 10] = [
     concat!("gh", "p_"),
     concat!("gh", "o_"),
     concat!("gh", "s_"),
+    concat!("gh", "u_"),
+    concat!("gh", "r_"),
     concat!("github", "_pat_"),
     concat!("xox", "b-"),
+    concat!("xox", "p-"),
+    concat!("AK", "IA"),
     concat!("sk", "-"),
 ];
 
 /// True when the text holds an email address or a token-shaped run.
 fn secret_text(text: &str) -> bool {
-    let candidates = text.split(|c: char| !(c.is_ascii_alphanumeric() || "._+-@".contains(c)));
+    let candidates = text.split(|c: char| !(c.is_alphanumeric() || "._+-@".contains(c)));
     candidates.into_iter().any(is_email) || is_token(text)
 }
 
