@@ -47,17 +47,19 @@ equations:
       - "The error names a key position and a field, never the text"
   read_only:
     formula: |
-      route(method, path, host, port) = Forbidden unless host is exactly one Host header
-      with the value 127.0.0.1:port or localhost:port; else MethodNotAllowed unless method is GET;
-      else NotFound unless path is /feed.json; else Ok
+      route(method, path, host, port) = Forbidden unless host is exactly one Host header with the value
+      127.0.0.1:port or localhost:port; else MethodNotAllowed unless method is GET; else NotFound unless path is /feed.json; else Ok.
+      parse_head gives no Host unless, up to the first empty line, no line holds a bare CR or LF, the request
+      line is method, path and HTTP/1.0 or HTTP/1.1 split on single spaces, none empty, each header line is
+      a name of RFC 9110 token characters, a colon and a value, and exactly one name is Host in any case. Only spaces and tabs are trimmed from its value.
     domain: "a request head on the loopback board"
     invariants:
       - "Only GET /feed.json on a loopback host name with the served port is served"
       - "A missing, repeated or foreign Host is refused before the method is read"
   demo_body:
     formula: |
-      demo_body(text, now) = Some(body) iff parse(text) is Ok and body is the JSON of the feed
-      with every timestamp moved by now - 1000; else None. For demo-dated documents only.
+      demo_body(text, now) = Some(body) iff parse(text) is Ok, now, generated_at and each measured_at fit i64,
+      and each t + (now - 1000) fits i64 and is not negative; body is the feed's JSON with those times; else None
     domain: "a demo-dated feed document and the caller's clock"
     invariants:
       - "A document that parse refuses is never served"
@@ -113,9 +115,9 @@ falsification_tests:
     test: crates/forjar-arbiter/tests/serve.rs::route_is_read_only_and_host_bound
     if_fails: "a foreign page, a write verb or another path reaches the board"
   - id: FALSIFY-LIVE-BOARD-013
-    prediction: "a request with two Host headers gets 403"
-    test: crates/forjar-arbiter/tests/serve.rs::two_host_headers_are_refused
-    if_fails: "a second Host header is ignored and the first one decides"
+    prediction: "a request with two Host headers, or a head that breaks a read_only head rule, gets 403"
+    test: crates/forjar-arbiter/tests/serve.rs::malformed_heads_are_refused
+    if_fails: "a second or ill-formed line decides which Host is read"
   - id: FALSIFY-LIVE-BOARD-014
     prediction: "a document that parse refuses is not served"
     test: crates/forjar-arbiter/tests/serve.rs::unchecked_document_is_not_served
