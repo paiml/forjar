@@ -393,4 +393,28 @@ mod tests {
         );
         check(E::Io("disk full".into()), C::Other, "scaffold I/O error");
     }
+
+    #[test]
+    fn function_name_length_is_two_to_forty_eight_bytes_inclusive() {
+        let at_min = "z9";
+        assert!(validate_function_name(at_min).is_ok());
+        assert_eq!(validate_function_name("a"), Err(E::InvalidName("a".into())));
+
+        let at_max = format!("a{}", "b".repeat(47));
+        assert_eq!(at_max.len(), 48);
+        assert!(validate_function_name(&at_max).is_ok());
+        let at_max_other = format!("z{}", "0".repeat(47));
+        assert_eq!(at_max_other.len(), 48);
+        assert!(validate_function_name(&at_max_other).is_ok());
+
+        let over_max = format!("a{}", "c".repeat(48));
+        assert_eq!(over_max.len(), 49);
+        assert_eq!(
+            validate_function_name(&over_max),
+            Err(E::InvalidName(over_max.clone()))
+        );
+        let over_max_other = format!("y{}", "1".repeat(48));
+        assert_eq!(over_max_other.len(), 49);
+        assert!(validate_function_name(&over_max_other).is_err());
+    }
 }
