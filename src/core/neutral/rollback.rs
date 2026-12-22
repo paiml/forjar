@@ -431,4 +431,40 @@ mod tests {
         let err = serde_json::from_value::<RevisionLedger>(val).unwrap_err();
         assert!(err.to_string().contains("extra_history"));
     }
+
+    #[test]
+    fn previous_revision_steps_back_one_from_each_pointer() {
+        let (p, mut l) = (FakeProvider::default(), RevisionLedger::new());
+        for mem in [256, 512, 1024] {
+            apply_and_verify(&p, &fn_res("h", mem), &mut l).expect("apply");
+        }
+        assert_eq!(cur_rev(&l, "h"), Some(3));
+        let (prev, cur) = l.previous_revision("h").expect("previous of 3");
+        assert_eq!((prev.revision_id, cur), (2, 3));
+
+        l.set_current_revision("h", 2);
+        let (prev, cur) = l.previous_revision("h").expect("previous of 2");
+        assert_eq!((prev.revision_id, cur), (1, 2));
+
+        l.set_current_revision("h", 1);
+        assert!(matches!(
+            l.previous_revision("h"),
+            Err(RE::NoPreviousRevision(_))
+        ));
+    }
+
+    #[test]
+    fn previous_revision_is_an_error_for_unknown_id_and_missing_pointer() {
+        let (p, mut l) = (FakeProvider::default(), RevisionLedger::new());
+        apply_and_verify(&p, &fn_res("h", 256), &mut l).expect("v1");
+        assert!(matches!(
+            l.previous_revision("other"),
+            Err(RE::NoPreviousRevision(id)) if id == "other"
+        ));
+        l.entries.get_mut("h").expect("history").current_revision = None;
+        assert!(matches!(
+            l.previous_revision("h"),
+            Err(RE::NoPreviousRevision(id)) if id == "h"
+        ));
+    }
 }
