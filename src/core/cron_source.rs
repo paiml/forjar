@@ -400,4 +400,29 @@ mod tests {
         };
         assert!(!matches(&s, &t));
     }
+
+    #[test]
+    fn single_value_at_each_field_bound_is_accepted() {
+        // Inclusive bounds: minutes 0-59, hours 0-23, dom 1-31, month 1-12, dow 0-6.
+        let hi = parse_cron("59 23 31 12 6").unwrap();
+        assert_eq!(hi.minutes, BTreeSet::from([59]));
+        assert_eq!(hi.hours, BTreeSet::from([23]));
+        assert_eq!(hi.days_of_month, BTreeSet::from([31]));
+        assert_eq!(hi.months, BTreeSet::from([12]));
+        assert_eq!(hi.days_of_week, BTreeSet::from([6]));
+        let lo = parse_cron("0 0 1 1 0").unwrap();
+        assert_eq!(lo.minutes, BTreeSet::from([0]));
+        assert_eq!(lo.hours, BTreeSet::from([0]));
+        assert_eq!(lo.days_of_month, BTreeSet::from([1]));
+        assert_eq!(lo.months, BTreeSet::from([1]));
+        assert_eq!(lo.days_of_week, BTreeSet::from([0]));
+    }
+
+    #[test]
+    fn single_value_one_step_outside_each_field_bound_is_rejected() {
+        assert!(parse_cron("* 24 * * *").is_err());
+        assert!(parse_cron("* * 32 * *").is_err());
+        assert!(parse_cron("* * * 0 *").is_err());
+        assert!(parse_cron("* * * * 7").is_err());
+    }
 }
