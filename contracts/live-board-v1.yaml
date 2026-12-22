@@ -33,7 +33,7 @@ equations:
   no_secrets:
     formula: |
       no_secrets(feed) = Err(Secret { path }) iff a fact name, fact source or measured
-      string or key holds an address (local@domain.tld) or a token prefix not after a letter or digit, then 16+ of [A-Za-z0-9_-]
+      string or key holds an address (sentence dots trimmed, split at the last @, local@domain.tld) or a token prefix not after a letter or digit, then 16+ of letters, digits, _ and -
     domain: "a parsed feed"
     invariants:
       - "A secret-shaped text is refused wherever it appears"

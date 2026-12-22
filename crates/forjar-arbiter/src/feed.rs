@@ -172,15 +172,18 @@ fn secret_text(text: &str) -> bool {
     candidates.into_iter().any(is_email) || is_token(text)
 }
 
-/// `local@domain.tld`: one `@`, a non-empty local part, and a dotted domain.
+/// `local@domain.tld`: sentence dots trimmed, split at the last `@`, a non-empty local part,
+/// and a dotted domain with no `@`.
 fn is_email(w: &str) -> bool {
-    w.split_once('@').is_some_and(|(local, domain)| {
-        !local.is_empty()
-            && domain.contains('.')
-            && !domain.starts_with('.')
-            && !domain.ends_with('.')
-            && !domain.contains('@')
-    })
+    w.trim_matches('.')
+        .rsplit_once('@')
+        .is_some_and(|(local, domain)| {
+            !local.is_empty()
+                && domain.contains('.')
+                && !domain.starts_with('.')
+                && !domain.ends_with('.')
+                && !domain.contains('@')
+        })
 }
 
 /// A token prefix that does not follow a letter or digit, then 16 or more of `[A-Za-z0-9_-]`.

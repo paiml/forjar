@@ -225,7 +225,13 @@ fn token_shapes_in_context_are_refused() {
 
 #[test]
 fn address_shapes_in_context_are_refused() {
-    for text in ["<ops@example.com>,", "mailto:ops@example.com"] {
+    for text in [
+        "<ops@example.com>,",
+        "mailto:ops@example.com",
+        "Mail ops@example.com.",
+        "a@b@example.com",
+        "ops@example.com...",
+    ] {
         let body = doc(
             "demo-a.load",
             &json!({ "measured": text }).to_string(),
@@ -250,6 +256,7 @@ fn near_misses_pass() {
         "ghp_short",
         "@example.com",
         "ops@localhost",
+        "ops@localhost.",
     ] {
         let body = doc(
             "demo-a.load",
