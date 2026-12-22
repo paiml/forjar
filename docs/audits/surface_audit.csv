@@ -46,6 +46,7 @@ cli,command,export,yes,yes
 cli,command,extract,yes,yes
 cli,command,facts,yes,yes
 cli,command,fault-inject,yes,yes
+cli,command,find,yes,yes
 cli,command,fmt,yes,yes
 cli,command,gate,yes,yes
 cli,command,generation,yes,yes
@@ -103,6 +104,7 @@ cli,command,migrate,yes,yes
 cli,command,model-card,yes,yes
 cli,command,model-eval,yes,yes
 cli,command,multi-apply,yes,yes
+cli,command,observe,yes,yes
 cli,command,oci-pack,yes,yes
 cli,command,output,yes,yes
 cli,command,parallel-apply,yes,yes

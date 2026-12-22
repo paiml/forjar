@@ -114,11 +114,13 @@ fn apply_apt_present(resource: &Resource) -> String {
         }
         (None, None) => (String::new(), String::new()),
     };
+    // `grep -q` stops at the first match. Under pipefail, a `dpkg -l` that is still printing its
+    // second architecture then dies of SIGPIPE and the package counts as absent, so grep reads all.
     format!(
         "set -euo pipefail\n\
          NEED_INSTALL=0\n\
          for pkg in {check_joined}; do\n\
-           dpkg -l \"$pkg\" 2>/dev/null | grep -q '^ii ' || NEED_INSTALL=1\n\
+           dpkg -l \"$pkg\" 2>/dev/null | grep '^ii ' >/dev/null || NEED_INSTALL=1\n\
          {need_version}\
          done\n\
          if [ \"$NEED_INSTALL\" = \"1\" ]; then\n\
@@ -132,7 +134,7 @@ fn apply_apt_present(resource: &Resource) -> String {
          fi\n\
          # Postcondition: all packages installed\n\
          for pkg in {check_joined}; do\n\
-           if ! dpkg -l \"$pkg\" 2>/dev/null | grep -q '^ii '; then echo \"forjar: $pkg is not installed\" >&2; exit 1; fi\n\
+           if ! dpkg -l \"$pkg\" 2>/dev/null | grep '^ii ' >/dev/null; then echo \"forjar: $pkg is not installed\" >&2; exit 1; fi\n\
          {post_version}\
          done"
     )
@@ -170,7 +172,7 @@ fn apply_apt_latest(resource: &Resource) -> String {
          fi\n\
          # Postcondition: all packages installed (at latest available)\n\
          for pkg in {check_joined}; do\n\
-           if ! dpkg -l \"$pkg\" 2>/dev/null | grep -q '^ii '; then echo \"forjar: $pkg is not installed\" >&2; exit 1; fi\n\
+           if ! dpkg -l \"$pkg\" 2>/dev/null | grep '^ii ' >/dev/null; then echo \"forjar: $pkg is not installed\" >&2; exit 1; fi\n\
          done"
     )
 }
@@ -183,7 +185,7 @@ fn apply_apt_absent(resource: &Resource) -> String {
         "set -euo pipefail\n\
          NEED_REMOVE=0\n\
          for pkg in {joined}; do\n\
-           dpkg -l \"$pkg\" 2>/dev/null | grep -q '^ii ' && NEED_REMOVE=1\n\
+           dpkg -l \"$pkg\" 2>/dev/null | grep '^ii ' >/dev/null && NEED_REMOVE=1\n\
          done\n\
          if [ \"$NEED_REMOVE\" = \"1\" ]; then\n\
            if [ \"$(id -u)\" -ne 0 ]; then\n\
