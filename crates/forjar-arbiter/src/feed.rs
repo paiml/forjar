@@ -191,27 +191,49 @@ const TOKEN_PREFIXES: [&str; 10] = [
     concat!("sk", "-"),
 ];
 
+/// The at sign and its look-alikes.
+const AT_SIGNS: [char; 3] = ['@', '\u{ff20}', '\u{fe6b}'];
+/// The dot and its look-alikes.
+const DOTS: [char; 4] = ['.', '\u{3002}', '\u{ff0e}', '\u{ff61}'];
+/// Besides whitespace, the characters that leave an at sign with no local part.
+const NOT_LOCAL: &str = "<>()[],;:\"`'";
+
 /// True when the text holds an email address or a token-shaped run.
 fn secret_text(text: &str) -> bool {
-    let candidates = text.split(|c: char| !(c.is_alphanumeric() || "._+-@".contains(c)));
-    candidates.into_iter().any(is_email) || is_token(text)
+    holds_address(text) || is_token(text)
 }
 
-/// `local@domain.tld`: sentence dots trimmed, split at the last `@`, a non-empty local part,
-/// and a dotted domain with no `@`.
-fn is_email(w: &str) -> bool {
-    w.trim_matches('.')
-        .rsplit_once('@')
-        .is_some_and(|(local, domain)| {
-            !local.is_empty()
-                && domain.contains('.')
-                && !domain.starts_with('.')
-                && !domain.ends_with('.')
-                && !domain.contains('@')
-        })
+/// True when any at sign has a local character before it and a dotted domain after it.
+fn holds_address(text: &str) -> bool {
+    text.match_indices(|c: char| AT_SIGNS.contains(&c))
+        .any(|(at, sign)| ends_local(&text[..at]) && starts_domain(&text[at + sign.len()..]))
 }
 
-/// A token prefix that does not follow a letter or digit, then 16 or more of `[A-Za-z0-9_-]`.
+/// True when the last character of `before` can end a local part.
+fn ends_local(before: &str) -> bool {
+    before
+        .chars()
+        .next_back()
+        .is_some_and(|c| !c.is_whitespace() && !NOT_LOCAL.contains(c))
+}
+
+/// ASCII letters and digits, `-`, `_`, `+`, a dot, or any other non-ASCII character
+/// that is neither whitespace nor an at sign.
+fn in_domain(c: char) -> bool {
+    let other = !c.is_ascii() && !c.is_whitespace() && !AT_SIGNS.contains(&c);
+    c.is_ascii_alphanumeric() || "-_+.".contains(c) || other
+}
+
+/// True when the domain run at the start of `after`, end dots trimmed, holds a dot and
+/// does not start with one.
+fn starts_domain(after: &str) -> bool {
+    let end = after.find(|c| !in_domain(c)).unwrap_or(after.len());
+    let domain = after[..end].trim_end_matches(DOTS);
+    !domain.starts_with(DOTS) && domain.contains(DOTS)
+}
+
+/// A token prefix that does not follow an ASCII letter or digit, then 16 or more of
+/// `[A-Za-z0-9_-]`.
 fn is_token(text: &str) -> bool {
     TOKEN_PREFIXES.iter().any(|p| {
         text.match_indices(p).any(|(at, _)| {
