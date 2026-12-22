@@ -8,6 +8,11 @@ use crate::core::{state, types};
 // ── Helpers ─────────────────────────────────────────────────────────────────
 
 /// Minimal RFC-3339 timestamp parser returning seconds since Unix epoch.
+///
+/// Returns `None` unless every field is in range: month 1..=12, day 1..=the
+/// length of that month (leap years included), hour 0..=23, minute 0..=59 and
+/// second 0..=60 (a leap second is accepted). Years are 4 digits, so the year
+/// loop is bounded by 9999.
 pub(super) fn parse_rfc3339_to_epoch(s: &str) -> Option<u64> {
     if s.len() < 19 {
         return None;
@@ -18,25 +23,37 @@ pub(super) fn parse_rfc3339_to_epoch(s: &str) -> Option<u64> {
     let hour: u64 = s.get(11..13)?.parse().ok()?;
     let min: u64 = s.get(14..16)?.parse().ok()?;
     let sec: u64 = s.get(17..19)?.parse().ok()?;
+    if !(1..=12).contains(&month)
+        || !(1..=days_in_month(year, month)).contains(&day)
+        || hour > 23
+        || min > 59
+        || sec > 60
+    {
+        return None;
+    }
     let mut days: u64 = 0;
     for y in 1970..year {
-        days += if (y.is_multiple_of(4) && !y.is_multiple_of(100)) || y.is_multiple_of(400) {
-            366
-        } else {
-            365
-        };
+        days += if is_leap(y) { 366 } else { 365 };
     }
-    let table = [0, 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30];
-    let leap = (year.is_multiple_of(4) && !year.is_multiple_of(100)) || year.is_multiple_of(400);
-    let mut md: u64 = 0;
-    for m in 1..month.min(13) {
-        md += table[m as usize];
-        if m == 2 && leap {
-            md += 1;
-        }
+    for m in 1..month {
+        days += days_in_month(year, m);
     }
-    days += md + (day - 1);
+    days += day - 1;
     Some(days * 86_400 + hour * 3600 + min * 60 + sec)
+}
+
+/// Number of days in `month` (1..=12) of `year`.
+fn days_in_month(year: u64, month: u64) -> u64 {
+    match month {
+        2 if is_leap(year) => 29,
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        _ => 31,
+    }
+}
+
+fn is_leap(y: u64) -> bool {
+    (y.is_multiple_of(4) && !y.is_multiple_of(100)) || y.is_multiple_of(400)
 }
 
 /// Return current Unix epoch in seconds.
@@ -305,5 +322,79 @@ mod tests {
     fn rfc3339_rejects_non_numeric_fields() {
         assert_eq!(parse_rfc3339_to_epoch("abcd-01-01T00:00:00"), None);
         assert_eq!(parse_rfc3339_to_epoch("1970-0x-01T00:00:00"), None);
+    }
+
+    #[test]
+    fn rfc3339_known_instant_matches_date_utility() {
+        // Reference: `date -u -d 2026-12-22T10:04:07Z +%s`
+        assert_eq!(
+            parse_rfc3339_to_epoch("2026-12-22T10:04:07Z"),
+            Some(1_797_933_847)
+        );
+    }
+
+    #[test]
+    fn rfc3339_rejects_month_outside_one_to_twelve() {
+        // The month 13 case panicked on the old 12-entry table index.
+        for m in ["00", "13", "99"] {
+            assert_eq!(
+                parse_rfc3339_to_epoch(&format!("2026-{m}-10T00:00:00Z")),
+                None
+            );
+        }
+    }
+
+    #[test]
+    fn rfc3339_rejects_day_zero_and_day_past_month_end() {
+        // Day 00 underflowed `day - 1` on the old code.
+        assert_eq!(parse_rfc3339_to_epoch("2026-05-00T00:00:00Z"), None);
+        assert_eq!(parse_rfc3339_to_epoch("2026-05-99T00:00:00Z"), None);
+        assert_eq!(parse_rfc3339_to_epoch("2026-04-31T00:00:00Z"), None);
+        assert_eq!(parse_rfc3339_to_epoch("2026-06-31T00:00:00Z"), None);
+        assert_eq!(parse_rfc3339_to_epoch("2026-11-31T00:00:00Z"), None);
+        assert!(parse_rfc3339_to_epoch("2026-05-31T00:00:00Z").is_some());
+    }
+
+    #[test]
+    fn rfc3339_february_twenty_ninth_depends_on_leap_year() {
+        // Reference: `date -u -d 2024-02-29T00:00:00Z +%s`
+        assert_eq!(
+            parse_rfc3339_to_epoch("2024-02-29T00:00:00Z"),
+            Some(1_709_164_800)
+        );
+        assert_eq!(parse_rfc3339_to_epoch("2026-02-29T00:00:00Z"), None);
+        assert_eq!(parse_rfc3339_to_epoch("2100-02-29T00:00:00Z"), None);
+        assert!(parse_rfc3339_to_epoch("2000-02-29T00:00:00Z").is_some());
+    }
+
+    #[test]
+    fn rfc3339_first_and_last_day_of_year() {
+        // References: `date -u -d 2026-01-01T00:00:00Z +%s` and
+        // `date -u -d 2026-12-31T23:59:59Z +%s`
+        assert_eq!(
+            parse_rfc3339_to_epoch("2026-01-01T00:00:00Z"),
+            Some(1_767_225_600)
+        );
+        assert_eq!(
+            parse_rfc3339_to_epoch("2026-12-31T23:59:59Z"),
+            Some(1_798_761_599)
+        );
+        assert_eq!(parse_rfc3339_to_epoch("2026-12-32T00:00:00Z"), None);
+    }
+
+    #[test]
+    fn rfc3339_rejects_time_fields_out_of_range() {
+        assert_eq!(parse_rfc3339_to_epoch("2026-05-15T24:00:00Z"), None);
+        assert_eq!(parse_rfc3339_to_epoch("2026-05-15T00:60:00Z"), None);
+        assert_eq!(parse_rfc3339_to_epoch("2026-05-15T00:00:61Z"), None);
+        assert!(parse_rfc3339_to_epoch("2026-05-15T23:59:60Z").is_some());
+    }
+
+    #[test]
+    fn rfc3339_extreme_years_return_without_panic() {
+        // Pre-1970 values are not pinned here; the call must simply return.
+        let _ = parse_rfc3339_to_epoch("0000-01-01T00:00:00Z");
+        let _ = parse_rfc3339_to_epoch("1969-12-31T23:59:59Z");
+        assert!(parse_rfc3339_to_epoch("9999-12-31T23:59:59Z").is_some());
     }
 }
