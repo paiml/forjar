@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `forjar find QUERY` scans one filesystem live for entries that match every term: `kind:file`, `name:notes` or a bare word. `--root DIR` picks the folder and `--json` prints one object per line.
+
 
 ## [1.35.1] - 2026-12-17
 

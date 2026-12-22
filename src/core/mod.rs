@@ -17,6 +17,7 @@ pub mod ephemeral;
 pub mod error;
 pub mod executor;
 pub mod find_exclude;
+pub mod find_query;
 pub mod find_walker;
 pub mod gate_comply;
 pub mod gate_comply_c3;
