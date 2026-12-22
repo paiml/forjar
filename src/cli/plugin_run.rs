@@ -105,3 +105,45 @@ pub(crate) fn cmd_plugin_run(
         Err(format!("plugin {operation} failed: {}", result.message))
     }
 }
+
+#[cfg(test)]
+mod dispatcher_tests {
+    use super::*;
+    use crate::core::plugin_dispatch::{dispatch_apply, dispatch_check, dispatch_destroy};
+
+    #[test]
+    fn each_operation_name_selects_its_own_dispatcher() {
+        assert_eq!(
+            dispatcher_for("check").unwrap() as *const () as usize,
+            dispatch_check as *const () as usize
+        );
+        assert_eq!(
+            dispatcher_for("apply").unwrap() as *const () as usize,
+            dispatch_apply as *const () as usize
+        );
+        assert_eq!(
+            dispatcher_for("destroy").unwrap() as *const () as usize,
+            dispatch_destroy as *const () as usize
+        );
+    }
+
+    #[test]
+    fn unknown_operation_names_are_refused_with_the_name_echoed() {
+        // Two different inputs: the message must carry the operation it was given.
+        for op in ["remove", "Apply"] {
+            let err = dispatcher_for(op).err().unwrap();
+            assert_eq!(
+                err,
+                format!("invalid operation '{op}': use check, apply, or destroy")
+            );
+        }
+    }
+
+    #[test]
+    fn operation_names_are_matched_exactly_one_step_past_each_arm() {
+        // A trailing space or a plural is one character away from a real arm.
+        assert!(dispatcher_for("apply ").is_err());
+        assert!(dispatcher_for("destroys").is_err());
+        assert!(dispatcher_for("").is_err());
+    }
+}
