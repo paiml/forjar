@@ -32,10 +32,10 @@ fn terms_that_are_not_understood_are_refused_by_name() {
         "kind>file",
     ] {
         let err = Query::parse(&format!("notes {bad}")).unwrap_err();
-        assert!(err.contains(bad), "{bad}: {err}");
+        assert!(err.message().contains(bad), "{bad}: {err}");
     }
     let kind = Query::parse("kind:weird").unwrap_err();
-    assert!(kind.contains("kind must be"), "{kind}");
+    assert!(kind.message().contains("kind must be"), "{kind}");
 }
 
 #[test]
@@ -77,5 +77,8 @@ fn every_term_must_hold_and_an_empty_query_is_refused() {
     assert!(matches("kind:file name:notes txt", &e));
     assert!(!matches("kind:dir name:notes", &e));
     assert!(!matches("kind:file zebra", &e));
-    assert!(Query::parse("  ").unwrap_err().contains("empty query"));
+    assert!(Query::parse("  ")
+        .unwrap_err()
+        .message()
+        .contains("empty query"));
 }

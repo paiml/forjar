@@ -37,6 +37,8 @@ pub fn dispatch_classified(cmd: Commands, verbose: u8, no_color: bool) -> Result
         Commands::MergeQueue(sub) => super::merge_queue::dispatch_merge_queue(sub),
         Commands::Pool(sub) => super::pool::dispatch_pool(sub),
         Commands::Gate(sub) => super::gate::dispatch_gate(sub),
+        Commands::Find(args) => super::find::cmd_find(&args),
+        Commands::Observe(args) => super::host_observe::cmd_observe(&args),
         cmd => dispatch(cmd, verbose, no_color).map_err(ForjarError::from_untyped),
     }
 }

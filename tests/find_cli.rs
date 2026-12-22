@@ -150,3 +150,25 @@ fn find_by_kind_as_json_prints_one_object_per_match() {
     assert_eq!(row["kind"], "file", "{row}");
     assert!(row["mtime"].as_i64().is_some_and(|t| t > 0), "{row}");
 }
+
+#[test]
+fn find_exits_1_whatever_words_the_refused_input_holds() {
+    let dir = tempfile::tempdir().unwrap();
+    // Exit 4 tells a script to retry. Words in a path or a term must not choose the code.
+    for word in ["connection", "SSH", "partial"] {
+        let bad_root = find_in(&dir.path().join(word), &["notes"]);
+        assert_eq!(
+            bad_root.status.code(),
+            Some(1),
+            "root {word}: {}",
+            stderr(&bad_root)
+        );
+        let bad_term = find_in(dir.path(), &[&format!("size>{word}")]);
+        assert_eq!(
+            bad_term.status.code(),
+            Some(1),
+            "term {word}: {}",
+            stderr(&bad_term)
+        );
+    }
+}

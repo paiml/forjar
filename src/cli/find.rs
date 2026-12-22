@@ -1,6 +1,7 @@
 //! `forjar find`: a live scan of one filesystem for files that match every given term.
 
 use super::commands::FindArgs;
+use crate::core::error::ForjarError;
 use crate::core::find_exclude::is_excluded_secret_path;
 use crate::core::find_query::{kind_name, Query};
 use crate::core::find_walker::{decode_mount_path, parse_bind_mirrors, walk_root, WalkEntry};
@@ -8,23 +9,30 @@ use std::collections::HashSet;
 use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 
-pub(crate) fn cmd_find(args: &FindArgs) -> Result<(), String> {
+pub(crate) fn cmd_find(args: &FindArgs) -> Result<(), ForjarError> {
     // An unset shell variable must not widen the search.
     if args.terms.iter().any(|t| t.trim().is_empty()) {
-        return Err("find: a term is empty".into());
+        return Err(ForjarError::other("find: a term is empty"));
     }
-    let query = Query::parse(&args.terms.join(" ")).map_err(|e| format!("find: {e}"))?;
+    let query = Query::parse(&args.terms.join(" "))
+        .map_err(|e| ForjarError::other(format!("find: {e}")))?;
     let shown = args.root.display();
     let root = std::fs::canonicalize(&args.root)
-        .map_err(|e| format!("find: cannot read root {shown}: {e}"))?;
-    let (mount, table) =
-        mount_table(&root).map_err(|e| format!("find: cannot read the mounts at {shown}: {e}"))?;
-    let names = Names::of(&root, &mount, &table)
-        .ok_or_else(|| format!("find: the mount that holds {shown} is not in the mount table"))?;
+        .map_err(|e| ForjarError::other(format!("find: cannot read root {shown}: {e}")))?;
+    let (mount, table) = mount_table(&root)
+        .map_err(|e| ForjarError::other(format!("find: cannot read the mounts at {shown}: {e}")))?;
+    let names = Names::of(&root, &mount, &table).ok_or_else(|| {
+        ForjarError::other(format!(
+            "find: the mount that holds {shown} is not in the mount table"
+        ))
+    })?;
     if is_excluded_secret_path(&args.root) || names.is_secret(&root) {
-        return Err(format!("find: {shown} is excluded: it is a secret path"));
+        return Err(ForjarError::other(format!(
+            "find: {shown} is excluded: it is a secret path"
+        )));
     }
-    let entries = walk_root(&root, &mirrors_below(&root, &table)).map_err(|e| e.to_string())?;
+    let entries = walk_root(&root, &mirrors_below(&root, &table))
+        .map_err(|e| ForjarError::other(e.to_string()))?;
     print_matches(
         &mut std::io::stdout().lock(),
         &entries,
@@ -41,14 +49,14 @@ fn print_matches(
     query: &Query,
     names: &Names,
     json: bool,
-) -> Result<(), String> {
+) -> Result<(), ForjarError> {
     let listed = |e: &&WalkEntry| query.matches(e) && !names.is_secret(&e.path);
     for e in entries.iter().filter(listed) {
         match writeln!(out, "{}", row(e, json)) {
             Ok(()) => {}
             // A reader that stopped early (`| head`) is a normal end, not an error.
             Err(e) if e.kind() == ErrorKind::BrokenPipe => return Ok(()),
-            Err(e) => return Err(format!("find: write stdout: {e}")),
+            Err(e) => return Err(ForjarError::other(format!("find: write stdout: {e}"))),
         }
     }
     Ok(())
