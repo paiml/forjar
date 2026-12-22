@@ -30,12 +30,23 @@ fn parse(args: &[String]) -> Result<u16, String> {
     let refs: Vec<&str> = args.iter().map(String::as_str).collect();
     match refs.as_slice() {
         ["board", "--demo"] => Ok(DEFAULT_PORT),
-        ["board", "--demo", "--port", n] => n.parse().map_err(|_| format!("bad port: {n}")),
+        ["board", "--demo", "--port", n] => chosen_port(n),
         ["board", ..] if !refs.contains(&"--demo") => {
             Err("only the demo exists so far: use board --demo".into())
         }
         _ => Err("unknown arguments".into()),
     }
+}
+
+/// Ports 1 to 1023 are refused: on port 80 a browser leaves the port out of `Host`, and the
+/// board would answer 403.
+#[cfg(not(target_arch = "wasm32"))]
+fn chosen_port(text: &str) -> Result<u16, String> {
+    let port: u16 = text.parse().map_err(|_| format!("bad port: {text}"))?;
+    if (1..1024).contains(&port) {
+        return Err(format!("bad port: {text}; use 0 or 1024 and up"));
+    }
+    Ok(port)
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -44,5 +55,20 @@ mod tests {
     fn the_default_port_is_8787() {
         let args = ["board".to_string(), "--demo".to_string()];
         assert_eq!(super::parse(&args), Ok(8787));
+    }
+
+    fn port(n: &str) -> Result<u16, String> {
+        let args = ["board", "--demo", "--port", n].map(String::from);
+        super::parse(&args)
+    }
+
+    #[test]
+    fn ports_below_1024_are_refused() {
+        for n in ["1", "80", "1023"] {
+            let said = port(n).expect_err(n);
+            assert!(said.contains("0 or 1024 and up"), "{said}");
+        }
+        assert_eq!(port("0"), Ok(0));
+        assert_eq!(port("1024"), Ok(1024));
     }
 }
