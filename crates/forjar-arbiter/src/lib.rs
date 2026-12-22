@@ -1,3 +1,6 @@
-//! forjar-arbiter: arbiter daemon engine. Skeleton only; no code until the review of FJ-USF-001 rev 3.
+//! forjar-arbiter: arbiter daemon engine. Holds the `board/feed-v1` types for the live board.
 
 #![forbid(unsafe_code)]
+#![deny(missing_docs)]
+
+pub mod feed;
