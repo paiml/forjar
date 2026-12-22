@@ -337,3 +337,60 @@ fn print_drift_text(r: &DriftPredictReport) {
         );
     }
 }
+
+#[cfg(test)]
+mod tests_pinned_mtbd {
+    use super::*;
+
+    fn ev(resource: &str, machine: &str, action: &str, timestamp: f64) -> EventRecord {
+        EventRecord {
+            resource: resource.to_string(),
+            machine: machine.to_string(),
+            action: action.to_string(),
+            timestamp,
+        }
+    }
+
+    #[test]
+    fn mtbd_is_zero_with_no_drift_or_one_drift() {
+        assert_eq!(compute_mtbd(&[]), 0.0);
+        assert_eq!(compute_mtbd(&[1000.0]), 0.0);
+    }
+
+    #[test]
+    fn mtbd_of_two_drifts_is_their_gap() {
+        assert_eq!(compute_mtbd(&[1000.0, 1500.0]), 500.0);
+        assert_eq!(compute_mtbd(&[200.0, 260.0]), 60.0);
+    }
+
+    #[test]
+    fn mtbd_averages_the_gaps_between_consecutive_drifts() {
+        assert_eq!(compute_mtbd(&[1000.0, 1500.0, 3500.0]), 1250.0);
+        assert_eq!(compute_mtbd(&[0.0, 100.0, 300.0, 600.0]), 200.0);
+    }
+
+    #[test]
+    fn predictions_mtbd_counts_only_drift_events() {
+        let events = vec![
+            ev("pkg", "web", "drift", 1000.0),
+            ev("pkg", "web", "apply", 1500.0),
+            ev("pkg", "web", "drift", 3500.0),
+            ev("svc", "web", "drift", 0.0),
+            ev("svc", "web", "drift", 100.0),
+            ev("svc", "web", "drift", 300.0),
+        ];
+        let report = compute_predictions(&events, None);
+        let pkg = report
+            .predictions
+            .iter()
+            .find(|p| p.resource == "pkg")
+            .unwrap();
+        let svc = report
+            .predictions
+            .iter()
+            .find(|p| p.resource == "svc")
+            .unwrap();
+        assert_eq!(pkg.mean_time_between_drifts, 2500.0);
+        assert_eq!(svc.mean_time_between_drifts, 150.0);
+    }
+}
