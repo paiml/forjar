@@ -115,4 +115,92 @@ mod tests {
         let expected: BTreeSet<Vec<String>> = BTreeSet::from([vec!["a.b".to_string()]]);
         assert_eq!(changed, expected);
     }
+
+    fn doc(text: &str) -> Value {
+        serde_yaml_ng::from_str(text).expect("fixture parses")
+    }
+
+    fn path(segments: &[&str]) -> Vec<String> {
+        segments.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn changed_paths_of_identical_documents_is_empty() {
+        let v = doc("a:\n  b: 1\nlist: [1, 2]\n");
+        assert!(changed_paths(&v, &v.clone()).is_empty());
+    }
+
+    #[test]
+    fn changed_paths_reports_the_full_path_of_a_nested_scalar() {
+        let before = doc("a:\n  b:\n    c: 1\n    d: 2\n");
+        let c_changed = doc("a:\n  b:\n    c: 9\n    d: 2\n");
+        let d_changed = doc("a:\n  b:\n    c: 1\n    d: 7\n");
+        assert_eq!(
+            changed_paths(&before, &c_changed),
+            BTreeSet::from([path(&["a", "b", "c"])])
+        );
+        assert_eq!(
+            changed_paths(&before, &d_changed),
+            BTreeSet::from([path(&["a", "b", "d"])])
+        );
+    }
+
+    #[test]
+    fn changed_paths_reports_the_position_of_a_changed_sequence_element() {
+        let before = doc("list: [10, 20, 30]\n");
+        let second = doc("list: [10, 25, 30]\n");
+        let third = doc("list: [10, 20, 31]\n");
+        assert_eq!(
+            changed_paths(&before, &second),
+            BTreeSet::from([path(&["list", "1"])])
+        );
+        assert_eq!(
+            changed_paths(&before, &third),
+            BTreeSet::from([path(&["list", "2"])])
+        );
+    }
+
+    #[test]
+    fn changed_paths_names_the_whole_sequence_when_its_length_changes() {
+        let short = doc("list: [1, 2]\n");
+        let long = doc("list: [1, 2, 3]\n");
+        let longer = doc("list: [1, 2, 3, 4]\n");
+        assert_eq!(
+            changed_paths(&short, &long),
+            BTreeSet::from([path(&["list"])])
+        );
+        assert_eq!(
+            changed_paths(&longer, &short),
+            BTreeSet::from([path(&["list"])])
+        );
+    }
+
+    #[test]
+    fn changed_paths_reports_an_added_or_removed_key_by_its_name() {
+        let base = doc("a: 1\n");
+        let added_b = doc("a: 1\nb: 2\n");
+        let added_z = doc("a: 1\nz: 2\n");
+        assert_eq!(
+            changed_paths(&base, &added_b),
+            BTreeSet::from([path(&["b"])])
+        );
+        assert_eq!(
+            changed_paths(&base, &added_z),
+            BTreeSet::from([path(&["z"])])
+        );
+        assert_eq!(
+            changed_paths(&added_z, &base),
+            BTreeSet::from([path(&["z"])])
+        );
+    }
+
+    #[test]
+    fn changed_paths_reports_a_scalar_replaced_by_a_mapping_at_its_own_path() {
+        let before = doc("a: 1\n");
+        let after = doc("a:\n  x: 1\n");
+        assert_eq!(
+            changed_paths(&before, &after),
+            BTreeSet::from([path(&["a"])])
+        );
+    }
 }
