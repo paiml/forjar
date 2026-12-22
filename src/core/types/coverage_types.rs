@@ -264,4 +264,31 @@ mod tests {
         assert!(report.meets_threshold(CoverageLevel::L5));
         assert_eq!(report.avg_level, 5.0);
     }
+
+    #[test]
+    fn format_report_pads_id_to_twenty_columns() {
+        for (id, pad) in [("abc", 17usize), ("web-server-01", 7usize)] {
+            let report = CoverageReport::from_entries(vec![ResourceCoverage {
+                resource_id: id.into(),
+                level: CoverageLevel::L2,
+                resource_type: "package".into(),
+            }]);
+            let expected = format!("{id}:{}L2 (behavior spec)", " ".repeat(pad));
+            assert!(report.format_report().lines().any(|l| l == expected));
+        }
+    }
+
+    #[test]
+    fn format_report_id_length_boundary_19_20_21() {
+        for (len, pad) in [(19usize, 1usize), (20, 0), (21, 0)] {
+            let id = "x".repeat(len);
+            let report = CoverageReport::from_entries(vec![ResourceCoverage {
+                resource_id: id.clone(),
+                level: CoverageLevel::L2,
+                resource_type: "package".into(),
+            }]);
+            let expected = format!("{id}:{}L2 (behavior spec)", " ".repeat(pad));
+            assert!(report.format_report().lines().any(|l| l == expected));
+        }
+    }
 }
