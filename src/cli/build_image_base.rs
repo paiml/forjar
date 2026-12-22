@@ -5,6 +5,7 @@
 //! not usable is an error: building without it would publish an image that is
 //! not the one the config describes.
 
+use super::build_image_cache::{put_bytes, put_count};
 use crate::core::error::ForjarError;
 use crate::core::store::base_image::{extract_base_layers, format_base_info, verify_base_blobs};
 use crate::core::store::exec_layer::base_fetch_hint;
@@ -87,25 +88,23 @@ pub(super) fn load_declared_base(
 
 /// Feed the base's identity into the build-cache key: every layer digest and
 /// diff_id in order, plus what the image config inherits (arch, os, runtime
-/// config, history). A scratch build adds nothing, so its key is unchanged.
+/// config, history). A scratch build adds only a zero.
 pub(super) fn hash_base_identity(hasher: &mut blake3::Hasher, base: Option<&BaseLayout>) {
+    put_count(hasher, usize::from(base.is_some()));
     let Some(base) = base else { return };
     let b = &base.layers;
-    hasher.update(b"forjar-base-v1\0");
+    put_count(hasher, b.layers.len());
     for layer in &b.layers {
-        hasher.update(layer.digest.as_bytes());
-        hasher.update(b"\0");
+        put_bytes(hasher, layer.digest.as_bytes());
     }
+    put_count(hasher, b.diff_ids.len());
     for diff_id in &b.diff_ids {
-        hasher.update(diff_id.as_bytes());
-        hasher.update(b"\0");
+        put_bytes(hasher, diff_id.as_bytes());
     }
-    hasher.update(b.architecture.as_bytes());
-    hasher.update(b"\0");
-    hasher.update(b.os.as_bytes());
-    hasher.update(b"\0");
-    hasher.update(&serde_json::to_vec(&b.config).unwrap_or_default());
-    hasher.update(&serde_json::to_vec(&b.history).unwrap_or_default());
+    put_bytes(hasher, b.architecture.as_bytes());
+    put_bytes(hasher, b.os.as_bytes());
+    put_bytes(hasher, &serde_json::to_vec(&b.config).unwrap_or_default());
+    put_bytes(hasher, &serde_json::to_vec(&b.history).unwrap_or_default());
 }
 
 /// B7: the (now truthful) "Base: ref (arch/os, N layers, X MB)" line.

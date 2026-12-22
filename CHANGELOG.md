@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `forjar build` could report a cache hit for an image whose inputs had changed: the cache key joined paths, contents, layers, base fields, build steps and entrypoint arguments without lengths. Each now carries its length or count. The first build after the upgrade misses the cache once. (#2324)
 - apt packages installed for two architectures could at random count as absent: `state: absent` could leave them installed, and `present` and `latest` could reinstall or fail with "is not installed". The scripts now read all of the `dpkg -l` output. (#2373)
 
 ## [1.35.1] - 2026-12-17
