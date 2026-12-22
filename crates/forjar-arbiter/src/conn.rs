@@ -75,7 +75,8 @@ fn read_head(stream: &mut TcpStream, deadline: Instant) -> Head {
                 Head::Ready(String::from_utf8_lossy(&buf[..end]).into_owned())
             };
         }
-        if buf.len() > MAX_HEAD {
+        // A head at the limit may still hold 3 of the 4 bytes of its terminator here.
+        if buf.len() > MAX_HEAD + 3 {
             return Head::TooLarge;
         }
     }

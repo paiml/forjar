@@ -184,8 +184,9 @@ fn head_cut_inside_its_last_line_is_not_answered() {
     assert_unanswered(|host| format!("GET /feed.json HTTP/1.1\r\nHost: {host}"));
 }
 
-/// The reply to a well-formed request whose head, up to its empty line, is `len` bytes.
-fn reply_to_head_of(len: usize) -> String {
+/// The reply to a well-formed request whose head, up to its empty line, is `len` bytes. With
+/// `split`, the last byte of the empty line arrives in a second write after a short pause.
+fn reply_to_head_of(len: usize, split: bool) -> String {
     let (addr, worker) = serve_one(now_ok, body_ok);
     let start = format!(
         "GET /feed.json HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nX-Pad: ",
@@ -193,19 +194,42 @@ fn reply_to_head_of(len: usize) -> String {
     );
     let raw = format!("{start}{}\r\n\r\n", "a".repeat(len - start.len()));
     assert_eq!(raw.len(), len + 4);
-    let reply = get(addr, raw.as_bytes());
+    let cut = raw.len() - usize::from(split);
+    let mut s = TcpStream::connect(addr).expect("connect");
+    s.set_read_timeout(Some(Duration::from_secs(5)))
+        .expect("timeout");
+    s.write_all(&raw.as_bytes()[..cut]).expect("first write");
+    if split {
+        thread::sleep(Duration::from_millis(100));
+        let _ = s.write_all(&raw.as_bytes()[cut..]);
+    }
+    let _ = s.shutdown(Shutdown::Write);
+    let mut out = Vec::new();
+    let _ = s.read_to_end(&mut out);
     worker.join().expect("handle");
-    reply
+    String::from_utf8_lossy(&out).into_owned()
 }
 
 #[test]
 fn head_at_the_size_limit_is_served() {
-    let reply = reply_to_head_of(8 * 1024);
+    let reply = reply_to_head_of(8 * 1024, false);
     assert!(reply.starts_with("HTTP/1.1 200 OK"), "{reply}");
 }
 
 #[test]
 fn head_one_byte_over_the_size_limit_is_refused() {
-    let reply = reply_to_head_of(8 * 1024 + 1);
+    let reply = reply_to_head_of(8 * 1024 + 1, false);
+    assert!(reply.starts_with("HTTP/1.1 431"), "{reply}");
+}
+
+#[test]
+fn head_at_the_size_limit_split_in_its_empty_line_is_served() {
+    let reply = reply_to_head_of(8 * 1024, true);
+    assert!(reply.starts_with("HTTP/1.1 200 OK"), "{reply}");
+}
+
+#[test]
+fn head_over_the_size_limit_split_in_its_empty_line_is_refused() {
+    let reply = reply_to_head_of(8 * 1024 + 1, true);
     assert!(reply.starts_with("HTTP/1.1 431"), "{reply}");
 }
