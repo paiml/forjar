@@ -36,6 +36,23 @@ Targets marked `phony: true` name an ACTION rather than a file. They are
 excluded from bulk `apply`/`plan` and run unconditionally when named as a goal,
 which is what keeps a repeated `forjar apply` idempotent.
 
+### forjar find
+
+```bash
+forjar find kind:file notes 2026 --root /srv --json
+```
+
+Scans one filesystem, live, and prints the kind and path of each entry that matches every
+term. `kind:` takes file, dir, symlink or store, and `name:` or a bare word matches part of
+the file name in any letter case. Terms are split at white space, also inside quotes. An
+empty or unknown term is refused. `--json` prints one object per line with `path`,
+`path_lossy` (true when the path is not valid UTF-8), `kind`, `mtime` and `uid`. A store is a
+build or package folder such as `target`; it is reported once and its contents are not listed.
+On Linux, a mount that shows only part of a filesystem (a bind mount, or a btrfs subvolume)
+is skipped unless `--root` names it or a folder below it. Entries that look secret by name
+are left out, also when a mount shows them under another name. Folders this user cannot
+read are skipped without a message, so run it as a user who can read the tree.
+
 ### forjar import-makefile
 
 Import a single-makefile, non-recursive build into a forjar config.
@@ -685,6 +702,20 @@ transport sees, IPv4 addresses, cpu and memory, every real filesystem with
 use and inode use, and whether `bash sh curl wget git python3 systemctl
 apt-get dnf yum tar sudo` are on the PATH. A value the host cannot report
 is left unset — a uid that does not parse is `?`, never `0`.
+
+### forjar observe
+
+```bash
+forjar observe --host host-a
+```
+
+Reads this machine once and prints one JSON line per value, with the fields
+`host`, `signal`, `entity`, `value_num`, `value_text`, `unit`, `ts`, `src` and
+`status`. The signals are `host.load1`, `host.load5`, `host.tasks`,
+`host.mem_avail`, `host.mem_total`, `host.swap_used`, `host.uptime`,
+`host.boot_id` and `host.cpus`. A value that cannot be read is printed with
+status `not_measured`, null values and the reason on stderr; it is never 0.
+Off Linux the `/proc` signals are `not_applicable`.
 
 ### forjar doctor --machine
 
