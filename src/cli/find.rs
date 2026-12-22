@@ -2,7 +2,9 @@
 
 use super::commands::FindArgs;
 use crate::core::find_exclude::is_excluded_secret_path;
-use crate::core::find_walker::{decode_mount_path, parse_bind_mirrors, walk_root, EntryKind};
+use crate::core::find_walker::{
+    decode_mount_path, parse_bind_mirrors, walk_root, EntryKind, WalkEntry,
+};
 use std::collections::HashSet;
 use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
@@ -20,11 +22,18 @@ pub(crate) fn cmd_find(args: &FindArgs) -> Result<(), String> {
         return Err(format!("find: {shown} is excluded: it is a secret path"));
     }
     let entries = walk_root(&root, &mirrors_below(&root, &table)).map_err(|e| e.to_string())?;
-    let mut out = std::io::stdout().lock();
-    for e in entries
-        .iter()
-        .filter(|e| is_listed(&e.path, &words, &names))
-    {
+    print_matches(&mut std::io::stdout().lock(), &entries, &words, &names)
+}
+
+/// Prints each entry whose name has every word, unless one of its names is secret.
+fn print_matches(
+    out: &mut impl Write,
+    entries: &[WalkEntry],
+    words: &[String],
+    names: &Names,
+) -> Result<(), String> {
+    let listed = |e: &&WalkEntry| name_has_all(&e.path, words) && !names.is_secret(&e.path);
+    for e in entries.iter().filter(listed) {
         match writeln!(out, "{:<7} {}", kind_name(e.kind), one_line(&e.path)) {
             Ok(()) => {}
             // A reader that stopped early (`| head`) is a normal end, not an error.
@@ -33,11 +42,6 @@ pub(crate) fn cmd_find(args: &FindArgs) -> Result<(), String> {
         }
     }
     Ok(())
-}
-
-/// A match is printed only when no name of it is secret.
-fn is_listed(path: &Path, words: &[String], names: &Names) -> bool {
-    name_has_all(path, words) && !names.is_secret(path)
 }
 
 /// Splits the arguments at white space into lower-case words.

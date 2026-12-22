@@ -74,13 +74,37 @@ fn a_folder_is_secret_when_another_mount_shows_it_as_secret() {
     assert!(!secret(table, "32", "/data", "/data/h/pubring.kbx"));
 }
 
+fn entry(path: &str) -> WalkEntry {
+    WalkEntry {
+        path: path.into(),
+        parent: PathBuf::new(),
+        dev: 1,
+        ino: 2,
+        allocated_bytes: 0,
+        logical_bytes: 0,
+        nlink: 1,
+        mtime: 7,
+        uid: 1000,
+        kind: EntryKind::File,
+    }
+}
+
 #[test]
-fn a_match_that_a_mount_shows_under_a_harmless_name_is_not_listed() {
+fn a_match_that_a_mount_shows_under_a_harmless_name_is_not_printed() {
     let table = format!("{TABLE}33 1 8:2 /home/ann/.claude /srv/c rw - ext4 /dev/sda2 rw\n");
     let names = Names::of(Path::new("/srv/c"), "33", &table).expect("the mount is in the table");
-    let listed = |path: &str| is_listed(Path::new(path), &["s".to_string()], &names);
-    assert!(listed("/srv/c/sessions"));
-    assert!(!listed("/srv/c/auth.json"));
+    let entries = ["sessions", "auth.json", "other"].map(|n| entry(&format!("/srv/c/{n}")));
+    let mut out = Vec::new();
+    print_matches(&mut out, &entries, &["s".to_string()], &names).unwrap();
+    assert_eq!(String::from_utf8(out).unwrap(), "file    /srv/c/sessions\n");
+}
+
+#[test]
+fn a_secret_folder_is_found_when_the_top_of_its_disk_is_not_mounted() {
+    let table = "29 1 8:2 / / rw - ext4 /dev/sda2 rw\n\
+         30 29 8:9 /ann/.ssh /srv/k rw - ext4 /dev/sdc1 rw\n";
+    assert!(secret(table, "30", "/srv/k", "/srv/k/known_hosts"));
+    assert!(!secret(table, "29", "/srv", "/srv/known_hosts"));
 }
 
 #[test]
