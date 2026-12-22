@@ -9,6 +9,10 @@ use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 
 pub(crate) fn cmd_find(args: &FindArgs) -> Result<(), String> {
+    // An unset shell variable must not widen the search.
+    if args.terms.iter().any(|t| t.trim().is_empty()) {
+        return Err("find: a term is empty".into());
+    }
     let query = Query::parse(&args.terms.join(" "))?;
     let shown = args.root.display();
     let root = std::fs::canonicalize(&args.root)

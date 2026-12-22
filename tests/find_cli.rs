@@ -58,6 +58,18 @@ fn find_refuses_a_term_it_does_not_know_and_prints_nothing() {
 }
 
 #[test]
+fn find_refuses_an_empty_term_instead_of_widening_the_search() {
+    let dir = tempfile::tempdir().unwrap();
+    touch(dir.path(), "notes.txt", b"hello");
+    for empty in ["", " \t"] {
+        let o = find_in(dir.path(), &[empty, "notes"]);
+        assert!(!o.status.success(), "{empty:?} must be refused");
+        assert!(stderr(&o).contains("a term is empty"), "{}", stderr(&o));
+        assert_eq!(stdout(&o), "");
+    }
+}
+
+#[test]
 fn find_never_prints_a_secret_file_and_refuses_a_secret_root() {
     let dir = tempfile::tempdir().unwrap();
     touch(dir.path(), "notes.txt", b"hello");

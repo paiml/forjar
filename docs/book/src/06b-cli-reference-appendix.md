@@ -44,8 +44,9 @@ forjar find kind:file name:notes --root /srv --json
 
 Scans one filesystem, live, and prints each match. Terms must all hold: `kind:` takes
 file, dir, symlink or store, and `name:` or a bare word matches part of the file name in
-any letter case. Terms are split at spaces, also inside quotes. A store is a build or
-package folder such as `target`; it is reported once and its contents are not listed. `--json` prints one object per line. Bind mirrors are
+any letter case. Terms are split at white space, also inside quotes, and an empty term
+is refused. A store is a build or package folder such as `target`; it is reported once
+and its contents are not listed. `--json` prints one object per line. Bind mirrors are
 skipped on Linux and secret paths are never printed. Folders this user cannot read are
 skipped without a message, so run it as a user who can read the tree.
 
