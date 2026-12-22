@@ -717,6 +717,37 @@ Reads this machine once and prints one JSON line per value, with the fields
 status `not_measured`, null values and the reason on stderr; it is never 0.
 Off Linux the `/proc` signals are `not_applicable`.
 
+### forjar permission-deny
+
+```bash
+forjar permission-deny --log refusals.jsonl --label build-1 < event.json
+```
+
+Refuses a Claude Code `PermissionRequest` event for the `Bash` tool, for
+sessions where nobody is there to answer. It reads the event on stdin and prints
+a fixed refusal that asks for one plain command with full paths. It has no way
+to approve a request. An event for another tool or another hook event gets no
+output; an event that cannot be read is refused. The exit code is 0, or 1 when
+stdout cannot be written.
+
+`--log` appends one JSON line per refusal, with the fields `ts`, `session`,
+`agent` and `command`, to a file with mode 0600. `command` holds the first 80
+characters, cut earlier at the first text that looks like a secret; a secret
+with no telling shape, such as `echo hunter2`, is not recognised. `session` is
+`--label`, or else the session id. The log is written after the refusal, and a
+log that cannot be written is only reported on stderr.
+
+If the binary is missing, crashes or hangs, this entry does not answer and the
+question stays open. A second entry that prints the same refusal without forjar
+covers that:
+
+```json
+{"hooks": {"PermissionRequest": [{"matcher": "Bash", "hooks": [
+  {"type": "command", "timeout": 5, "command": "/usr/local/bin/forjar permission-deny --log /var/log/refusals.jsonl"},
+  {"type": "command", "timeout": 5, "command": "echo '{\"hookSpecificOutput\":{\"hookEventName\":\"PermissionRequest\",\"decision\":{\"behavior\":\"deny\",\"message\":\"refused, nobody is here to answer; write one plain command with full paths\"}}}'"}
+]}]}}
+```
+
 ### forjar doctor --machine
 
 ```bash

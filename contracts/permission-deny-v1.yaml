@@ -1,0 +1,30 @@
+metadata:
+  version: "1.0.0"
+  kind: pattern
+  description: "`forjar permission-deny`: a deny-only answer to Claude Code's PermissionRequest event for the Bash tool; forjar#1582."
+  references: ["forjar#1582"]
+
+equations:
+  deny_or_nothing:
+    formula: 'stdout(event) = "" if event names another hook event or another tool, else the fixed refusal'
+    invariants:
+      - "The answer type has two values, a refusal and nothing; an approval cannot be expressed"
+      - "An event that cannot be read (empty, broken, cut at the size limit, not UTF-8) is refused"
+  answer_before_log:
+    formula: "the refusal is flushed before the log is opened; the log changes neither stdout nor the exit code"
+    invariants:
+      - "A log that cannot be written is reported on stderr and never waited for"
+
+falsification_tests:
+  - id: FALSIFY-PERMISSION-DENY-001
+    prediction: "every value of the answer type prints the refusal or nothing, and neither holds the word allow"
+    test: src/cli/permission_deny_tests.rs::every_answer_is_the_refusal_or_nothing
+    if_fails: "the command can approve a request"
+  - id: FALSIFY-PERMISSION-DENY-002
+    prediction: "an empty, broken, endless or non-UTF-8 event is refused"
+    test: src/cli/permission_deny_tests.rs::an_unreadable_event_is_refused
+    if_fails: "a session waits on a question because its event could not be read"
+  - id: FALSIFY-PERMISSION-DENY-003
+    prediction: "the refusal is flushed before the log runs"
+    test: src/cli/permission_deny_tests.rs::the_refusal_is_flushed_before_the_log_runs
+    if_fails: "a slow log delays the refusal"

@@ -108,6 +108,7 @@ cli,command,observe,yes,yes
 cli,command,oci-pack,yes,yes
 cli,command,output,yes,yes
 cli,command,parallel-apply,yes,yes
+cli,command,permission-deny,yes,yes
 cli,command,pin,yes,yes
 cli,command,plan,yes,yes
 cli,command,plan-compact,yes,yes
