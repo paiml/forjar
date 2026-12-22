@@ -13,6 +13,16 @@ equations:
     domain: "one UTF-8 JSON document"
     invariants:
       - "No field is defaulted, and an error never echoes the document's values"
+  age_rule:
+    formula: |
+      state(feed, fact, now) = NotMeasured if fact.value is not_measured
+      Fresh(a) iff a <= fact.max_age_s and now - feed.generated_at <= 45
+      otherwise Stale(a), a = now - fact.measured_at, None if unknown
+    domain: "a fact, its feed and the caller's clock (unix seconds)"
+    invariants:
+      - "Only a measured fact is fresh; a timestamp after now is stale with unknown age"
+    postconditions:
+      - '!matches!(ret, State::Fresh(_)) || (matches!(fact.value, Reading::Measured(_)) && now.checked_sub(fact.measured_at).is_some_and(|a| a <= fact.max_age_s) && now.checked_sub(feed.generated_at).is_some_and(|f| f <= FEED_STALE_S))'
   not_measured_never_zero:
     formula: |
       reading_of(v) = NotMeasured if v is absent or JSON null, else Measured(v)
@@ -30,8 +40,37 @@ equations:
     invariants:
       - "A secret-shaped text is refused wherever it appears"
       - "The error names a key position and a field, never the text"
+  read_only:
+    formula: |
+      route(method, path, host, port) = Forbidden unless host is exactly one Host header
+      with the value 127.0.0.1:port or localhost:port; else MethodNotAllowed unless method is GET;
+      else NotFound unless path is /feed.json; else Ok
+    domain: "a request head on the loopback board"
+    invariants:
+      - "Only GET /feed.json on a loopback host name with the served port is served"
+      - "A missing, repeated or foreign Host is refused before the method is read"
+  demo_body:
+    formula: |
+      demo_body(text, now) = Some(body) iff parse(text) is Ok and body is the JSON of the feed
+      with every timestamp moved by now - 1000; else None. For demo-dated documents only.
+    domain: "a demo-dated feed document and the caller's clock"
+    invariants:
+      - "A document that parse refuses is never served"
+      - "The moved document keeps parse's shape, so no second check is needed"
 
 falsification_tests:
+  - id: FALSIFY-LIVE-BOARD-001
+    prediction: "a value exactly at its max age is fresh; one second more is stale"
+    test: crates/forjar-arbiter/tests/feed.rs::age_boundary_is_fresh_and_one_more_second_is_stale
+    if_fails: "a value is shown fresh past its limit"
+  - id: FALSIFY-LIVE-BOARD-002
+    prediction: "a feed older than 45 s makes every measured fact stale"
+    test: crates/forjar-arbiter/tests/feed.rs::feed_older_than_45s_stales_every_measured_fact
+    if_fails: "a stopped feed keeps showing its last values as healthy"
+  - id: FALSIFY-LIVE-BOARD-003
+    prediction: "a timestamp after now is stale with unknown age"
+    test: crates/forjar-arbiter/tests/feed.rs::future_timestamps_are_stale_with_unknown_age
+    if_fails: "a skewed future time shows as fresh, or as age 0"
   - id: FALSIFY-LIVE-BOARD-004
     prediction: "absent and null readings are not measured"
     test: crates/forjar-arbiter/tests/feed.rs::absent_and_null_readings_are_not_measured
@@ -64,9 +103,29 @@ falsification_tests:
     prediction: "near-miss shapes (a prefix after a letter, a short token run, an empty local part, a dotless domain, a spaced non-ASCII word) are not refused"
     test: crates/forjar-arbiter/tests/feed.rs::near_misses_pass
     if_fails: "an ordinary near-miss shape is refused as a secret"
+  - id: FALSIFY-LIVE-BOARD-012
+    prediction: "only GET /feed.json on the exact loopback name and port is served; a missing or foreign Host is 403, any other method 405"
+    test: crates/forjar-arbiter/tests/serve.rs::route_is_read_only_and_host_bound
+    if_fails: "a foreign page, a write verb or another path reaches the board"
+  - id: FALSIFY-LIVE-BOARD-013
+    prediction: "a request with two Host headers gets 403"
+    test: crates/forjar-arbiter/tests/serve.rs::two_host_headers_are_refused
+    if_fails: "a second Host header is ignored and the first one decides"
+  - id: FALSIFY-LIVE-BOARD-014
+    prediction: "a document that parse refuses is not served"
+    test: crates/forjar-arbiter/tests/serve.rs::unchecked_document_is_not_served
+    if_fails: "a secret or foreign document reaches the board through the body builder"
+  - id: FALSIFY-LIVE-BOARD-015
+    prediction: "the demo keeps its fresh, stale and not-measured mix at any clock"
+    test: crates/forjar-arbiter/tests/serve.rs::mixed_states_kept_at_real_now
+    if_fails: "the served demo reads as stale at every real time"
+  - id: FALSIFY-LIVE-BOARD-016
+    prediction: "a time shift that leaves the u64 range is refused"
+    test: crates/forjar-arbiter/tests/serve.rs::shift_is_identity_at_fixed_now_and_checked
+    if_fails: "an overflowing clock wraps a timestamp into the past"
 
 qa_gate:
   id: F-LIVE-BOARD-001
-  name: Live board feed v1, feed shape, reading and secret refusals
-  checks: [feed_shape, not_measured_never_zero, no_secrets]
-  pass_criteria: "FALSIFY-LIVE-BOARD-004 to 011 pass; a renamed equation is a compile error."
+  name: Live board feed v1, feed shape, age rule, reading, secret and routing refusals
+  checks: [feed_shape, age_rule, not_measured_never_zero, no_secrets, read_only, demo_body]
+  pass_criteria: "FALSIFY-LIVE-BOARD-001 to 016 pass; a renamed equation is a compile error."
