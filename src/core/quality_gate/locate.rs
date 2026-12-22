@@ -67,3 +67,33 @@ pub fn annotate(yaml_text: &str, findings: &mut [GateFinding]) {
         f.yaml_line = *line;
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::resource_line;
+
+    #[test]
+    fn a_column_zero_comment_between_resources_does_not_end_the_block() {
+        let yaml = "resources:\n  first:\n    type: file\n# note\n  second:\n    type: file\n";
+        assert_eq!(resource_line(yaml, "first"), Some(2));
+        assert_eq!(resource_line(yaml, "second"), Some(5));
+        // Boundary: a column-0 key that is not a comment does end the block.
+        let ended = "resources:\n  first:\n    type: file\nnext: x\n  second:\n";
+        assert_eq!(resource_line(ended, "second"), None);
+    }
+
+    #[test]
+    fn a_blank_line_between_resources_does_not_end_the_block() {
+        let yaml = "resources:\n  first:\n    type: file\n\n  second:\n    type: file\n";
+        assert_eq!(resource_line(yaml, "first"), Some(2));
+        assert_eq!(resource_line(yaml, "second"), Some(5));
+    }
+
+    #[test]
+    fn a_deeper_comment_right_after_resources_does_not_set_the_child_indent() {
+        let yaml =
+            "resources:\n      # deep comment\n  first:\n    type: file\n  second:\n    type: file\n";
+        assert_eq!(resource_line(yaml, "first"), Some(3));
+        assert_eq!(resource_line(yaml, "second"), Some(5));
+    }
+}
