@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `forjar find TERM...` scans one filesystem live and prints each entry that matches every term: `kind:KIND`, `name:TEXT` or a bare word of the file name. `--root DIR` picks the folder and `--json` prints one object per line.
+- `forjar observe` reads this machine once and prints one JSON line per value: load, tasks, memory, swap, uptime, boot id and CPUs.
+
+### Fixed
+
+- apt packages installed for two architectures could at random count as absent: `state: absent` could leave them installed, and `present` and `latest` could reinstall or fail with "is not installed". The scripts now read all of the `dpkg -l` output. (#2373)
 
 ## [1.35.1] - 2026-12-17
 

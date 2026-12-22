@@ -43,37 +43,8 @@ pub(super) fn classify_posture(secret_refs: usize, privileged: usize) -> &'stati
     }
 }
 
-/// Minimal RFC-3339 timestamp parser returning seconds since Unix epoch.
-pub(super) fn parse_rfc3339_to_epoch(s: &str) -> Option<u64> {
-    if s.len() < 19 {
-        return None;
-    }
-    let year: u64 = s.get(0..4)?.parse().ok()?;
-    let month: u64 = s.get(5..7)?.parse().ok()?;
-    let day: u64 = s.get(8..10)?.parse().ok()?;
-    let hour: u64 = s.get(11..13)?.parse().ok()?;
-    let min: u64 = s.get(14..16)?.parse().ok()?;
-    let sec: u64 = s.get(17..19)?.parse().ok()?;
-    let mut days: u64 = 0;
-    for y in 1970..year {
-        days += if (y.is_multiple_of(4) && !y.is_multiple_of(100)) || y.is_multiple_of(400) {
-            366
-        } else {
-            365
-        };
-    }
-    let table = [0, 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30];
-    let leap = (year.is_multiple_of(4) && !year.is_multiple_of(100)) || year.is_multiple_of(400);
-    let mut md: u64 = 0;
-    for m in 1..month.min(13) {
-        md += table[m as usize];
-        if m == 2 && leap {
-            md += 1;
-        }
-    }
-    days += md + (day - 1);
-    Some(days * 86_400 + hour * 3600 + min * 60 + sec)
-}
+// RFC-3339 parser: the one copy lives in `status_fleet_insight`.
+pub(super) use super::status_fleet_insight::parse_rfc3339_to_epoch;
 
 /// Return current Unix epoch in seconds.
 pub(super) fn now_epoch() -> u64 {

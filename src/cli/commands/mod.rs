@@ -1,6 +1,7 @@
 mod apply_args;
 mod apply_lock_args;
 mod dist_args;
+mod find_args;
 mod gate_args;
 mod graph_args;
 mod lint_args;
@@ -12,6 +13,7 @@ mod misc_analysis_args;
 mod misc_args;
 mod misc_ops_args;
 mod misc_policy_args;
+mod observe_args;
 mod ops_intel_args;
 mod plan_args;
 mod platform_args;
@@ -26,6 +28,7 @@ pub use apply_args::*;
 pub use apply_lock_args::*;
 use clap::Subcommand;
 pub use dist_args::*;
+pub use find_args::*;
 pub use gate_args::*;
 pub use graph_args::*;
 pub use lint_args::*;
@@ -37,6 +40,7 @@ pub use misc_analysis_args::*;
 pub use misc_args::*;
 pub use misc_ops_args::*;
 pub use misc_policy_args::*;
+pub use observe_args::*;
 pub use ops_intel_args::*;
 pub use plan_args::*;
 pub use platform_args::*;
@@ -175,6 +179,10 @@ pub enum Commands {
     Exec(ExecArgs),
     /// #446: Report what is true about a machine (disk, inodes, PATH, tools)
     Facts(FactsArgs),
+    /// Scan one filesystem for files that match every given term
+    Find(FindArgs),
+    /// Read this machine once and print one JSON line per value
+    Observe(ObserveArgs),
     /// FJ-327: Re-run only previously failed resources
     RetryFailed(RetryFailedArgs),
     /// FJ-324: Rolling deployment — apply N machines at a time

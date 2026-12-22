@@ -116,6 +116,21 @@ fn unknown_or_repeated_field_inside_a_fact_is_refused() {
     assert_eq!(parse(&repeated), Err(FeedError::Shape));
 }
 
+/// Addresses that a mark, another script, a stray sign or a look-alike sign once hid.
+const DISGUISED: [&str; 11] = [
+    "jose\u{301}@example.com",
+    "ops@mu\u{308}ller.de",
+    "\u{bae}\u{bc1}\u{bb0}\u{bc1}\u{b95}\u{ba9}\u{bcd}@example.com",
+    "a@\u{939}\u{93f}\u{928}\u{94d}\u{926}\u{940}.\u{92d}\u{93e}\u{930}\u{924}",
+    "ops@example.com@",
+    "ops!@example.com",
+    "ops\u{200b}@example.com",
+    "ops\u{ff20}example.com",
+    "ops\u{fe6b}example.com",
+    "ops@example\u{3002}com",
+    "ops@example\u{ff0e}com",
+];
+
 #[test]
 fn secret_shapes_are_refused_by_path_only() {
     let email = "ops@example.com";
@@ -145,9 +160,28 @@ fn secret_shapes_are_refused_by_path_only() {
             doc("demo-a.load", r#"{"measured":1}"#, email),
             "facts[0].source",
         ),
+        (
+            doc("jose\u{301}@example.com", r#"{"measured":1}"#, "src"),
+            "facts[0].name",
+        ),
+        (
+            doc("demo-a.load", r#"{"measured":1}"#, "ops\u{ff20}example.com"),
+            "facts[0].source",
+        ),
     ];
-    for (text, path) in cases {
-        let err = parse(&text).expect_err("secret refused");
+    let disguised = DISGUISED
+        .iter()
+        .chain(&["ops@example\u{ff61}com"])
+        .map(|a| {
+            let value = json!({ "measured": a }).to_string();
+            (doc("demo-a.load", &value, "src"), "facts[0].value")
+        });
+    let mut accepted = Vec::new();
+    for (text, path) in cases.into_iter().chain(disguised) {
+        let Err(err) = parse(&text) else {
+            accepted.push(text);
+            continue;
+        };
         assert_eq!(err, FeedError::Secret { path: path.into() });
         let shown = format!("{err:?}");
         assert!(
@@ -155,6 +189,7 @@ fn secret_shapes_are_refused_by_path_only() {
             "{shown}"
         );
     }
+    assert!(accepted.is_empty(), "secrets accepted: {accepted:#?}");
 }
 
 #[test]
@@ -230,6 +265,9 @@ fn address_shapes_in_context_are_refused() {
         "Mail ops@example.com.",
         "a@b@example.com",
         "ops@example.com...",
+        "x@@example.com",
+        "ops@example+tag.com",
+        "ops@+.com",
     ] {
         let body = doc(
             "demo-a.load",
@@ -268,7 +306,8 @@ fn non_ascii_local_parts_are_refused() {
 
 #[test]
 fn near_misses_pass() {
-    // A prefix after a letter, a token run under 16, an empty local part, and a domain with no dot.
+    // A prefix after a letter, a token run under 16, no local character before the at sign,
+    // and a domain with no dot or a leading one.
     for text in [
         "task-listing-about-things",
         "ghp_short",
@@ -277,6 +316,9 @@ fn near_misses_pass() {
         "ops@localhost.",
         "AKIArbitrary",
         "é @example.com",
+        "<@example.com>",
+        "(@example.com)",
+        "ops@.example.com",
     ] {
         let body = doc(
             "demo-a.load",
@@ -334,4 +376,17 @@ fn not_measured_fact_is_never_fresh() {
     let mut nm = fact(1000, 10);
     nm.value = Reading::NotMeasured;
     assert_eq!(state(&feed(1000), &nm, 1000), State::NotMeasured);
+}
+
+/// The token rule needs 16 characters after the prefix: 15 pass, 16 are refused.
+#[test]
+fn token_run_bound_is_sixteen() {
+    let with_run = |n: usize| {
+        let word = format!("{}{}", concat!("gh", "p_"), "a".repeat(n));
+        let value = json!({ "measured": word }).to_string();
+        parse(&doc("demo-a.load", &value, "src"))
+    };
+    assert!(with_run(15).is_ok(), "a 15-character run refused");
+    let path = "facts[0].value".into();
+    assert_eq!(with_run(16), Err(FeedError::Secret { path }));
 }

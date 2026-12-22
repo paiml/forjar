@@ -1,6 +1,4 @@
-//! Read-only board routing: the pure rules that decide what a request gets and what body it carries.
-//!
-//! Nothing here does I/O. The socket server that calls these functions is a later change.
+//! Read-only board routing: what a request gets and what body it carries. No I/O here.
 
 use crate::feed::{parse, Feed};
 use provable_contracts_macros::contract;
@@ -35,24 +33,36 @@ pub fn route(method: &str, path: &str, host: Option<&str>, port: u16) -> Status 
     }
 }
 
-/// Method, path and the Host value. Anything but exactly one Host header gives `None`,
-/// which `route` refuses.
+/// Method, path and the Host value. A head that breaks a request-head rule of `read_only`,
+/// or has not exactly one Host header, gives no Host, which `route` refuses.
 pub fn parse_head(head: &str) -> (&str, &str, Option<&str>) {
-    let mut lines = head.split("\r\n");
-    let mut parts = lines.next().unwrap_or("").split(' ');
-    let method = parts.next().unwrap_or("");
-    let path = parts.next().unwrap_or("");
-    let hosts: Vec<&str> = lines
-        .filter_map(|l| {
-            let (k, v) = l.split_once(':')?;
-            k.trim().eq_ignore_ascii_case("host").then(|| v.trim())
-        })
-        .collect();
-    let host = match hosts.as_slice() {
-        [one] => Some(*one),
-        _ => None,
-    };
-    (method, path, host)
+    let mut lines = head.split("\r\n").take_while(|l| !l.is_empty());
+    let bare = lines.clone().any(|l| l.contains(['\r', '\n']));
+    let parts: Vec<&str> = lines.next().unwrap_or("").split(' ').collect();
+    match parts[..] {
+        [m, p, "HTTP/1.0" | "HTTP/1.1"] if !bare && !m.is_empty() && !p.is_empty() => {
+            (m, p, one_host(lines))
+        }
+        _ => ("", "", None),
+    }
+}
+
+/// The only Host value. `None` for none, two, or any malformed header line.
+fn one_host<'a>(lines: impl Iterator<Item = &'a str>) -> Option<&'a str> {
+    let mut host = None;
+    for line in lines {
+        let (name, value) = line.split_once(':').filter(|(n, _)| is_field_name(n))?;
+        if name.eq_ignore_ascii_case("host") && host.replace(value).is_some() {
+            return None;
+        }
+    }
+    host.map(|v| v.trim_matches([' ', '\t']))
+}
+
+/// Not empty, and RFC 9110 token characters only.
+fn is_field_name(name: &str) -> bool {
+    let tchar = |b: u8| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b);
+    !name.is_empty() && name.bytes().all(tchar)
 }
 
 /// Moves every timestamp of `feed` by `now - 1000`, so the demo's fresh, stale and
@@ -69,10 +79,8 @@ pub fn shift(feed: &Feed, now: u64) -> Option<Feed> {
     Some(out)
 }
 
-/// The body served at `now` for `text`, a demo-dated document only: every timestamp is moved
-/// by `now - 1000` so the demo keeps its fresh, stale and not-measured mix. On real data the
-/// moved times would be wrong. The input goes through the feed rules first, so a document
-/// they refuse is never served.
+/// The body served at `now` for `text`, a demo-dated document only: its times are moved by
+/// `now - 1000`, which would be wrong on real data. What the feed rules refuse is never served.
 #[contract("live-board-v1", equation = "demo_body")]
 pub fn demo_body(text: &str, now: u64) -> Option<String> {
     let feed = parse(text).ok()?;

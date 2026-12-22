@@ -14,6 +14,7 @@ use super::observe::*;
 use super::plan::*;
 use super::show::*;
 use super::undo::*;
+use crate::core::error::ForjarError;
 
 /// Dispatch remaining commands not handled by specialized dispatchers.
 pub(crate) fn dispatch_misc_cmd(cmd: Commands, verbose: bool) -> Result<(), String> {
@@ -76,6 +77,10 @@ pub(crate) fn dispatch_misc_cmd(cmd: Commands, verbose: bool) -> Result<(), Stri
         | Commands::Policy(..)
         | Commands::PolicyCoverage(..)
         | Commands::PolicyInstall(..)) => super::dispatch_misc_c::dispatch_misc_ops(cmd, verbose),
+        Commands::Find(a) => super::find::cmd_find(&a).map_err(ForjarError::into_message),
+        Commands::Observe(a) => {
+            super::host_observe::cmd_observe(&a).map_err(ForjarError::into_message)
+        }
         Commands::Bootstrap(a) => bootstrap_cmd::cmd_bootstrap(
             &a.addr,
             &a.user,
