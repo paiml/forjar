@@ -484,3 +484,7 @@ pub(crate) fn cmd_lock_integrity(state_dir: &Path, json: bool) -> Result<(), Str
         Err(format!("{} lock integrity issue(s)", issues.len()))
     }
 }
+
+#[cfg(test)]
+#[path = "tests_lock_tally.rs"]
+mod tests_lock_tally;
