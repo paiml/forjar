@@ -103,6 +103,7 @@ cli,command,migrate,yes,yes
 cli,command,model-card,yes,yes
 cli,command,model-eval,yes,yes
 cli,command,multi-apply,yes,yes
+cli,command,observe,yes,yes
 cli,command,oci-pack,yes,yes
 cli,command,output,yes,yes
 cli,command,parallel-apply,yes,yes

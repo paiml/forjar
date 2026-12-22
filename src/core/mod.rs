@@ -34,6 +34,7 @@ pub mod gate_token;
 pub mod gate_verify;
 pub mod gitenv;
 pub mod host_metrics;
+pub mod host_observe;
 pub mod inode_pressure;
 pub mod key_source;
 pub mod merge_queue;
