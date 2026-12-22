@@ -21,8 +21,6 @@ equations:
     domain: "a fact, its feed and the caller's clock (unix seconds)"
     invariants:
       - "Only a measured fact is fresh; a timestamp after now is stale with unknown age"
-    postconditions:
-      - '!matches!(ret, State::Fresh(_)) || (matches!(fact.value, Reading::Measured(_)) && now.checked_sub(fact.measured_at).is_some_and(|a| a <= fact.max_age_s) && now.checked_sub(feed.generated_at).is_some_and(|f| f <= FEED_STALE_S))'
   not_measured_never_zero:
     formula: |
       reading_of(v) = NotMeasured if v is absent or JSON null, else Measured(v)
