@@ -24,6 +24,21 @@ equations:
     postconditions:
       - '!matches!(ret, State::Fresh(_)) || (matches!(fact.value, Reading::Measured(_)) && now.checked_sub(fact.measured_at).is_some_and(|a| a <= fact.max_age_s) && now.checked_sub(feed.generated_at).is_some_and(|f| f <= FEED_STALE_S))'
 
+  not_measured_never_zero:
+    formula: |
+      reading_of(v) = NotMeasured if v is absent or JSON null, else Measured(v)
+    domain: "an optional source value"
+    invariants:
+      - "An absent or null value is never shown as 0 or as an empty value"
+  no_secrets:
+    formula: |
+      no_secrets(feed) = Err(Secret { path }) iff a fact name, fact source or measured
+      string or key holds an address (local@domain.tld) or a token prefix not after a letter or digit, then 16+ of [A-Za-z0-9_-]
+    domain: "a parsed feed"
+    invariants:
+      - "A secret-shaped text is refused wherever it appears"
+      - "The error names a key position and a field, never the text"
+
 falsification_tests:
   - id: FALSIFY-LIVE-BOARD-001
     prediction: "a value exactly at its max age is fresh; one second more is stale"
@@ -46,8 +61,25 @@ falsification_tests:
     test: crates/forjar-arbiter/tests/feed.rs::unknown_and_missing_fields_are_refused_and_never_echoed
     if_fails: "a defaulted field, a foreign schema or an echoed value is accepted"
 
+  - id: FALSIFY-LIVE-BOARD-004
+    prediction: "absent and null readings are not measured"
+    test: crates/forjar-arbiter/tests/feed.rs::absent_and_null_readings_are_not_measured
+    if_fails: "a missing source shows as 0"
+  - id: FALSIFY-LIVE-BOARD-007
+    prediction: "a secret-shaped name, source or value is refused by path, never by its text"
+    test: crates/forjar-arbiter/tests/feed.rs::secret_shapes_are_refused_by_path_only
+    if_fails: "a token or address reaches the board or an error"
+  - id: FALSIFY-LIVE-BOARD-008
+    prediction: "ordinary words that look like tokens are not refused"
+    test: crates/forjar-arbiter/tests/feed.rs::shapes_that_only_look_like_secrets_pass
+    if_fails: "task-list or risk-free is refused as a secret"
+  - id: FALSIFY-LIVE-BOARD-009
+    prediction: "every demo fact name is on the demo allowlist"
+    test: crates/forjar-arbiter/tests/feed.rs::demo_feed_names_are_on_the_demo_allowlist
+    if_fails: "a demo fixture carries a real-looking name"
+
 qa_gate:
   id: F-LIVE-BOARD-001
-  name: Live board feed v1, feed shape and age rule
-  checks: [feed_shape, age_rule]
-  pass_criteria: "FALSIFY-LIVE-BOARD-001 to 006 pass; a renamed equation is a compile error."
+  name: Live board feed v1, feed shape, age rule, reading and secret refusals
+  checks: [feed_shape, age_rule, not_measured_never_zero, no_secrets]
+  pass_criteria: "FALSIFY-LIVE-BOARD-001 to 009 pass; a renamed equation is a compile error."

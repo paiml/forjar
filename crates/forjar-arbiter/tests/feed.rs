@@ -1,9 +1,13 @@
 //! Falsification tests for the board/feed-v1 rules (contracts/live-board-v1.yaml).
 
-use forjar_arbiter::feed::{parse, state, Fact, Feed, FeedError, Reading, State, FEED_STALE_S};
+use forjar_arbiter::feed::{
+    demo_feed, parse, reading_of, state, Fact, Feed, FeedError, Reading, State, FEED_STALE_S,
+};
 use serde_json::json;
 
 const CANARY: &str = "canary_marker_q7";
+/// A token-shaped word, built from parts so this file holds no token literal.
+const TOKEN: &str = concat!("gh", "p_", "abcdefghijklmnop");
 
 fn fact(measured_at: u64, max_age_s: u64) -> Fact {
     Fact {
@@ -31,6 +35,13 @@ fn with_fact(fact_json: &str) -> String {
     GOOD.replace(
         r#""demo-a.disk":{"value":"not_measured","measured_at":90,"source":"src","max_age_s":60}"#,
         &format!(r#""demo-a.disk":{fact_json}"#),
+    )
+}
+
+/// A one-fact document with the given name, measured JSON and source.
+fn doc(name: &str, value: &str, source: &str) -> String {
+    format!(
+        r#"{{"schema":"board/feed-v1","generated_at":100,"facts":{{"{name}":{{"value":{value},"measured_at":90,"source":"{source}","max_age_s":60}}}}}}"#
     )
 }
 
@@ -70,6 +81,13 @@ fn good_document_parses_with_not_measured_fact() {
 }
 
 #[test]
+fn absent_and_null_readings_are_not_measured() {
+    assert_eq!(reading_of(None), Reading::NotMeasured);
+    assert_eq!(reading_of(Some(json!(null))), Reading::NotMeasured);
+    assert_eq!(reading_of(Some(json!(0))), Reading::Measured(json!(0)));
+}
+
+#[test]
 fn measured_null_is_refused_as_shape() {
     let bad =
         with_fact(r#"{"value":{"measured":null},"measured_at":90,"source":"src","max_age_s":60}"#);
@@ -100,5 +118,144 @@ fn unknown_and_missing_fields_are_refused_and_never_echoed() {
         let err = result.expect_err("refused");
         let text = format!("{err:?}");
         assert!(!text.contains(CANARY), "error echoed the document: {text}");
+    }
+}
+
+#[test]
+fn secret_shapes_are_refused_by_path_only() {
+    let email = "ops@example.com";
+    let cases = [
+        (doc(email, r#"{"measured":1}"#, "src"), "facts[0].name"),
+        (
+            doc("demo-a.load", r#"{"measured":"x@example.com"}"#, "src"),
+            "facts[0].value",
+        ),
+        (
+            doc(
+                "demo-a.load",
+                r#"{"measured":{"who@example.com":1}}"#,
+                "src",
+            ),
+            "facts[0].value",
+        ),
+        (
+            doc(
+                "demo-a.load",
+                &format!(r#"{{"measured":"{TOKEN}"}}"#),
+                "src",
+            ),
+            "facts[0].value",
+        ),
+        (
+            doc("demo-a.load", r#"{"measured":1}"#, email),
+            "facts[0].source",
+        ),
+    ];
+    for (text, path) in cases {
+        let err = parse(&text).expect_err("secret refused");
+        assert_eq!(err, FeedError::Secret { path: path.into() });
+        let shown = format!("{err:?}");
+        assert!(
+            !shown.contains("example.com") && !shown.contains(TOKEN),
+            "{shown}"
+        );
+    }
+}
+
+#[test]
+fn shapes_that_only_look_like_secrets_pass() {
+    let text = doc(
+        "demo-a.load",
+        r#"{"measured":"task-list risk-free"}"#,
+        "src",
+    );
+    assert!(parse(&text).is_ok(), "ordinary words refused");
+}
+
+#[test]
+/// Rule: a demo fact name is `demo-` followed by lower-case ASCII letters and dots only.
+fn demo_feed_names_are_on_the_demo_allowlist() {
+    let demo = demo_feed().expect("demo parses");
+    assert_eq!(demo.facts.len(), 6);
+    for name in demo.facts.keys() {
+        let rest = name
+            .strip_prefix("demo-")
+            .unwrap_or_else(|| panic!("not a demo name: {name}"));
+        assert!(
+            rest.chars().all(|c| c.is_ascii_lowercase() || c == '.'),
+            "off the allowlist: {name}"
+        );
+    }
+}
+
+/// Each token shape, in a value, after `=`, and quoted. Built from parts; no literal.
+fn token_cases() -> Vec<String> {
+    [
+        concat!("gh", "p_", "abcdefghijklmnop"),
+        concat!("gh", "o_", "abcdefghijklmnop"),
+        concat!("gh", "s_", "abcdefghijklmnop"),
+        concat!("github", "_pat_", "abcdefghijklmnop"),
+        concat!("xox", "b-", "abcdefghijklmnop"),
+        concat!("sk", "-ant-api03-", "abcdefghijklmnop"),
+    ]
+    .iter()
+    .flat_map(|t| [format!("token={t}"), format!("\"{t}\"")])
+    .collect()
+}
+
+#[test]
+fn token_shapes_in_context_are_refused() {
+    for text in token_cases() {
+        let body = doc(
+            "demo-a.load",
+            &json!({ "measured": text }).to_string(),
+            "src",
+        );
+        let err = parse(&body).expect_err("token refused");
+        assert_eq!(
+            err,
+            FeedError::Secret {
+                path: "facts[0].value".into()
+            },
+            "{text}"
+        );
+        assert!(!format!("{err:?}").contains("abcdefghijklmnop"));
+    }
+}
+
+#[test]
+fn address_shapes_in_context_are_refused() {
+    for text in ["<ops@example.com>,", "mailto:ops@example.com"] {
+        let body = doc(
+            "demo-a.load",
+            &json!({ "measured": text }).to_string(),
+            "src",
+        );
+        let err = parse(&body).expect_err("address refused");
+        assert_eq!(
+            err,
+            FeedError::Secret {
+                path: "facts[0].value".into()
+            },
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn near_misses_pass() {
+    // A prefix after a letter, a token run under 16, an empty local part, and a domain with no dot.
+    for text in [
+        "task-listing-about-things",
+        "ghp_short",
+        "@example.com",
+        "ops@localhost",
+    ] {
+        let body = doc(
+            "demo-a.load",
+            &json!({ "measured": text }).to_string(),
+            "src",
+        );
+        assert!(parse(&body).is_ok(), "near miss refused: {text}");
     }
 }
