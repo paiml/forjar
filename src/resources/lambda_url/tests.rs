@@ -99,3 +99,35 @@ fn apply_script_includes_add_permission_only_for_none_auth() {
     assert!(pub_apply.contains("--function-url-auth-type 'NONE'"));
     assert!(pub_apply.contains("grep -Fq '(ResourceConflictException)'"));
 }
+
+#[test]
+fn state_query_prints_the_declared_qualifier_in_both_branches() {
+    let mut r = iam_resource();
+    r.lambda_url.url_qualifier = Some("prod-2".into());
+    let s = state_query_script(&r);
+    assert!(
+        s.contains(r"qualifier=%s present=no\n' 'gh-webhook-receiver' 'prod-2'"),
+        "{s}"
+    );
+    assert!(
+        s.contains(
+            r"qualifier=%s present=yes auth_type=%s url=%s\n' 'gh-webhook-receiver' 'prod-2'"
+        ),
+        "{s}"
+    );
+}
+
+#[test]
+fn state_query_falls_back_to_the_word_none_without_a_qualifier() {
+    let mut r = iam_resource();
+    r.lambda_url.url_qualifier = None;
+    let s = state_query_script(&r);
+    assert!(
+        s.contains(r"qualifier=%s present=no\n' 'gh-webhook-receiver' 'none'"),
+        "{s}"
+    );
+    assert!(
+        s.contains(r"qualifier=%s present=yes auth_type=%s url=%s\n' 'gh-webhook-receiver' 'none'"),
+        "{s}"
+    );
+}
