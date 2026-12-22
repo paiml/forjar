@@ -49,7 +49,15 @@ fb_pass_over() {
 
 # Run a command under timeout(1), nice and (when present) ionice. rc 124/137 =
 # timed out: the caller must treat that as not measured, never as "found none".
-fb_bounded() {
+fb_bounded() { fb_bounded_opt "" "$@"; }
+# FS-1882ER: a walk (find) runs under `timeout --foreground`. Without it timeout(1) moves
+# its child into a process group of its own, so a TERM sent to the pass's group (systemd,
+# a terminal, `kill -- -pgid`) never reaches the walk: the pass waits for the walk and
+# the trap runs only after it. find has no children to leave behind, so foreground is safe.
+fb_bounded_walk() { fb_bounded_opt "--foreground" "$@"; }
+fb_bounded_opt() {
+  fb_to_fg=$1
+  shift
   # Every walk is clamped to what is left of the pass deadline. Past the deadline,
   # or with no readable clock, a walk is not started and answers 124, which every
   # caller already treats as NOT MEASURED.
@@ -67,7 +75,7 @@ fb_bounded() {
   # No timeout(1) means no bound, so the walk is NOT RUN (124, not measured), never
   # run unbounded. The note goes to stderr: callers capture stdout.
   if command -v timeout >/dev/null 2>&1; then
-    timeout -k 5 "$fb_limit" "$@"
+    timeout -k 5 $fb_to_fg "$fb_limit" "$@"
   else
     echo "fb_bounded: no timeout(1) on PATH, walk not run: NOT MEASURED" >&2
     return 124
@@ -75,6 +83,13 @@ fb_bounded() {
 }
 
 fb_timed_out() { [ "$1" = "124" ] || [ "$1" = "137" ]; }
+
+# FS-1882ER: every NOT MEASURED sets the pass unmeasured and keeps the FIRST reason, so
+# the FAILED line names what stopped the pass instead of a generic df message.
+fb_unmeasure() {
+  FB_UNMEASURED=1
+  [ -n "${FB_REASON:-}" ] || FB_REASON="$*"
+}
 
 # A path is idle if no regular file under it was modified within N minutes.
 # This is a floor that protects in-flight builds, not the reclaim policy.
@@ -84,7 +99,7 @@ fb_is_idle() {
   fb_hit=$(fb_bounded find "$1" -xdev -type f -mmin "-$2" -print -quit 2>/dev/null)
   fb_rc=$?
   if fb_timed_out "$fb_rc"; then
-    FB_UNMEASURED=1
+    fb_unmeasure "NOT MEASURED: idle check timed out"
     FB_IDLE_TO=1
     fb_log "  idle check timed out after ${FB_FIND_TIMEOUT}s, NOT MEASURED, keeping: $1"
     return 1
@@ -93,7 +108,7 @@ fb_is_idle() {
   # about idleness, so the path is kept, never removed. It is NOT MEASURED, the
   # same as a timeout: the flags stop the pass reporting it as UNREACHABLE.
   if [ "$fb_rc" -ne 0 ]; then
-    FB_UNMEASURED=1
+    fb_unmeasure "NOT MEASURED: idle check failed"
     FB_IDLE_TO=1
     fb_log "  idle check failed (rc $fb_rc), NOT MEASURED, keeping: $1"
     return 1
@@ -132,12 +147,12 @@ fb_scan_open_paths() {
   fb_bounded find /proc/*/cwd /proc/*/exe /proc/*/fd -maxdepth 1 -type l -printf '%p\t%l\n' >"$FB_PROCRAW" 2>/dev/null
   fb_rc=$?
   if fb_timed_out "$fb_rc"; then
-    FB_UNMEASURED=1
+    fb_unmeasure "NOT MEASURED: /proc scan timed out"
     fb_log "  /proc scan timed out after ${FB_FIND_TIMEOUT}s: NOT MEASURED, nothing proven dead"
     return 0
   fi
   if [ ! -s "$FB_PROCRAW" ]; then
-    FB_UNMEASURED=1
+    fb_unmeasure "NOT MEASURED: /proc scan produced nothing"
     fb_log "  /proc scan saw no processes: NOT MEASURED, nothing proven dead"
     return 0
   fi
@@ -150,19 +165,19 @@ fb_scan_open_paths() {
   fb_bounded sh -c 'cat /proc/[0-9]*/maps 2>/dev/null | awk "$1"' sh "$fb_mapawk" >"$FB_MAPS" 2>/dev/null
   fb_rc=$?
   if fb_timed_out "$fb_rc"; then
-    FB_UNMEASURED=1
+    fb_unmeasure "NOT MEASURED: /proc maps scan timed out"
     fb_log "  /proc maps scan timed out after ${FB_FIND_TIMEOUT}s: NOT MEASURED, nothing proven dead"
     return 0
   fi
   # Every live process maps at least its own binary: an empty result is a failed scan.
   if [ ! -s "$FB_MAPS" ]; then
-    FB_UNMEASURED=1
+    fb_unmeasure "NOT MEASURED: /proc scan produced nothing"
     fb_log "  /proc maps scan produced nothing: NOT MEASURED, nothing proven dead"
     return 0
   fi
   { awk -F '\t' '$2 ~ /^\// {print $2}' "$FB_PROCRAW"; cat "$FB_MAPS"; } | sort -u >"$FB_OPEN"
   if [ ! -s "$FB_OPEN" ]; then
-    FB_UNMEASURED=1
+    fb_unmeasure "NOT MEASURED: open-path list could not be written"
     fb_log "  open-path list could not be written: NOT MEASURED, nothing proven dead"
     return 0
   fi
@@ -276,34 +291,49 @@ pub(super) const fn fn_name(kind: ReclaimKind) -> &'static str {
 /// `health=inert` while the array sat at 94%.
 fn cargo_target() -> String {
     r#"
+fb_cargo_marker_dirs() {
+  fb_cm_root="$1"
+  while IFS= read -r fb_cm_m; do
+    case "$fb_cm_m" in
+      FB_FIND_RC=*)
+        if fb_timed_out "${fb_cm_m#FB_FIND_RC=}"; then
+          echo "find over $fb_cm_root timed out after ${FB_FIND_TIMEOUT}s" >>"$FB_UNMLOG"
+        fi ;;
+      /*)
+        fb_cm_d="${fb_cm_m%/*}"
+        fb_cm_f="${fb_cm_m##*/}"
+        if [ -f "$fb_cm_d/.rustc_info.json" ]; then
+          # One line per directory: the .rustc_info.json marker names it.
+          [ "$fb_cm_f" = ".rustc_info.json" ] && printf '%s\n' "$fb_cm_d"
+        elif [ "$fb_cm_f" = "CACHEDIR.TAG" ] && { [ -d "$fb_cm_d/debug" ] || [ -d "$fb_cm_d/release" ]; }; then
+          # CACHEDIR.TAG alone also matches ~/.cargo/registry, whose children are
+          # src/ cache/ index/ — a build-output subdir is what tells them apart.
+          printf '%s\n' "$fb_cm_d"
+        fi ;;
+    esac
+  done
+}
+# FS-1882ER: streamed, not barriered. Each root is walked under its own timeout and
+# every marker is turned into a candidate as it is read; there is no sort over the
+# whole walk, so nothing waits for the walk to finish. The `FB_FIND_RC=` line is the
+# walk's exit status, which a pipeline otherwise hides. Build output is pruned: the
+# walk descends into the marker-bearing target root, never into debug/ or release/.
+# A walk that times out keeps the candidates it already printed: each is re-checked
+# (in use, idle, sweepable) before any rm, so a partial list can reclaim less, never
+# something live, and the timeout is recorded as NOT MEASURED.
 fb_find_cargo_target() {
-  for root in "$@"; do
-    [ -d "$root" ] || continue
-    # One bounded walk, kept on this filesystem, never entering .git. A walk that
-    # times out is NOT MEASURED: its partial output is discarded, so a root the
-    # reaper could not finish reading offers no candidates at all.
-    fb_bounded find "$root" -xdev -mindepth 1 -maxdepth 7 \
-      \( -name .git -type d -prune \) -o \
-      \( -type f \( -name .rustc_info.json -o -name CACHEDIR.TAG \) -print \) \
-      >"$FB_MARKERS" 2> /dev/null
-    fb_rc=$?
-    if fb_timed_out "$fb_rc"; then
-      # Runs in the pipeline subshell and stdout is the candidate list, so the
-      # note goes to a file the rule block reads back.
-      echo "find over $root timed out after ${FB_FIND_TIMEOUT}s" >>"$FB_UNMLOG"
-      continue
-    fi
-    sed -e 's|/[^/]*$||' "$FB_MARKERS" | sort -u |
-    while IFS= read -r d; do
-      if [ -f "$d/.rustc_info.json" ]; then
-        fb_stamp "$d"
-      elif [ -f "$d/CACHEDIR.TAG" ] && { [ -d "$d/debug" ] || [ -d "$d/release" ]; }; then
-        # CACHEDIR.TAG alone also matches ~/.cargo/registry, whose children are
-        # src/ cache/ index/ — a build-output subdir is what tells them apart.
-        fb_stamp "$d"
-      fi
+  for pat in "$@"; do
+    # Unquoted on purpose: a glob root (w-*, apex-*) expands to its directories.
+    for root in $pat; do
+      [ -d "$root" ] || continue
+      {
+        fb_bounded_walk find "$root" -xdev -mindepth 1 -maxdepth 7 \
+          \( -type d \( -name .git -o -name debug -o -name release \) -prune \) -o \
+          \( -type f \( -name .rustc_info.json -o -name CACHEDIR.TAG \) -print \) 2>/dev/null
+        echo "FB_FIND_RC=$?"
+      } | fb_cargo_marker_dirs "$root"
     done
-  done | sort -n | cut -f2-
+  done
 }
 "#
     .to_string()

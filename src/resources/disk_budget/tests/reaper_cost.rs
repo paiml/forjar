@@ -95,8 +95,10 @@ fn claude_session_scan_reuses_the_single_proc_pass() {
 #[test]
 fn every_find_is_bounded_and_stays_on_the_filesystem() {
     let s = reaper_with_all_kinds();
-    let bounded = shell_fn(&s, "fb_bounded");
-    assert!(bounded.contains("timeout -k 5 \"$fb_limit\""));
+    let bounded = shell_fn(&s, "fb_bounded_opt");
+    assert!(bounded.contains("timeout -k 5 $fb_to_fg \"$fb_limit\""));
+    // FS-1882ER: the walk keeps its child in the pass's process group, so a group TERM reaches it.
+    assert!(shell_fn(&s, "fb_bounded_walk").contains("\"--foreground\""));
     assert!(bounded.contains("nice -n 19"));
     assert!(bounded.contains("ionice -c3"));
     assert!(s.contains("FB_FIND_TIMEOUT=\"${FORJAR_BUDGET_FIND_TIMEOUT:-120}\""));
@@ -109,7 +111,10 @@ fn every_find_is_bounded_and_stays_on_the_filesystem() {
         );
     }
     let cargo = shell_fn(&s, "fb_find_cargo_target");
-    assert!(cargo.contains("fb_bounded find \"$root\" -xdev"), "{cargo}");
+    assert!(
+        cargo.contains("fb_bounded_walk find \"$root\" -xdev"),
+        "{cargo}"
+    );
     let idle = shell_fn(&s, "fb_is_idle");
     assert!(idle.contains("fb_bounded find \"$1\" -xdev"), "{idle}");
 }
@@ -117,10 +122,10 @@ fn every_find_is_bounded_and_stays_on_the_filesystem() {
 #[test]
 fn a_timeout_means_not_measured_and_nothing_is_deleted() {
     let s = reaper_with_all_kinds();
-    // (1) find over a root: timeout discards the walk.
-    let cargo = shell_fn(&s, "fb_find_cargo_target");
-    assert!(cargo.contains("fb_timed_out \"$fb_rc\""));
-    assert!(cargo.contains("FB_UNMLOG"));
+    // (1) find over a root: a timeout is recorded, the candidates already found are kept.
+    let marker = shell_fn(&s, "fb_cargo_marker_dirs");
+    assert!(marker.contains("fb_timed_out"));
+    assert!(marker.contains("FB_UNMLOG"));
     // (2) idle check: timeout => not idle => keep.
     let idle = shell_fn(&s, "fb_is_idle");
     assert!(idle.contains("NOT MEASURED, keeping"));

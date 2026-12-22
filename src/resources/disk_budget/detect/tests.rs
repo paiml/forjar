@@ -58,11 +58,13 @@ fn cargo_detector_accepts_either_real_layout() {
     // health=inert while the array sat at 94%.
     let s = cargo_target();
     assert!(
-        s.contains(r#"if [ -f "$d/.rustc_info.json" ]; then"#),
+        s.contains(r#"if [ -f "$fb_cm_d/.rustc_info.json" ]; then"#),
         ".rustc_info.json alone must be sufficient"
     );
     assert!(
-        s.contains(r#"[ -f "$d/CACHEDIR.TAG" ] && { [ -d "$d/debug" ] || [ -d "$d/release" ]; }"#),
+        s.contains(
+            r#""CACHEDIR.TAG" ] && { [ -d "$fb_cm_d/debug" ] || [ -d "$fb_cm_d/release" ]; }"#
+        ),
         "CACHEDIR.TAG must be accepted when a build-output subdir is present"
     );
 }
@@ -75,14 +77,14 @@ fn cargo_detector_still_excludes_the_registry() {
     // it now that CACHEDIR.TAG alone can qualify a directory.
     let s = cargo_target();
     let tag_branch = s
-        .find(r#"[ -f "$d/CACHEDIR.TAG" ]"#)
+        .find(r#""CACHEDIR.TAG" ] && {"#)
         .expect("tag branch present");
     let rest = &s[tag_branch..];
     assert!(
-        rest.starts_with(r#"[ -f "$d/CACHEDIR.TAG" ] && {"#),
+        rest.starts_with(r#""CACHEDIR.TAG" ] && {"#),
         "CACHEDIR.TAG must never qualify a directory on its own"
     );
-    assert!(rest.contains(r#"-d "$d/debug""#) && rest.contains(r#"-d "$d/release""#));
+    assert!(rest.contains(r#"-d "$fb_cm_d/debug""#) && rest.contains(r#"-d "$fb_cm_d/release""#));
 }
 
 #[test]
@@ -175,12 +177,11 @@ fn repo_dir_is_captured_before_the_worktree_is_deleted() {
 #[test]
 fn candidates_are_emitted_oldest_first() {
     // Each detector stamps mtime then `sort -n | cut -f2-`.
-    for s in [
-        cargo_target(),
-        claude_scratchpad(),
-        abandoned_worktree(),
-        glob(),
-    ] {
+    assert!(
+        !cargo_target().contains("sort -n"),
+        "the cargo finder streams: no sort barrier over the whole walk"
+    );
+    for s in [claude_scratchpad(), abandoned_worktree(), glob()] {
         assert!(s.contains("sort -n | cut -f2-"), "not oldest-first: {s}");
     }
 }

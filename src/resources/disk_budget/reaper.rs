@@ -143,27 +143,29 @@ if [ "$FB_MET" != "1" ] && [ "$FB_OPEN_OK" != "1" ]; then
   fb_log "rule {name}: open-path scan not measured - nothing proven dead, deleting nothing"
 fi
 if [ "$FB_MET" != "1" ] && fb_pass_over; then
-  FB_UNMEASURED=1
+  fb_unmeasure "NOT MEASURED: pass deadline before rule {name}"
   fb_log "rule {name}: pass deadline reached before this rule was scanned: NOT MEASURED"
 fi
+FB_RULE_EXAMINED=0
+FB_RULE_RECLAIMED=0
 if [ "$FB_MET" != "1" ] && [ "$FB_UNREACH" != "1" ] && [ "$FB_HALT" != "1" ] && [ "$FB_OPEN_OK" = "1" ]; then
   fb_log {log_msg}
   : >"$FB_CANDS"
   fb_pass_over || {finder} {args}{roots} >"$FB_CANDS" 2>/dev/null || true
   if [ -s "$FB_UNMLOG" ]; then
-    FB_UNMEASURED=1
-    # FS-0992: a walk that did not finish offers NO candidates. Its partial list is
-    # discarded, not deleted.
-    : >"$FB_CANDS"
-    fb_log "  NOT MEASURED, no candidates from the unfinished walk: $(tr '\n' ';' <"$FB_UNMLOG")"
+    # FS-1882ER: an unfinished walk keeps the candidates it found. Each one is still
+    # checked below (in use, idle, sweepable) before any rm; the gap is NOT MEASURED.
+    fb_unmeasure "NOT MEASURED: walk unfinished in rule {name}"
+    fb_log "  NOT MEASURED, walk unfinished, candidates found so far are checked: $(tr '\n' ';' <"$FB_UNMLOG")"
     : >"$FB_UNMLOG"
   fi
   while IFS= read -r cand; do
     [ -n "$cand" ] || continue
+    FB_RULE_EXAMINED=$((FB_RULE_EXAMINED + 1))
     fb_read_df
     # FAIL CLOSED mid-pass: an unmeasured re-read stops BEFORE any rm; no later rule runs.
     if fb_bytes_unm; then
-      FB_UNMEASURED=1
+      fb_unmeasure "NOT MEASURED: df unreadable mid-pass"
       FB_HALT=1
       fb_log "  byte budget NOT MEASURED mid-pass: nothing further is deleted in {name}"
       break
@@ -173,7 +175,7 @@ if [ "$FB_MET" != "1" ] && [ "$FB_UNREACH" != "1" ] && [ "$FB_HALT" != "1" ] && 
       break
     fi
     # FS-0992: the pass deadline is checked before every candidate's rm.
-    fb_pass_over && {{ FB_UNMEASURED=1; fb_log "  pass deadline reached: NOT MEASURED, no further candidates in {name}"; break; }}
+    fb_pass_over && {{ fb_unmeasure "NOT MEASURED: pass deadline in rule {name}"; fb_log "  pass deadline reached: NOT MEASURED, no further candidates in {name}"; break; }}
     # forjar#667: ONE in-use check for every kind, before the idle check and the rm
     # (a finder that forgets its own copy used to delete a running build's dir).
     fb_in_use "$cand" && {{ fb_log "  keep (in use): $cand"; continue; }}
@@ -203,8 +205,10 @@ if [ "$FB_MET" != "1" ] && [ "$FB_UNREACH" != "1" ] && [ "$FB_HALT" != "1" ] && 
       # `reclaimed_bytes` figure in the status file for deletions that never
       # happened. A dry run was indistinguishable from a reclaim.
       echo "${{sz:-0}}" >>"$FB_LEDGER"
+      FB_RULE_RECLAIMED=$((FB_RULE_RECLAIMED + ${{sz:-0}}))
     fi
   done < "$FB_CANDS"
+  fb_log "rule {name}: examined $FB_RULE_EXAMINED, reclaimed $FB_RULE_RECLAIMED bytes"
 fi
 "#,
         kind = rule.kind,
@@ -265,11 +269,24 @@ FB_IDLE_TO=0
 FB_HALT=0
 FB_UNMEASURED=0
 FB_REACH=$(mktemp) || exit 1
-trap 'rm -f "$FB_REACH" "$FB_LEDGER" "$FB_WOULD" "$FB_CANDS" "$FB_OPEN" "$FB_PROCRAW" "$FB_MAPS" "$FB_MARKERS" "$FB_UNMLOG"' EXIT INT TERM
+trap 'rm -f "$FB_REACH" "$FB_LEDGER" "$FB_WOULD" "$FB_CANDS" "$FB_OPEN" "$FB_PROCRAW" "$FB_MAPS" "$FB_MARKERS" "$FB_UNMLOG"' EXIT
 
 # Tag carries no square brackets: bashrs parses `[...]` inside the string
 # as a test expression (SC1140) and rejects the script.
 fb_log() {{ echo "{tag}: $*"; }}
+fb_log_out() {{ echo "{tag}: $*" >&3; }}
+# FS-1882ER: SIGINT/SIGTERM END the pass. The old trap ran cleanup and fell through,
+# so a pass past its TimeoutStartSec kept walking and wrote `complete:`. The pass
+# exits 143 at once, writes no heartbeat, and names the reason and what it reclaimed.
+# The log goes to fd 3, a copy of the real stdout: a signal that lands inside a walk
+# pipeline runs this handler with stdout piped into the walk, and the line was lost.
+exec 3>&1
+fb_on_signal() {{
+  fb_unmeasure "NOT MEASURED: signal received"
+  fb_log_out "signal received: pass stopped at once, NOT MEASURED (reason: $FB_REASON), reclaimed $(awk '{{s+=$1}} END{{printf "%.0f", s}}' "$FB_LEDGER" 2>/dev/null || echo 0) bytes so far"
+  exit 143
+}}
+trap 'fb_on_signal' INT TERM
 # FS-0992: without timeout(1) no walk can be bounded, so the pass stops before any
 # rule runs and deletes nothing.
 if ! command -v timeout >/dev/null 2>&1; then
@@ -290,7 +307,7 @@ fb_log "start: {path_q} at ${{FB_USED_PCT}}% used, ${{FB_FREE_GB}}G free (trigge
 if fb_bytes_unm; then
   # FAIL CLOSED: never "under watermark" or "met"; no rule runs, the pass exits 1.
   FB_TRIGGERED=1
-  FB_UNMEASURED=1
+  fb_unmeasure "byte budget NOT MEASURED (df -k gave no integer percentage)"
   fb_log "byte budget NOT MEASURED: df -k gave Use%='${{FB_USED_PCT:-}}' free='${{FB_FREE_KB:-}}' total='${{FB_TOTAL_KB:-}}': no reclaim rule runs, nothing is deleted"
 elif [ "$FB_USED_PCT" -lt "$FB_HIGH" ]; then
   fb_log "under watermark - no reclaim needed"
@@ -360,8 +377,9 @@ fb_log "complete: ${{FB_USED_PCT}}% used, ${{FB_FREE_GB}}G free, unmeasured=$FB_
 # would make `sh /usr/local/sbin/forjar-disk-budget-*.sh` exit 1 on every
 # healthy-but-over-watermark machine an operator inspected.
 if [ "$FB_DRY" != "1" ] && [ "$FB_MET_FINAL" != "1" ] && {{ [ "$FB_TRIGGERED" = "1" ] || fb_bytes_unm; }}; then
-  if fb_bytes_unm || [ "$FB_HALT" = "1" ] || [ "$FB_UNMEASURED" = "1" ]; then
-    fb_log "FAILED: byte budget NOT MEASURED (df -k gave no integer percentage), target ${{FB_TARGET_USED}}% not claimed met"
+  if fb_bytes_unm; then fb_unmeasure "byte budget NOT MEASURED (df -k gave no integer percentage)"; fi
+  if [ "$FB_HALT" = "1" ] || [ "$FB_UNMEASURED" = "1" ]; then
+    fb_log "FAILED: ${{FB_REASON:-NOT MEASURED}}, target ${{FB_TARGET_USED}}% not claimed met"
   else
     fb_log "FAILED: still ${{FB_USED_PCT}}% used after reclaim; budget target ${{FB_TARGET_USED}}% not met"
   fi
