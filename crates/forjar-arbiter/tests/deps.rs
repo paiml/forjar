@@ -1,9 +1,11 @@
-//! Dependency allowlist: every direct dependency of every `forjar-arbiter*` crate
-//! must be on the list. Read line by line, with no TOML crate, so the check adds
-//! no dependency of its own.
+//! Dependency allowlist: every direct dependency of every `forjar-arbiter*` crate must be
+//! on the list. Names come from `cargo metadata`, so every table, target, rename and
+//! workspace-inherited dependency is read with its real package name.
 
+use serde_json::Value;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::process::Command;
 
 const ALLOWED: &[&str] = &[
     "aprender-contracts-macros",
@@ -12,127 +14,115 @@ const ALLOWED: &[&str] = &[
     "serde_yaml_ng",
 ];
 
-fn unquote(s: &str) -> String {
-    s.trim().trim_matches(|c| c == '"' || c == '\'').to_string()
+/// `cargo metadata` for the workspace at `dir`, run by the cargo that runs this test.
+fn metadata(dir: &Path) -> Value {
+    let cargo = std::env::var("CARGO").expect("cargo sets CARGO");
+    let out = Command::new(cargo)
+        .args([
+            "metadata",
+            "--no-deps",
+            "--offline",
+            "--format-version",
+            "1",
+        ])
+        .current_dir(dir)
+        .output()
+        .expect("cargo metadata runs");
+    assert!(
+        out.status.success(),
+        "cargo metadata failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    serde_json::from_slice(&out.stdout).expect("metadata is JSON")
 }
 
-/// The package named by an inline `package = "..."` rename, if any.
-fn inline_package(value: &str) -> Option<String> {
-    let rest = value.split("package").nth(1)?.trim_start();
-    let rest = rest.strip_prefix('=')?.trim_start();
-    Some(unquote(rest.split(['"', '\'']).nth(1)?))
-}
-
-/// Direct dependency package names declared in a manifest, across every
-/// `*dependencies` table, `target.<cfg>.*` tables and `[dependencies.NAME]` tables.
-fn direct_deps(text: &str) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
-    // Some(true): inside a plain dependency table. Some(false): inside `[dependencies.NAME]`.
-    let mut table: Option<bool> = None;
-    for line in text.lines().map(str::trim) {
-        if let Some(inner) = line.strip_prefix('[') {
-            table = None;
-            let segs: Vec<&str> = inner.trim_end_matches(']').split('.').collect();
-            if let Some(i) = segs.iter().position(|s| s.ends_with("dependencies")) {
-                if i + 1 == segs.len() {
-                    table = Some(true);
-                } else {
-                    out.push(unquote(segs[i + 1]));
-                    table = Some(false);
-                }
-            }
-        } else if let Some((key, value)) = line.split_once('=') {
-            let key = key.trim();
-            match table {
-                Some(true) => {
-                    let name = unquote(key.split('.').next().unwrap_or(key));
-                    out.push(inline_package(value).unwrap_or(name));
-                }
-                Some(false) if key == "package" => {
-                    if let Some(last) = out.last_mut() {
-                        *last = unquote(value);
-                    }
-                }
-                _ => {}
+/// Every package's manifest path with each unlisted direct dependency's real name.
+fn unlisted(meta: &Value) -> Vec<(PathBuf, String)> {
+    let mut out = Vec::new();
+    for pkg in meta["packages"].as_array().expect("packages") {
+        let path = PathBuf::from(pkg["manifest_path"].as_str().expect("manifest_path"));
+        for dep in pkg["dependencies"].as_array().expect("dependencies") {
+            let name = dep["name"].as_str().expect("name");
+            if !ALLOWED.contains(&name) {
+                out.push((path.clone(), name.to_string()));
             }
         }
     }
     out
 }
 
-fn disallowed(text: &str) -> Vec<String> {
-    direct_deps(text)
-        .into_iter()
-        .filter(|d| !ALLOWED.contains(&d.as_str()))
-        .collect()
+/// True for a manifest in a folder named `forjar-arbiter*`.
+fn is_arbiter(manifest: &Path) -> bool {
+    manifest
+        .parent()
+        .and_then(Path::file_name)
+        .is_some_and(|n| n.to_string_lossy().starts_with("forjar-arbiter"))
 }
 
 #[test]
 fn dependency_allowlist_holds() {
-    // Read at run time: a shared target folder must check this checkout, not another.
-    let manifest = std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR");
-    let crates = Path::new(&manifest).join("..");
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let meta = metadata(dir);
+    let listed: Vec<PathBuf> = all_manifests(&meta);
     let mut checked = 0;
-    let mut bad = Vec::new();
-    for entry in fs::read_dir(&crates).expect("crates dir") {
-        let dir = entry.expect("entry").path();
-        let named = dir
-            .file_name()
-            .and_then(|n| n.to_str())
-            .is_some_and(|n| n.starts_with("forjar-arbiter"));
-        let manifest = dir.join("Cargo.toml");
-        if !named || !manifest.is_file() {
+    for entry in fs::read_dir(dir.join("..")).expect("crates dir") {
+        let folder = entry.expect("entry").path();
+        let manifest = folder.join("Cargo.toml");
+        if !is_arbiter(&manifest) || !manifest.is_file() {
             continue;
         }
         checked += 1;
-        let text = fs::read_to_string(&manifest).expect("manifest");
-        for dep in disallowed(&text) {
-            bad.push(format!("{}: {dep}", dir.display()));
-        }
+        let want = fs::canonicalize(&manifest).expect("canonical");
+        let found = listed
+            .iter()
+            .any(|p| fs::canonicalize(p).is_ok_and(|c| c == want));
+        assert!(found, "{} is not in cargo metadata", manifest.display());
     }
     assert!(checked >= 1, "no forjar-arbiter manifest was read");
+    let bad: Vec<String> = unlisted(&meta)
+        .into_iter()
+        .filter(|(p, _)| is_arbiter(p))
+        .map(|(p, n)| format!("{}: {n}", p.display()))
+        .collect();
     assert!(bad.is_empty(), "unlisted direct dependencies: {bad:?}");
 }
 
+fn all_manifests(meta: &Value) -> Vec<PathBuf> {
+    meta["packages"]
+        .as_array()
+        .expect("packages")
+        .iter()
+        .filter_map(|p| p["manifest_path"].as_str().map(PathBuf::from))
+        .collect()
+}
+
 #[test]
-fn planted_manifest_names_every_unlisted_form() {
-    let planted = r#"
-[package]
-name = "x"
-
-[dependencies]
-sneaky-plain = "1"
-serde.workspace = true
-
-[dev-dependencies]
-renamed = { package = "reqwest", version = "1" }
-
-[build-dependencies.tabled]
-version = "2"
-
-[target.'cfg(unix)'.dependencies]
-unix-only = "1"
-
-[target.'cfg(unix)'.dependencies.hidden]
-package = "hiddenpkg"
-version = "1"
-
-[lints]
-workspace = true
-"#;
-    let bad = disallowed(planted);
-    for name in [
-        "sneaky-plain",
-        "reqwest",
-        "tabled",
-        "unix-only",
-        "hiddenpkg",
-    ] {
-        assert!(bad.iter().any(|b| b == name), "{name} not flagged: {bad:?}");
+fn planted_manifests_flag_every_unlisted_form() {
+    const HEAD: &str = "[package]\nname = \"p\"\nversion = \"0.1.0\"\n[workspace]\n";
+    let cases: [(&str, String, &str); 9] = [
+        ("trailing", format!("{HEAD}[dependencies] # runtime\nreqwest = \"1\"\n"), "reqwest"),
+        ("spaced", format!("{HEAD}[ dependencies ]\nreqwest = \"1\"\n"), "reqwest"),
+        ("dotted_rename", format!("{HEAD}[dependencies]\nserde.package = \"reqwest\"\nserde.version = \"1\"\n"), "reqwest"),
+        ("root_dotted", format!("dependencies.reqwest = \"1\"\n{HEAD}"), "reqwest"),
+        ("workspace_rename", format!("{HEAD}[workspace.dependencies]\nserde = {{ package = \"reqwest\", version = \"1\" }}\n[dependencies]\nserde.workspace = true\n"), "reqwest"),
+        ("dev", format!("{HEAD}[dev-dependencies]\nrenamed = {{ package = \"reqwest\", version = \"1\" }}\n"), "reqwest"),
+        ("build", format!("{HEAD}[build-dependencies.tabled]\nversion = \"2\"\n"), "tabled"),
+        ("target", format!("{HEAD}[target.'cfg(unix)'.dependencies]\nunix-only = \"1\"\n"), "unix-only"),
+        ("target_table", format!("{HEAD}[target.'cfg(unix)'.dependencies.hidden]\npackage = \"hiddenpkg\"\nversion = \"1\"\n"), "hiddenpkg"),
+    ];
+    let base = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("planted");
+    for (folder, text, want) in cases {
+        let dir = base.join(folder);
+        fs::create_dir_all(dir.join("src")).expect("planted dir");
+        fs::write(dir.join("Cargo.toml"), text).expect("planted manifest");
+        fs::write(dir.join("src/lib.rs"), "").expect("planted lib");
+        let names: Vec<String> = unlisted(&metadata(&dir))
+            .into_iter()
+            .map(|(_, n)| n)
+            .collect();
+        assert!(
+            names.iter().any(|n| n == want),
+            "{folder}: {want} not flagged, got {names:?}"
+        );
     }
-    assert!(!bad.iter().any(|b| b == "serde"), "listed crate flagged");
-    assert!(
-        !bad.iter().any(|b| b == "hidden"),
-        "rename not seen through"
-    );
 }
