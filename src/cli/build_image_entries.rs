@@ -116,3 +116,93 @@ pub(super) fn split_paths_by_type(paths: &[String]) -> (Vec<String>, Vec<String>
     }
     (config_paths, app_paths)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::types::Resource;
+
+    fn config_with(path: &str, content: Option<&str>, mode: Option<&str>) -> ForjarConfig {
+        let mut config = ForjarConfig::default();
+        config.resources.insert(
+            "res".to_string(),
+            Resource {
+                path: Some(path.to_string()),
+                content: content.map(str::to_string),
+                mode: mode.map(str::to_string),
+                ..Default::default()
+            },
+        );
+        config
+    }
+
+    fn entry_for(path: &str, config: &ForjarConfig) -> LayerEntry {
+        collect_file_entries(&[path.to_string()], config)
+            .into_iter()
+            .next()
+            .expect("one path gives one entry")
+    }
+
+    #[test]
+    fn matched_resource_supplies_its_content_and_octal_mode() {
+        let config = config_with("/srv/media/a.conf", Some("alpha"), Some("600"));
+        let e = entry_for("/srv/media/a.conf", &config);
+        // Layer entries are relative: the leading slash is dropped.
+        assert_eq!(e.path, "srv/media/a.conf");
+        assert_eq!(e.content, b"alpha".to_vec());
+        assert_eq!(e.mode, 0o600);
+
+        let config = config_with("/srv/media/b.conf", Some("beta!"), Some("755"));
+        let e = entry_for("/srv/media/b.conf", &config);
+        assert_eq!(e.content, b"beta!".to_vec());
+        assert_eq!(e.mode, 0o755);
+    }
+
+    #[test]
+    fn mode_parses_octal_up_to_777_and_rejects_778() {
+        let edge = config_with("/srv/media/c.conf", None, Some("777"));
+        assert_eq!(entry_for("/srv/media/c.conf", &edge).mode, 0o777);
+        let bad = config_with("/srv/media/d.conf", None, Some("778"));
+        assert_eq!(entry_for("/srv/media/d.conf", &bad).mode, 0o644);
+    }
+
+    #[test]
+    fn unmatched_path_becomes_an_empty_default_file() {
+        let config = config_with("/srv/media/a.conf", Some("alpha"), Some("600"));
+        let e = entry_for("/srv/media/other.conf", &config);
+        assert_eq!(e.path, "srv/media/other.conf");
+        assert!(e.content.is_empty());
+        assert_eq!(e.mode, 0o644);
+    }
+
+    #[test]
+    fn matched_resource_without_content_is_empty_but_keeps_its_mode() {
+        let config = config_with("/srv/media/n.conf", None, Some("640"));
+        let e = entry_for("/srv/media/n.conf", &config);
+        assert!(e.content.is_empty());
+        assert_eq!(e.mode, 0o640);
+    }
+
+    #[test]
+    fn matched_resource_without_mode_defaults_to_0644() {
+        let config = config_with("/srv/media/m.conf", Some("gamma"), None);
+        let e = entry_for("/srv/media/m.conf", &config);
+        assert_eq!(e.content, b"gamma".to_vec());
+        assert_eq!(e.mode, 0o644);
+    }
+
+    #[test]
+    fn one_entry_per_path_in_the_order_given() {
+        let config = config_with("/srv/media/a.conf", Some("alpha"), Some("600"));
+        let paths = [
+            "/srv/media/z.conf".to_string(),
+            "/srv/media/a.conf".to_string(),
+        ];
+        let e = collect_file_entries(&paths, &config);
+        assert_eq!(e.len(), 2);
+        assert_eq!(e[0].path, "srv/media/z.conf");
+        assert_eq!(e[0].mode, 0o644);
+        assert_eq!(e[1].path, "srv/media/a.conf");
+        assert_eq!(e[1].mode, 0o600);
+    }
+}
