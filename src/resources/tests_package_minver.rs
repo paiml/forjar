@@ -16,8 +16,7 @@
 use super::package::*;
 use super::tests_package::make_apt_resource;
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 const MIN: &str = ">=3.2a-4ubuntu0.3";
@@ -75,6 +74,7 @@ if [ "$1" = "-l" ]; then
   fi
   while read -r st v; do
     if [ "$st" = "ii" ]; then echo "ii  $2 $v"; fi
+    [ -z "${SLOW:-}" ] || sleep "$SLOW"
   done < "$STATE"
   exit 0
 fi
@@ -121,6 +121,24 @@ exit 0
     ),
 ];
 
+/// Writes an executable file from a child process. If this process wrote it, a test thread
+/// that forks at that moment would pass the open write handle to its own child, and running
+/// the file would fail with "Text file busy". `sh` then falls through to the real program of
+/// the same name on PATH, which here is the real `apt-get`.
+fn write_program(path: &Path, body: &str) {
+    let done = Command::new("sh")
+        .args([
+            "-c",
+            r#"printf '%s' "$1" > "$2" && chmod 755 "$2""#,
+            "sh",
+            body,
+        ])
+        .arg(path)
+        .status()
+        .expect("sh runs");
+    assert!(done.success(), "write {}", path.display());
+}
+
 /// A stub tool tree: the stubs read the database from $STATE (one record per line, as the
 /// real format prints it), and `apt-get install` writes $CANDIDATE there unless $STUCK is set.
 fn sandbox(name: &str) -> PathBuf {
@@ -130,8 +148,7 @@ fn sandbox(name: &str) -> PathBuf {
     fs::create_dir_all(&bin).unwrap();
     for (file, body) in STUBS {
         let p = bin.join(file);
-        fs::write(&p, body).unwrap();
-        fs::set_permissions(&p, fs::Permissions::from_mode(0o755)).unwrap();
+        write_program(&p, body);
     }
     dir
 }
