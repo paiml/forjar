@@ -1,0 +1,8 @@
+{"schema": "board/feed-v1", "generated_at": 1000, "facts": {
+  "demo-alpha.load": {"value": {"measured": 0.42}, "measured_at": 995, "source": "demo-probe", "max_age_s": 30},
+  "demo-alpha.disk": {"value": {"measured": 71}, "measured_at": 900, "source": "demo-probe", "max_age_s": 60},
+  "demo-alpha.uptime": {"value": "not_measured", "measured_at": 990, "source": "demo-probe", "max_age_s": 60},
+  "demo-beta.queue": {"value": {"measured": 12}, "measured_at": 998, "source": "demo-queue", "max_age_s": 30},
+  "demo-beta.latency": {"value": {"measured": {"p50": 11, "p99": 48}}, "measured_at": 997, "source": "demo-queue", "max_age_s": 30},
+  "demo-gamma.sync": {"value": {"measured": "ok"}, "measured_at": 980, "source": "demo-sync", "max_age_s": 120}
+}}

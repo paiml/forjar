@@ -1,6 +1,6 @@
 //! Scrub test: fails if the crate holds private names, paths or secrets.
 //!
-//! Scans the crate root's `.rs`, `.toml` and `.md` files and everything under `src/`.
+//! Scans `.rs`, `.toml`, `.md`, `.json` and `.yaml` files under the crate, skipping `tests/`.
 //! The `tests/` directory is skipped on purpose: this file names shapes in its fixtures.
 //! Patterns are SHAPES, not names: token prefixes, any `/home/<user>` or `/mnt/<x>` path,
 //! a `<word>-cop` session name, and a `<word>-<2 hex>` session name.
@@ -79,6 +79,9 @@ fn shapes_in(text: &str) -> Vec<&'static str> {
     found
 }
 
+/// File extensions whose text is scanned for private shapes.
+const SCANNED: [&str; 5] = ["rs", "toml", "md", "json", "yaml"];
+
 /// Scans `dir` recursively, skipping `tests/` and `target/`, and records each shape hit.
 fn scan(dir: &Path, hits: &mut Vec<String>) {
     for entry in fs::read_dir(dir).expect("read_dir") {
@@ -92,7 +95,8 @@ fn scan(dir: &Path, hits: &mut Vec<String>) {
         }
         let scanned = p
             .extension()
-            .is_some_and(|e| e == "rs" || e == "toml" || e == "md");
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| SCANNED.contains(&e));
         if scanned {
             let text = fs::read_to_string(&p).unwrap_or_default();
             for kind in shapes_in(&text) {
