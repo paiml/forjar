@@ -468,3 +468,7 @@ mod tests;
 #[cfg(test)]
 #[path = "local_workflow_strict_tests.rs"]
 mod strict_tests;
+
+#[cfg(test)]
+#[path = "local_workflow_choice_tests.rs"]
+mod choice_tests;
