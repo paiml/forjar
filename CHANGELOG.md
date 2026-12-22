@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `forjar find WORD...` scans one filesystem live and prints each entry whose file name contains every word. `--root DIR` picks the folder.
+
 
 ## [1.35.1] - 2026-12-17
 

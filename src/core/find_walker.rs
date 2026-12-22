@@ -63,7 +63,7 @@ fn mirror_from_line<'a>(line: &'a str, seen_devs: &mut HashSet<&'a str>) -> Opti
 }
 
 /// Decodes the octal escapes `mountinfo` uses for space, tab, newline and backslash.
-fn decode_mount_path(p: &str) -> PathBuf {
+pub(crate) fn decode_mount_path(p: &str) -> PathBuf {
     let d = p.replace("\\040", " ").replace("\\011", "\t");
     PathBuf::from(d.replace("\\012", "\n").replace("\\134", "\\"))
 }

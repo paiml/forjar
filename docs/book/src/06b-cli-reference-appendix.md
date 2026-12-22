@@ -36,6 +36,21 @@ Targets marked `phony: true` name an ACTION rather than a file. They are
 excluded from bulk `apply`/`plan` and run unconditionally when named as a goal,
 which is what keeps a repeated `forjar apply` idempotent.
 
+### forjar find
+
+```bash
+forjar find notes 2026 --root /srv
+```
+
+Scans one filesystem, live, and prints the kind and path of each entry whose file name
+contains every word, in any letter case. Words are split at white space, also inside
+quotes. An empty word, or one with `:`, `<` or `>`, is refused. A store is a build or
+package folder such as `target`; it is reported once and its contents are not listed.
+Bind mirrors are skipped on Linux unless `--root` names one or a folder below it. Entries
+that look secret by name are left out, also when a bind mount shows them under another
+name. Folders this user cannot read are skipped without a message, so run it as a user
+who can read the tree.
+
 ### forjar import-makefile
 
 Import a single-makefile, non-recursive build into a forjar config.
