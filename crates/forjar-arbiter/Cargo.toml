@@ -4,7 +4,13 @@ version = "0.1.0"
 edition = "2021"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/paiml/forjar"
-description = "Arbiter daemon engine for forjar (skeleton; code waits on review of FJ-USF-001 rev 3)"
+description = "Arbiter daemon engine for forjar: board/feed-v1 types bound to a contract"
 publish = false
 
 [dependencies]
+aprender-contracts-macros = "=0.82.0"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+[build-dependencies]
+serde = { version = "1.0", features = ["derive"] }
+serde_yaml_ng = "0.10"

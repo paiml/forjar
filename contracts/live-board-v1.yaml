@@ -1,0 +1,39 @@
+metadata:
+  version: "1.0.0"
+  kind: pattern
+  description: "The board/feed-v1 document a read-only fleet board renders; forjar#2376."
+  references: ["forjar#2376"]
+
+equations:
+  feed_shape:
+    formula: |
+      parse(text) = Ok(feed) iff text is one JSON object of the Feed and Fact shapes:
+      no field missing, unknown or repeated, no array for an object, no fact name
+      repeated, schema = "board/feed-v1", no {"measured": null}; else Err(Shape) or Err(Schema)
+    domain: "one UTF-8 JSON document"
+    invariants:
+      - "No field is defaulted, and an error never echoes the document's values"
+
+falsification_tests:
+  - id: FALSIFY-LIVE-BOARD-005
+    prediction: "a document holding a measured null is refused"
+    test: crates/forjar-arbiter/tests/feed.rs::measured_null_is_refused_as_shape
+    if_fails: "a null reading passes as a value"
+  - id: FALSIFY-LIVE-BOARD-006
+    prediction: "unknown, missing or wrong-schema fields are refused; errors never echo the document"
+    test: crates/forjar-arbiter/tests/feed.rs::unknown_and_missing_fields_are_refused_and_never_echoed
+    if_fails: "a defaulted field, a foreign schema or an echoed value is accepted"
+  - id: FALSIFY-LIVE-BOARD-007
+    prediction: "a fact name given twice is refused, whatever the order of its values"
+    test: crates/forjar-arbiter/tests/feed.rs::duplicate_fact_name_is_refused_whatever_the_order
+    if_fails: "the last of two values for one name is shown as the board's value"
+  - id: FALSIFY-LIVE-BOARD-008
+    prediction: "an array in place of the feed or a fact is refused"
+    test: crates/forjar-arbiter/tests/feed.rs::array_in_place_of_object_is_refused_at_feed_and_fact_level
+    if_fails: "a positional array is read as a feed or a fact"
+
+qa_gate:
+  id: F-LIVE-BOARD-001
+  name: Live board feed v1, strict document shape
+  checks: [feed_shape]
+  pass_criteria: "FALSIFY-LIVE-BOARD-005 to 008 pass; a renamed equation is a compile error."
