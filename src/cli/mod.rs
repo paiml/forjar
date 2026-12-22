@@ -159,6 +159,7 @@ pub mod helpers_state;
 pub mod helpers_time;
 mod history;
 mod history_resource;
+mod host_observe;
 pub mod image_android;
 pub mod image_cmd;
 pub mod image_seed;
