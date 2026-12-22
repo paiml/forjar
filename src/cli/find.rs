@@ -12,15 +12,17 @@ pub(crate) fn cmd_find(args: &FindArgs) -> Result<(), String> {
     let shown = args.root.display();
     let root = std::fs::canonicalize(&args.root)
         .map_err(|e| format!("find: cannot read root {shown}: {e}"))?;
-    let table = mountinfo()?;
-    let source = source_of(&root, &table);
-    if is_excluded_secret_path(&args.root) || is_secret(&root, &root, &source) {
+    let (mount, table) =
+        mount_table(&root).map_err(|e| format!("find: cannot read the mounts at {shown}: {e}"))?;
+    let names = Names::of(&root, &mount, &table)
+        .ok_or_else(|| format!("find: the mount that holds {shown} is not in the mount table"))?;
+    if is_excluded_secret_path(&args.root) || names.is_secret(&root) {
         return Err(format!("find: {shown} is excluded: it is a secret path"));
     }
     let entries = walk_root(&root, &mirrors_below(&root, &table)).map_err(|e| e.to_string())?;
     let mut out = std::io::stdout().lock();
     for e in entries.iter().filter(|e| name_has_all(&e.path, &words)) {
-        if is_secret(&e.path, &root, &source) {
+        if names.is_secret(&e.path) {
             continue;
         }
         match writeln!(out, "{:<7} {}", kind_name(e.kind), one_line(&e.path)) {
@@ -58,39 +60,71 @@ fn name_has_all(path: &Path, words: &[String]) -> bool {
     words.iter().all(|w| name.contains(w.as_str()))
 }
 
-/// The mount table on Linux; empty elsewhere, where bind mirrors do not exist.
-fn mountinfo() -> Result<String, String> {
-    if !cfg!(target_os = "linux") {
-        return Ok(String::new());
-    }
-    let table = "/proc/self/mountinfo";
-    std::fs::read_to_string(table).map_err(|e| format!("find: read {table}: {e}"))
+/// The id of the mount that shows `root`, and the mount table. The kernel is asked for the id,
+/// because the table also lists mounts that a later mount has covered.
+#[cfg(target_os = "linux")]
+fn mount_table(root: &Path) -> std::io::Result<(String, String)> {
+    use std::os::fd::AsRawFd;
+    // The `.` makes a root that is not a folder an error instead of opening it.
+    let dir = std::fs::File::open(root.join("."))?;
+    let info = std::fs::read_to_string(format!("/proc/self/fdinfo/{}", dir.as_raw_fd()))?;
+    let id = info.lines().find_map(|l| l.strip_prefix("mnt_id:"));
+    let table = std::fs::read_to_string("/proc/self/mountinfo")?;
+    Ok((id.unwrap_or_default().trim().to_string(), table))
 }
 
-/// Where `root` sits inside the filesystem that is mounted there. A bind mount shows a folder
-/// under a second name, and only this path still has the first one.
-fn source_of(root: &Path, mountinfo: &str) -> PathBuf {
-    mountinfo
-        .lines()
-        .filter_map(|line| {
-            let mut fields = line.split(' ').skip(3);
-            let (inside, at) = (fields.next()?, decode_mount_path(fields.next()?));
-            let below = root.strip_prefix(&at).ok()?;
-            Some((
-                at.components().count(),
-                decode_mount_path(inside).join(below),
-            ))
+/// Elsewhere there are no bind mounts: one made-up mount at `/`.
+#[cfg(not(target_os = "linux"))]
+fn mount_table(_root: &Path) -> std::io::Result<(String, String)> {
+    Ok(("1".into(), "1 0 0:0 / / rw".into()))
+}
+
+/// Every name the mount table gives to the scanned folder and to what is below it.
+struct Names {
+    root: PathBuf,
+    /// Where `root` sits inside the filesystem that is mounted there.
+    source: PathBuf,
+    /// All mounts of that filesystem: the folder inside it, and where that folder is shown.
+    mounts: Vec<(PathBuf, PathBuf)>,
+}
+
+impl Names {
+    fn of(root: &Path, mount: &str, table: &str) -> Option<Self> {
+        let rows: Vec<_> = table
+            .lines()
+            .filter_map(|line| {
+                let mut f = line.split(' ');
+                let (id, _parent, device) = (f.next()?, f.next()?, f.next()?);
+                let folder = (decode_mount_path(f.next()?), decode_mount_path(f.next()?));
+                Some((id, device, folder))
+            })
+            .collect();
+        let (_, device, (inside, at)) = rows.iter().find(|row| row.0 == mount)?;
+        Some(Self {
+            root: root.to_path_buf(),
+            source: inside.join(root.strip_prefix(at).ok()?),
+            mounts: rows
+                .iter()
+                .filter(|row| row.1 == *device)
+                .map(|row| row.2.clone())
+                .collect(),
         })
-        // The deepest mount point holds the folder; of two at one point, the later is on top.
-        .max_by_key(|(depth, _)| *depth)
-        .map_or_else(|| root.to_path_buf(), |(_, source)| source)
-}
+    }
 
-/// True when `path`, at or below `root`, is a secret path under its own name or under the
-/// first name of the folder that is mounted there.
-fn is_secret(path: &Path, root: &Path, source: &Path) -> bool {
-    let below = path.strip_prefix(root).unwrap_or(path);
-    is_excluded_secret_path(path) || is_excluded_secret_path(&source.join(below))
+    /// True when any name of `path`, which is at or below the root, is a secret path.
+    fn is_secret(&self, path: &Path) -> bool {
+        let inner = self
+            .source
+            .join(path.strip_prefix(&self.root).unwrap_or(path));
+        let shown_as_secret = |(inside, at): &(PathBuf, PathBuf)| {
+            inner
+                .strip_prefix(inside)
+                .is_ok_and(|below| is_excluded_secret_path(&at.join(below)))
+        };
+        is_excluded_secret_path(path)
+            || is_excluded_secret_path(&inner)
+            || self.mounts.iter().any(shown_as_secret)
+    }
 }
 
 /// Bind mirrors to skip. The root the user named is scanned even when it is a mirror itself.

@@ -14,39 +14,64 @@ fn a_named_root_that_is_a_bind_mirror_is_still_scanned() {
     assert!(!mirrors_below(&copy, TABLE).contains(&copy));
 }
 
+/// Is `path` secret when `root`, shown by mount `id` of `table`, is scanned?
+fn secret(table: &str, id: &str, root: &str, path: &str) -> bool {
+    let names = Names::of(Path::new(root), id, table).expect("the mount is in the table");
+    names.is_secret(Path::new(path))
+}
+
 #[test]
 fn a_mounted_folder_is_traced_to_its_first_name() {
-    let source = |p: &str| source_of(Path::new(p), TABLE);
-    assert_eq!(source("/srv/copy"), Path::new("/src"));
-    assert_eq!(source("/srv/copy/a/b"), Path::new("/src/a/b"));
-    assert_eq!(source("/srv/my keys/sub"), Path::new("/home/ann/.ssh/sub"));
-    assert!(is_excluded_secret_path(&source("/srv/my keys")));
-    // A name that only starts like a mount point is not below it.
-    assert_eq!(source("/srv/copy2"), Path::new("/srv/copy2"));
-    assert_eq!(source_of(Path::new("/x"), ""), Path::new("/x"));
-    // Of two mounts at one point, the later one is on top.
-    let stacked = format!("{TABLE}33 1 8:2 /top /srv/copy rw - ext4 /dev/sda2 rw\n");
+    let source = |id: &str, p: &str| Names::of(Path::new(p), id, TABLE).map(|n| n.source);
+    assert_eq!(source("31", "/srv/copy/a/b"), Some("/src/a/b".into()));
     assert_eq!(
-        source_of(Path::new("/srv/copy"), &stacked),
-        Path::new("/top")
+        source("32", "/srv/my keys/sub"),
+        Some("/home/ann/.ssh/sub".into())
     );
+    assert_eq!(source("29", "/srv"), Some("/srv".into()));
+    // An unknown mount, or one that does not hold the root, is never guessed.
+    assert_eq!(source("99", "/srv"), None);
+    assert_eq!(source("", "/srv"), None);
+    assert_eq!(source("31", "/srv"), None);
 }
 
 #[test]
 fn a_secret_folder_stays_secret_under_the_name_of_its_mount() {
-    let secret = |path: &str, root: &str| {
-        let root = Path::new(root);
-        is_secret(Path::new(path), root, &source_of(root, TABLE))
-    };
-    assert!(secret("/srv/my keys", "/srv/my keys"));
-    assert!(secret("/srv/my keys/known_hosts", "/srv/my keys"));
-    assert!(secret("/srv/copy/.env", "/srv/copy"));
-    assert!(!secret("/srv/copy/known_hosts", "/srv/copy"));
+    assert!(secret(TABLE, "32", "/srv/my keys", "/srv/my keys"));
+    assert!(secret(
+        TABLE,
+        "32",
+        "/srv/my keys",
+        "/srv/my keys/known_hosts"
+    ));
+    assert!(secret(TABLE, "31", "/srv/copy", "/srv/copy/.env"));
+    assert!(!secret(TABLE, "31", "/srv/copy", "/srv/copy/known_hosts"));
     // `.claude` alone is not secret; the credentials file inside it is.
-    let claude = Path::new("/home/ann/.claude");
-    let (root, file) = (Path::new("/srv/c"), Path::new("/srv/c/auth.json"));
-    assert!(!is_secret(root, root, claude));
-    assert!(is_secret(file, root, claude));
+    let claude = format!("{TABLE}33 1 8:2 /home/ann/.claude /srv/c rw - ext4 /dev/sda2 rw\n");
+    assert!(!secret(&claude, "33", "/srv/c", "/srv/c"));
+    assert!(secret(&claude, "33", "/srv/c", "/srv/c/auth.json"));
+}
+
+#[test]
+fn a_covered_mount_does_not_hide_the_secret_folder_above_it() {
+    // 8:9 was mounted at /a/keys first; then a .ssh folder was mounted over /a.
+    let table = "29 1 8:2 / / rw - ext4 /dev/sda2 rw\n\
+         30 29 8:9 /x /a/keys rw - ext4 /dev/sdc1 rw\n\
+         31 29 8:2 /home/ann/.ssh /a rw - ext4 /dev/sda2 rw\n";
+    assert!(secret(table, "31", "/a/keys", "/a/keys/known_hosts"));
+}
+
+#[test]
+fn a_folder_is_secret_when_another_mount_shows_it_as_secret() {
+    // A disk of its own at ~/.ssh, and a folder of /data shown as ~/.gnupg.
+    let table = "29 1 8:2 / / rw - ext4 /dev/sda2 rw\n\
+         30 29 8:9 / /home/ann/.ssh rw - ext4 /dev/sdc1 rw\n\
+         31 29 8:9 / /srv/copy rw - ext4 /dev/sdc1 rw\n\
+         32 29 8:1 / /data rw - ext4 /dev/sda1 rw\n\
+         33 29 8:1 /g /home/ann/.gnupg rw - ext4 /dev/sda1 rw\n";
+    assert!(secret(table, "31", "/srv/copy", "/srv/copy"));
+    assert!(secret(table, "32", "/data", "/data/g/pubring.kbx"));
+    assert!(!secret(table, "32", "/data", "/data/h/pubring.kbx"));
 }
 
 #[test]
