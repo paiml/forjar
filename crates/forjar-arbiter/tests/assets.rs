@@ -207,10 +207,13 @@ fn the_page_reply_carries_the_content_security_policy() {
     );
 }
 
+/// The one script text the page may hold: import the generated module and call its `init`.
+const OUR_SCRIPT: &str = "import init from \"./board.js\"; init();";
+
 /// What is wrong with `html` as the board's page; `None` when it may be served.
 fn fault(html: &str) -> Option<&'static str> {
     let lower = html.to_ascii_lowercase();
-    let ours = format!("<script type=\"module\">{LOADER}</script>");
+    let ours = format!("<script type=\"module\">{OUR_SCRIPT}</script>");
     // HTML also allows a form feed between attributes, and space around '='.
     let joined = lower
         .replace('\u{c}', " ")
@@ -266,8 +269,11 @@ fn planted_scripts_are_found() {
     for extra in planted {
         assert!(fault(&format!("{HTML}{extra}")).is_some(), "{extra}");
     }
-    let changed = HTML.replace("w.main(0, 0)", "w.main(0, 0), go()");
-    assert!(fault(&changed).is_some(), "{changed}");
+    for other in ["init(); go();", "init().then(w => w.main(0, 0));", "init()"] {
+        let changed = HTML.replace("init();", other);
+        assert_ne!(changed, HTML, "{other}");
+        assert!(fault(&changed).is_some(), "{changed}");
+    }
 }
 
 /// The bytes of standard base64.
@@ -296,9 +302,8 @@ fn the_policy_hash_is_that_of_the_loader() {
         .and_then(|(_, rest)| rest.split_once("</script>"))
         .expect("the page has its loader")
         .0;
-    // The start that draws: without the call of `main` the canvas stays blank.
-    let start = "import init from \"./board.js\"; init().then(w => w.main(0, 0));";
-    assert_eq!(loader, start);
+    assert_eq!(loader, OUR_SCRIPT);
+    assert_eq!(LOADER, OUR_SCRIPT);
     let mut child = Command::new("sha256sum")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
