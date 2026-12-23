@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - apt packages installed for two architectures could at random count as absent: `state: absent` could leave them installed, and `present` and `latest` could reinstall or fail with "is not installed". The scripts now read all of the `dpkg -l` output. (#2373)
+- The lockfile pin check now reads the versions the package itself depends on. A pinned version that only another crate pulls in no longer hides that the direct dependency has moved to a different one.
 
 ## [1.35.1] - 2026-12-17
 

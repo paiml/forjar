@@ -196,7 +196,7 @@ pub fn verify_toolchain_pins(
     validate_pin_targets(pins)?;
     verify_toml_field(cargo_toml, "package", "rust-version", &pins.rust_msrv)?;
     verify_toml_field(toolchain_toml, "toolchain", "channel", &pins.rust_channel)?;
-    verify_lockfile_pins(cargo_lock, &pins.crate_pins)
+    verify_lockfile_pins(cargo_toml, cargo_lock, &pins.crate_pins)
 }
 
 /// Load workspace manifests from `root` and verify `pins`.
@@ -237,13 +237,7 @@ fn verify_toml_field(
     key: &str,
     expected: &str,
 ) -> Result<(), ForjarError> {
-    let doc: toml::Value =
-        toml::from_str(content).map_err(|e| val_err(format!("invalid TOML: {e}")))?;
-    let actual = doc
-        .get(section)
-        .and_then(|t| t.get(key))
-        .and_then(toml::Value::as_str)
-        .ok_or_else(|| val_err(format!("missing [{section}].{key}")))?;
+    let actual = toml_field(content, section, key)?;
     if actual != expected {
         return Err(val_err(format!(
             "[{section}].{key} mismatch: expected {expected}, found {actual}"
@@ -252,30 +246,82 @@ fn verify_toml_field(
     Ok(())
 }
 
-fn verify_lockfile_pins(cargo_lock: &str, pins: &[CratePin]) -> Result<(), ForjarError> {
+fn toml_field(content: &str, section: &str, key: &str) -> Result<String, ForjarError> {
+    let doc: toml::Value =
+        toml::from_str(content).map_err(|e| val_err(format!("invalid TOML: {e}")))?;
+    doc.get(section)
+        .and_then(|t| t.get(key))
+        .and_then(toml::Value::as_str)
+        .map(str::to_owned)
+        .ok_or_else(|| val_err(format!("missing [{section}].{key}")))
+}
+
+/// Check each pin against the versions the `cargo_toml` package itself depends on.
+/// A copy that only another crate pulls in does not satisfy a pin.
+fn verify_lockfile_pins(
+    cargo_toml: &str,
+    cargo_lock: &str,
+    pins: &[CratePin],
+) -> Result<(), ForjarError> {
+    let package = toml_field(cargo_toml, "package", "name")?;
     let doc: toml::Value =
         toml::from_str(cargo_lock).map_err(|e| val_err(format!("invalid Cargo.lock: {e}")))?;
     let packages = doc
         .get("package")
         .and_then(toml::Value::as_array)
         .ok_or_else(|| val_err("Cargo.lock missing [[package]] array"))?;
+    // A workspace package has no `source`; a registry crate of the same name does.
+    let root = packages
+        .iter()
+        .find(|p| str_field(p, "name") == Some(package.as_str()) && p.get("source").is_none())
+        .ok_or_else(|| val_err(format!("Cargo.lock has no entry for package {package}")))?;
 
     for pin in pins {
-        if !lockfile_has_pin(packages, pin) {
+        let found = direct_versions(packages, root, &pin.name);
+        if found.is_empty() {
             return Err(val_err(format!(
-                "Cargo.lock missing pinned crate {}=={}",
+                "Cargo.lock: {package} does not depend on pinned crate {}=={}",
                 pin.name, pin.version
+            )));
+        }
+        if found.iter().any(|v| *v != pin.version) {
+            return Err(val_err(format!(
+                "Cargo.lock: {package} depends on {} {}, pinned {}",
+                pin.name,
+                found.join(" and "),
+                pin.version
             )));
         }
     }
     Ok(())
 }
 
-fn lockfile_has_pin(packages: &[toml::Value], pin: &CratePin) -> bool {
-    packages.iter().any(|pkg| {
-        pkg.get("name").and_then(toml::Value::as_str) == Some(pin.name.as_str())
-            && pkg.get("version").and_then(toml::Value::as_str) == Some(pin.version.as_str())
-    })
+fn str_field<'a>(pkg: &'a toml::Value, key: &str) -> Option<&'a str> {
+    pkg.get(key).and_then(toml::Value::as_str)
+}
+
+/// Versions of `name` in the dependency list of `root`. An entry is `name` when the
+/// lockfile holds one version of the crate, and `name version` when it holds several.
+fn direct_versions<'a>(
+    packages: &'a [toml::Value],
+    root: &'a toml::Value,
+    name: &str,
+) -> Vec<&'a str> {
+    let deps = root.get("dependencies").and_then(toml::Value::as_array);
+    deps.into_iter()
+        .flatten()
+        .filter_map(toml::Value::as_str)
+        .filter_map(|dep| {
+            let mut words = dep.split_whitespace();
+            if words.next() != Some(name) {
+                return None;
+            }
+            words.next().or_else(|| {
+                let pkg = packages.iter().find(|p| str_field(p, "name") == Some(name));
+                pkg.and_then(|p| str_field(p, "version"))
+            })
+        })
+        .collect()
 }
 
 #[cfg(test)]
