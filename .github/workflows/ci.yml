@@ -128,6 +128,26 @@ jobs:
       # Throwaway mktemp fixtures only; never touches /mnt/nvme-raid0.
       - name: Reaper fixture suite (red on every bad fixture, red on mutants)
         run: bash scripts/raid-reap/test-reap.sh
+      # The board's page crate (#2376) is its own workspace with its own
+      # Cargo.lock, so no `--workspace` command above or elsewhere reaches it.
+      # These steps check it natively; its wasm32 build is not run here.
+      - name: Page crate format
+        run: |
+          # A seat's directory override can outrank rust-toolchain.toml; see lint.yml.
+          rustup override unset
+          cargo clippy --version
+          cargo fmt --manifest-path crates/forjar-arbiter-web/Cargo.toml -- --check
+      - name: Page crate clippy
+        run: cargo clippy --manifest-path crates/forjar-arbiter-web/Cargo.toml --locked --all-targets -- -D warnings
+      - name: Page crate tests
+        run: cargo test --manifest-path crates/forjar-arbiter-web/Cargo.toml --locked
+      # Audits this second lock file from its folder; no ignore flag is passed.
+      # `--deny yanked` as in audit.yml.
+      - name: Page crate advisories
+        working-directory: crates/forjar-arbiter-web
+        run: |
+          cargo install --locked cargo-audit --version 0.22.1
+          cargo audit --deny yanked
 
   # Regression guard (#179): every shipped standalone example config must pass
   # `forjar validate`. The sovereign-ci `test` job only runs `cargo test --lib`,
