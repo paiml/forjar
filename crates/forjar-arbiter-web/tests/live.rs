@@ -1,6 +1,6 @@
 //! A board left open: what it shows as the clock moves and fetches fail.
 
-use forjar_arbiter_web::live::{Board, Failure, View, ANSWER_STALE_S};
+use forjar_arbiter_web::live::{fetched, Board, Failure, View, ANSWER_STALE_S, FETCH_EVERY_S};
 
 /// When the good answer arrives.
 const T: u64 = 10_000;
@@ -112,4 +112,37 @@ fn a_clock_behind_the_answer_trusts_nothing() {
     let view = answered().view(T - 1);
     assert_eq!(words(&view), GREY);
     assert_eq!(view.status.as_deref(), Some("last answer: age unknown"));
+}
+
+#[test]
+fn one_fetch_at_a_time_and_five_seconds_apart() {
+    let mut board = Board::default();
+    assert!(board.due(T));
+    board.sent(T);
+    assert!(!board.due(T + 100), "one is open");
+    board.answer(T + 1, Err(Failure::NoAnswer));
+    assert!(!board.due(T + FETCH_EVERY_S - 1));
+    assert!(board.due(T + FETCH_EVERY_S));
+    assert!(board.due(T - 1), "a clock that went back");
+}
+
+#[test]
+fn only_a_200_with_a_body_is_an_answer() {
+    let body = || Some("{}".to_string());
+    assert_eq!(fetched(200, body()), Ok("{}".to_string()));
+    assert_eq!(fetched(200, None), Err(Failure::NotParsed));
+    assert_eq!(fetched(0, body()), Err(Failure::NoAnswer));
+    assert_eq!(fetched(404, body()), Err(Failure::Status(404)));
+}
+
+#[test]
+fn an_answer_is_as_old_as_its_fetch() {
+    // The page was frozen: what was asked for at T is only seen 100 s later.
+    let mut board = Board::default();
+    board.sent(T);
+    board.answer(T + 100, Ok(&body(T)));
+    let view = board.view(T + 100);
+    assert_eq!(words(&view), GREY);
+    assert_eq!(view.status.as_deref(), Some("last answer 1m 40s ago"));
+    assert!(board.due(T + 100), "the next fetch starts in the same tick");
 }

@@ -6,6 +6,8 @@ use forjar_arbiter::feed::{parse, Feed, FEED_STALE_S};
 
 /// Every row is grey when the last good answer is older than this: three missed fetches.
 pub const ANSWER_STALE_S: u64 = 15;
+/// A fetch starts this long after the one before it, and never while one is open.
+pub const FETCH_EVERY_S: u64 = 5;
 
 /// Why a fetch gave no feed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -28,13 +30,27 @@ impl Failure {
     }
 }
 
+/// What an ended request brought, from its status and body; status 0 is no answer at all.
+pub fn fetched(status: u16, body: Option<String>) -> Result<String, Failure> {
+    match (status, body) {
+        (200, Some(body)) => Ok(body),
+        (200, None) => Err(Failure::NotParsed),
+        (0, _) => Err(Failure::NoAnswer),
+        (code, _) => Err(Failure::Status(code)),
+    }
+}
+
 /// What is held between two fetches.
 #[derive(Debug, Default)]
 pub struct Board {
-    /// The last good feed and when it arrived.
+    /// The last good feed and when it was asked for.
     last: Option<(Feed, u64)>,
     /// Why the latest fetch failed, if it did.
     failed: Option<Failure>,
+    /// When the latest fetch started.
+    sent: Option<u64>,
+    /// Whether that fetch is still open.
+    open: bool,
 }
 
 /// What to draw at one clock.
@@ -47,11 +63,25 @@ pub struct View {
 }
 
 impl Board {
-    /// Takes what one fetch brought at `now`: the body of a 200 answer, or why there is none.
+    /// Whether a fetch should start at `now`. A clock that went back does not hold it off.
+    pub fn due(&self, now: u64) -> bool {
+        let waited = |at| now.checked_sub(at).is_none_or(|s| s >= FETCH_EVERY_S);
+        !self.open && self.sent.is_none_or(waited)
+    }
+
+    /// Notes that a fetch started at `now`.
+    pub fn sent(&mut self, now: u64) {
+        self.sent = Some(now);
+        self.open = true;
+    }
+
+    /// Takes what one fetch brought, seen at `now`: the body of a 200 answer, or why there is
+    /// none. An answer is dated to when its fetch was sent: a frozen page may see it much later.
     pub fn answer(&mut self, now: u64, fetched: Result<&str, Failure>) {
+        self.open = false;
         match fetched.and_then(|body| parse(body).map_err(|_| Failure::NotParsed)) {
             Ok(feed) => {
-                self.last = Some((feed, now));
+                self.last = Some((feed, self.sent.unwrap_or(now)));
                 self.failed = None;
             }
             Err(why) => self.failed = Some(why),
