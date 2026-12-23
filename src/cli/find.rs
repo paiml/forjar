@@ -4,9 +4,10 @@ use super::commands::FindArgs;
 use crate::core::error::ForjarError;
 use crate::core::find_exclude::is_excluded_secret_path;
 use crate::core::find_query::{kind_name, Query};
-use crate::core::find_walker::{decode_mount_path, parse_bind_mirrors, walk_root, WalkEntry};
+use crate::core::find_walker::{decode_mount_path, parse_bind_mirrors, walk_each, WalkEntry};
 use std::collections::HashSet;
 use std::io::{ErrorKind, Write};
+use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 
 pub(crate) fn cmd_find(args: &FindArgs) -> Result<(), ForjarError> {
@@ -31,35 +32,28 @@ pub(crate) fn cmd_find(args: &FindArgs) -> Result<(), ForjarError> {
             "find: {shown} is excluded: it is a secret path"
         )));
     }
-    let entries = walk_root(&root, &mirrors_below(&root, &table))
-        .map_err(|e| ForjarError::other(e.to_string()))?;
-    print_matches(
-        &mut std::io::stdout().lock(),
-        &entries,
-        &query,
-        &names,
-        args.json,
-    )
+    scan(&mut std::io::stdout().lock(), &names, &query, args.json)
 }
 
-/// Prints each entry that matches the query, unless one of its names is secret.
-fn print_matches(
-    out: &mut impl Write,
-    entries: &[WalkEntry],
-    query: &Query,
-    names: &Names,
-    json: bool,
-) -> Result<(), ForjarError> {
-    let listed = |e: &&WalkEntry| query.matches(e) && !names.is_secret(&e.path);
-    for e in entries.iter().filter(listed) {
-        match writeln!(out, "{}", row(e, json)) {
-            Ok(()) => {}
-            // A reader that stopped early (`| head`) is a normal end, not an error.
-            Err(e) if e.kind() == ErrorKind::BrokenPipe => return Ok(()),
-            Err(e) => return Err(ForjarError::other(format!("find: write stdout: {e}"))),
+/// Prints each entry that matches the query as it is found.
+fn scan(out: &mut impl Write, names: &Names, query: &Query, json: bool) -> Result<(), ForjarError> {
+    let mut written = Ok(());
+    walk_each(&names.root, &|p| names.is_hidden(p), &mut |e| {
+        if query.matches(&e) {
+            written = writeln!(out, "{}", row(&e, json));
         }
+        if written.is_err() {
+            return ControlFlow::Break(());
+        }
+        ControlFlow::Continue(())
+    })?;
+    match written {
+        // A reader that stopped early (`| head`) is a normal end, not an error.
+        Err(e) if e.kind() != ErrorKind::BrokenPipe => {
+            Err(ForjarError::other(format!("find: write stdout: {e}")))
+        }
+        _ => Ok(()),
     }
-    Ok(())
 }
 
 /// The id of the mount that shows `root`, and the mount table. The kernel is asked for the id,
@@ -88,6 +82,8 @@ struct Names {
     source: PathBuf,
     /// All mounts of that filesystem: the folder inside it, and where that folder is shown.
     mounts: Vec<(PathBuf, PathBuf)>,
+    /// Mounts that show a second copy of a folder.
+    mirrors: HashSet<PathBuf>,
 }
 
 impl Names {
@@ -110,7 +106,13 @@ impl Names {
                 .filter(|row| row.1 == *device)
                 .map(|row| row.2.clone())
                 .collect(),
+            mirrors: mirrors_below(root, table),
         })
+    }
+
+    /// True for a second copy of a folder, and for a secret path.
+    fn is_hidden(&self, path: &Path) -> bool {
+        self.mirrors.contains(path) || self.is_secret(path)
     }
 
     /// True when any name of `path`, which is at or below the root, is a secret path.

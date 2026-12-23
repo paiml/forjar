@@ -4,6 +4,7 @@ use crate::core::error::ForjarError;
 #[cfg(unix)]
 use crate::core::find_exclude::is_excluded_secret_path;
 use std::collections::HashSet;
+use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 
 /// Classification of an indexed filesystem entry.
@@ -68,20 +69,35 @@ pub(crate) fn decode_mount_path(p: &str) -> PathBuf {
     PathBuf::from(d.replace("\\012", "\n").replace("\\134", "\\"))
 }
 
-/// Walks `root` on one device, skipping `skip_mounts`, secret paths, and opaque subtrees.
+/// Collects every entry `walk_each` reports.
+pub fn walk_root(
+    root: &Path,
+    skip_mounts: &HashSet<PathBuf>,
+) -> Result<Vec<WalkEntry>, ForjarError> {
+    let mut entries = Vec::new();
+    walk_each(root, &|p| skip_mounts.contains(p), &mut |e| {
+        entries.push(e);
+        ControlFlow::Continue(())
+    })?;
+    Ok(entries)
+}
+
+/// Hands each entry of `root` on one device to `on_entry` as it is found, without the paths
+/// `skip` names, secret paths, and opaque subtrees. A `Break` from `on_entry` stops the walk.
 ///
 /// A `root` that is skipped or is a secret path yields no entries, whether it is given as is
 /// or is a symlink to a skipped or secret directory. A dangling or unreadable `root` is an
 /// error; unreadable subdirectories are skipped.
 #[cfg(unix)]
-pub fn walk_root(
+pub fn walk_each(
     root: &Path,
-    skip_mounts: &HashSet<PathBuf>,
-) -> Result<Vec<WalkEntry>, ForjarError> {
-    let Some(root_dev) = root_device(root, skip_mounts)? else {
-        return Ok(Vec::new());
+    skip: &dyn Fn(&Path) -> bool,
+    on_entry: &mut dyn FnMut(WalkEntry) -> ControlFlow<()>,
+) -> Result<(), ForjarError> {
+    let Some(root_dev) = root_device(root, skip)? else {
+        return Ok(());
     };
-    let (mut entries, mut stack) = (Vec::new(), vec![root.to_path_buf()]);
+    let mut stack = vec![root.to_path_buf()];
     while let Some(dir) = stack.pop() {
         let Some(rd) = open_dir(root, &dir)? else {
             continue;
@@ -89,35 +105,37 @@ pub fn walk_root(
         let pname = dir.file_name().and_then(|n| n.to_str()).map(str::to_owned);
         for item in rd.flatten() {
             let path = item.path();
-            if let Some((m, kind)) = visit(&path, skip_mounts, root_dev, pname.as_deref()) {
-                entries.push(walk_entry(path.clone(), &dir, &m, kind));
+            if let Some((m, kind)) = visit(&path, skip, root_dev, pname.as_deref()) {
+                if on_entry(walk_entry(path.clone(), &dir, &m, kind)).is_break() {
+                    return Ok(());
+                }
                 if kind == EntryKind::Dir {
                     stack.push(path);
                 }
             }
         }
     }
-    Ok(entries)
+    Ok(())
 }
 
-/// Returns true when `path` is a skipped mount or a secret path.
+/// Returns true when `path` is skipped or is a secret path.
 #[cfg(unix)]
-fn is_skipped(path: &Path, skip_mounts: &HashSet<PathBuf>) -> bool {
-    skip_mounts.contains(path) || is_excluded_secret_path(path)
+fn is_skipped(path: &Path, skip: &dyn Fn(&Path) -> bool) -> bool {
+    skip(path) || is_excluded_secret_path(path)
 }
 
 /// Resolves the device the walk of `root` runs on. Returns `None` when the root is skipped,
 /// checked both as given and after following symlinks. The device comes from the followed
 /// target, because `read_dir` follows a symlinked root.
 #[cfg(unix)]
-fn root_device(root: &Path, skip_mounts: &HashSet<PathBuf>) -> Result<Option<u64>, ForjarError> {
+fn root_device(root: &Path, skip: &dyn Fn(&Path) -> bool) -> Result<Option<u64>, ForjarError> {
     use std::os::unix::fs::MetadataExt;
-    if is_skipped(root, skip_mounts) {
+    if is_skipped(root, skip) {
         return Ok(None);
     }
     let target = std::fs::canonicalize(root)
         .map_err(|e| ForjarError::other(format!("stat {}: {e}", root.display())))?;
-    if is_skipped(&target, skip_mounts) {
+    if is_skipped(&target, skip) {
         return Ok(None);
     }
     let m = std::fs::metadata(&target)
@@ -141,12 +159,12 @@ fn open_dir(root: &Path, dir: &Path) -> Result<Option<std::fs::ReadDir>, ForjarE
 #[cfg(unix)]
 fn visit(
     path: &Path,
-    skip_mounts: &HashSet<PathBuf>,
+    skip: &dyn Fn(&Path) -> bool,
     root_dev: u64,
     pname: Option<&str>,
 ) -> Option<(std::fs::Metadata, EntryKind)> {
     use std::os::unix::fs::MetadataExt;
-    if is_skipped(path, skip_mounts) {
+    if is_skipped(path, skip) {
         return None;
     }
     let m = std::fs::symlink_metadata(path).ok()?;
@@ -197,10 +215,11 @@ fn classify(path: &Path, ft: &std::fs::FileType, pname: Option<&str>) -> EntryKi
 
 /// Non-Unix stub: the walker requires Unix device/inode metadata.
 #[cfg(not(unix))]
-pub fn walk_root(
+pub fn walk_each(
     _root: &Path,
-    _skip_mounts: &HashSet<PathBuf>,
-) -> Result<Vec<WalkEntry>, ForjarError> {
+    _skip: &dyn Fn(&Path) -> bool,
+    _on_entry: &mut dyn FnMut(WalkEntry) -> ControlFlow<()>,
+) -> Result<(), ForjarError> {
     Err(ForjarError::other(
         "find walker is not supported on this platform",
     ))
@@ -230,7 +249,7 @@ mod tests {
         let child = dir.path().join("plain.txt");
         std::fs::write(&child, b"x").unwrap();
         let dev = std::fs::symlink_metadata(&child).unwrap().dev();
-        let none = HashSet::new();
+        let none = |_: &Path| false;
         assert!(visit(&child, &none, dev + 1, None).is_none());
         let (m, kind) = visit(&child, &none, dev, None).expect("same device is recorded");
         assert_eq!(m.dev(), dev);
