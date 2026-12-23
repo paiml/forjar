@@ -165,7 +165,6 @@ falsification_tests:
     prediction: "a listed browser call planted in the page crate is found; the crate names none"
     test: "crates/forjar-arbiter-web/tests/no_popup.rs::{planted_faults_are_found,a_planted_file_in_a_subfolder_is_found,the_crate_never_asks_to_interrupt}"
     if_fails: "the board interrupts its reader, or the scan passes while blind"
-++ contracts/live-board-v1.yaml
   - id: FALSIFY-LIVE-BOARD-020
     prediction: "a missing, empty, non-regular or oversized page file is refused"
     test: crates/forjar-arbiter/tests/assets.rs::a_missing_empty_or_odd_file_is_refused_by_name

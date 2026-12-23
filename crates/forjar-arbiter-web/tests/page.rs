@@ -276,3 +276,24 @@ fn the_served_canvas_has_the_size_the_page_lays_out_for() {
     let want = format!("<canvas id=\"board\" width=\"{WIDTH}\" height=\"{HEIGHT}\"></canvas>");
     assert!(forjar_arbiter::assets::HTML.contains(&want), "{want}");
 }
+
+#[test]
+fn an_unchecked_character_is_drawn_as_the_replacement_mark() {
+    let room = COLUMNS[1].1 - 2.0 * PAD;
+    // U+2031 is 1.74 em wide, more than any character is taken to be.
+    for count in [20, 15] {
+        let shown = clip(&"\u{2031}".repeat(count), room);
+        assert!(shown.starts_with('\u{fffd}'), "{shown}");
+        assert!(
+            shown.chars().all(|c| c == '\u{fffd}' || c == '…'),
+            "{shown}"
+        );
+        assert!(text_width(&shown) <= room + 0.01, "{shown}");
+        assert_eq!(shown.ends_with('…'), count == 20, "{shown}");
+    }
+    assert_eq!(clip("a\nb\u{200b}c", room), "a\u{fffd}b\u{fffd}c");
+    for same in ["é", "界", "かカ", "한", "– — …"] {
+        assert_eq!(clip(same, room), same);
+    }
+    assert_eq!(clip("\u{200b}\u{200d}", room), "\u{fffd}\u{fffd}");
+}
