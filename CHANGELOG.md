@@ -11,11 +11,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `forjar find TERM...` scans one filesystem live and prints each entry that matches every term: `kind:KIND`, `name:TEXT` or a bare word of the file name. `--root DIR` picks the folder and `--json` prints one object per line.
 - `forjar observe` reads this machine once and prints one JSON line per value: load, tasks, memory, swap, uptime, boot id and CPUs.
+- `forjar permission-deny` refuses a Claude Code permission request for the Bash tool, for sessions where nobody is there to answer. It can refuse or say nothing, never approve; `--log` records each refusal with the first word of the command, never its arguments.
 
 ### Fixed
 
 - `forjar build` could report a cache hit for an image whose inputs had changed: the cache key joined paths, contents, layers, base fields, build steps and entrypoint arguments without lengths. Each now carries its length or count. The first build after the upgrade misses the cache once. (#2324)
 - apt packages installed for two architectures could at random count as absent: `state: absent` could leave them installed, and `present` and `latest` could reinstall or fail with "is not installed". The scripts now read all of the `dpkg -l` output. (#2373)
+- The lockfile pin check now reads the versions the package itself depends on. A pinned version that only another crate pulls in no longer hides that the direct dependency has moved to a different one.
 
 ## [1.35.1] - 2026-12-17
 

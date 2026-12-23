@@ -8,6 +8,6 @@ description = "Arbiter daemon engine for forjar: board/feed-v1 types bound to a 
 publish = false
 
 [dependencies]
-aprender-contracts-macros = "=0.82.0"
+forjar-contracts-macros = { path = "../forjar-contracts-macros", version = "0.31.2" }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"

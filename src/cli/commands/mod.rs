@@ -15,6 +15,7 @@ mod misc_ops_args;
 mod misc_policy_args;
 mod observe_args;
 mod ops_intel_args;
+mod permission_deny_args;
 mod plan_args;
 mod platform_args;
 mod pool_args;
@@ -42,6 +43,7 @@ pub use misc_ops_args::*;
 pub use misc_policy_args::*;
 pub use observe_args::*;
 pub use ops_intel_args::*;
+pub use permission_deny_args::*;
 pub use plan_args::*;
 pub use platform_args::*;
 pub use pool_args::*;
@@ -183,6 +185,8 @@ pub enum Commands {
     Find(FindArgs),
     /// Read this machine once and print one JSON line per value
     Observe(ObserveArgs),
+    /// Refuse a Claude Code permission request for the Bash tool (event on stdin)
+    PermissionDeny(PermissionDenyArgs),
     /// FJ-327: Re-run only previously failed resources
     RetryFailed(RetryFailedArgs),
     /// FJ-324: Rolling deployment — apply N machines at a time
