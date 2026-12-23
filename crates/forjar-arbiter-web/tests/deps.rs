@@ -3,7 +3,13 @@
 use serde_json::Value;
 use std::process::Command;
 
-const ALLOWED: &[&str] = &["forjar-arbiter", "forjar-contracts-macros", "serde_json"];
+const ALLOWED: &[&str] = &[
+    "aprender-present-lib",
+    "forjar-arbiter",
+    "forjar-contracts-macros",
+    "js-sys",
+    "serde_json",
+];
 
 #[test]
 fn the_page_uses_only_the_agreed_crates() {
@@ -27,4 +33,10 @@ fn the_page_uses_only_the_agreed_crates() {
     names.sort_unstable();
     names.dedup();
     assert_eq!(names, ALLOWED);
+    let present = deps.iter().find(|d| d["name"] == "aprender-present-lib");
+    assert_eq!(
+        present.expect("listed")["req"],
+        "=0.82.0",
+        "one pinned version"
+    );
 }

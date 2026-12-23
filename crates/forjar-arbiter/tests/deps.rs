@@ -33,7 +33,7 @@ fn metadata(dir: &Path) -> Value {
 
 /// What the browser page crate may use on top of [`ALLOWED`]. No other crate may.
 const PAGE_CRATE: &str = "forjar-arbiter-web";
-const PAGE_ALSO: &[&str] = &["forjar-arbiter"];
+const PAGE_ALSO: &[&str] = &["aprender-present-lib", "forjar-arbiter", "js-sys"];
 
 /// Every package's manifest path with each unlisted direct dependency's real name.
 fn unlisted(meta: &Value) -> Vec<(PathBuf, String)> {
@@ -151,14 +151,10 @@ fn a_crate_with_its_own_workspace_is_still_held_to_the_list() {
     let cases = [
         (
             "forjar-arbiter-web",
-            "forjar-arbiter = \"0.1\"\nreqwest = \"1\"\n",
+            "js-sys = \"0.3\"\nreqwest = \"1\"\n",
             "reqwest",
         ),
-        (
-            "forjar-arbiter-other",
-            "forjar-arbiter = \"0.1\"\n",
-            "forjar-arbiter",
-        ),
+        ("forjar-arbiter-other", "js-sys = \"0.3\"\n", "js-sys"),
     ];
     for (name, deps, want) in cases {
         let dir = base.join(name);

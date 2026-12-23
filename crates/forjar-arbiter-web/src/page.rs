@@ -1,0 +1,128 @@
+//! The widget tree: a title, a header line, then one line for each row.
+//!
+//! A line is a `Row` of fixed-width cells, each a `Container` with its own ground and a
+//! `Text`. Cells are painted left to right, so the next cell's ground covers any text
+//! that is wider than its own cell, whatever the font measures.
+
+use crate::model::{rows, Row};
+use aprender_present_lib::widgets::row::CrossAxisAlignment;
+use aprender_present_lib::widgets::{Column, Container, Row as Line, Text};
+use aprender_present_lib::{Color, FontWeight, Widget};
+use forjar_arbiter::feed::Feed;
+
+/// The canvas width the layout is made for.
+pub const WIDTH: f32 = 900.0;
+/// The canvas height the layout is made for.
+pub const HEIGHT: f32 = 600.0;
+/// Lines that fit under the title and header.
+pub const ROWS_THAT_FIT: usize = 20;
+/// The page's title.
+pub const TITLE: &str = "Board (demo data)";
+/// Text of a fresh row.
+pub const INK: Color = Color::BLACK;
+/// Text of a stale or not measured row.
+pub const GREY_INK: Color = grey(0.45);
+/// Ground of a stale or not measured row.
+pub const GREY_GROUND: Color = grey(0.92);
+/// Space between two lines.
+pub const COLUMN_GAP: f32 = 2.0;
+/// Height of a line, in pixels.
+pub const CELL_HEIGHT: f32 = 24.0;
+/// Space between a cell's edge and its text.
+pub const PAD: f32 = 4.0;
+
+/// Header, width in pixels and most characters, for each column.
+pub const COLUMNS: [(&str, f32, usize); 4] = [
+    ("Name", 260.0, 32),
+    ("Value", 340.0, 40),
+    ("State", 140.0, 16),
+    ("Age", 140.0, 16),
+];
+
+const fn grey(v: f32) -> Color {
+    Color {
+        r: v,
+        g: v,
+        b: v,
+        a: 1.0,
+    }
+}
+
+/// The whole page for `feed` at `now`.
+pub fn page(feed: &Feed, now: u64) -> Box<dyn Widget> {
+    let heads = COLUMNS.map(|c| c.0);
+    let mut column = Column::new()
+        .cross_axis_alignment(CrossAxisAlignment::Start)
+        .gap(COLUMN_GAP)
+        .child(Text::new(TITLE).font_size(24.0))
+        .child(line(heads, INK, Color::WHITE, FontWeight::Bold));
+    let rows = rows(feed, now);
+    // A fact that does not fit is counted on the last line, never dropped in silence.
+    let shown = if rows.len() > ROWS_THAT_FIT {
+        ROWS_THAT_FIT - 1
+    } else {
+        rows.len()
+    };
+    for row in &rows[..shown] {
+        column = column.child(fact_line(row));
+    }
+    if shown < rows.len() {
+        let more = format!("{} more facts do not fit", rows.len() - shown);
+        let texts = ["(more)", more.as_str(), "not shown", "-"];
+        column = column.child(line(texts, INK, Color::WHITE, FontWeight::Bold));
+    }
+    Box::new(column)
+}
+
+/// One row, grey in text and ground unless fresh.
+fn fact_line(row: &Row) -> Line {
+    let (ink, ground) = if row.grey {
+        (GREY_INK, GREY_GROUND)
+    } else {
+        (INK, Color::WHITE)
+    };
+    let (name, value, age) = (row.name.as_str(), row.value.as_str(), row.age.as_str());
+    line(
+        [name, value, row.word, age],
+        ink,
+        ground,
+        FontWeight::Normal,
+    )
+}
+
+fn line(texts: [&str; 4], ink: Color, ground: Color, weight: FontWeight) -> Line {
+    let mut line = Line::new().cross_axis_alignment(CrossAxisAlignment::Start);
+    for (&(_, width, max), text) in COLUMNS.iter().zip(texts) {
+        let text = Text::new(clip(text, max))
+            .font_size(14.0)
+            .font_weight(weight)
+            .color(ink);
+        line = line.child(cell(text, width, ground));
+    }
+    line
+}
+
+/// A box of exactly `width` by [`CELL_HEIGHT`].
+fn cell(text: Text, width: f32, ground: Color) -> Container {
+    Container::new()
+        .background(ground)
+        .padding(PAD)
+        .min_width(width)
+        .max_width(width)
+        .min_height(CELL_HEIGHT)
+        .max_height(CELL_HEIGHT)
+        .child(text)
+}
+
+/// At most `max` characters; a cut text ends in `…`. Never empty: an empty `Text`
+/// fails the library's check and stops the whole page from painting.
+pub fn clip(text: &str, max: usize) -> String {
+    if text.is_empty() {
+        return "(empty)".to_string();
+    }
+    if text.chars().count() <= max {
+        return text.to_string();
+    }
+    let head: String = text.chars().take(max.saturating_sub(1)).collect();
+    format!("{head}…")
+}
