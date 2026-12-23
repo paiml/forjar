@@ -109,6 +109,18 @@ equations:
     invariants:
       - "A count is not measured unless summary.repos_unmeasured is the integer 0 and every entry holds each field it reads, with its type: nothing is skipped"
       - "No duration is claimed, and nothing of the file but the two counts and as_of reaches the feed"
+  github_merges:
+    formula: |
+      counts(answer, n, sent) = for each of n repositories r<i>, the nodes of data.r<i>.pullRequests
+      with mergedAt at or after sent - 3600, iff every node holds a readable mergedAt and updatedAt and
+      fewer than 50 nodes came or the oldest updatedAt is before that time. Errors or a repository that
+      is not an object give no count at all. The merges command asks gh from PATH once, under timeout,
+      and reads at most 1 MiB of an exit 0
+    domain: "an untrusted answer and the clock"
+    invariants:
+      - "No count is lower than the truth: what is not read whole is not measured"
+      - "Repository names come from the command line and reach the query as variables only"
+      - "At the deadline TERM goes to the whole group, so a program that obeys TERM ends with its children; for one that ignores TERM only the answer is bounded (with GNU timeout its children end too)"
 
 falsification_tests:
   - id: FALSIFY-LIVE-BOARD-001
@@ -233,9 +245,21 @@ falsification_tests:
     prediction: "the title says demo data while every fact is from the demo, and not otherwise"
     test: crates/forjar-arbiter-web/tests/page.rs::a_live_page_says_demo_data_only_while_every_fact_is_from_the_demo
     if_fails: "real numbers stand under a demo title, or demo numbers pass as real"
+  - id: FALSIFY-LIVE-BOARD-032
+    prediction: "a page that does not reach back, an unreadable node, an error or a missing repository gives no count"
+    test: "crates/forjar-arbiter/tests/github.rs::{a_full_page_that_does_not_reach_back_is_not_a_count,an_unreadable_part_is_not_counted}"
+    if_fails: "a count that is too low looks healthy"
+  - id: FALSIFY-LIVE-BOARD-033
+    prediction: "only strict names are taken and they never enter the query text"
+    test: "crates/forjar-arbiter/tests/github.rs::{only_strict_names_are_taken,names_are_variables_and_only_times_are_asked_for}"
+    if_fails: "a name rewrites the query"
+  - id: FALSIFY-LIVE-BOARD-034
+    prediction: "only exit 0 is read, and the answer is bounded in time even when a child keeps the output open"
+    test: "crates/forjar-arbiter/tests/github_ask.rs::{only_exit_0_is_read,a_program_that_obeys_term_ends_with_its_child,a_program_that_ignores_term_gives_no_answer_within_the_bound,a_child_that_keeps_the_pipe_open_ends_the_reading_at_the_bound}"
+    if_fails: "a hung query holds the caller, or a failed one is read as good"
 
 qa_gate:
   id: F-LIVE-BOARD-001
   name: Live board feed v1, feed shape, age rule, reading, secret and routing refusals
-  checks: [feed_shape, age_rule, not_measured_never_zero, no_secrets, read_only, demo_body, page_row, no_popup, arbiter_runners, arbiter_prs]
-  pass_criteria: "FALSIFY-LIVE-BOARD-001 to 031 pass; a renamed equation is a compile error."
+  checks: [feed_shape, age_rule, not_measured_never_zero, no_secrets, read_only, demo_body, page_row, no_popup, arbiter_runners, arbiter_prs, github_merges]
+  pass_criteria: "FALSIFY-LIVE-BOARD-001 to 034 pass; a renamed equation is a compile error."

@@ -105,7 +105,7 @@ fn queued(entity: &Value) -> Option<u64> {
 
 /// `YYYY-MM-DDTHH:MM:SSZ` as unix seconds; `None` for any other text, a day or time the
 /// calendar does not have, or a year before 1970.
-fn unix_time(text: &str) -> Option<u64> {
+pub(crate) fn unix_time(text: &str) -> Option<u64> {
     let shape = b"0000-00-00T00:00:00Z";
     let fits = |(c, s): (&u8, &u8)| {
         if *s == b'0' {

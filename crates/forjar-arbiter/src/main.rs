@@ -1,5 +1,6 @@
 //! forjar-arbiter command line:
-//! `board (--demo | --arbiter-state DIR) [--port N] [--page DIR]`.
+//! `board (--demo | --arbiter-state DIR) [--port N] [--page DIR]` and
+//! `merges --repo OWNER/NAME [--repo OWNER/NAME]...`.
 
 #[cfg(target_arch = "wasm32")]
 fn main() {}
@@ -22,6 +23,11 @@ use std::path::PathBuf;
 
 #[cfg(not(target_arch = "wasm32"))]
 fn run(args: &[String]) -> i32 {
+    if let [command, rest @ ..] = args {
+        if command == "merges" {
+            return merges(rest);
+        }
+    }
     // A final `--page DIR` is taken off; anywhere else it stays and is refused.
     let (rest, page) = match args {
         [rest @ .., flag, dir] if flag == "--page" => (rest, Some(std::path::Path::new(dir))),
@@ -60,6 +66,27 @@ fn serve(port: u16, page: Option<&std::path::Path>, state: Option<PathBuf>) -> i
             1
         }
     }
+}
+
+/// Prints the merges of the last hour of each repository: 0 when all are measured, else 1.
+#[cfg(not(target_arch = "wasm32"))]
+fn merges(args: &[String]) -> i32 {
+    let spec = |pair: &[String]| match pair {
+        [flag, spec] if flag == "--repo" => Some(spec.clone()),
+        _ => None,
+    };
+    let specs: Option<Vec<String>> = args.chunks(2).map(spec).collect();
+    let specs = specs.filter(|s| !s.is_empty());
+    let specs = specs.ok_or_else(|| "merges needs --repo OWNER/NAME, once or more".to_string());
+    let repos = match specs.and_then(|s| forjar_arbiter::github::repos(&s)) {
+        Ok(repos) => repos,
+        Err(msg) => return usage(&msg),
+    };
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    let now = now.map_or(0, |d| d.as_secs());
+    let (lines, all) = forjar_arbiter::github::report(std::path::Path::new("gh"), &repos, now);
+    print!("{lines}");
+    i32::from(!all)
 }
 
 #[cfg(not(target_arch = "wasm32"))]
