@@ -123,6 +123,7 @@ equations:
     invariants:
       - "No count is lower than the truth: what is not read whole is not measured"
       - "A request never waits for GitHub, and two queries never run at once; a name is taken once"
+      - "A repository whose fact name the feed would refuse as secret-shaped is not taken: exit 2, and its name is not printed whole"
       - "At the deadline TERM goes to the whole group, so a program that obeys TERM ends with its children; for one that ignores TERM only the answer is bounded (with GNU timeout its children end too)"
 
 falsification_tests:
@@ -292,9 +293,17 @@ falsification_tests:
     prediction: "an error spoils the repository it names, and one that names none spoils all"
     test: crates/forjar-arbiter/tests/github.rs::an_error_spoils_its_own_repo_or_without_one_of_ours_all
     if_fails: "one unknown repository hides every count, or a spoiled count is read"
+  - id: FALSIFY-LIVE-BOARD-043
+    prediction: "a repository whose fact name the feed would refuse is not taken, and the feed of a taken name parses"
+    test: "crates/forjar-arbiter/tests/github.rs::{a_name_the_feed_would_refuse_as_a_key_is_not_taken,the_feed_of_a_taken_name_parses}"
+    if_fails: "one repository name empties the whole board"
+  - id: FALSIFY-LIVE-BOARD-044
+    prediction: "a gh that hangs does not hold up a request for the feed"
+    test: crates/forjar-arbiter/tests/github_ask.rs::a_hanging_gh_does_not_hold_up_a_request_for_the_feed
+    if_fails: "the board stops answering while GitHub is slow"
 
 qa_gate:
   id: F-LIVE-BOARD-001
   name: Live board feed v1, feed shape, age rule, reading, secret and routing refusals
   checks: [feed_shape, age_rule, not_measured_never_zero, no_secrets, read_only, demo_body, page_row, no_popup, arbiter_runners, arbiter_prs, github_merges]
-  pass_criteria: "FALSIFY-LIVE-BOARD-001 to 042 pass; a renamed equation is a compile error."
+  pass_criteria: "FALSIFY-LIVE-BOARD-001 to 044 pass; a renamed equation is a compile error."

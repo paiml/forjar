@@ -118,7 +118,7 @@ fn the_command_prints_the_count_of_its_repository() {
     fake_gh(&dir, &answer);
     let (code, out, _) = command(&dir, &ASK);
     assert_eq!((code, out.as_str()), (Some(0), "demo-org/demo-a 1\n"));
-    fake_gh(&dir, r#"{{"data":{{"r0":null}}}}"#);
+    fake_gh(&dir, r#"{"data":{"r0":null}}"#);
     let (code, out, _) = command(&dir, &ASK);
     let want = "demo-org/demo-a not measured\n";
     assert_eq!((code, out.as_str()), (Some(1), want));
@@ -151,16 +151,12 @@ impl Drop for Board {
     }
 }
 
-#[test]
-fn the_board_shows_what_gh_on_its_path_answers() {
-    let dir = folder("served");
-    let node = r#"{"mergedAt":"$(date -u +%FT%TZ)","updatedAt":"$(date -u +%FT%TZ)"}"#;
-    let answer = format!(r#"{{"data":{{"r0":{{"pullRequests":{{"nodes":[{node}]}}}}}}}}"#);
-    fake_gh(&dir, &answer);
+/// A board on `dir` with one repository and `dir` first on PATH, and its host and port.
+fn board(dir: &Path) -> (Board, String) {
     let path = format!("{}:{}", dir.display(), std::env::var("PATH").expect("PATH"));
     let child = Command::new(env!("CARGO_BIN_EXE_forjar-arbiter"))
         .args(["board", "--repo", "demo-org/demo-a", "--arbiter-state"])
-        .arg(&dir)
+        .arg(dir)
         .args(["--port", "0"])
         .env("PATH", path)
         .stdout(Stdio::piped())
@@ -172,22 +168,53 @@ fn the_board_shows_what_gh_on_its_path_answers() {
     BufReader::new(out).read_line(&mut line).expect("URL line");
     let authority = line.trim_end().strip_prefix("http://");
     let authority = authority.and_then(|u| u.strip_suffix("/feed.json"));
-    let authority = authority.expect("URL shape").to_string();
-    let merged = || {
-        let mut stream = TcpStream::connect(&authority).expect("connect");
-        let request = format!("GET /feed.json HTTP/1.1\r\nHost: {authority}\r\n\r\n");
-        stream.write_all(request.as_bytes()).expect("send");
-        let mut reply = String::new();
-        stream.read_to_string(&mut reply).expect("reply");
-        let (_, body) = reply.split_once("\r\n\r\n").expect("head ends");
-        let feed = parse(body).expect("our own parse");
-        feed.facts["flow.demo-a.merged_60m"].value.clone()
-    };
+    (board, authority.expect("URL shape").to_string())
+}
+
+/// What the board at `authority` now says of its repository.
+fn merged(authority: &str) -> Reading {
+    let mut stream = TcpStream::connect(authority).expect("connect");
+    let request = format!("GET /feed.json HTTP/1.1\r\nHost: {authority}\r\n\r\n");
+    stream.write_all(request.as_bytes()).expect("send");
+    let mut reply = String::new();
+    stream.read_to_string(&mut reply).expect("reply");
+    let (_, body) = reply.split_once("\r\n\r\n").expect("head ends");
+    let feed = parse(body).expect("our own parse");
+    feed.facts["flow.demo-a.merged_60m"].value.clone()
+}
+
+#[test]
+fn the_board_shows_what_gh_on_its_path_answers() {
+    let dir = folder("served");
+    let node = r#"{"mergedAt":"$(date -u +%FT%TZ)","updatedAt":"$(date -u +%FT%TZ)"}"#;
+    let answer = format!(r#"{{"data":{{"r0":{{"pullRequests":{{"nodes":[{node}]}}}}}}}}"#);
+    fake_gh(&dir, &answer);
+    let (_board, authority) = board(&dir);
     let start = Instant::now();
-    while merged() != Reading::Measured(json!(1)) {
+    while merged(&authority) != Reading::Measured(json!(1)) {
         assert!(start.elapsed() < Duration::from_secs(8), "never measured");
         thread::sleep(Duration::from_millis(50));
     }
+}
+
+#[test]
+fn a_hanging_gh_does_not_hold_up_a_request_for_the_feed() {
+    let dir = folder("hanging");
+    fake_gh(&dir, "");
+    let asked = dir.join("asked");
+    let script = format!("#!/bin/sh\n: > '{}'\nexec sleep 8\n", asked.display());
+    fs::write(dir.join("gh"), script).expect("write");
+    let (_board, authority) = board(&dir);
+    let start = Instant::now();
+    while !asked.exists() {
+        assert!(start.elapsed() < Duration::from_secs(5), "gh was not run");
+        thread::sleep(Duration::from_millis(20));
+    }
+    // gh is running now and has 8 s still to go.
+    let start = Instant::now();
+    assert_eq!(merged(&authority), Reading::NotMeasured);
+    let took = start.elapsed();
+    assert!(took < Duration::from_secs(2), "{took:?}");
 }
 
 #[test]

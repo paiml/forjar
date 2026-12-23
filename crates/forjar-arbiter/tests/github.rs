@@ -1,7 +1,7 @@
 //! The merges of the last hour: the names taken, the query, and a count that is never too low.
 //! Every name is invented.
 
-use forjar_arbiter::feed::Reading;
+use forjar_arbiter::feed::{parse, Feed, Reading, SCHEMA};
 use forjar_arbiter::github::{args, counts, repo, repos, Held, Repo};
 use serde_json::{json, Value};
 
@@ -205,4 +205,31 @@ fn a_failed_query_keeps_the_old_count_with_its_old_time() {
         (all, Some(5), SENT + 60),
     ];
     assert_eq!(told(&held, SENT + 91), want);
+}
+
+#[test]
+fn a_name_the_feed_would_refuse_as_a_key_is_not_taken() {
+    for name in [
+        "sk-learn-contrib-wrappers",
+        "demo.sk-learn-contrib-wrappers",
+    ] {
+        let spec = format!("demo-org/{name}");
+        let said = repo(&spec).expect_err(&spec);
+        assert!(said.contains("looks like a key"), "{said}");
+        assert!(!said.contains(name), "{said}");
+        assert!(repos(&[spec]).is_err(), "{name}");
+    }
+}
+
+#[test]
+fn the_feed_of_a_taken_name_parses() {
+    // Holds the same letters, inside a word.
+    let taken = repos(&["demo-org/task-runner-for-everything-here".into()]).expect("taken");
+    let feed = Feed {
+        schema: SCHEMA.to_string(),
+        generated_at: SENT,
+        facts: Held::new(1).facts(&taken, SENT),
+    };
+    let text = serde_json::to_string(&feed).expect("to text");
+    assert_eq!(parse(&text), Ok(feed));
 }
