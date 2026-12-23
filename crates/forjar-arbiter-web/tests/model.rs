@@ -48,7 +48,10 @@ fn a_time_after_now_says_the_age_is_unknown() {
     let row = one(measured(json!(7)), 100, 200, 110);
     assert_eq!((row.word, row.age.as_str()), ("stale", UNKNOWN_AGE));
     let unmeasured = one(Reading::NotMeasured, 100, 200, 110);
-    assert_eq!(unmeasured.age, UNKNOWN_AGE);
+    assert_eq!(
+        unmeasured.age, "-",
+        "nothing was measured, so nothing has an age"
+    );
 }
 
 #[test]
@@ -57,7 +60,7 @@ fn not_measured_shows_words_never_zero_or_nothing() {
     assert_eq!(row.value, NOT_MEASURED);
     assert_eq!(
         (row.word, row.age.as_str(), row.grey),
-        (NOT_MEASURED, "5s", true)
+        (NOT_MEASURED, "-", true)
     );
 }
 

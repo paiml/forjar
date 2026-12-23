@@ -21,6 +21,11 @@ fn answered() -> Board {
     board
 }
 
+/// The age column.
+fn ages(view: &View) -> Vec<&str> {
+    view.rows.iter().map(|r| r.age.as_str()).collect()
+}
+
 /// Word and greyness of each row.
 fn words(view: &View) -> Vec<(&str, bool)> {
     view.rows.iter().map(|r| (r.word, r.grey)).collect()
@@ -60,7 +65,7 @@ fn a_board_left_open_turns_stale() {
     assert_eq!(view.status.as_deref(), Some("last answer 16s ago"));
     // The ages go on climbing.
     let view = board.view(T + 100);
-    assert!(view.rows.iter().all(|r| r.age == "1m 40s"), "{view:?}");
+    assert_eq!(ages(&view), ["1m 40s", "-"]);
 }
 
 #[test]
@@ -151,7 +156,7 @@ fn an_answer_is_as_old_as_its_fetch() {
 fn assert_clock_lost(view: &View, status: &str) {
     assert_eq!(words(view), GREY, "{status}");
     assert_eq!(view.status.as_deref(), Some(status));
-    assert!(view.rows.iter().all(|r| r.age == "age unknown"), "{status}");
+    assert_eq!(ages(view), ["age unknown", "-"], "{status}");
 }
 
 const LOST: &str = "last answer: age unknown";

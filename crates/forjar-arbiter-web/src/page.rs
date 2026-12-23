@@ -18,7 +18,9 @@ pub const HEIGHT: f32 = 600.0;
 /// Lines that fit under the title and header.
 pub const ROWS_THAT_FIT: usize = 20;
 /// The page's title.
-pub const TITLE: &str = "Board (demo data)";
+pub const TITLE: &str = "Board";
+/// The title while every fact shown is from the demo.
+pub const DEMO_TITLE: &str = "Board (demo data)";
 /// Text of a fresh row.
 pub const INK: Color = Color::BLACK;
 /// Text of a stale or not measured row.
@@ -53,9 +55,10 @@ const fn grey(v: f32) -> Color {
 
 /// The whole page for `view`; what is wrong is said on the title line.
 pub fn page(view: &View) -> Box<dyn Widget> {
+    let name = title(&view.rows);
     let title = match &view.status {
-        Some(status) => format!("{TITLE} - {status}"),
-        None => TITLE.to_string(),
+        Some(status) => format!("{name} - {status}"),
+        None => name.to_string(),
     };
     let heads = COLUMNS.map(|c| c.0);
     let mut column = Column::new()
@@ -79,6 +82,16 @@ pub fn page(view: &View) -> Box<dyn Widget> {
         column = column.child(line(texts, INK, Color::WHITE, FontWeight::Bold));
     }
     Box::new(column)
+}
+
+/// Demo data is what every name says it is; no fact at all is not the demo.
+fn title(rows: &[Row]) -> &'static str {
+    let demo = !rows.is_empty() && rows.iter().all(|r| r.name.starts_with("demo-"));
+    if demo {
+        DEMO_TITLE
+    } else {
+        TITLE
+    }
 }
 
 /// One row, grey in text and ground unless fresh.

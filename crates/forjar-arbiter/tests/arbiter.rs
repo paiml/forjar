@@ -243,7 +243,8 @@ fn answer(dir: &std::path::Path) -> (String, Vec<Reading>) {
     let feed = parse(&text).expect("our own parse");
     assert_eq!(feed.generated_at, NOW);
     assert!(!text.contains("planted"), "{text}");
-    (text, feed.facts.values().map(|f| f.value.clone()).collect())
+    let runners = NAMES.map(|n| feed.facts[n].value.clone());
+    (text, runners.to_vec())
 }
 
 #[test]
@@ -364,4 +365,79 @@ fn exactly_one_source_and_no_page_with_real_numbers() {
         assert_eq!(out.status.code(), Some(2), "{args:?}: {err}");
         assert!(err.contains(said), "{args:?}: {err}");
     }
+}
+
+/// What the command writes to stderr before it ends by itself.
+fn refused(args: &[&str]) -> String {
+    let out = Command::new(env!("CARGO_BIN_EXE_forjar-arbiter"))
+        .args(args)
+        .output()
+        .expect("run");
+    let err = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert_eq!(out.status.code(), Some(2), "{args:?}: {err}");
+    err
+}
+
+#[test]
+fn the_usage_line_says_what_the_state_folder_holds() {
+    let err = refused(&[]);
+    assert!(err.contains("usage:"), "{err}");
+    assert!(err.contains("holds runners.json and prs.json"), "{err}");
+}
+
+#[test]
+fn a_state_folder_that_looks_like_an_option_is_refused() {
+    // The port is refused too, so that no case can start a server.
+    for dir in ["--demo", "--port", "--x"] {
+        let err = refused(&["board", "--arbiter-state", dir, "--port", "80"]);
+        let want = format!("needs a folder, not {dir}; write ./{dir}");
+        assert!(err.contains(&want), "{err}");
+    }
+}
+
+/// Starts the board, waits for its address, stops it and gives what it wrote to stderr.
+fn said_at_start(source: &[&str]) -> String {
+    let child = Command::new(env!("CARGO_BIN_EXE_forjar-arbiter"))
+        .arg("board")
+        .args(source)
+        .args(["--port", "0"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn");
+    let mut board = Board(child);
+    let out = board.0.stdout.take().expect("stdout");
+    let mut url = String::new();
+    BufReader::new(out).read_line(&mut url).expect("URL line");
+    assert!(url.starts_with("http://"), "it serves: {url:?}");
+    let mut err = board.0.stderr.take().expect("stderr");
+    drop(board);
+    let mut said = String::new();
+    err.read_to_string(&mut said).expect("stderr text");
+    said
+}
+
+#[test]
+fn a_state_file_that_cannot_be_read_is_named_at_the_start() {
+    let dir = folder("named");
+    let state = ["--arbiter-state", dir.to_str().expect("a UTF-8 path")];
+    let said = said_at_start(&state);
+    let lines: Vec<&str> = said.lines().collect();
+    assert_eq!(lines.len(), 2, "{said}");
+    for (line, name) in lines.iter().zip(["runners.json", "prs.json"]) {
+        assert!(line.contains("cannot read"), "{line}");
+        assert!(line.contains(name), "{line}");
+        assert!(line.contains("No such file"), "{line}");
+    }
+    fs::write(dir.join("runners.json"), good().to_string()).expect("write");
+    fs::write(dir.join("prs.json"), [0xff]).expect("write");
+    let said = said_at_start(&state);
+    assert_eq!(said.lines().count(), 1, "{said}");
+    assert!(
+        said.contains("prs.json") && said.contains("UTF-8"),
+        "{said}"
+    );
+    fs::write(dir.join("prs.json"), "{}").expect("write");
+    assert_eq!(said_at_start(&state), "");
+    assert_eq!(said_at_start(&["--demo"]), "");
 }
