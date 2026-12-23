@@ -32,10 +32,6 @@ fn run(args: &[String]) -> i32 {
         return usage("--page needs a folder");
     }
     match parse(rest) {
-        // The page's title says demo data, so no real number may stand under it.
-        Ok((Some(_), _)) if page.is_some() => {
-            usage("--page shows a page titled demo data, so it is not served with --arbiter-state")
-        }
         Ok((state, port)) => serve(port, page, state),
         Err(msg) => usage(&msg),
     }

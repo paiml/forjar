@@ -59,7 +59,7 @@ equations:
     invariants:
       - "Only GET of /feed.json, /, /board.js or /board_bg.wasm on a loopback host name with the served port is served"
       - "A missing, repeated or foreign Host is refused before the method is read"
-      - "A request never names a file: two fixed page files read before the port is bound, one fixed state file read at each feed request"
+      - "A request never names a file: two fixed page files read before the port is bound, two fixed state files read at each feed request"
       - "The page may run only its loader, scripts of its own origin and wasm"
   demo_body:
     formula: |
@@ -80,7 +80,7 @@ equations:
       - "No value is empty, no unmeasured value is 0, and colour is never the only sign of a state"
       - "A cut text always ends in a mark"
       - "A board left open turns stale: no row before the feed has answered, and none stays fresh once the last good answer is over 15 s old or the feed is older than FEED_STALE_S"
-      - "The data is the demo feed, and the title says so"
+      - "The title says demo data only while the feed has facts and every name begins demo-"
   no_popup:
     formula: |
       no file of the page crate names one of the browser calls listed in the test.
@@ -99,6 +99,16 @@ equations:
     invariants:
       - "What cannot be read is not measured, never 0, and no earlier number is kept; one bad count spoils its own fact only"
       - "Nothing of the file but the four counts and as_of reaches the feed"
+  arbiter_prs:
+    formula: |
+      prs_facts(text, now) = prs.green_unmerged and prs.red of one prs.json text, envelope, as_of and file
+      as in arbiter_runners, entity.schema arbiter/prs-v1, max_age_s 1200. red counts the entries of
+      entity.prs whose checks is "red"; green_unmerged those with checks "green", draft false and
+      merge_state "CLEAN"
+    domain: "an untrusted state file and the clock"
+    invariants:
+      - "A count is not measured unless summary.repos_unmeasured is the integer 0 and every entry holds each field it reads, with its type: nothing is skipped"
+      - "No duration is claimed, and nothing of the file but the two counts and as_of reaches the feed"
 
 falsification_tests:
   - id: FALSIFY-LIVE-BOARD-001
@@ -215,9 +225,17 @@ falsification_tests:
     prediction: "a file that turns bad, odd or oversized leaves no old number, and no word of it reaches the answer"
     test: "crates/forjar-arbiter/tests/arbiter.rs::{the_file_is_read_each_time_and_nothing_old_is_kept,a_file_over_one_mebibyte_is_not_read}"
     if_fails: "a stale number or a private name is served"
+  - id: FALSIFY-LIVE-BOARD-030
+    prediction: "an unmeasured repository or one entry that cannot be read leaves no count, and each file greys only its own facts"
+    test: "crates/forjar-arbiter/tests/arbiter_prs.rs::{a_count_that_cannot_read_one_entry_is_not_measured,an_unmeasured_repo_no_list_or_a_bad_envelope_measures_nothing,the_prs_file_greys_only_its_own_facts}"
+    if_fails: "a count that is too low looks healthy"
+  - id: FALSIFY-LIVE-BOARD-031
+    prediction: "the title says demo data while every fact is from the demo, and not otherwise"
+    test: crates/forjar-arbiter-web/tests/page.rs::a_live_page_says_demo_data_only_while_every_fact_is_from_the_demo
+    if_fails: "real numbers stand under a demo title, or demo numbers pass as real"
 
 qa_gate:
   id: F-LIVE-BOARD-001
   name: Live board feed v1, feed shape, age rule, reading, secret and routing refusals
-  checks: [feed_shape, age_rule, not_measured_never_zero, no_secrets, read_only, demo_body, page_row, no_popup, arbiter_runners]
-  pass_criteria: "FALSIFY-LIVE-BOARD-001 to 029 pass; a renamed equation is a compile error."
+  checks: [feed_shape, age_rule, not_measured_never_zero, no_secrets, read_only, demo_body, page_row, no_popup, arbiter_runners, arbiter_prs]
+  pass_criteria: "FALSIFY-LIVE-BOARD-001 to 031 pass; a renamed equation is a compile error."

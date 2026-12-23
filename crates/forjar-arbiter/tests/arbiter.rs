@@ -243,7 +243,8 @@ fn answer(dir: &std::path::Path) -> (String, Vec<Reading>) {
     let feed = parse(&text).expect("our own parse");
     assert_eq!(feed.generated_at, NOW);
     assert!(!text.contains("planted"), "{text}");
-    (text, feed.facts.values().map(|f| f.value.clone()).collect())
+    let runners = NAMES.map(|n| feed.facts[n].value.clone());
+    (text, runners.to_vec())
 }
 
 #[test]
@@ -333,8 +334,8 @@ fn the_command_serves_the_folder_of_the_state_files() {
 }
 
 #[test]
-fn exactly_one_source_and_no_page_with_real_numbers() {
-    let cases: [(&[&str], &str); 7] = [
+fn exactly_one_source() {
+    let cases: [(&[&str], &str); 6] = [
         (&["board"], "exactly one of"),
         (
             &["board", "--demo", "--arbiter-state", "d"],
@@ -350,10 +351,6 @@ fn exactly_one_source_and_no_page_with_real_numbers() {
             &["board", "--arbiter-state", "d", "--port", "80"],
             "bad port",
         ),
-        (
-            &["board", "--arbiter-state", "d", "--page", "p"],
-            "titled demo data",
-        ),
     ];
     for (args, said) in cases {
         let out = Command::new(env!("CARGO_BIN_EXE_forjar-arbiter"))
@@ -364,4 +361,16 @@ fn exactly_one_source_and_no_page_with_real_numbers() {
         assert_eq!(out.status.code(), Some(2), "{args:?}: {err}");
         assert!(err.contains(said), "{args:?}: {err}");
     }
+}
+
+#[test]
+fn a_page_is_served_with_real_numbers() {
+    // Not refused as arguments: the command goes on to read the page folder.
+    let out = Command::new(env!("CARGO_BIN_EXE_forjar-arbiter"))
+        .args(["board", "--arbiter-state", "d", "--page", "no-such-folder"])
+        .output()
+        .expect("run");
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{err}");
+    assert!(err.contains("cannot read the page"), "{err}");
 }

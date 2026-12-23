@@ -3,11 +3,11 @@
 use aprender_present_lib::browser::{Frame, Mounted};
 use aprender_present_lib::{Color, DrawCommand, Rect};
 use forjar_arbiter::feed::{demo_feed, Fact, Feed, Reading, FEED_STALE_S, SCHEMA};
-use forjar_arbiter_web::live::View;
+use forjar_arbiter_web::live::{Board, View};
 use forjar_arbiter_web::model::{rows, Row};
 use forjar_arbiter_web::page::{
-    clip, page, text_width, CELL_HEIGHT, COLUMNS, COLUMN_GAP, GREY_GROUND, GREY_INK, HEIGHT, INK,
-    PAD, ROWS_THAT_FIT, TITLE, WIDTH,
+    clip, page, text_width, CELL_HEIGHT, COLUMNS, COLUMN_GAP, DEMO_TITLE, GREY_GROUND, GREY_INK,
+    HEIGHT, INK, PAD, ROWS_THAT_FIT, TITLE, WIDTH,
 };
 use serde_json::json;
 
@@ -154,7 +154,7 @@ fn stale_and_not_measured_rows_are_drawn_unlike_a_fresh_one() {
 fn the_title_and_the_headers_are_drawn() {
     let texts = drawn(&demo_feed().expect("demo feed"), 1000);
     let heads = COLUMNS.map(|c| c.0);
-    for want in heads.into_iter().chain([TITLE]) {
+    for want in heads.into_iter().chain([DEMO_TITLE]) {
         assert!(texts.iter().any(|t| t.text == want), "{want}");
     }
 }
@@ -314,4 +314,34 @@ fn an_unchecked_character_is_drawn_as_the_replacement_mark() {
         assert_eq!(clip(same, room), same);
     }
     assert_eq!(clip("\u{200b}\u{200d}", room), "\u{fffd}\u{fffd}");
+}
+
+/// A feed of one fresh value per name.
+fn named(names: &[&str]) -> String {
+    let fact = |name: &&str| {
+        format!(
+            r#""{name}": {{"value": {{"measured": 1}}, "measured_at": 1000, "source": "demo-probe", "max_age_s": 600}}"#
+        )
+    };
+    let facts: Vec<String> = names.iter().map(fact).collect();
+    let facts = facts.join(",");
+    format!(r#"{{"schema": "board/feed-v1", "generated_at": 1000, "facts": {{{facts}}}}}"#)
+}
+
+#[test]
+fn a_live_page_says_demo_data_only_while_every_fact_is_from_the_demo() {
+    let mut board = Board::default();
+    let steps: [(&[&str], &str); 6] = [
+        (&["demo-a", "demo-b"], DEMO_TITLE),
+        (&["demo-a", "runners.busy"], TITLE),
+        (&["prs.red", "runners.busy"], TITLE),
+        (&["demo-a"], DEMO_TITLE),
+        (&[], TITLE),
+        (&["demo-a"], DEMO_TITLE),
+    ];
+    for (names, want) in steps {
+        board.answer(1000, Ok(&named(names)));
+        let texts = drawn_view(&board.view(1000));
+        assert!(texts.iter().any(|t| t.text == want), "{names:?}");
+    }
 }

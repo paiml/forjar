@@ -1,5 +1,5 @@
-//! The arbiter daemon's `runners.json` as board facts: four numbers and one time. Nothing
-//! else of the file reaches the feed, and what cannot be read is not measured, never 0.
+//! The arbiter daemon's `runners.json` and `prs.json` as board facts: a few counts and a time
+//! per file. Nothing else reaches the feed, and what cannot be read is not measured, never 0.
 
 use crate::assets::read_file;
 use crate::feed::{reading_of, Fact, Feed, SCHEMA};
@@ -10,35 +10,86 @@ use std::path::Path;
 
 /// The largest state file that is read.
 pub const MAX_STATE: u64 = 1 << 20;
-const MAX_AGE_S: u64 = 1800;
-const SOURCE: &str = "arbiter-runners";
+/// The longest age and the source label of the facts of each file.
+const RUNNERS: (u64, &str) = (1800, "arbiter-runners");
+const PRS: (u64, &str) = (1200, "arbiter-prs");
 
 /// The facts of one `runners.json` text at `now`, dated by the file's `as_of`. Without a
 /// usable `as_of` nothing is measured, and the facts are dated `now`.
 #[contract("live-board-v1", equation = "arbiter_runners")]
 pub fn facts(text: &str, now: u64) -> BTreeMap<String, Fact> {
-    let file: Value = serde_json::from_str(text).unwrap_or_default();
-    let entity = &file["entity"];
-    let known = file["schema"] == "arbiter/latest-v1" && entity["schema"] == "arbiter/runners-v1";
-    let as_of = file["as_of"].as_str().filter(|_| known).and_then(unix_time);
+    let (entity, as_of) = envelope(text, "arbiter/runners-v1");
     let count = |key: &str| entity[key].as_u64();
-    [
+    let counts = [
         ("runners.busy", count("runners_busy")),
         ("runners.online", count("runners_online")),
         ("runners.declared", count("runners_declared")),
-        ("runners.queued", queued(entity)),
-    ]
-    .into_iter()
-    .map(|(name, n)| {
+        ("runners.queued", queued(&entity)),
+    ];
+    dated(counts, as_of, now, RUNNERS)
+}
+
+/// The facts of one `prs.json` text at `now`, dated as [`facts`] dates its own.
+#[contract("live-board-v1", equation = "arbiter_prs")]
+pub fn prs_facts(text: &str, now: u64) -> BTreeMap<String, Fact> {
+    let (entity, as_of) = envelope(text, "arbiter/prs-v1");
+    // With a repository unmeasured every count would be too low.
+    let complete = entity["summary"]["repos_unmeasured"].as_u64() == Some(0);
+    let prs = entity["prs"].as_array().filter(|_| complete);
+    let green = prs.and_then(|p| count(p, green_unmerged));
+    let counts = [
+        ("prs.green_unmerged", green),
+        ("prs.red", prs.and_then(|p| count(p, red))),
+    ];
+    dated(counts, as_of, now, PRS)
+}
+
+/// The entity of a state file and the file's time. The time is `None` unless both schemas are
+/// the expected ones and `as_of` can be read, and then nothing of the file is measured.
+fn envelope(text: &str, schema: &str) -> (Value, Option<u64>) {
+    let mut file: Value = serde_json::from_str(text).unwrap_or_default();
+    let entity = file.get_mut("entity").map(Value::take).unwrap_or_default();
+    let known = file["schema"] == "arbiter/latest-v1" && entity["schema"] == schema;
+    let as_of = file["as_of"].as_str().filter(|_| known).and_then(unix_time);
+    (entity, as_of)
+}
+
+/// One fact per count, dated `as_of`; without it nothing is measured and the facts are dated
+/// `now`.
+fn dated<const N: usize>(
+    counts: [(&str, Option<u64>); N],
+    as_of: Option<u64>,
+    now: u64,
+    (max_age_s, source): (u64, &str),
+) -> BTreeMap<String, Fact> {
+    let fact = |(name, n): (&str, Option<u64>)| {
         let fact = Fact {
             value: reading_of(as_of.and(n).map(Value::from)),
             measured_at: as_of.unwrap_or(now),
-            source: SOURCE.to_string(),
-            max_age_s: MAX_AGE_S,
+            source: source.to_string(),
+            max_age_s,
         };
         (name.to_string(), fact)
-    })
-    .collect()
+    };
+    counts.into_iter().map(fact).collect()
+}
+
+/// The entries `counted` says yes to; `None` when it cannot tell for one of them.
+fn count(prs: &[Value], counted: fn(&Value) -> Option<bool>) -> Option<u64> {
+    prs.iter()
+        .try_fold(0, |n, pr| Some(n + u64::from(counted(pr)?)))
+}
+
+/// A word of `checks` other than "red" and "green" is neither.
+fn red(pr: &Value) -> Option<bool> {
+    Some(pr["checks"].as_str()? == "red")
+}
+
+fn green_unmerged(pr: &Value) -> Option<bool> {
+    let green = pr["checks"].as_str()? == "green";
+    let draft = pr["draft"].as_bool()?;
+    let clean = pr["merge_state"].as_str()? == "CLEAN";
+    Some(green && !draft && clean)
 }
 
 /// The jobs of every pool and those of no pool; `None` unless each is an integer.
@@ -91,14 +142,18 @@ fn unix_time(text: &str) -> Option<u64> {
 
 /// The feed served at `now` for the state folder `dir`, which is read on each call.
 pub fn body(dir: &Path, now: u64) -> Option<String> {
-    let text = read_file(&dir.join("runners.json"), MAX_STATE)
-        .ok()
-        .and_then(|bytes| String::from_utf8(bytes).ok())
-        .unwrap_or_default();
+    let text = |name: &str| {
+        read_file(&dir.join(name), MAX_STATE)
+            .ok()
+            .and_then(|bytes| String::from_utf8(bytes).ok())
+            .unwrap_or_default()
+    };
+    let mut all = facts(&text("runners.json"), now);
+    all.extend(prs_facts(&text("prs.json"), now));
     let feed = Feed {
         schema: SCHEMA.to_string(),
         generated_at: now,
-        facts: facts(&text, now),
+        facts: all,
     };
     serde_json::to_string(&feed).ok()
 }
