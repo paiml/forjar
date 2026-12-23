@@ -161,3 +161,28 @@ fn the_prs_file_greys_only_its_own_facts() {
     fs::write(dir.join("prs.json"), "{ half").expect("write");
     assert_eq!(measured(&dir), ["runners.busy"]);
 }
+
+/// The counts of the good file with one more entry.
+fn with(entry: Value) -> [Option<u64>; 2] {
+    let mut file = good();
+    let prs = file
+        .pointer_mut("/entity/prs")
+        .and_then(Value::as_array_mut);
+    prs.expect("a list").push(entry);
+    values(&file.to_string())
+}
+
+#[test]
+fn a_green_entry_of_unknown_merge_state_leaves_green_not_measured() {
+    for state in ["UNKNOWN", ""] {
+        let got = with(pr("green", false, state));
+        assert_eq!(got, [None, Some(3)], "{state:?}");
+        // Neither a draft nor a red entry could count as green and unmerged.
+        assert_eq!(with(pr("green", true, state)), ALL, "{state:?}");
+        assert_eq!(with(pr("red", false, state)), [Some(2), Some(4)]);
+        assert_eq!(with(pr("pending", false, state)), ALL, "{state:?}");
+    }
+    for state in ["BLOCKED", "BEHIND", "UNSTABLE", "DIRTY"] {
+        assert_eq!(with(pr("green", false, state)), ALL, "{state}");
+    }
+}

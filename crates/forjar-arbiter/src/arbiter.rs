@@ -89,8 +89,13 @@ fn red(pr: &Value) -> Option<bool> {
 fn green_unmerged(pr: &Value) -> Option<bool> {
     let green = pr["checks"].as_str()? == "green";
     let draft = pr["draft"].as_bool()?;
-    let clean = pr["merge_state"].as_str()? == "CLEAN";
-    Some(green && !draft && clean)
+    let could = green && !draft;
+    match pr["merge_state"].as_str()? {
+        // "UNKNOWN" is not computed yet and "" is a field the producer did not find: either
+        // may be clean, so a count without this entry could be too low.
+        "UNKNOWN" | "" if could => None,
+        state => Some(could && state == "CLEAN"),
+    }
 }
 
 /// The jobs of every pool and those of no pool; `None` unless each is an integer.
