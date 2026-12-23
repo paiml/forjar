@@ -155,9 +155,20 @@ fn a_crate_with_its_own_workspace_is_still_held_to_the_list() {
             "reqwest",
         ),
         ("forjar-arbiter-other", "js-sys = \"0.3\"\n", "js-sys"),
+        (
+            "forjar-arbiter-other",
+            "forjar-arbiter = \"0.1\"\n",
+            "forjar-arbiter",
+        ),
     ];
-    for (name, deps, want) in cases {
-        let dir = base.join(name);
+    // Every name the page crate may add is refused under any other crate name.
+    let others = PAGE_ALSO.iter().map(|dep| {
+        let deps = format!("{dep} = \"1\"\n");
+        ("forjar-arbiter-other", deps, *dep)
+    });
+    let cases = cases.map(|(name, deps, want)| (name, deps.to_string(), want));
+    for (at, (name, deps, want)) in cases.into_iter().chain(others).enumerate() {
+        let dir = base.join(format!("{at}")).join(name);
         fs::create_dir_all(dir.join("src")).expect("planted dir");
         let text = format!(
             "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n[workspace]\n[dependencies]\n{deps}"

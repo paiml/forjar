@@ -2,7 +2,8 @@
 //!
 //! A line is a `Row` of fixed-width cells, each a `Container` with its own ground and a
 //! `Text`. Cells are painted left to right, so the next cell's ground covers any text
-//! that is wider than its own cell, whatever the font measures.
+//! that is wider than its own cell, whatever the font measures. Text is first cut to an
+//! estimated width, as the library can neither measure a text nor bound a drawn one.
 
 use crate::model::{rows, Row};
 use aprender_present_lib::widgets::row::CrossAxisAlignment;
@@ -30,13 +31,15 @@ pub const COLUMN_GAP: f32 = 2.0;
 pub const CELL_HEIGHT: f32 = 24.0;
 /// Space between a cell's edge and its text.
 pub const PAD: f32 = 4.0;
+/// Font size of a cell's text, in pixels.
+pub const FONT_SIZE: f32 = 14.0;
 
-/// Header, width in pixels and most characters, for each column.
-pub const COLUMNS: [(&str, f32, usize); 4] = [
-    ("Name", 260.0, 32),
-    ("Value", 340.0, 40),
-    ("State", 140.0, 16),
-    ("Age", 140.0, 16),
+/// Header and width in pixels of each column.
+pub const COLUMNS: [(&str, f32); 4] = [
+    ("Name", 260.0),
+    ("Value", 340.0),
+    ("State", 140.0),
+    ("Age", 140.0),
 ];
 
 const fn grey(v: f32) -> Color {
@@ -92,9 +95,9 @@ fn fact_line(row: &Row) -> Line {
 
 fn line(texts: [&str; 4], ink: Color, ground: Color, weight: FontWeight) -> Line {
     let mut line = Line::new().cross_axis_alignment(CrossAxisAlignment::Start);
-    for (&(_, width, max), text) in COLUMNS.iter().zip(texts) {
-        let text = Text::new(clip(text, max))
-            .font_size(14.0)
+    for (&(_, width), text) in COLUMNS.iter().zip(texts) {
+        let text = Text::new(clip(text, width - 2.0 * PAD))
+            .font_size(FONT_SIZE)
             .font_weight(weight)
             .color(ink);
         line = line.child(cell(text, width, ground));
@@ -114,15 +117,37 @@ fn cell(text: Text, width: f32, ground: Color) -> Container {
         .child(text)
 }
 
-/// At most `max` characters; a cut text ends in `…`. Never empty: an empty `Text`
+/// The width of `c` in em, never less than DejaVu Sans, Verdana or Arial draw an ASCII `c`.
+fn em(c: char) -> f32 {
+    match c {
+        '%' | '@' => 1.1,
+        'm' | 'w' | 'M' | 'W' => 1.0,
+        'A'..='Z' => 0.80,
+        'a'..='z' | '0'..='9' => 0.65,
+        c if c.is_ascii() => 0.84,
+        _ => 1.5,
+    }
+}
+
+/// The estimated width of a cell's `text`, in pixels.
+pub fn text_width(text: &str) -> f32 {
+    text.chars().map(|c| em(c) * FONT_SIZE).sum()
+}
+
+/// `text` if it fits in `room` pixels, else its start and `…`. Never blank: an empty `Text`
 /// fails the library's check and stops the whole page from painting.
-pub fn clip(text: &str, max: usize) -> String {
-    if text.is_empty() {
+pub fn clip(text: &str, room: f32) -> String {
+    if text.trim().is_empty() {
         return "(empty)".to_string();
     }
-    if text.chars().count() <= max {
+    if text_width(text) <= room {
         return text.to_string();
     }
-    let head: String = text.chars().take(max.saturating_sub(1)).collect();
+    let mut left = room - text_width("…");
+    let fits = |c: &char| {
+        left -= em(*c) * FONT_SIZE;
+        left >= 0.0
+    };
+    let head: String = text.chars().take_while(fits).collect();
     format!("{head}…")
 }
