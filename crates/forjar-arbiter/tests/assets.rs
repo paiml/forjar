@@ -393,6 +393,8 @@ fn a_file_at_the_limit_loads_and_one_byte_more_is_refused() {
     // The message is the same without a bound, so what is read is measured.
     let long = io::repeat(7).take(1 << 20);
     assert_eq!(read_bounded(long, 10).expect("read").len(), 11);
+    let all = read_bounded(&b"abc"[..], u64::MAX).expect("read");
+    assert_eq!(all, b"abc");
 }
 
 /// A child process of this test, stopped when dropped.
@@ -479,6 +481,8 @@ fn a_bad_page_folder_ends_the_command_before_it_serves() {
     for args in [
         &["board", "--demo", "--page"][..],
         &["board", "--demo", "--page", dir, "--page", dir][..],
+        // An empty DIR, as from an unset variable, would read the current folder.
+        &["board", "--demo", "--port", "0", "--page", ""][..],
     ] {
         let (code, _, err) = finish(args);
         assert_eq!(code, Some(2), "{args:?}: {err}");

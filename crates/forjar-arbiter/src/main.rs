@@ -23,6 +23,10 @@ fn run(args: &[String]) -> i32 {
         [rest @ .., flag, dir] if flag == "--page" => (rest, Some(std::path::Path::new(dir))),
         _ => (args, None),
     };
+    // An empty DIR would join to the bare names, in whatever folder this is.
+    if page.is_some_and(|dir| dir.as_os_str().is_empty()) {
+        return usage("--page needs a folder");
+    }
     match parse(rest) {
         Ok(port) => serve(port, page),
         Err(msg) => usage(&msg),

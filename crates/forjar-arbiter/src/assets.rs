@@ -58,7 +58,9 @@ pub fn load(dir: &Path) -> io::Result<Assets> {
 /// At most `max` + 1 bytes of `from`: enough to see that it is over `max`.
 pub fn read_bounded(from: impl Read, max: u64) -> io::Result<Vec<u8>> {
     let mut bytes = Vec::new();
-    from.take(max + 1).read_to_end(&mut bytes).map(|_| bytes)
+    from.take(max.saturating_add(1))
+        .read_to_end(&mut bytes)
+        .map(|_| bytes)
 }
 /// A regular file of 1 to `max` bytes. The error names the path.
 fn read_file(path: &Path, max: u64) -> io::Result<Vec<u8>> {
