@@ -2,6 +2,7 @@
 //! whole is not measured.
 
 use crate::arbiter::{count, unix_time};
+use crate::feed::secret_text;
 use crate::server::unix_now;
 use provable_contracts_macros::contract;
 use serde_json::Value;
@@ -36,8 +37,21 @@ pub fn repo(spec: &str) -> Result<Repo, String> {
     let Some((owner, name)) = split.filter(|(o, n)| word(o) && word(n)) else {
         return Err(format!("bad repository: {spec:?}; use OWNER/NAME"));
     };
+    // The feed refuses a whole document for one such name, and the page then shows no row.
+    if secret_text(&fact_name(name)) {
+        let start: String = name.chars().take(6).collect();
+        return Err(format!(
+            "bad repository: {owner}/{start}...: the name looks like a key, \
+             so the board's feed would refuse it"
+        ));
+    }
     let (owner, name) = (owner.to_string(), name.to_string());
     Ok(Repo { owner, name })
+}
+
+/// The name of the fact that holds the count of the repository `name`.
+fn fact_name(name: &str) -> String {
+    format!("flow.{name}.merged_60m")
 }
 
 /// The repositories of a board: at most 16, each name once.
@@ -76,17 +90,31 @@ pub fn args(repos: &[Repo]) -> Vec<String> {
     args
 }
 
-/// The merges of each of `n` repositories in the hour before `sent`. An answer with an error or
-/// without one of the repositories gives none; a list that is not whole gives none for its own.
+/// The merges of each of `n` repositories in the hour before `sent`; `None` for one that the
+/// answer does not give whole, or that an error names.
 #[contract("live-board-v1", equation = "github_merges")]
 pub fn counts(answer: &str, n: usize, sent: u64) -> Vec<Option<u64>> {
     let answer: Value = serde_json::from_str(answer).unwrap_or_default();
-    let repo = |i: usize| &answer["data"][format!("r{i}")];
-    if !answer["errors"].is_null() || (0..n).any(|i| !repo(i).is_object()) {
+    let Some(spoiled) = spoiled(&answer["errors"], n) else {
         return vec![None; n];
-    }
-    let count = |i: usize| merged(&repo(i)["pullRequests"]["nodes"], sent);
+    };
+    let count = |i: usize| {
+        let nodes = &answer["data"][format!("r{i}")]["pullRequests"]["nodes"];
+        merged(nodes, sent).filter(|_| !spoiled.contains(&i))
+    };
     (0..n).map(count).collect()
+}
+
+/// The repositories the errors name; `None` when one error names none of the `n`.
+fn spoiled(errors: &Value, n: usize) -> Option<Vec<usize>> {
+    if errors.is_null() {
+        return Some(Vec::new());
+    }
+    let named = |error: &Value| {
+        let alias = error["path"][0].as_str()?;
+        (0..n).find(|i| alias == format!("r{i}"))
+    };
+    errors.as_array()?.iter().map(named).collect()
 }
 
 /// The merges in the hour before `sent`, of a whole list. A full page is whole only when it

@@ -1,7 +1,7 @@
 //! What the board holds of GitHub: asked by one thread of its own, so that a request for the
 //! feed never waits, and no second query starts before the first has ended.
 
-use super::{args, ask, counts, Repo, DEADLINE_S};
+use super::{args, ask, counts, fact_name, Repo, DEADLINE_S};
 use crate::feed::{reading_of, Fact};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -13,35 +13,48 @@ use std::time::{Duration, Instant};
 const EVERY: Duration = Duration::from_secs(30);
 const MAX_AGE_S: u64 = 120;
 
-/// The last good count of each repository, with the time its query was sent.
+/// The last good count of each repository and of all together, each with the time its query
+/// was sent.
 #[derive(Debug, Clone)]
-pub struct Held(Vec<Option<(u64, u64)>>);
+pub struct Held {
+    each: Vec<Option<(u64, u64)>>,
+    all: Option<(u64, u64)>,
+}
 
 impl Held {
     /// Nothing read yet, for `n` repositories.
     pub fn new(n: usize) -> Self {
-        Self(vec![None; n])
-    }
-
-    /// Takes one query's counts; what it does not give stays as it was, and grows old.
-    pub fn renew(&mut self, counts: &[Option<u64>], sent: u64) {
-        for (held, count) in self.0.iter_mut().zip(counts) {
-            *held = count.map(|n| (n, sent)).or(*held);
+        Self {
+            each: vec![None; n],
+            all: None,
         }
     }
 
-    /// One fact per repository at `now`.
+    /// Takes one query's counts; what it does not give stays as it was, and grows old. The sum
+    /// is renewed only when every repository is.
+    pub fn renew(&mut self, counts: &[Option<u64>], sent: u64) {
+        for (held, count) in self.each.iter_mut().zip(counts) {
+            *held = count.map(|n| (n, sent)).or(*held);
+        }
+        let sum: Option<u64> = counts.iter().copied().sum();
+        self.all = sum.map(|n| (n, sent)).or(self.all);
+    }
+
+    /// One fact per repository and one for all, at `now`.
     pub fn facts(&self, repos: &[Repo], now: u64) -> BTreeMap<String, Fact> {
-        let fact = |(repo, held): (&Repo, &Option<(u64, u64)>)| {
+        let fact = |name: String, held: Option<(u64, u64)>| {
             let fact = Fact {
                 value: reading_of(held.map(|h| Value::from(h.0))),
                 measured_at: held.map_or(now, |h| h.1),
                 source: "github".to_string(),
                 max_age_s: MAX_AGE_S,
             };
-            (format!("flow.{}.merged_60m", repo.name), fact)
+            (name, fact)
         };
-        repos.iter().zip(&self.0).map(fact).collect()
+        let each = repos.iter().zip(&self.each);
+        let each = each.map(|(r, held)| fact(fact_name(&r.name), *held));
+        let all = fact("flow.merged_60m".to_string(), self.all);
+        each.chain([all]).collect()
     }
 }
 
@@ -85,6 +98,9 @@ impl Watch {
 
     /// The facts held now. Never waits for GitHub.
     pub fn facts(&self, now: u64) -> BTreeMap<String, Fact> {
+        if self.repos.is_empty() {
+            return BTreeMap::new();
+        }
         self.lock().facts(&self.repos, now)
     }
 }
