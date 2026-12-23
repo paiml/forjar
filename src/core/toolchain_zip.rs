@@ -271,13 +271,20 @@ fn verify_lockfile_pins(
         .and_then(toml::Value::as_array)
         .ok_or_else(|| val_err("Cargo.lock missing [[package]] array"))?;
     // A workspace package has no `source`; a registry crate of the same name does.
-    let root = packages
+    let mut roots = packages
         .iter()
-        .find(|p| str_field(p, "name") == Some(package.as_str()) && p.get("source").is_none())
+        .filter(|p| str_field(p, "name") == Some(package.as_str()) && p.get("source").is_none());
+    let root = roots
+        .next()
         .ok_or_else(|| val_err(format!("Cargo.lock has no entry for package {package}")))?;
+    if roots.next().is_some() {
+        return Err(val_err(format!(
+            "Cargo.lock has several entries for package {package}"
+        )));
+    }
 
     for pin in pins {
-        let found = direct_versions(packages, root, &pin.name);
+        let found = direct_versions(packages, root, &pin.name)?;
         if found.is_empty() {
             return Err(val_err(format!(
                 "Cargo.lock: {package} does not depend on pinned crate {}=={}",
@@ -300,28 +307,37 @@ fn str_field<'a>(pkg: &'a toml::Value, key: &str) -> Option<&'a str> {
     pkg.get(key).and_then(toml::Value::as_str)
 }
 
-/// Versions of `name` in the dependency list of `root`. An entry is `name` when the
-/// lockfile holds one version of the crate, and `name version` when it holds several.
+/// Versions of `name` that the dependency list of `root` can mean. An entry is `name`,
+/// `name version` or `name version (source)`. A bare `name` means every version the
+/// lockfile holds; an entry that matches no package is an error.
 fn direct_versions<'a>(
     packages: &'a [toml::Value],
-    root: &'a toml::Value,
+    root: &toml::Value,
     name: &str,
-) -> Vec<&'a str> {
+) -> Result<Vec<&'a str>, ForjarError> {
     let deps = root.get("dependencies").and_then(toml::Value::as_array);
-    deps.into_iter()
-        .flatten()
-        .filter_map(toml::Value::as_str)
-        .filter_map(|dep| {
-            let mut words = dep.split_whitespace();
-            if words.next() != Some(name) {
-                return None;
-            }
-            words.next().or_else(|| {
-                let pkg = packages.iter().find(|p| str_field(p, "name") == Some(name));
-                pkg.and_then(|p| str_field(p, "version"))
-            })
-        })
-        .collect()
+    let mut found = Vec::new();
+    for dep in deps.into_iter().flatten().filter_map(toml::Value::as_str) {
+        let mut words = dep.split_whitespace();
+        if words.next() != Some(name) {
+            continue;
+        }
+        let wanted = words.next();
+        let before = found.len();
+        found.extend(
+            packages
+                .iter()
+                .filter(|p| str_field(p, "name") == Some(name))
+                .filter_map(|p| str_field(p, "version"))
+                .filter(|v| wanted.is_none_or(|w| w == *v)),
+        );
+        if found.len() == before {
+            return Err(val_err(format!(
+                "Cargo.lock has no package for dependency {dep}"
+            )));
+        }
+    }
+    Ok(found)
 }
 
 #[cfg(test)]

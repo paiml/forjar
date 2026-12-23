@@ -235,6 +235,39 @@ fn indirect_copy_of_the_pinned_version_does_not_hide_a_drifted_pin() {
 }
 
 #[test]
+fn entries_that_do_not_name_one_package_are_refused() {
+    let both = format!("{LIB_1}{LIB_2}");
+    let second_app = format!("{LIB_1}[[package]]\nname = \"app\"\nversion = \"0.2.0\"\n");
+    for (deps, others, want) in [
+        (
+            "\"lib 1.0.0\"",
+            LIB_2,
+            "no package for dependency lib 1.0.0",
+        ),
+        (
+            "\"lib 1.0.0\", \"lib 2.0.0\"",
+            LIB_1,
+            "no package for dependency lib 2.0.0",
+        ),
+        ("\"lib\"", "", "no package for dependency lib"),
+        (
+            "\"lib\"",
+            both.as_str(),
+            "app depends on lib 1.0.0 and 2.0.0, pinned 1.0.0",
+        ),
+        (
+            "\"lib\"",
+            second_app.as_str(),
+            "several entries for package app",
+        ),
+    ] {
+        let err = check_lib_pin(deps, others).expect_err(want);
+        assert_eq!(err.class(), ErrorClass::Validation, "{err:?}");
+        assert!(err.message().contains(want), "{deps}: {err:?}");
+    }
+}
+
+#[test]
 fn registry_crate_with_the_package_name_is_not_the_package() {
     let lock = "[[package]]\nname = \"app\"\nversion = \"9.0.0\"\nsource = \"registry+x\"\n";
     let err = verify_lockfile_pins("[package]\nname = \"app\"\n", lock, &[]).expect_err("no app");
