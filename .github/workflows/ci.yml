@@ -71,7 +71,7 @@ jobs:
       # Routing: the reusable workflow's jobs run on the `runs_on` input below, the X64
       # clean-room pool (the gate roll-up job runs on the light gate seat, see the pin above).
       # The aarch64 smoke is ci.yml `arm64-smoke` (main push / workflow_dispatch only; forjar#1090).
-      # The reusable workflow signs provenance (id-token: write) on this runs_on, so it always stays on clean-room; only the plain PR jobs defined in this file take the PR-only spot labels when PR_SPOT_OPTIN=1. Guard: tests/falsification_pr_spot_labels/ (judges the parsed YAML).
+      # The reusable workflow signs provenance (id-token: write) on this runs_on, so it always stays on clean-room; the plain PR jobs defined in this file ask for tier2 on a pull_request event. Guard: tests/falsification_pr_spot_labels/ (judges the parsed YAML).
       runs_on: '["self-hosted","clean-room","X64"]'
       # PMAT-155 Phase 2 nextest pilot (build-performance.md §4.3 + §7 Phase 2).
       # forjar = medium workload, healthy --lib suite. cargo-nextest is baked into
@@ -92,7 +92,7 @@ jobs:
   lockfile:
     timeout-minutes: 30
     name: lockfile-preflight
-    runs-on: ${{ (github.event_name == 'pull_request' && vars.PR_SPOT_OPTIN == '1') && fromJSON('["self-hosted","burst-x64","burst-public"]') || (github.event_name == 'pull_request') && fromJSON('["self-hosted","tier2","X64"]') || fromJSON('["self-hosted","clean-room","X64"]') }}
+    runs-on: ${{ (github.event_name == 'pull_request') && fromJSON('["self-hosted","tier2","X64"]') || fromJSON('["self-hosted","clean-room","X64"]') }}
     permissions:
       contents: read
     # infra#430: sixteen clean-room runners share one ~/.cargo, and an hourly
@@ -146,7 +146,7 @@ jobs:
     needs: classify
     name: examples-validate
     # forjar#1090: X64, as every PR job. The aarch64 smoke is ci.yml `arm64-smoke` (main push / workflow_dispatch only).
-    runs-on: ${{ (github.event_name == 'pull_request' && vars.PR_SPOT_OPTIN == '1') && fromJSON('["self-hosted","burst-x64","burst-public"]') || (github.event_name == 'pull_request') && fromJSON('["self-hosted","tier2","X64"]') || fromJSON('["self-hosted","clean-room","X64"]') }}
+    runs-on: ${{ (github.event_name == 'pull_request') && fromJSON('["self-hosted","tier2","X64"]') || fromJSON('["self-hosted","clean-room","X64"]') }}
     permissions:
       contents: read
     # infra#430: sixteen clean-room runners share one ~/.cargo, and an hourly
@@ -212,10 +212,8 @@ jobs:
           --test falsification_nightly_linux_legs_need_docker_and_sudo \
           --test falsification_ci_light_jobs_are_hardened
       # The LIVE half of that falsifier (real sudo, required, not skippable) runs
-      # on main push / workflow_dispatch in ci.yml `arm64-smoke`: the X64 spot seats this job runs on
-      # have no passwordless sudo (measured 2026-11-15, run 43718157756). It
-      # returns to pull requests when the spot image has passwordless sudo
-      # (forjar#881); the emulated falsifier above stays on every pull request.
+      # on main push / workflow_dispatch in ci.yml `arm64-smoke` (forjar#881); the
+      # emulated falsifier above stays on every pull request.
       # FJ-861: the cloud_instance falsifiers are unit tests (src/resources/
       # cloud_instance/tests*.rs: gates, kill switch, destroy by own tag, input
       # allow-lists, ownership key). sovereign-ci's `test` job runs `--lib` only
@@ -239,7 +237,7 @@ jobs:
     if: github.event_name != 'pull_request' && (needs.classify.outputs.code == 'true')
     needs: classify
     name: no-default-features
-    runs-on: ${{ (github.event_name == 'pull_request' && vars.BURST_OPTIN == '1') && fromJSON('["self-hosted","burst-x64"]') || (github.event_name == 'pull_request') && fromJSON('["self-hosted","tier2","X64"]') || fromJSON('["self-hosted","clean-room","X64"]') }}
+    runs-on: ${{ (github.event_name == 'pull_request') && fromJSON('["self-hosted","tier2","X64"]') || fromJSON('["self-hosted","clean-room","X64"]') }}
     permissions:
       contents: read
     # infra#430: sixteen clean-room runners share one ~/.cargo, and an hourly
@@ -278,7 +276,7 @@ jobs:
     if: github.event_name != 'pull_request' && (needs.classify.outputs.code == 'true')
     needs: classify
     name: doctests
-    runs-on: ${{ (github.event_name == 'pull_request' && vars.BURST_OPTIN == '1') && fromJSON('["self-hosted","burst-x64"]') || (github.event_name == 'pull_request') && fromJSON('["self-hosted","tier2","X64"]') || fromJSON('["self-hosted","clean-room","X64"]') }}
+    runs-on: ${{ (github.event_name == 'pull_request') && fromJSON('["self-hosted","tier2","X64"]') || fromJSON('["self-hosted","clean-room","X64"]') }}
     permissions:
       contents: read
     # infra#430: sixteen clean-room runners share one ~/.cargo, and an hourly
@@ -325,7 +323,7 @@ jobs:
     timeout-minutes: 60
     if: github.event_name != 'pull_request' && (needs.classify.outputs.code == 'true' && needs.classify.outputs.gates != 'none')
     needs: classify
-    runs-on: ${{ (github.event_name == 'pull_request' && vars.PR_SPOT_OPTIN == '1') && fromJSON('["self-hosted","burst-x64","burst-public"]') || (github.event_name == 'pull_request') && fromJSON('["self-hosted","tier2","X64"]') || fromJSON('["self-hosted","clean-room","X64"]') }}
+    runs-on: ${{ (github.event_name == 'pull_request') && fromJSON('["self-hosted","tier2","X64"]') || fromJSON('["self-hosted","clean-room","X64"]') }}
     permissions:
       contents: read
     # infra#430: sixteen clean-room runners share one ~/.cargo, and an hourly
@@ -369,7 +367,7 @@ jobs:
     timeout-minutes: 30
     if: github.event_name != 'pull_request' && (needs.classify.outputs.code == 'true')
     needs: classify
-    runs-on: ${{ (github.event_name == 'pull_request' && vars.BURST_OPTIN == '1') && fromJSON('["self-hosted","burst-x64"]') || (github.event_name == 'pull_request') && fromJSON('["self-hosted","tier2","X64"]') || fromJSON('["self-hosted","clean-room","X64"]') }}
+    runs-on: ${{ (github.event_name == 'pull_request') && fromJSON('["self-hosted","tier2","X64"]') || fromJSON('["self-hosted","clean-room","X64"]') }}
     permissions:
       contents: read
     # infra#430: sixteen clean-room runners share one ~/.cargo, and an hourly
