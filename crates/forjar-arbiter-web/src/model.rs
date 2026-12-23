@@ -8,6 +8,8 @@ use serde_json::Value;
 pub const NOT_MEASURED: &str = "not measured";
 /// The words for an age that cannot be known.
 pub const UNKNOWN_AGE: &str = "age unknown";
+/// The age of a value that was not measured: there is none, and a time would read as one.
+pub const NO_AGE: &str = "-";
 
 /// One fact as text.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -28,24 +30,24 @@ pub struct Row {
 pub fn rows(feed: &Feed, now: u64) -> Vec<Row> {
     let facts = feed.facts.iter();
     facts
-        .map(|(name, fact)| row(name, fact, state(feed, fact, now), now))
+        .map(|(name, fact)| row(name, fact, state(feed, fact, now)))
         .collect()
 }
 
 /// The words for one fact in the state `state` gave it.
 #[contract("live-board-v1", equation = "page_row")]
-fn row(name: &str, fact: &Fact, at: State, now: u64) -> Row {
+fn row(name: &str, fact: &Fact, at: State) -> Row {
+    let told = |age: Option<u64>| age.map_or_else(|| UNKNOWN_AGE.to_string(), age_text);
     let (word, age) = match at {
-        State::Fresh(a) => ("fresh", Some(a)),
-        State::Stale(a) => ("stale", a),
-        // No state age here: this is the time since the source was last tried.
-        State::NotMeasured => (NOT_MEASURED, now.checked_sub(fact.measured_at)),
+        State::Fresh(a) => ("fresh", told(Some(a))),
+        State::Stale(a) => ("stale", told(a)),
+        State::NotMeasured => (NOT_MEASURED, NO_AGE.to_string()),
     };
     Row {
         name: name.to_string(),
         value: value_text(&fact.value),
         word,
-        age: age.map_or_else(|| UNKNOWN_AGE.to_string(), age_text),
+        age,
         grey: !matches!(at, State::Fresh(_)),
     }
 }

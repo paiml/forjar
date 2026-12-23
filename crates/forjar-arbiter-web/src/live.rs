@@ -128,8 +128,8 @@ impl Board {
             rows.iter_mut().for_each(grey);
         }
         if self.set_back {
-            rows.iter_mut()
-                .for_each(|row| row.age = UNKNOWN_AGE.to_string());
+            let measured = rows.iter_mut().filter(|row| row.word != NOT_MEASURED);
+            measured.for_each(|row| row.age = UNKNOWN_AGE.to_string());
         }
         let ago = || match since {
             Some(s) => format!("last answer {} ago", age_text(s)),
