@@ -1,6 +1,8 @@
 //! The browser start: draws the crate's demo feed once, as it is at load time, on
 //! `<canvas id="board">`. Nothing redraws it, so a row does not turn grey later.
-//! wasm-bindgen runs a program's `main` when the module loads, so no export is written here.
+//! The module does not run `main` by itself, because the canvas library brings its own start
+//! function: the page's loader calls the exported `main` after loading
+//! (`init().then(w => w.main(0, 0))`). Without that call the canvas stays blank.
 //! Run natively, the program prints the same rows as text, one line per row, dated to now.
 
 #![forbid(unsafe_code)]
