@@ -1,7 +1,7 @@
 //! What the board holds of GitHub: asked by one thread of its own, so that a request for the
 //! feed never waits, and no second query starts before the first has ended.
 
-use super::{args, ask, counts, Repo, DEADLINE_S};
+use super::{args, ask, counts, fact_name, Repo, DEADLINE_S};
 use crate::feed::{reading_of, Fact};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -52,7 +52,7 @@ impl Held {
             (name, fact)
         };
         let each = repos.iter().zip(&self.each);
-        let each = each.map(|(r, held)| fact(format!("flow.{}.merged_60m", r.name), *held));
+        let each = each.map(|(r, held)| fact(fact_name(&r.name), *held));
         let all = fact("flow.merged_60m".to_string(), self.all);
         each.chain([all]).collect()
     }

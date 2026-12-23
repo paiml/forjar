@@ -2,6 +2,7 @@
 //! whole is not measured.
 
 use crate::arbiter::{count, unix_time};
+use crate::feed::secret_text;
 use crate::server::unix_now;
 use provable_contracts_macros::contract;
 use serde_json::Value;
@@ -36,8 +37,21 @@ pub fn repo(spec: &str) -> Result<Repo, String> {
     let Some((owner, name)) = split.filter(|(o, n)| word(o) && word(n)) else {
         return Err(format!("bad repository: {spec:?}; use OWNER/NAME"));
     };
+    // The feed refuses a whole document for one such name, and the page then shows no row.
+    if secret_text(&fact_name(name)) {
+        let start: String = name.chars().take(6).collect();
+        return Err(format!(
+            "bad repository: {owner}/{start}...: the name looks like a key, \
+             so the board's feed would refuse it"
+        ));
+    }
     let (owner, name) = (owner.to_string(), name.to_string());
     Ok(Repo { owner, name })
+}
+
+/// The name of the fact that holds the count of the repository `name`.
+fn fact_name(name: &str) -> String {
+    format!("flow.{name}.merged_60m")
 }
 
 /// The repositories of a board: at most 16, each name once.
