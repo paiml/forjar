@@ -104,7 +104,7 @@ pforge-runtime = { version = "0.2.2", default-features = false, features = ["htt
 # default features would turn on pmcp's `sse` and `websocket`, so only its
 # `http-handlers` default is kept.
 # pmcp 2.27 declares rust-version 1.91.0, which is why forjar's MSRV is 1.91.0.
-pmcp = { version = "2.27", default-features = false, optional = true }
+pmcp = { version = "2.27.2", default-features = false, optional = true }
 tokio = { version = "1.35", features = ["rt-multi-thread", "macros"], optional = true }
 async-trait = { version = "0.1", optional = true }
 schemars = { version = "0.8", features = ["derive"], optional = true }
