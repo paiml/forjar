@@ -59,7 +59,7 @@ equations:
     invariants:
       - "Only GET of /feed.json, /, /board.js or /board_bg.wasm on a loopback host name with the served port is served"
       - "A missing, repeated or foreign Host is refused before the method is read"
-      - "A request never names a file: the files are two fixed names, read once before the port is bound"
+      - "A request never names a file: two fixed page files read before the port is bound, one fixed state file read at each feed request"
       - "The page may run only its loader, scripts of its own origin and wasm"
   demo_body:
     formula: |
@@ -88,6 +88,17 @@ equations:
     domain: "the source of the page crate"
     invariants:
       - "A red state shows on the board only"
+  arbiter_runners:
+    formula: |
+      facts(text, now) = runners.busy, .online, .declared, .queued of one runners.json text: schema
+      arbiter/latest-v1, entity.schema arbiter/runners-v1, as_of YYYY-MM-DDTHH:MM:SSZ. measured_at = as_of
+      (now without one), max_age_s 1800. A count is a non-negative integer of the entity; queued is
+      unassigned_queued_jobs plus queued_jobs of every pool, all integers, the sum within u64.
+      The served file is regular, of 1 byte to 1 MiB, read at each request; generated_at = now
+    domain: "an untrusted state file and the clock"
+    invariants:
+      - "What cannot be read is not measured, never 0, and no earlier number is kept; one bad count spoils its own fact only"
+      - "Nothing of the file but the four counts and as_of reaches the feed"
 
 falsification_tests:
   - id: FALSIFY-LIVE-BOARD-001
@@ -196,9 +207,17 @@ falsification_tests:
     prediction: "16 s after the last good answer no row is fresh, and before the first one no row is shown"
     test: "crates/forjar-arbiter-web/tests/live.rs::{a_board_left_open_turns_stale,no_row_is_shown_before_the_first_good_answer}"
     if_fails: "a board left open keeps looking fresh"
+  - id: FALSIFY-LIVE-BOARD-028
+    prediction: "a bad count, pool, envelope or as_of is not measured, and the calendar is kept"
+    test: "crates/forjar-arbiter/tests/arbiter.rs::{one_bad_count_spoils_only_its_own_fact,queued_needs_every_pool_and_the_unassigned_number,a_bad_envelope_or_as_of_measures_nothing,as_of_is_read_strictly_by_the_calendar}"
+    if_fails: "an unread number is shown as 0 or as fresh"
+  - id: FALSIFY-LIVE-BOARD-029
+    prediction: "a file that turns bad, odd or oversized leaves no old number, and no word of it reaches the answer"
+    test: "crates/forjar-arbiter/tests/arbiter.rs::{the_file_is_read_each_time_and_nothing_old_is_kept,a_file_over_one_mebibyte_is_not_read}"
+    if_fails: "a stale number or a private name is served"
 
 qa_gate:
   id: F-LIVE-BOARD-001
   name: Live board feed v1, feed shape, age rule, reading, secret and routing refusals
-  checks: [feed_shape, age_rule, not_measured_never_zero, no_secrets, read_only, demo_body, page_row, no_popup]
-  pass_criteria: "FALSIFY-LIVE-BOARD-001 to 026 pass; a renamed equation is a compile error."
+  checks: [feed_shape, age_rule, not_measured_never_zero, no_secrets, read_only, demo_body, page_row, no_popup, arbiter_runners]
+  pass_criteria: "FALSIFY-LIVE-BOARD-001 to 029 pass; a renamed equation is a compile error."

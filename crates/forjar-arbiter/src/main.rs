@@ -1,4 +1,5 @@
-//! forjar-arbiter command line: `board --demo [--port N] [--page DIR]`.
+//! forjar-arbiter command line:
+//! `board (--demo | --arbiter-state DIR) [--port N] [--page DIR]`.
 
 #[cfg(target_arch = "wasm32")]
 fn main() {}
@@ -17,6 +18,9 @@ fn main() {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
+use std::path::PathBuf;
+
+#[cfg(not(target_arch = "wasm32"))]
 fn run(args: &[String]) -> i32 {
     // A final `--page DIR` is taken off; anywhere else it stays and is refused.
     let (rest, page) = match args {
@@ -28,20 +32,24 @@ fn run(args: &[String]) -> i32 {
         return usage("--page needs a folder");
     }
     match parse(rest) {
-        Ok(port) => serve(port, page),
+        // The page's title says demo data, so no real number may stand under it.
+        Ok((Some(_), _)) if page.is_some() => {
+            usage("--page shows a page titled demo data, so it is not served with --arbiter-state")
+        }
+        Ok((state, port)) => serve(port, page, state),
         Err(msg) => usage(&msg),
     }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 fn usage(why: &str) -> i32 {
-    eprintln!("forjar-arbiter: {why}\nusage: forjar-arbiter board --demo [--port N] [--page DIR]");
+    eprintln!("forjar-arbiter: {why}\nusage: forjar-arbiter board (--demo | --arbiter-state DIR) [--port N] [--page DIR]");
     2
 }
 
 /// Reads the page's files, then serves. A refused file ends the run before anything is bound.
 #[cfg(not(target_arch = "wasm32"))]
-fn serve(port: u16, page: Option<&std::path::Path>) -> i32 {
+fn serve(port: u16, page: Option<&std::path::Path>, state: Option<PathBuf>) -> i32 {
     let assets = match page.map(forjar_arbiter::assets::load).transpose() {
         Ok(assets) => assets,
         Err(e) => {
@@ -49,7 +57,7 @@ fn serve(port: u16, page: Option<&std::path::Path>) -> i32 {
             return 1;
         }
     };
-    match forjar_arbiter::server::run(port, assets) {
+    match forjar_arbiter::server::run(port, assets, state) {
         Ok(()) => 0,
         Err(e) => {
             eprintln!("forjar-arbiter: cannot serve on 127.0.0.1:{port}: {e}");
@@ -61,15 +69,24 @@ fn serve(port: u16, page: Option<&std::path::Path>) -> i32 {
 #[cfg(not(target_arch = "wasm32"))]
 const DEFAULT_PORT: u16 = 8787;
 
+/// The state folder, `None` for the demo, and the port.
 #[cfg(not(target_arch = "wasm32"))]
-fn parse(args: &[String]) -> Result<u16, String> {
+type Board = (Option<PathBuf>, u16);
+
+#[cfg(not(target_arch = "wasm32"))]
+fn parse(args: &[String]) -> Result<Board, String> {
     let refs: Vec<&str> = args.iter().map(String::as_str).collect();
-    match refs.as_slice() {
-        ["board", "--demo"] => Ok(DEFAULT_PORT),
-        ["board", "--demo", "--port", n] => chosen_port(n),
-        ["board", ..] if !refs.contains(&"--demo") => {
-            Err("only the demo exists so far: use board --demo".into())
-        }
+    let (state, rest) = match refs.as_slice() {
+        ["board", "--demo", rest @ ..] => (None, rest),
+        // An empty DIR would join to the bare file name, in whatever folder this is.
+        ["board", "--arbiter-state", "", ..] => return Err("--arbiter-state needs a folder".into()),
+        ["board", "--arbiter-state", dir, rest @ ..] => (Some(PathBuf::from(dir)), rest),
+        ["board", ..] => return Err("use exactly one of --demo and --arbiter-state DIR".into()),
+        _ => return Err("unknown arguments".into()),
+    };
+    match rest {
+        [] => Ok((state, DEFAULT_PORT)),
+        ["--port", n] => Ok((state, chosen_port(n)?)),
         _ => Err("unknown arguments".into()),
     }
 }
