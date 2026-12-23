@@ -171,17 +171,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "330a5ed07fa54e4702c9d6c4174f74427fc0ef6e214bbd677ae50a5099946470"
 
 [[package]]
-name = "aprender-contracts-macros"
-version = "0.82.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fe76dfa48b97b2bdbd09e75a384c442b3a6370f562eeb4b3616ab9da88ae5c22"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 2.0.119",
-]
-
-[[package]]
 name = "arc-swap"
 version = "1.9.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1188,7 +1177,7 @@ version = "0.1.0"
 name = "forjar-arbiter"
 version = "0.1.0"
 dependencies = [
- "aprender-contracts-macros",
+ "forjar-contracts-macros",
  "serde",
  "serde_json",
 ]

@@ -154,6 +154,14 @@ pub fn contract(attr: TokenStream, item: TokenStream) -> TokenStream {
         args.equation_name.to_uppercase().replace(['-', '.'], "_")
     );
 
+    // A registry that ran and has no entry for this site (#4368).
+    let registry_miss = registry_miss(
+        |key| std::env::var(key).ok(),
+        &env_key,
+        contract_name,
+        equation_name,
+    );
+
     // Read preconditions from env vars set by build.rs
     let precondition_asserts = read_contract_assertions(&env_key, "PRE", equation_name);
 
@@ -217,6 +225,7 @@ pub fn contract(attr: TokenStream, item: TokenStream) -> TokenStream {
     };
 
     let expanded = quote! {
+        #registry_miss
         #(#fn_attrs)*
         #fn_vis #fn_sig {
             #body
@@ -224,6 +233,40 @@ pub fn contract(attr: TokenStream, item: TokenStream) -> TokenStream {
     };
 
     TokenStream::from(expanded)
+}
+
+/// The env var a producer build.rs sets to `binding.yaml` once it has read
+/// its binding registry and emitted a `CONTRACT_<C>_<E>` var for every row.
+const REGISTRY_SENTINEL: &str = "CONTRACT_BINDING_SOURCE";
+
+/// `compile_error!` when the producer's registry ran (the sentinel reads
+/// `binding.yaml`) but has nothing for this site: no binding var, no pre
+/// count, no post count. That is a misspelt or unregistered contract, which
+/// used to expand to nothing, exactly like a crates.io build with no
+/// producer. With no sentinel (or `none`) this stays silent (#4368).
+/// `var` looks a variable up; the macro passes the build environment.
+fn registry_miss(
+    var: impl Fn(&str) -> Option<String>,
+    env_key: &str,
+    contract: &str,
+    equation: &str,
+) -> Option<proc_macro2::TokenStream> {
+    if var(REGISTRY_SENTINEL).as_deref() != Some("binding.yaml") {
+        return None;
+    }
+    let known = ["", "_PRE_COUNT", "_POST_COUNT"]
+        .iter()
+        .any(|suffix| var(&format!("{env_key}{suffix}")).is_some());
+    (!known).then(|| {
+        compile_error(&format!(
+            "#[contract({contract}, equation = \"{equation}\")]: this crate's binding registry has no \
+             row for it ({env_key} is unset while {REGISTRY_SENTINEL}=binding.yaml) -- add the binding or fix the name (#4368)"
+        ))
+    })
+}
+
+fn compile_error(msg: &str) -> proc_macro2::TokenStream {
+    quote! { ::core::compile_error!(#msg); }
 }
 
 /// Read CONTRACT_<key>_{PRE,POST}_0..N env vars and generate `debug_assert`! tokens.
@@ -428,5 +471,36 @@ mod tests {
     #[test]
     fn test_make_env_key_with_dots() {
         assert_eq!(make_env_key("v1.0", "eq.1"), "CONTRACT_V1_0_EQ_1");
+    }
+
+    /// #4368: with the sentinel at `binding.yaml`, a site the registry has no
+    /// row for is a compile error; any one of the three vars makes it known.
+    /// Without the sentinel (a crates.io build), or at `none`, it is silent.
+    #[test]
+    fn registry_miss_is_an_error_only_when_the_registry_ran() {
+        type Var = (&'static str, &'static str);
+        const RAN: Var = (REGISTRY_SENTINEL, "binding.yaml");
+        let cases: [(&str, &[Var], bool); 7] = [
+            ("no sentinel", &[], false),
+            ("sentinel none", &[(REGISTRY_SENTINEL, "none")], false),
+            ("miss", &[RAN], true),
+            ("bound", &[RAN, ("CONTRACT_C_E", "implemented")], false),
+            ("pre only", &[RAN, ("CONTRACT_C_E_PRE_COUNT", "1")], false),
+            ("post only", &[RAN, ("CONTRACT_C_E_POST_COUNT", "1")], false),
+            // A neighbouring row with a shared prefix does not make this one known.
+            ("other key", &[RAN, ("CONTRACT_C_EX", "implemented")], true),
+        ];
+        for (name, vars, want_error) in cases {
+            let var = |key: &str| {
+                let found = vars.iter().find(|(k, _)| *k == key);
+                found.map(|(_, v)| (*v).to_string())
+            };
+            let out = registry_miss(var, "CONTRACT_C_E", "c", "e").map(|t| t.to_string());
+            assert_eq!(
+                out.as_deref().is_some_and(|t| t.contains("compile_error")),
+                want_error,
+                "{name}: {out:?}"
+            );
+        }
     }
 }
