@@ -1,12 +1,12 @@
 #[test]
 fn the_default_port_is_8787() {
     let args = ["board".to_string(), "--demo".to_string()];
-    assert_eq!(super::parse(&args), Ok(8787));
+    assert_eq!(super::parse(&args), Ok((None, 8787)));
 }
 
 fn port(n: &str) -> Result<u16, String> {
     let args = ["board", "--demo", "--port", n].map(String::from);
-    super::parse(&args)
+    super::parse(&args).map(|board| board.1)
 }
 
 #[test]

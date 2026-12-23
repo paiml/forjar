@@ -1,12 +1,14 @@
 //! Loopback accept loop for the demo board. It admits connections and moves no request
 //! bytes: everything about one admitted connection is `conn::handle`.
 
+use crate::arbiter;
 use crate::assets::Assets;
 use crate::conn::{handle_with, response, TEXT};
 use crate::feed::DEMO;
 use crate::serve::demo_body;
 use std::io::{self, Write};
 use std::net::{Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::thread;
@@ -43,15 +45,18 @@ pub fn announce(w: &mut dyn Write, port: u16) -> io::Result<()> {
 }
 
 /// Binds, announces the feed URL and, with page files, the page URL, then serves until the
-/// process ends.
-pub fn run(port: u16, assets: Option<Assets>) -> io::Result<()> {
+/// process ends. The feed is read from the state folder `state`, or is the demo without one.
+pub fn run(port: u16, assets: Option<Assets>, state: Option<PathBuf>) -> io::Result<()> {
     let listener = bind(port)?;
     let port = listener.local_addr()?.port();
     announce(&mut io::stdout(), port)?;
     if assets.is_some() {
         writeln!(io::stdout(), "http://127.0.0.1:{port}/")?;
     }
-    let body = |now| demo_body(DEMO, now);
+    let body = move |now| match &state {
+        Some(dir) => arbiter::body(dir, now),
+        None => demo_body(DEMO, now),
+    };
     serve_assets(listener, LIMITS, unix_now, body, assets.map(Arc::new));
     Ok(())
 }
@@ -72,7 +77,7 @@ pub fn serve_assets(
     listener: TcpListener,
     limits: Limits,
     clock: fn() -> Option<u64>,
-    body: fn(u64) -> Option<String>,
+    body: impl Fn(u64) -> Option<String> + Clone + Send + 'static,
     assets: Option<Arc<Assets>>,
 ) {
     let active = Arc::new(AtomicUsize::new(0));
@@ -86,7 +91,7 @@ pub fn serve_assets(
         }
         active.fetch_add(1, Ordering::SeqCst);
         let slot = Slot(Arc::clone(&active));
-        let assets = assets.clone();
+        let (assets, body) = (assets.clone(), body.clone());
         // A spawn error drops the closure, which drops the slot and the stream.
         let _ = thread::Builder::new().spawn(move || {
             let _slot = slot;
