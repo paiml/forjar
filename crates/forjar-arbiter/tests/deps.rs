@@ -7,7 +7,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-const ALLOWED: &[&str] = &["aprender-contracts-macros", "serde", "serde_json"];
+const ALLOWED: &[&str] = &["forjar-contracts-macros", "serde", "serde_json"];
 
 /// `cargo metadata` for the workspace at `dir`, run by the cargo that runs this test.
 fn metadata(dir: &Path) -> Value {

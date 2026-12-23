@@ -154,11 +154,17 @@ pub fn contract(attr: TokenStream, item: TokenStream) -> TokenStream {
         args.equation_name.to_uppercase().replace(['-', '.'], "_")
     );
 
+    let build_env = |key: &str| std::env::var(key).ok();
+
+    // A registry that ran and has no entry for this site (#4368).
+    let registry_miss = registry_miss(build_env, &env_key, contract_name, equation_name);
+
     // Read preconditions from env vars set by build.rs
-    let precondition_asserts = read_contract_assertions(&env_key, "PRE", equation_name);
+    let precondition_asserts = read_contract_assertions(build_env, &env_key, "PRE", equation_name);
 
     // Read postconditions from env vars set by build.rs
-    let postcondition_asserts = read_contract_assertions(&env_key, "POST", equation_name);
+    let postcondition_asserts =
+        read_contract_assertions(build_env, &env_key, "POST", equation_name);
     let has_postconditions = !postcondition_asserts.is_empty();
 
     let fn_attrs = &input_fn.attrs;
@@ -217,6 +223,7 @@ pub fn contract(attr: TokenStream, item: TokenStream) -> TokenStream {
     };
 
     let expanded = quote! {
+        #registry_miss
         #(#fn_attrs)*
         #fn_vis #fn_sig {
             #body
@@ -226,42 +233,95 @@ pub fn contract(attr: TokenStream, item: TokenStream) -> TokenStream {
     TokenStream::from(expanded)
 }
 
+/// The env var a producer build.rs sets to `binding.yaml` once it has read
+/// its binding registry and emitted a `CONTRACT_<C>_<E>` var for every row.
+const REGISTRY_SENTINEL: &str = "CONTRACT_BINDING_SOURCE";
+
+/// `compile_error!` when the producer's registry ran (the sentinel reads
+/// `binding.yaml`) but has nothing for this site: no binding var, no pre
+/// count, no post count. That is a misspelt or unregistered contract, which
+/// used to expand to nothing, exactly like a crates.io build with no
+/// producer. With no sentinel (or `none`) this stays silent (#4368).
+/// `var` looks a variable up; the macro passes the build environment.
+fn registry_miss(
+    var: impl Fn(&str) -> Option<String>,
+    env_key: &str,
+    contract: &str,
+    equation: &str,
+) -> Option<proc_macro2::TokenStream> {
+    if var(REGISTRY_SENTINEL).as_deref() != Some("binding.yaml") {
+        return None;
+    }
+    let known = ["", "_PRE_COUNT", "_POST_COUNT"]
+        .iter()
+        .any(|suffix| var(&format!("{env_key}{suffix}")).is_some());
+    (!known).then(|| {
+        compile_error(&format!(
+            "#[contract({contract}, equation = \"{equation}\")]: this crate's binding registry has no \
+             row for it ({env_key} is unset while {REGISTRY_SENTINEL}=binding.yaml) -- add the binding or fix the name (#4368)"
+        ))
+    })
+}
+
+fn compile_error(msg: &str) -> proc_macro2::TokenStream {
+    quote! { ::core::compile_error!(#msg); }
+}
+
 /// Read CONTRACT_<key>_{PRE,POST}_0..N env vars and generate `debug_assert`! tokens.
 ///
 /// build.rs sets these from YAML contract preconditions/postconditions.
-/// If no env vars are found (e.g., crates.io build), returns empty vec (graceful).
+/// No `_COUNT` var (e.g. a crates.io build, where no build.rs ran) yields no
+/// assertions. Once a producer HAS emitted a count, every inconsistency in
+/// what it emitted is a `compile_error!` rather than a silently dropped
+/// assertion: an unparseable count, a missing numbered var, or a condition
+/// that is not a Rust expression. `var` looks a variable up.
 fn read_contract_assertions(
+    var: impl Fn(&str) -> Option<String>,
     env_key: &str,
     kind: &str, // "PRE" or "POST"
     equation_name: &str,
 ) -> Vec<proc_macro2::TokenStream> {
-    let mut asserts = Vec::new();
-
     let count_key = format!("{env_key}_{kind}_COUNT");
-    let count: usize = std::env::var(&count_key)
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(0);
+    let Some(raw_count) = var(&count_key) else {
+        return Vec::new();
+    };
+    let Ok(count) = raw_count.parse::<usize>() else {
+        return vec![compile_error(&format!(
+            "{count_key}={raw_count:?} is not a count"
+        ))];
+    };
+    (0..count)
+        .map(|i| {
+            let var_key = format!("{env_key}_{kind}_{i}");
+            condition_assert(var(&var_key), &var_key, kind, equation_name)
+        })
+        .collect()
+}
 
+/// One `debug_assert!` for the condition read from `var_key`, or a
+/// `compile_error!` naming why the producer's condition cannot be enforced.
+fn condition_assert(
+    condition: Option<String>,
+    var_key: &str,
+    kind: &str,
+    equation_name: &str,
+) -> proc_macro2::TokenStream {
+    let Some(expr_str) = condition else {
+        return compile_error(&format!(
+            "{var_key} is missing although its _COUNT covers it"
+        ));
+    };
+    let Ok(expr) = syn::parse_str::<Expr>(&expr_str) else {
+        return compile_error(&format!(
+            "{var_key}={expr_str:?} is not a Rust expression; the contract condition \
+             would be dropped"
+        ));
+    };
     let kind_label = if kind == "PRE" { "Pre" } else { "Post" };
-
-    for i in 0..count {
-        let var_key = format!("{env_key}_{kind}_{i}");
-        if let Ok(expr_str) = std::env::var(&var_key) {
-            // Parse the YAML precondition/postcondition as a Rust expression
-            if let Ok(expr) = expr_str.parse::<proc_macro2::TokenStream>() {
-                let msg = format!(
-                    "Contract [{equation_name}] {kind_label}-condition violated: {expr_str}"
-                );
-                asserts.push(quote! {
-                    debug_assert!(#expr, #msg);
-                });
-            }
-            // If parsing fails, skip silently (the expression may not be valid Rust)
-        }
+    let msg = format!("Contract [{equation_name}] {kind_label}-condition violated: {expr_str}");
+    quote! {
+        debug_assert!(#expr, #msg);
     }
-
-    asserts
 }
 
 /// Precondition: checked via `debug_assert!()` at function entry.
@@ -428,5 +488,73 @@ mod tests {
     #[test]
     fn test_make_env_key_with_dots() {
         assert_eq!(make_env_key("v1.0", "eq.1"), "CONTRACT_V1_0_EQ_1");
+    }
+
+    /// What a producer emitted is enforced or refused, never dropped; nothing
+    /// emitted (a crates.io build) stays silent.
+    #[test]
+    fn a_condition_that_cannot_be_enforced_is_a_compile_error() {
+        type Var = (&'static str, &'static str);
+        // (name, variables under the key, asserts, compile errors)
+        let cases: [(&str, &[Var], usize, usize); 6] = [
+            ("nothing emitted", &[], 0, 0),
+            ("two", &[("COUNT", "2"), ("0", "x > 0"), ("1", "!v")], 2, 0),
+            ("bad count", &[("COUNT", "two")], 0, 1),
+            ("gap", &[("COUNT", "2"), ("0", "x > 0")], 1, 1),
+            ("cut short", &[("COUNT", "1"), ("0", "x >")], 0, 1),
+            ("two parts", &[("COUNT", "1"), ("0", "x > 0, \"m\"")], 0, 1),
+        ];
+        for (kind, label) in [("PRE", "Pre-condition"), ("POST", "Post-condition")] {
+            for (name, vars, want_asserts, want_errors) in cases {
+                let var = |key: &str| {
+                    let suffix = key.strip_prefix(&format!("CONTRACT_C_E_{kind}_"))?;
+                    let found = vars.iter().find(|(k, _)| *k == suffix);
+                    found.map(|(_, v)| (*v).to_string())
+                };
+                let out: Vec<String> = read_contract_assertions(var, "CONTRACT_C_E", kind, "e")
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect();
+                let asserts = out.iter().filter(|t| t.contains("debug_assert"));
+                assert!(asserts.clone().all(|t| t.contains(label)), "{out:?}");
+                let errors = out.iter().filter(|t| t.contains("compile_error")).count();
+                assert_eq!(
+                    (asserts.count(), errors),
+                    (want_asserts, want_errors),
+                    "{kind} {name}: {out:?}"
+                );
+            }
+        }
+    }
+
+    /// #4368: with the sentinel at `binding.yaml`, a site the registry has no
+    /// row for is a compile error; any one of the three vars makes it known.
+    /// Without the sentinel (a crates.io build), or at `none`, it is silent.
+    #[test]
+    fn registry_miss_is_an_error_only_when_the_registry_ran() {
+        type Var = (&'static str, &'static str);
+        const RAN: Var = (REGISTRY_SENTINEL, "binding.yaml");
+        let cases: [(&str, &[Var], bool); 7] = [
+            ("no sentinel", &[], false),
+            ("sentinel none", &[(REGISTRY_SENTINEL, "none")], false),
+            ("miss", &[RAN], true),
+            ("bound", &[RAN, ("CONTRACT_C_E", "implemented")], false),
+            ("pre only", &[RAN, ("CONTRACT_C_E_PRE_COUNT", "1")], false),
+            ("post only", &[RAN, ("CONTRACT_C_E_POST_COUNT", "1")], false),
+            // A neighbouring row with a shared prefix does not make this one known.
+            ("other key", &[RAN, ("CONTRACT_C_EX", "implemented")], true),
+        ];
+        for (name, vars, want_error) in cases {
+            let var = |key: &str| {
+                let found = vars.iter().find(|(k, _)| *k == key);
+                found.map(|(_, v)| (*v).to_string())
+            };
+            let out = registry_miss(var, "CONTRACT_C_E", "c", "e").map(|t| t.to_string());
+            assert_eq!(
+                out.as_deref().is_some_and(|t| t.contains("compile_error")),
+                want_error,
+                "{name}: {out:?}"
+            );
+        }
     }
 }
