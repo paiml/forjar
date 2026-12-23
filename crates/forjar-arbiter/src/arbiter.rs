@@ -75,8 +75,8 @@ fn dated<const N: usize>(
 }
 
 /// The entries `counted` says yes to; `None` when it cannot tell for one of them.
-fn count(prs: &[Value], counted: fn(&Value) -> Option<bool>) -> Option<u64> {
-    prs.iter()
+pub(crate) fn count(list: &[Value], counted: impl Fn(&Value) -> Option<bool>) -> Option<u64> {
+    list.iter()
         .try_fold(0, |n, pr| Some(n + u64::from(counted(pr)?)))
 }
 

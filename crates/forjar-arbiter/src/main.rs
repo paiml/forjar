@@ -1,6 +1,6 @@
 //! forjar-arbiter command line:
 //! `board (--demo | --arbiter-state DIR) [--port N] [--page DIR]` and
-//! `merges --repo OWNER/NAME [--repo OWNER/NAME]...`.
+//! `merges --repo OWNER/NAME`.
 
 #[cfg(target_arch = "wasm32")]
 fn main() {}
@@ -45,7 +45,7 @@ fn run(args: &[String]) -> i32 {
 
 #[cfg(not(target_arch = "wasm32"))]
 fn usage(why: &str) -> i32 {
-    eprintln!("forjar-arbiter: {why}\nusage: forjar-arbiter board (--demo | --arbiter-state DIR) [--port N] [--page DIR]");
+    eprintln!("forjar-arbiter: {why}\nusage: forjar-arbiter board (--demo | --arbiter-state DIR) [--port N] [--page DIR] | merges --repo OWNER/NAME");
     2
 }
 
@@ -68,25 +68,17 @@ fn serve(port: u16, page: Option<&std::path::Path>, state: Option<PathBuf>) -> i
     }
 }
 
-/// Prints the merges of the last hour of each repository: 0 when all are measured, else 1.
+/// Prints the merges of the last hour of one repository: 0 when measured, else 1.
 #[cfg(not(target_arch = "wasm32"))]
 fn merges(args: &[String]) -> i32 {
-    let spec = |pair: &[String]| match pair {
-        [flag, spec] if flag == "--repo" => Some(spec.clone()),
-        _ => None,
+    let repo = match args {
+        [flag, spec] if flag == "--repo" => forjar_arbiter::github::repo(spec),
+        _ => Err("merges needs exactly one --repo OWNER/NAME".to_string()),
     };
-    let specs: Option<Vec<String>> = args.chunks(2).map(spec).collect();
-    let specs = specs.filter(|s| !s.is_empty());
-    let specs = specs.ok_or_else(|| "merges needs --repo OWNER/NAME, once or more".to_string());
-    let repos = match specs.and_then(|s| forjar_arbiter::github::repos(&s)) {
-        Ok(repos) => repos,
-        Err(msg) => return usage(&msg),
-    };
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
-    let now = now.map_or(0, |d| d.as_secs());
-    let (lines, all) = forjar_arbiter::github::report(std::path::Path::new("gh"), &repos, now);
-    print!("{lines}");
-    i32::from(!all)
+    match repo {
+        Ok(repo) => forjar_arbiter::github::report(&repo),
+        Err(msg) => usage(&msg),
+    }
 }
 
 #[cfg(not(target_arch = "wasm32"))]

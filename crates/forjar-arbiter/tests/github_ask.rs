@@ -103,36 +103,30 @@ fn fake_gh(dir: &Path, answer: &str) {
     fs::set_permissions(&gh, fs::Permissions::from_mode(0o700)).expect("mode");
 }
 
-const ASK_TWO: [&str; 5] = [
-    "merges",
-    "--repo",
-    "demo-org/demo-a",
-    "--repo",
-    "demo-two/demo-a",
-];
+const ASK: [&str; 3] = ["merges", "--repo", "demo-org/demo-a"];
 
 #[test]
-fn the_command_prints_one_line_per_repository() {
+fn the_command_prints_the_count_of_its_repository() {
     let dir = folder("command");
     let node = r#"{"mergedAt":"$(date -u +%FT%TZ)","updatedAt":"$(date -u +%FT%TZ)"}"#;
-    let repo = |nodes: &str| format!(r#"{{"pullRequests":{{"nodes":[{nodes}]}}}}"#);
-    let (one, none) = (repo(node), repo(""));
-    fake_gh(&dir, &format!(r#"{{"data":{{"r0":{one},"r1":{none}}}}}"#));
-    let (code, out, _) = command(&dir, &ASK_TWO);
-    assert_eq!(out, "demo-org/demo-a 1\ndemo-two/demo-a 0\n");
-    assert_eq!(code, Some(0));
-    fake_gh(&dir, &format!(r#"{{"data":{{"r0":{one},"r1":null}}}}"#));
-    let (code, out, _) = command(&dir, &ASK_TWO);
-    let want = "demo-org/demo-a not measured\ndemo-two/demo-a not measured\n";
+    let answer = format!(r#"{{"data":{{"repository":{{"pullRequests":{{"nodes":[{node}]}}}}}}}}"#);
+    fake_gh(&dir, &answer);
+    let (code, out, _) = command(&dir, &ASK);
+    assert_eq!((code, out.as_str()), (Some(0), "demo-org/demo-a 1\n"));
+    fake_gh(&dir, r#"{{"data":{{"repository":null}}}}"#);
+    let (code, out, _) = command(&dir, &ASK);
+    let want = "demo-org/demo-a not measured\n";
     assert_eq!((code, out.as_str()), (Some(1), want));
 }
 
 #[test]
 fn wrong_usage_ends_with_2() {
-    let cases: [(&[&str], &str); 4] = [
-        (&["merges"], "needs --repo"),
-        (&["merges", "--repo"], "needs --repo"),
-        (&["merges", "--demo"], "needs --repo"),
+    let twice = ["merges", "--repo", "demo-org/a", "--repo", "demo-org/b"];
+    let cases: [(&[&str], &str); 5] = [
+        (&["merges"], "exactly one --repo"),
+        (&["merges", "--repo"], "exactly one --repo"),
+        (&["merges", "--demo"], "exactly one --repo"),
+        (&twice, "exactly one --repo"),
         (&["merges", "--repo", "demo-a"], "bad repository"),
     ];
     for (args, said) in cases {

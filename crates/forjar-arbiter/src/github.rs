@@ -1,7 +1,8 @@
 //! Merges of the last hour, asked of GitHub. A count is never too low: what cannot be read
 //! whole is not measured.
 
-use crate::arbiter::unix_time;
+use crate::arbiter::{count, unix_time};
+use crate::server::unix_now;
 use provable_contracts_macros::contract;
 use serde_json::Value;
 use std::path::Path;
@@ -11,6 +12,9 @@ pub use ask::{ask, MAX_ANSWER};
 
 const PAGE: usize = 50;
 const DEADLINE_S: u64 = 10;
+const QUERY: &str = "query=query($o: String!, $n: String!) { repository(owner: $o, name: $n) \
+    { pullRequests(states: MERGED, orderBy: {field: UPDATED_AT, direction: DESC}, first: 50) \
+    { nodes { mergedAt updatedAt } } } }";
 
 /// One repository of the command line.
 #[derive(Debug, Clone)]
@@ -20,81 +24,49 @@ pub struct Repo {
 }
 
 /// `OWNER/NAME` of ASCII letters, digits, `-`, `_` and `.`, at most 100 characters.
-pub fn repos(specs: &[String]) -> Result<Vec<Repo>, String> {
+pub fn repo(spec: &str) -> Result<Repo, String> {
     let word = |w: &str| {
         !w.is_empty()
             && w.bytes()
                 .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
     };
-    let repo = |spec: &String| {
-        let split = spec.split_once('/').filter(|_| spec.len() <= 100);
-        let Some((owner, name)) = split.filter(|(o, n)| word(o) && word(n)) else {
-            return Err(format!("bad repository: {spec:?}; use OWNER/NAME"));
-        };
-        let (owner, name) = (owner.to_string(), name.to_string());
-        Ok(Repo { owner, name })
+    let split = spec.split_once('/').filter(|_| spec.len() <= 100);
+    let Some((owner, name)) = split.filter(|(o, n)| word(o) && word(n)) else {
+        return Err(format!("bad repository: {spec:?}; use OWNER/NAME"));
     };
-    specs.iter().map(repo).collect()
+    let (owner, name) = (owner.to_string(), name.to_string());
+    Ok(Repo { owner, name })
 }
 
-/// The arguments of the one query: names go as variables, never into its text.
-pub fn args(repos: &[Repo]) -> Vec<String> {
-    let mut args = vec!["api".to_string(), "graphql".to_string()];
-    let (mut head, mut body) = (Vec::new(), String::new());
-    for (i, repo) in repos.iter().enumerate() {
-        head.push(format!("$o{i}: String!, $n{i}: String!"));
-        body += &format!(
-            " r{i}: repository(owner: $o{i}, name: $n{i}) {{ pullRequests(states: MERGED, \
-             orderBy: {{field: UPDATED_AT, direction: DESC}}, first: {PAGE}) \
-             {{ nodes {{ mergedAt updatedAt }} }} }}"
-        );
-        for variable in [
-            format!("o{i}={}", repo.owner),
-            format!("n{i}={}", repo.name),
-        ] {
-            args.extend(["-f".to_string(), variable]);
-        }
-    }
-    let head = head.join(", ");
-    args.extend(["-f".to_string(), format!("query=query({head}) {{{body} }}")]);
-    args
+/// The arguments of the query: the names go as variables, never into its text.
+pub fn args(repo: &Repo) -> Vec<String> {
+    let (owner, name) = (format!("o={}", repo.owner), format!("n={}", repo.name));
+    ["api", "graphql", "-f", QUERY, "-f", &owner, "-f", &name]
+        .map(str::to_string)
+        .to_vec()
 }
 
-/// The merges of each of `n` repositories in the hour before `sent`. An answer with an error or
-/// without one of the repositories gives none; a list that is not whole gives none for its own.
+/// The merges in the hour before `sent`; `None` for an answer with an error or a list that is
+/// not whole. A full page is whole only when it reaches back past the hour, as it is ordered by
+/// the time of the last change.
 #[contract("live-board-v1", equation = "github_merges")]
-pub fn counts(answer: &str, n: usize, sent: u64) -> Vec<Option<u64>> {
-    let answer: Value = serde_json::from_str(answer).unwrap_or_default();
-    let repo = |i: usize| &answer["data"][format!("r{i}")];
-    if !answer["errors"].is_null() || (0..n).any(|i| !repo(i).is_object()) {
-        return vec![None; n];
-    }
-    let count = |i: usize| merged(&repo(i)["pullRequests"]["nodes"], sent);
-    (0..n).map(count).collect()
-}
-
-/// The merges in the hour before `sent`. A full page counts only when it reaches back past the
-/// hour, as it is ordered by the time of the last change.
-fn merged(nodes: &Value, sent: u64) -> Option<u64> {
-    let nodes = nodes.as_array()?;
+pub fn merged_count(answer: &str, sent: u64) -> Option<u64> {
+    let answer: Value = serde_json::from_str(answer).ok()?;
+    let nodes = &answer["data"]["repository"]["pullRequests"]["nodes"];
+    let nodes = nodes.as_array().filter(|_| answer["errors"].is_null())?;
     let since = sent.checked_sub(3600)?;
-    let (mut count, mut oldest) = (0, u64::MAX);
-    for node in nodes {
-        let time = |key: &str| node[key].as_str().and_then(unix_time);
-        count += u64::from(time("mergedAt")? >= since);
-        oldest = oldest.min(time("updatedAt")?);
-    }
-    (nodes.len() < PAGE || oldest < since).then_some(count)
+    let time = |node: &Value, key: &str| node[key].as_str().and_then(unix_time);
+    let before = count(nodes, |n| Some(time(n, "updatedAt")? < since))?;
+    let merged = count(nodes, |n| Some(time(n, "mergedAt")? >= since))?;
+    (nodes.len() < PAGE || before > 0).then_some(merged)
 }
 
-/// Asks `program` once at `now`: one line per repository, and whether every one is measured.
-pub fn report(program: &Path, repos: &[Repo], now: u64) -> (String, bool) {
-    let answer = ask(program, &args(repos), DEADLINE_S).unwrap_or_default();
-    let counts = counts(&answer, repos.len(), now);
-    let line = |(repo, count): (&Repo, &Option<u64>)| {
-        let count = count.map_or_else(|| "not measured".to_string(), |n| n.to_string());
-        format!("{}/{} {count}\n", repo.owner, repo.name)
-    };
-    let lines = repos.iter().zip(&counts).map(line).collect();
-    (lines, counts.iter().all(Option::is_some))
+/// Asks `gh` once and prints the count; the exit code is 0 when it is measured, else 1.
+pub fn report(repo: &Repo) -> i32 {
+    let sent = unix_now().unwrap_or_default();
+    let answer = ask(Path::new("gh"), &args(repo), DEADLINE_S);
+    let count = answer.and_then(|a| merged_count(&a, sent));
+    let said = count.map_or_else(|| "not measured".to_string(), |n| n.to_string());
+    println!("{}/{} {said}", repo.owner, repo.name);
+    i32::from(count.is_none())
 }
