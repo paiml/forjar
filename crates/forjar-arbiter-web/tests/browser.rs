@@ -14,8 +14,9 @@ use std::process::{Child, Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
-/// The pixels of one row's ground: four cells, 880 by 24.
-const ROW: usize = 880 * 24;
+/// The pixels of one row's ground that a screenshot shows: it is 800 wide and the canvas starts
+/// 8 in, so 792 of the 880, by 24.
+const ROW: usize = 792 * 24;
 
 /// The served board, stopped when dropped.
 struct Board(Child);
@@ -99,9 +100,9 @@ fn await_grey_rows(browser: &mut ChromiumExecutor, blank: &[u8], rows: usize, na
 #[ignore = "needs Chrome, a built board and its page; run with --ignored"]
 fn only_the_rows_that_are_not_fresh_are_drawn_grey() {
     let (board, url) = serve();
-    let config = DriverConfig::default().viewport(900, 600);
     let mut browser =
-        ChromiumExecutor::launch(config, env!("CARGO_TARGET_TMPDIR")).expect("a browser");
+        ChromiumExecutor::launch(DriverConfig::default(), env!("CARGO_TARGET_TMPDIR"))
+            .expect("a browser");
     browser.navigate("about:blank").expect("a blank page");
     let (_, blank) = picture(&mut browser, "blank");
     browser.navigate(&url).expect("the page loads");
