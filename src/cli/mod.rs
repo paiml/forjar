@@ -210,6 +210,7 @@ mod observe_anomaly;
 mod oci_pack;
 pub(crate) mod output;
 mod parallel_multi_stack;
+mod permission_deny;
 mod plan;
 mod plan_compute;
 mod plan_file;
@@ -389,6 +390,8 @@ mod tests_plan_review_fixes;
 #[cfg(test)]
 mod tests_plan_apply_same_set;
 
+#[cfg(test)]
+mod permission_deny_tests;
 #[cfg(test)]
 mod tests_1010;
 /// #446: unit tests for the pure parts of `exec`, `facts` and
