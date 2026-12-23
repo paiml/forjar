@@ -144,6 +144,7 @@ fn serve_and_ask(dir: &Path) {
     fs::write(dir.join("fail"), "").expect("write");
     let asks = dir.join("asks");
     let asked = || fs::read_to_string(&asks).map_or(0, |t| t.lines().count());
+    // About 30 s, the reader's interval. Were it a parameter, this test could be short.
     wait_for("no second query", Duration::from_secs(45), || asked() >= 2);
     thread::sleep(Duration::from_secs(1));
     let after = merged(port);
