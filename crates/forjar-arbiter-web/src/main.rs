@@ -7,21 +7,26 @@
 
 #![forbid(unsafe_code)]
 
+use forjar_arbiter::{feed::DEMO, serve::demo_body};
+use forjar_arbiter_web::live::{Board, View};
+
+/// The demo feed as the board's first answer, dated to `now`.
+fn first(now: u64) -> View {
+    let mut board = Board::default();
+    let body = demo_body(DEMO, now).expect("the demo feed was refused");
+    board.answer(now, Ok(&body));
+    board.view(now)
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 fn main() {
-    use forjar_arbiter::{feed::demo_feed, serve::shift};
-    use forjar_arbiter_web::model::rows;
     use std::time::{SystemTime, UNIX_EPOCH};
 
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .expect("the clock is before 1970")
         .as_secs();
-    let feed = demo_feed()
-        .ok()
-        .and_then(|feed| shift(&feed, now))
-        .expect("the demo feed was refused");
-    for row in rows(&feed, now) {
+    for row in first(now).rows {
         println!("{} | {} | {} | {}", row.name, row.value, row.word, row.age);
     }
 }
@@ -29,15 +34,10 @@ fn main() {
 #[cfg(target_arch = "wasm32")]
 fn main() {
     use aprender_present_lib::browser::entry::mount;
-    use forjar_arbiter::{feed::demo_feed, serve::shift};
 
     let now = (js_sys::Date::now() / 1000.0) as u64;
-    let feed = demo_feed()
-        .ok()
-        .and_then(|feed| shift(&feed, now))
-        .expect("the demo feed was refused");
     // Drawn once. A later timer keeps this handle and calls `update`.
-    let page = forjar_arbiter_web::page::page(&feed, now);
+    let page = forjar_arbiter_web::page::page(&first(now));
     mount("board", page, Box::new(|_, _| {}))
         .expect("the page has no canvas named board")
         .leak();

@@ -1,0 +1,106 @@
+//! What the board shows as time passes, from the last good answer and why the last fetch
+//! failed. No drawing, no I/O and no clock of its own.
+
+use crate::model::{age_text, rows, Row, NOT_MEASURED, UNKNOWN_AGE};
+use forjar_arbiter::feed::{parse, Feed, FEED_STALE_S};
+
+/// Every row is grey when the last good answer is older than this: three missed fetches.
+pub const ANSWER_STALE_S: u64 = 15;
+
+/// Why a fetch gave no feed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Failure {
+    /// Nothing came back: no connection, or no answer in time.
+    NoAnswer,
+    /// An HTTP status other than 200.
+    Status(u16),
+    /// The body is not a `board/feed-v1` document.
+    NotParsed,
+}
+
+impl Failure {
+    fn words(self) -> String {
+        match self {
+            Self::NoAnswer => "no answer".to_string(),
+            Self::Status(code) => format!("answered {code}"),
+            Self::NotParsed => "answer not parsed".to_string(),
+        }
+    }
+}
+
+/// What is held between two fetches.
+#[derive(Debug, Default)]
+pub struct Board {
+    /// The last good feed and when it arrived.
+    last: Option<(Feed, u64)>,
+    /// Why the latest fetch failed, if it did.
+    failed: Option<Failure>,
+}
+
+/// What to draw at one clock.
+#[derive(Debug)]
+pub struct View {
+    /// What the title line says is wrong; `None` when nothing is.
+    pub status: Option<String>,
+    /// One row per fact; none before the first good answer.
+    pub rows: Vec<Row>,
+}
+
+impl Board {
+    /// Takes what one fetch brought at `now`: the body of a 200 answer, or why there is none.
+    pub fn answer(&mut self, now: u64, fetched: Result<&str, Failure>) {
+        match fetched.and_then(|body| parse(body).map_err(|_| Failure::NotParsed)) {
+            Ok(feed) => {
+                self.last = Some((feed, now));
+                self.failed = None;
+            }
+            Err(why) => self.failed = Some(why),
+        }
+    }
+
+    /// The rows and the status at `now`. One failed fetch alone greys nothing.
+    pub fn view(&self, now: u64) -> View {
+        let why = self.failed.map(Failure::words);
+        let Some((feed, answered)) = &self.last else {
+            let status = why.unwrap_or_else(|| "waiting for the feed".to_string());
+            return View {
+                status: Some(status),
+                rows: Vec::new(),
+            };
+        };
+        // `None` when the page's clock is behind the answer: nothing is trusted then.
+        let since = now.checked_sub(*answered);
+        let lost = !matches!(since, Some(s) if s <= ANSWER_STALE_S);
+        let mut rows = rows(feed, now);
+        if lost {
+            rows.iter_mut().for_each(grey);
+        }
+        let ago = || match since {
+            Some(s) => format!("last answer {} ago", age_text(s)),
+            None => format!("last answer: {UNKNOWN_AGE}"),
+        };
+        let status = match why {
+            Some(why) => Some(format!("{why}, {}", ago())),
+            None if lost => Some(ago()),
+            None => old_feed(feed, now),
+        };
+        View { status, rows }
+    }
+}
+
+/// Turns a row grey. A value that was never measured keeps its word.
+fn grey(row: &mut Row) {
+    row.grey = true;
+    if row.word != NOT_MEASURED {
+        row.word = "stale";
+    }
+}
+
+/// What to say of a feed too old to trust; the age rule has already greyed its rows.
+fn old_feed(feed: &Feed, now: u64) -> Option<String> {
+    match now.checked_sub(feed.generated_at) {
+        Some(age) if age <= FEED_STALE_S => None,
+        Some(age) => Some(format!("feed is {} old", age_text(age))),
+        None => Some(format!("feed: {UNKNOWN_AGE}")),
+    }
+}
