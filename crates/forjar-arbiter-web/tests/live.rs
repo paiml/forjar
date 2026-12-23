@@ -234,3 +234,13 @@ fn an_answer_to_a_fetch_sent_before_a_step_back_is_not_trusted() {
         );
     }
 }
+
+#[test]
+fn a_step_back_seen_only_by_the_fetch_timer_is_remembered() {
+    // A hidden page draws nothing: between two fetches only due() looks at the clock.
+    let mut board = asking();
+    board.answer(T + 10, Ok(&body(T + 10)));
+    assert!(!board.due(T + 14));
+    assert!(!board.due(T + 11));
+    assert_clock_lost(&board.view(T + 12), LOST);
+}
