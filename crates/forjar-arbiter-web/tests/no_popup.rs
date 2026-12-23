@@ -5,35 +5,41 @@
 use std::fs;
 use std::path::Path;
 
-// Identifiers are whole words, compared after lower-casing and dropping `_` and `-`.
+// Two rules, and a text is flagged when either finds it. Both compare after lower-casing
+// and dropping `_` and `-`.
+
+/// Banned anywhere, also inside a longer word.
+const PARTS: [&str; 15] = [
+    concat!("notifi", "cation"),
+    concat!("request", "permission"),
+    concat!("push", "manager"),
+    concat!("ale", "rt("),
+    concat!("ale", "rtwith"),
+    concat!("conf", "irm("),
+    concat!("conf", "irmwith"),
+    concat!("prom", "pt("),
+    concat!("prom", "ptwith"),
+    concat!("window.", "open"),
+    concat!("openwith", "url"),
+    concat!("show", "modal"),
+    concat!("audio", "context"),
+    concat!("html", "audio"),
+    concat!(".pl", "ay("),
+];
+
+// The rest are identifiers, taken as whole words.
 
 /// Banned wherever they stand: with a dot, with `::` or bare.
-const NAMES: [&str; 17] = [
+const NAMES: [&str; 9] = [
     concat!("ale", "rt"),
     concat!("conf", "irm"),
     concat!("prom", "pt"),
-    concat!("show", "modal"),
-    concat!("notifi", "cation"),
-    concat!("shownoti", "fication"),
-    concat!("push", "manager"),
-    concat!("request", "permission"),
-    concat!("audio", "context"),
-    concat!("html", "audio"),
-    concat!("html", "audioelement"),
     concat!("htmlmedia", "element"),
     concat!("geolo", "cation"),
     concat!("getcurrent", "position"),
     concat!("watch", "position"),
     concat!("media", "devices"),
     concat!("getuser", "media"),
-];
-
-/// Banned as the start of a word: each name has longer forms.
-const PREFIXES: [&str; 4] = [
-    concat!("openwith", "url"),
-    concat!("ale", "rtwith"),
-    concat!("conf", "irmwith"),
-    concat!("prom", "ptwith"),
 ];
 
 /// Banned only when called, so that prose may use the words. The last one hides any call.
@@ -46,7 +52,6 @@ const CALLS: [&str; 3] = [
 /// `word` is one identifier and `after` the text behind it.
 fn banned(word: &str, after: &str) -> bool {
     NAMES.contains(&word)
-        || PREFIXES.iter().any(|p| word.starts_with(p))
         || (CALLS.contains(&word) && after.trim_start().starts_with('('))
         // A function built from text hides any call too.
         || (word == "function" && after.starts_with("::new"))
@@ -54,6 +59,9 @@ fn banned(word: &str, after: &str) -> bool {
 
 fn flagged(text: &str) -> bool {
     let plain = text.to_lowercase().replace(['_', '-'], "");
+    if PARTS.iter().any(|p| plain.contains(p)) {
+        return true;
+    }
     let mut rest = plain.as_str();
     while let Some(start) = rest.find(char::is_alphanumeric) {
         rest = &rest[start..];
@@ -104,6 +112,11 @@ fn the_crate_never_asks_to_interrupt() {
 #[test]
 fn planted_faults_are_found() {
     let planted = [
+        concat!("web_sys::OfflineAudio", "Context::new(1, 2, 3.0)"),
+        concat!("new webkitAudio", "Context()"),
+        concat!("web_sys::Notifi", "cationOptions::new()"),
+        concat!("Notifi", "cationPermission::Granted"),
+        concat!("window.show", "ModalDialog(\"a.html\")"),
         concat!("web_sys::Notifi", "cation::new(\"red\")"),
         concat!("Notifi", "cation::request_", "permission()"),
         concat!("new Notifi", "cation('red')"),
@@ -138,9 +151,8 @@ fn planted_faults_are_found() {
         concat!("js_sys::ev", "al(\"1\")"),
         concat!("js_sys::Func", "tion::n", "ew_with_args(\"a\", \"1\")"),
     ];
-    for text in planted {
-        assert!(flagged(text), "{text}");
-    }
+    let missed: Vec<&str> = planted.into_iter().filter(|t| !flagged(t)).collect();
+    assert!(missed.is_empty(), "not found: {missed:?}");
 }
 
 #[test]
