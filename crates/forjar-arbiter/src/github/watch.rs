@@ -1,7 +1,7 @@
 //! What the board holds of GitHub: asked by one thread of its own, so that a request for the
 //! feed never waits, and no second query starts before the first has ended.
 
-use super::{args, ask, merged_count, Repo, DEADLINE_S};
+use super::{args, ask, counts, Repo, DEADLINE_S};
 use crate::feed::{reading_of, Fact};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -13,53 +13,67 @@ use std::time::{Duration, Instant};
 const EVERY: Duration = Duration::from_secs(30);
 const MAX_AGE_S: u64 = 120;
 
-/// The last good count, with the time its query was sent.
-#[derive(Debug, Clone, Default)]
-pub struct Held(Option<(u64, u64)>);
+/// The last good count of each repository, with the time its query was sent.
+#[derive(Debug, Clone)]
+pub struct Held(Vec<Option<(u64, u64)>>);
 
 impl Held {
-    /// Takes what one query counted; without a count the old one stays, and grows old.
-    pub fn renew(&mut self, count: Option<u64>, sent: u64) {
-        self.0 = count.map(|n| (n, sent)).or(self.0);
+    /// Nothing read yet, for `n` repositories.
+    pub fn new(n: usize) -> Self {
+        Self(vec![None; n])
     }
 
-    /// The fact of `repo` at `now`.
-    pub fn facts(&self, repo: &Repo, now: u64) -> BTreeMap<String, Fact> {
-        let fact = Fact {
-            value: reading_of(self.0.map(|h| Value::from(h.0))),
-            measured_at: self.0.map_or(now, |h| h.1),
-            source: "github".to_string(),
-            max_age_s: MAX_AGE_S,
+    /// Takes one query's counts; what it does not give stays as it was, and grows old.
+    pub fn renew(&mut self, counts: &[Option<u64>], sent: u64) {
+        for (held, count) in self.0.iter_mut().zip(counts) {
+            *held = count.map(|n| (n, sent)).or(*held);
+        }
+    }
+
+    /// One fact per repository at `now`.
+    pub fn facts(&self, repos: &[Repo], now: u64) -> BTreeMap<String, Fact> {
+        let fact = |(repo, held): (&Repo, &Option<(u64, u64)>)| {
+            let fact = Fact {
+                value: reading_of(held.map(|h| Value::from(h.0))),
+                measured_at: held.map_or(now, |h| h.1),
+                source: "github".to_string(),
+                max_age_s: MAX_AGE_S,
+            };
+            (format!("flow.{}.merged_60m", repo.name), fact)
         };
-        BTreeMap::from([(format!("flow.{}.merged_60m", repo.name), fact)])
+        repos.iter().zip(&self.0).map(fact).collect()
     }
 }
 
-/// The repository asked for and what is held of it.
+/// The repositories and what is held of them.
 #[derive(Debug, Clone)]
 pub struct Watch {
-    repo: Repo,
+    repos: Arc<Vec<Repo>>,
     held: Arc<Mutex<Held>>,
 }
 
 impl Watch {
-    /// Starts asking for `repo` every 30 s.
-    pub fn start(repo: Repo, clock: fn() -> Option<u64>) -> Self {
-        let held = Arc::default();
-        let watch = Self { repo, held };
-        let asking = watch.clone();
-        thread::spawn(move || asking.run(clock));
+    /// Starts asking every 30 s; without a repository nothing is run.
+    pub fn start(repos: Vec<Repo>, clock: fn() -> Option<u64>) -> Self {
+        let held = Arc::new(Mutex::new(Held::new(repos.len())));
+        let repos = Arc::new(repos);
+        let watch = Self { repos, held };
+        if !watch.repos.is_empty() {
+            let asking = watch.clone();
+            thread::spawn(move || asking.run(clock));
+        }
         watch
     }
 
     fn run(&self, clock: fn() -> Option<u64>) {
-        let args = args(&self.repo);
+        let args = args(&self.repos);
         loop {
             let next = Instant::now() + EVERY;
-            if let Some(sent) = clock() {
-                let answer = ask(Path::new("gh"), &args, DEADLINE_S);
-                let count = answer.and_then(|a| merged_count(&a, sent));
-                self.lock().renew(count, sent);
+            let sent = clock();
+            let answer = ask(Path::new("gh"), &args, DEADLINE_S);
+            if let (Some(sent), Some(answer)) = (sent, answer) {
+                let counts = counts(&answer, self.repos.len(), sent);
+                self.lock().renew(&counts, sent);
             }
             thread::sleep(next.saturating_duration_since(Instant::now()));
         }
@@ -71,6 +85,6 @@ impl Watch {
 
     /// The facts held now. Never waits for GitHub.
     pub fn facts(&self, now: u64) -> BTreeMap<String, Fact> {
-        self.lock().facts(&self.repo, now)
+        self.lock().facts(&self.repos, now)
     }
 }
