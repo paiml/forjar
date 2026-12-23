@@ -31,19 +31,38 @@ fn metadata(dir: &Path) -> Value {
     serde_json::from_slice(&out.stdout).expect("metadata is JSON")
 }
 
+/// What the browser page crate may use on top of [`ALLOWED`]. No other crate may.
+const PAGE_CRATE: &str = "forjar-arbiter-web";
+const PAGE_ALSO: &[&str] = &["forjar-arbiter"];
+
 /// Every package's manifest path with each unlisted direct dependency's real name.
 fn unlisted(meta: &Value) -> Vec<(PathBuf, String)> {
     let mut out = Vec::new();
     for pkg in meta["packages"].as_array().expect("packages") {
         let path = PathBuf::from(pkg["manifest_path"].as_str().expect("manifest_path"));
+        let page = pkg["name"] == PAGE_CRATE;
         for dep in pkg["dependencies"].as_array().expect("dependencies") {
             let name = dep["name"].as_str().expect("name");
-            if !ALLOWED.contains(&name) {
+            if !(ALLOWED.contains(&name) || page && PAGE_ALSO.contains(&name)) {
                 out.push((path.clone(), name.to_string()));
             }
         }
     }
     out
+}
+
+/// The unlisted dependencies of a crate that is its own workspace, read from its own
+/// metadata. A folder that belongs to no listed workspace and is not its own is refused.
+fn own_workspace_unlisted(folder: &Path) -> Vec<(PathBuf, String)> {
+    let meta = metadata(folder);
+    let root = meta["workspace_root"].as_str().expect("workspace_root");
+    assert_eq!(
+        fs::canonicalize(root).expect("canonical root"),
+        fs::canonicalize(folder).expect("canonical folder"),
+        "{} is not in cargo metadata",
+        folder.display()
+    );
+    unlisted(&meta)
 }
 
 /// True for a manifest in a folder named `forjar-arbiter*`.
@@ -60,6 +79,7 @@ fn dependency_allowlist_holds() {
     let meta = metadata(dir);
     let listed: Vec<PathBuf> = all_manifests(&meta);
     let mut checked = 0;
+    let mut own = Vec::new();
     for entry in fs::read_dir(dir.join("..")).expect("crates dir") {
         let folder = entry.expect("entry").path();
         let manifest = folder.join("Cargo.toml");
@@ -71,11 +91,14 @@ fn dependency_allowlist_holds() {
         let found = listed
             .iter()
             .any(|p| fs::canonicalize(p).is_ok_and(|c| c == want));
-        assert!(found, "{} is not in cargo metadata", manifest.display());
+        if !found {
+            own.extend(own_workspace_unlisted(&folder));
+        }
     }
     assert!(checked >= 1, "no forjar-arbiter manifest was read");
     let bad: Vec<String> = unlisted(&meta)
         .into_iter()
+        .chain(own)
         .filter(|(p, _)| is_arbiter(p))
         .map(|(p, n)| format!("{}: {n}", p.display()))
         .collect();
@@ -119,5 +142,36 @@ fn planted_manifests_flag_every_unlisted_form() {
             names.iter().any(|n| n == want),
             "{folder}: {want} not flagged, got {names:?}"
         );
+    }
+}
+
+#[test]
+fn a_crate_with_its_own_workspace_is_still_held_to_the_list() {
+    let base = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("planted-own");
+    let cases = [
+        (
+            "forjar-arbiter-web",
+            "forjar-arbiter = \"0.1\"\nreqwest = \"1\"\n",
+            "reqwest",
+        ),
+        (
+            "forjar-arbiter-other",
+            "forjar-arbiter = \"0.1\"\n",
+            "forjar-arbiter",
+        ),
+    ];
+    for (name, deps, want) in cases {
+        let dir = base.join(name);
+        fs::create_dir_all(dir.join("src")).expect("planted dir");
+        let text = format!(
+            "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n[workspace]\n[dependencies]\n{deps}"
+        );
+        fs::write(dir.join("Cargo.toml"), text).expect("planted manifest");
+        fs::write(dir.join("src/lib.rs"), "").expect("planted lib");
+        let names: Vec<String> = own_workspace_unlisted(&dir)
+            .into_iter()
+            .map(|(_, n)| n)
+            .collect();
+        assert_eq!(names, [want], "{name}");
     }
 }

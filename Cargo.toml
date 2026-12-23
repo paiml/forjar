@@ -18,7 +18,8 @@ exclude = [
 
 [workspace]
 resolver = "2"
-members = ["crates/*", "."]
+members = ["crates/*"]
+exclude = ["crates/forjar-arbiter-web"]
 
 [workspace.package]
 edition = "2021"
