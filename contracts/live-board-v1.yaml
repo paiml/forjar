@@ -207,11 +207,11 @@ falsification_tests:
     if_fails: "the browser refuses or receives a damaged file"
   - id: FALSIFY-LIVE-BOARD-024
     prediction: "a second script, a handler attribute or an outside source planted in the page is found; the page has none"
-    test: crates/forjar-arbiter/tests/assets.rs::planted_scripts_are_found
+    test: crates/forjar-arbiter/tests/page_policy.rs::planted_scripts_are_found
     if_fails: "a hand-written script reaches the page"
   - id: FALSIFY-LIVE-BOARD-025
     prediction: "the policy's hash is the SHA-256 of the loader the page holds"
-    test: crates/forjar-arbiter/tests/assets.rs::the_policy_hash_is_that_of_the_loader
+    test: crates/forjar-arbiter/tests/page_policy.rs::the_policy_hash_is_that_of_the_loader
     if_fails: "the browser refuses the loader, or the policy allows some other script"
   - id: FALSIFY-LIVE-BOARD-026
     prediction: "16 s after the last good answer no row is fresh, and before the first one no row is shown"
