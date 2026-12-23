@@ -33,7 +33,7 @@ fn metadata(dir: &Path) -> Value {
 
 /// What the browser page crate may use on top of [`ALLOWED`]. No other crate may.
 const PAGE_CRATE: &str = "forjar-arbiter-web";
-const PAGE_ALSO: &[&str] = &["forjar-arbiter"];
+const PAGE_ALSO: &[&str] = &["aprender-present-lib", "forjar-arbiter", "js-sys"];
 
 /// Every package's manifest path with each unlisted direct dependency's real name.
 fn unlisted(meta: &Value) -> Vec<(PathBuf, String)> {
@@ -151,17 +151,24 @@ fn a_crate_with_its_own_workspace_is_still_held_to_the_list() {
     let cases = [
         (
             "forjar-arbiter-web",
-            "forjar-arbiter = \"0.1\"\nreqwest = \"1\"\n",
+            "js-sys = \"0.3\"\nreqwest = \"1\"\n",
             "reqwest",
         ),
+        ("forjar-arbiter-other", "js-sys = \"0.3\"\n", "js-sys"),
         (
             "forjar-arbiter-other",
             "forjar-arbiter = \"0.1\"\n",
             "forjar-arbiter",
         ),
     ];
-    for (name, deps, want) in cases {
-        let dir = base.join(name);
+    // Every name the page crate may add is refused under any other crate name.
+    let others = PAGE_ALSO.iter().map(|dep| {
+        let deps = format!("{dep} = \"1\"\n");
+        ("forjar-arbiter-other", deps, *dep)
+    });
+    let cases = cases.map(|(name, deps, want)| (name, deps.to_string(), want));
+    for (at, (name, deps, want)) in cases.into_iter().chain(others).enumerate() {
+        let dir = base.join(format!("{at}")).join(name);
         fs::create_dir_all(dir.join("src")).expect("planted dir");
         let text = format!(
             "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n[workspace]\n[dependencies]\n{deps}"
@@ -174,4 +181,18 @@ fn a_crate_with_its_own_workspace_is_still_held_to_the_list() {
             .collect();
         assert_eq!(names, [want], "{name}");
     }
+}
+
+#[test]
+#[should_panic(expected = "is not in cargo metadata")]
+fn a_folder_that_is_no_workspace_of_its_own_is_refused() {
+    let outer = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("planted-outsider");
+    let inner = outer.join("forjar-arbiter-web");
+    fs::create_dir_all(inner.join("src")).expect("planted dir");
+    let members = "[workspace]\nmembers = [\"forjar-arbiter-web\"]\n";
+    fs::write(outer.join("Cargo.toml"), members).expect("outer manifest");
+    let text = "[package]\nname = \"forjar-arbiter-web\"\nversion = \"0.1.0\"\n";
+    fs::write(inner.join("Cargo.toml"), text).expect("inner manifest");
+    fs::write(inner.join("src/lib.rs"), "").expect("planted lib");
+    own_workspace_unlisted(&inner);
 }
