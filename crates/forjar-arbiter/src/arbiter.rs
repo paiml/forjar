@@ -6,6 +6,7 @@ use crate::feed::{reading_of, Fact, Feed, SCHEMA};
 use provable_contracts_macros::contract;
 use serde_json::Value;
 use std::collections::BTreeMap;
+use std::io;
 use std::path::Path;
 
 /// The largest state file that is read.
@@ -140,14 +141,25 @@ fn unix_time(text: &str) -> Option<u64> {
     Some(since_1970 * 86_400 + hour * 3600 + minute * 60 + second)
 }
 
+/// The text of one state file in `dir`; an error names the file and why it cannot be read.
+fn read_text(dir: &Path, name: &str) -> io::Result<String> {
+    let path = dir.join(name);
+    String::from_utf8(read_file(&path, MAX_STATE)?)
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, format!("{path:?}: not UTF-8")))
+}
+
+/// One line for each state file in `dir` that cannot be read now.
+pub fn unreadable(dir: &Path) -> Vec<String> {
+    let why = |name| read_text(dir, name).err().map(|e| e.to_string());
+    ["runners.json", "prs.json"]
+        .into_iter()
+        .filter_map(why)
+        .collect()
+}
+
 /// The feed served at `now` for the state folder `dir`, which is read on each call.
 pub fn body(dir: &Path, now: u64) -> Option<String> {
-    let text = |name: &str| {
-        read_file(&dir.join(name), MAX_STATE)
-            .ok()
-            .and_then(|bytes| String::from_utf8(bytes).ok())
-            .unwrap_or_default()
-    };
+    let text = |name: &str| read_text(dir, name).unwrap_or_default();
     let mut all = facts(&text("runners.json"), now);
     all.extend(prs_facts(&text("prs.json"), now));
     let feed = Feed {
