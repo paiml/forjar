@@ -4,11 +4,11 @@ use super::*;
 // clean-room; a PR job moved to a pool keeps clean-room on push. Each test was RED before the
 // checker rules came back.
 
-/// ci.yml's canonical PR-routing form: opt-in -> burst; any other pull_request event -> tier2;
-/// every other event -> clean-room.
-const THREE_WAY: &str = r#"${{ (github.event_name == 'pull_request' && vars.PR_SPOT_OPTIN == '1') && fromJSON('["self-hosted","burst-x64","burst-public"]') || (github.event_name == 'pull_request') && fromJSON('["self-hosted","tier2","X64"]') || fromJSON('["self-hosted","clean-room","X64"]') }}"#;
+/// ci.yml's canonical PR-routing form: a pull_request event -> tier2; every other event ->
+/// clean-room.
+const TWO_WAY: &str = r#"${{ (github.event_name == 'pull_request') && fromJSON('["self-hosted","tier2","X64"]') || fromJSON('["self-hosted","clean-room","X64"]') }}"#;
 
-/// The form before the three-way change: a pull_request event with the opt-in unset reached clean-room.
+/// An older form: a pull_request event with the switch variable unset reached clean-room.
 const OLD_FORM: &str = r#"${{ (github.event_name == 'pull_request' && vars.PR_SPOT_OPTIN == '1') && fromJSON('["self-hosted","burst-x64","burst-public"]') || fromJSON('["self-hosted","clean-room","X64"]') }}"#;
 
 /// A pull_request workflow with one job `check` on `runs_on`.
@@ -97,21 +97,21 @@ fn pr_job_routed_to_tier2_passes() {
 }
 
 #[test]
-fn three_way_form_passes_as_a_pr_job() {
-    assert_pass(&pr_with(THREE_WAY));
+fn two_way_form_passes_as_a_pr_job() {
+    assert_pass(&pr_with(TWO_WAY));
 }
 
-/// The canonical form on a pull_request event never reaches clean-room (the opt-in unset gives
-/// tier2), and a push event keeps clean-room.
+/// The canonical form on a pull_request event always gives tier2, and a push event keeps
+/// clean-room.
 #[test]
-fn three_way_form_pr_unset_is_tier2_and_push_is_clean_room() {
-    let pr = outcomes(THREE_WAY, "pull_request").unwrap();
+fn two_way_form_pr_is_tier2_and_push_is_clean_room() {
+    let pr = outcomes(TWO_WAY, "pull_request").unwrap();
     assert!(
         pr.iter().all(|l| !l.iter().any(|x| x == CLEAN_ROOM)),
         "{pr:?}"
     );
-    assert!(pr.iter().any(|l| l.iter().any(|x| x == "tier2")), "{pr:?}");
-    let push = outcomes(THREE_WAY, "push").unwrap();
+    assert!(pr.iter().all(|l| l.iter().any(|x| x == "tier2")), "{pr:?}");
+    let push = outcomes(TWO_WAY, "push").unwrap();
     assert!(
         push.iter().all(|l| l.iter().any(|x| x == CLEAN_ROOM)),
         "{push:?}"

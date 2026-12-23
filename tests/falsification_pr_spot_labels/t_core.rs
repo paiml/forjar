@@ -1,5 +1,6 @@
 //! Falsifiers (core).
 
+use crate::t_tier2::OPTIN_PS;
 use crate::*;
 
 #[test]
@@ -112,9 +113,9 @@ fn canary_label_in_another_file_or_name_fails() {
     assert!(!guard(&d));
 }
 
-// ---- spot job template ----
+// ---- pinned job template ----
 
-pub(crate) const SPOT_JOB: &str = "on: pull_request\njobs:\n  lockfile:\n    runs-on: ${{ (github.event_name == 'pull_request' && vars.PR_SPOT_OPTIN == '1') && fromJSON('[\"self-hosted\",\"burst-x64\",\"burst-public\"]') || (github.event_name == 'pull_request') && fromJSON('[\"self-hosted\",\"tier2\",\"X64\"]') || fromJSON('[\"self-hosted\",\"clean-room\",\"X64\"]') }}\n    permissions:\n      contents: read\n    steps: []\n";
+pub(crate) const SPOT_JOB: &str = "on: pull_request\njobs:\n  lockfile:\n    runs-on: ${{ (github.event_name == 'pull_request') && fromJSON('[\"self-hosted\",\"tier2\",\"X64\"]') || fromJSON('[\"self-hosted\",\"clean-room\",\"X64\"]') }}\n    permissions:\n      contents: read\n    steps: []\n";
 
 #[test]
 fn spot_job_template_passes() {
@@ -237,15 +238,15 @@ fn r3_or_true_fails() {
     red(
         "r3-or-true",
         &real_mut(
-            "vars.PR_SPOT_OPTIN == '1')",
-            "vars.PR_SPOT_OPTIN == '1' || true)",
+            "(github.event_name == 'pull_request') && fromJSON",
+            "(github.event_name == 'pull_request' || true) && fromJSON",
         ),
     );
     red(
         "r3-or-true2",
         &real_mut(
-            "github.event_name == 'pull_request' && vars.PR_SPOT_OPTIN",
-            "github.event_name == 'pull_request' || vars.PR_SPOT_OPTIN",
+            "(github.event_name == 'pull_request') && fromJSON",
+            "(github.event_name == 'pull_request') || fromJSON",
         ),
     );
 }
@@ -267,12 +268,12 @@ fn r3_reusable_runs_on_variants_fail() {
 
 #[test]
 fn r3_burst_in_non_allowlisted_job_fails() {
-    red("r3-other-job", &SPOT_JOB.replace("  lockfile:", "  other:"));
-    let m = real_mut(
-        "vars.BURST_OPTIN == '1') && fromJSON('[\"self-hosted\",\"burst-x64\"]')",
-        "vars.PR_SPOT_OPTIN == '1') && fromJSON('[\"self-hosted\",\"burst-x64\",\"burst-public\"]')",
-    );
-    red("r3-wrong-canon", &m);
+    let other = SPOT_JOB
+        .replace(PS, OPTIN_PS)
+        .replace("  lockfile:", "  other:");
+    red_why("r3-other-job", &other, "names burst");
+    let m = job_mut("no-default-features", PS, OPTIN_PS);
+    red_why("r3-wrong-canon", &m, "canonical");
 }
 
 #[test]
