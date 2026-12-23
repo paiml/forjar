@@ -11,11 +11,11 @@ pub const SCRIPT: &[u8] = b"export default function init() {}\n";
 /// Holds bytes that are not UTF-8, so a reply that passes through text shows.
 pub const WASM: &[u8] = &[0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, 0xff, 0xfe];
 
-fn now_ok() -> Option<u64> {
+pub fn now_ok() -> Option<u64> {
     Some(1000)
 }
 
-fn body_ok(_: u64) -> Option<String> {
+pub fn body_ok(_: u64) -> Option<String> {
     Some("{}".to_string())
 }
 
