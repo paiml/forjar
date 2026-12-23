@@ -121,15 +121,18 @@ equations:
       - "No duration is claimed, and nothing of the file but the two counts and as_of reaches the feed"
   github_merges:
     formula: |
-      merged_count(answer, sent) = the nodes of one repository's merged pull requests with mergedAt at
-      or after sent - 3600, if there are no errors, every node holds both times and fewer than 50 came
-      or one was updated before that time. gh from PATH is asked once, under timeout. The board asks for
-      one repository every 30 s: the fact flow.<name>.merged_60m, max_age_s 120, measured_at = when the
-      query was sent; a failed query keeps the old count and time
+      counts(answer, n, sent) = per repository, the nodes of its merged pull requests with mergedAt at
+      or after sent - 3600, if no error spoils it, every node holds both times and fewer than 50 came
+      or one was updated before that time, per repository. gh from PATH is asked once, under timeout. The board asks for
+      up to 16 repositories in one query every 30 s: facts flow.<name>.merged_60m and, renewed only when
+      every repository is, their sum flow.merged_60m; max_age_s 120, measured_at = when the query was
+      sent; a count not given keeps its old value and time. Only exit 0 and 1 are read. An error spoils
+      the repository its path starts with; one that names none of them spoils all
     domain: "an untrusted answer and the clock"
     invariants:
       - "No count is lower than the truth: what is not read whole is not measured"
-      - "A request never waits for GitHub, and two queries never run at once"
+      - "A request never waits for GitHub, and two queries never run at once; a name is taken once"
+      - "A repository whose fact name the feed would refuse as secret-shaped is not taken: exit 2, and its name is not printed whole"
       - "At the deadline TERM goes to the whole group, so a program that obeys TERM ends with its children; for one that ignores TERM only the answer is bounded (with GNU timeout its children end too)"
 
 falsification_tests:
@@ -268,8 +271,8 @@ falsification_tests:
     test: "crates/forjar-arbiter/tests/github.rs::{only_strict_names_are_taken,names_are_variables_and_only_times_are_asked_for}"
     if_fails: "a name rewrites the query, or private text is fetched"
   - id: FALSIFY-LIVE-BOARD-034
-    prediction: "only an exit 0 of at most 1 MiB is read"
-    test: crates/forjar-arbiter/tests/github_ask.rs::only_exit_0_is_read
+    prediction: "only an exit 0 or 1 of at most 1 MiB is read"
+    test: crates/forjar-arbiter/tests/github_ask.rs::exit_0_and_1_are_read_and_any_other_end_is_no_answer
     if_fails: "a failed query is read as good"
   - id: FALSIFY-LIVE-BOARD-035
     prediction: "at the deadline a program that obeys TERM ends with its child"
@@ -292,9 +295,25 @@ falsification_tests:
     test: crates/forjar-arbiter/tests/github_ask.rs::the_board_shows_what_gh_on_its_path_answers
     if_fails: "the board never shows a merge"
   - id: FALSIFY-LIVE-BOARD-040
-    prediction: "the board takes one repository, only beside a state folder"
+    prediction: "the board takes a repository only beside a state folder"
     test: crates/forjar-arbiter/tests/github_ask.rs::a_repo_is_refused_on_the_board_without_a_state_folder_or_a_good_name
-    if_fails: "a second repository is silently dropped"
+    if_fails: "demo numbers and real ones share a board"
+  - id: FALSIFY-LIVE-BOARD-041
+    prediction: "at most 16 repositories are taken, each name once"
+    test: crates/forjar-arbiter/tests/github.rs::at_most_16_repositories_and_each_name_once
+    if_fails: "two repositories write one fact"
+  - id: FALSIFY-LIVE-BOARD-042
+    prediction: "an error spoils the repository it names, and one that names none spoils all"
+    test: crates/forjar-arbiter/tests/github.rs::an_error_spoils_its_own_repo_or_without_one_of_ours_all
+    if_fails: "one unknown repository hides every count, or a spoiled count is read"
+  - id: FALSIFY-LIVE-BOARD-043
+    prediction: "a repository whose fact name the feed would refuse is not taken, and the feed of a taken name parses"
+    test: "crates/forjar-arbiter/tests/github.rs::{a_name_the_feed_would_refuse_as_a_key_is_not_taken,the_feed_of_a_taken_name_parses}"
+    if_fails: "one repository name empties the whole board"
+  - id: FALSIFY-LIVE-BOARD-044
+    prediction: "a gh that hangs does not hold up a request for the feed"
+    test: crates/forjar-arbiter/tests/github_ask.rs::a_hanging_gh_does_not_hold_up_a_request_for_the_feed
+    if_fails: "the board stops answering while GitHub is slow"
   - id: FALSIFY-LIVE-BOARD-045
     prediction: "the text holds every drawn text in drawing order, cut alike, four cells to a line"
     test: "crates/forjar-arbiter-web/tests/mirror.rs::{the_mirror_says_what_is_drawn_line_by_line,the_mirror_of_a_board_without_an_answer_is_its_title_and_header}"
@@ -308,4 +327,4 @@ qa_gate:
   id: F-LIVE-BOARD-001
   name: Live board feed v1, feed shape, age rule, reading, secret and routing refusals
   checks: [feed_shape, age_rule, not_measured_never_zero, no_secrets, read_only, demo_body, page_row, no_popup, arbiter_runners, arbiter_prs, github_merges, page_text]
-  pass_criteria: "FALSIFY-LIVE-BOARD-001 to 040, 045 and 046 pass; a renamed equation is a compile error."
+  pass_criteria: "FALSIFY-LIVE-BOARD-001 to 046 pass; a renamed equation is a compile error."

@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 pub const MAX_ANSWER: u64 = 1 << 20;
 
 /// What `program` printed, run under `timeout` with a deadline of `secs`; `None` unless it
-/// ended with exit 0 and at most [`MAX_ANSWER`] bytes of UTF-8. Returns within `secs` + 5,
+/// ended with exit 0 or 1 and at most [`MAX_ANSWER`] bytes of UTF-8. Returns within `secs` + 5,
 /// whoever still holds its output. Its stderr is dropped.
 pub fn ask(program: &Path, args: &[String], secs: u64) -> Option<String> {
     // A socket, not a pipe: its reads can be given a time limit.
@@ -52,11 +52,11 @@ fn read_all(mut from: UnixStream, last: Instant) -> Option<Vec<u8>> {
     None
 }
 
-/// Waits for exit 0. At `last`, past the program's own deadline, `timeout` is killed.
+/// Waits for exit 0 or 1. At `last`, past the program's own deadline, `timeout` is killed.
 fn ended(child: &mut Child, last: Instant) -> bool {
     loop {
         match child.try_wait() {
-            Ok(Some(status)) => return status.success(),
+            Ok(Some(status)) => return matches!(status.code(), Some(0 | 1)),
             Ok(None) if Instant::now() < last => thread::sleep(Duration::from_millis(20)),
             _ => {
                 let _ = child.kill();

@@ -2,14 +2,16 @@
 //! that nothing of the file but four numbers and a time reaches the feed. Every name and
 //! number here is invented.
 
+mod temp_folder;
+
 use forjar_arbiter::arbiter::{body, facts, MAX_STATE};
 use forjar_arbiter::feed::{parse, state, Fact, Feed, Reading, State, SCHEMA};
 use serde_json::{json, Value};
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
-use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
+use temp_folder::Folder;
 
 const NOW: u64 = 1_700_000_600;
 /// `as_of` of the good file, 600 s before [`NOW`].
@@ -230,11 +232,8 @@ fn a_time_after_now_is_left_to_the_age_rule() {
 }
 
 /// A fresh, empty state folder whose path holds the planted word.
-fn folder(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("planted-{name}-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).expect("folder");
-    dir
+fn folder(name: &str) -> Folder {
+    Folder::new(&format!("planted-{name}"))
 }
 
 /// The answer for `dir`, checked by our own parse, and its four values.
@@ -448,4 +447,14 @@ fn a_state_file_that_cannot_be_read_is_named_at_the_start() {
     fs::write(dir.join("prs.json"), "{}").expect("write");
     assert_eq!(said_at_start(&state), "");
     assert_eq!(said_at_start(&["--demo"]), "");
+}
+
+#[test]
+fn the_folder_of_a_test_is_gone_when_the_test_ends() {
+    let path = {
+        let dir = folder("gone");
+        fs::write(dir.join("runners.json"), "{}").expect("write");
+        dir.to_path_buf()
+    };
+    assert!(!path.exists(), "{path:?} was left behind");
 }

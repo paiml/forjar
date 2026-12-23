@@ -1,6 +1,8 @@
 //! The child process of the merges command: which end is read, the deadline, a pipe kept open,
 //! and the command with an invented `gh`. Every name is invented.
 
+mod temp_folder;
+
 use forjar_arbiter::feed::{parse, Reading};
 use forjar_arbiter::github::{ask, MAX_ANSWER};
 use serde_json::json;
@@ -8,17 +10,15 @@ use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
 use std::os::unix::fs::PermissionsExt;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
+use temp_folder::Folder;
 
 /// A fresh folder for one test.
-fn folder(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("demo-github-{name}-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).expect("folder");
-    dir
+fn folder(name: &str) -> Folder {
+    Folder::new(&format!("demo-github-{name}"))
 }
 
 /// Writes an invented program in shell and runs it through [`ask`].
@@ -30,11 +30,13 @@ fn run(dir: &Path, script: &str, secs: u64) -> Option<String> {
 }
 
 #[test]
-fn only_exit_0_is_read() {
+fn exit_0_and_1_are_read_and_any_other_end_is_no_answer() {
     let dir = folder("ends");
     let said = run(&dir, "echo demo; echo planted >&2", 5);
     assert_eq!(said, Some("demo\n".into()));
-    let ends = ["exit 1", "exit 75", "exit 124", "kill -9 $$"];
+    let one = run(&dir, "echo demo; exit 1", 5);
+    assert_eq!(one, Some("demo\n".into()));
+    let ends = ["exit 2", "exit 75", "exit 124", "exit 137", "kill -9 $$"];
     for end in ends {
         assert_eq!(run(&dir, &format!("echo demo; {end}"), 5), None, "{end}");
     }
@@ -112,11 +114,11 @@ const ASK: [&str; 3] = ["merges", "--repo", "demo-org/demo-a"];
 fn the_command_prints_the_count_of_its_repository() {
     let dir = folder("command");
     let node = r#"{"mergedAt":"$(date -u +%FT%TZ)","updatedAt":"$(date -u +%FT%TZ)"}"#;
-    let answer = format!(r#"{{"data":{{"repository":{{"pullRequests":{{"nodes":[{node}]}}}}}}}}"#);
+    let answer = format!(r#"{{"data":{{"r0":{{"pullRequests":{{"nodes":[{node}]}}}}}}}}"#);
     fake_gh(&dir, &answer);
     let (code, out, _) = command(&dir, &ASK);
     assert_eq!((code, out.as_str()), (Some(0), "demo-org/demo-a 1\n"));
-    fake_gh(&dir, r#"{{"data":{{"repository":null}}}}"#);
+    fake_gh(&dir, r#"{"data":{"r0":null}}"#);
     let (code, out, _) = command(&dir, &ASK);
     let want = "demo-org/demo-a not measured\n";
     assert_eq!((code, out.as_str()), (Some(1), want));
@@ -149,16 +151,12 @@ impl Drop for Board {
     }
 }
 
-#[test]
-fn the_board_shows_what_gh_on_its_path_answers() {
-    let dir = folder("served");
-    let node = r#"{"mergedAt":"$(date -u +%FT%TZ)","updatedAt":"$(date -u +%FT%TZ)"}"#;
-    let answer = format!(r#"{{"data":{{"repository":{{"pullRequests":{{"nodes":[{node}]}}}}}}}}"#);
-    fake_gh(&dir, &answer);
+/// A board on `dir` with one repository and `dir` first on PATH, and its host and port.
+fn board(dir: &Path) -> (Board, String) {
     let path = format!("{}:{}", dir.display(), std::env::var("PATH").expect("PATH"));
     let child = Command::new(env!("CARGO_BIN_EXE_forjar-arbiter"))
         .args(["board", "--repo", "demo-org/demo-a", "--arbiter-state"])
-        .arg(&dir)
+        .arg(dir)
         .args(["--port", "0"])
         .env("PATH", path)
         .stdout(Stdio::piped())
@@ -170,37 +168,58 @@ fn the_board_shows_what_gh_on_its_path_answers() {
     BufReader::new(out).read_line(&mut line).expect("URL line");
     let authority = line.trim_end().strip_prefix("http://");
     let authority = authority.and_then(|u| u.strip_suffix("/feed.json"));
-    let authority = authority.expect("URL shape").to_string();
-    let merged = || {
-        let mut stream = TcpStream::connect(&authority).expect("connect");
-        let request = format!("GET /feed.json HTTP/1.1\r\nHost: {authority}\r\n\r\n");
-        stream.write_all(request.as_bytes()).expect("send");
-        let mut reply = String::new();
-        stream.read_to_string(&mut reply).expect("reply");
-        let (_, body) = reply.split_once("\r\n\r\n").expect("head ends");
-        let feed = parse(body).expect("our own parse");
-        feed.facts["flow.demo-a.merged_60m"].value.clone()
-    };
+    (board, authority.expect("URL shape").to_string())
+}
+
+/// What the board at `authority` now says of its repository.
+fn merged(authority: &str) -> Reading {
+    let mut stream = TcpStream::connect(authority).expect("connect");
+    let request = format!("GET /feed.json HTTP/1.1\r\nHost: {authority}\r\n\r\n");
+    stream.write_all(request.as_bytes()).expect("send");
+    let mut reply = String::new();
+    stream.read_to_string(&mut reply).expect("reply");
+    let (_, body) = reply.split_once("\r\n\r\n").expect("head ends");
+    let feed = parse(body).expect("our own parse");
+    feed.facts["flow.demo-a.merged_60m"].value.clone()
+}
+
+#[test]
+fn the_board_shows_what_gh_on_its_path_answers() {
+    let dir = folder("served");
+    let node = r#"{"mergedAt":"$(date -u +%FT%TZ)","updatedAt":"$(date -u +%FT%TZ)"}"#;
+    let answer = format!(r#"{{"data":{{"r0":{{"pullRequests":{{"nodes":[{node}]}}}}}}}}"#);
+    fake_gh(&dir, &answer);
+    let (_board, authority) = board(&dir);
     let start = Instant::now();
-    while merged() != Reading::Measured(json!(1)) {
+    while merged(&authority) != Reading::Measured(json!(1)) {
         assert!(start.elapsed() < Duration::from_secs(8), "never measured");
         thread::sleep(Duration::from_millis(50));
     }
 }
 
 #[test]
+fn a_hanging_gh_does_not_hold_up_a_request_for_the_feed() {
+    let dir = folder("hanging");
+    fake_gh(&dir, "");
+    let asked = dir.join("asked");
+    let script = format!("#!/bin/sh\n: > '{}'\nexec sleep 8\n", asked.display());
+    fs::write(dir.join("gh"), script).expect("write");
+    let (_board, authority) = board(&dir);
+    let start = Instant::now();
+    while !asked.exists() {
+        assert!(start.elapsed() < Duration::from_secs(5), "gh was not run");
+        thread::sleep(Duration::from_millis(20));
+    }
+    // gh is running now and has 8 s still to go.
+    let start = Instant::now();
+    assert_eq!(merged(&authority), Reading::NotMeasured);
+    let took = start.elapsed();
+    assert!(took < Duration::from_secs(2), "{took:?}");
+}
+
+#[test]
 fn a_repo_is_refused_on_the_board_without_a_state_folder_or_a_good_name() {
-    let twice = [
-        "board",
-        "--arbiter-state",
-        "d",
-        "--repo",
-        "demo-org/a",
-        "--repo",
-        "demo-org/b",
-    ];
-    let cases: [(&[&str], &str); 4] = [
-        (&twice, "one --repo"),
+    let cases: [(&[&str], &str); 3] = [
         (
             &["board", "--demo", "--repo", "demo-org/demo-a"],
             "needs --arbiter-state",

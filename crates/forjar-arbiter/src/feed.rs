@@ -226,7 +226,7 @@ const DOTS: [char; 4] = ['.', '\u{3002}', '\u{ff0e}', '\u{ff61}'];
 const NOT_LOCAL: &str = "<>()[],;:\"`'";
 
 /// True when the text holds an email address or a token-shaped run.
-fn secret_text(text: &str) -> bool {
+pub(crate) fn secret_text(text: &str) -> bool {
     holds_address(text) || is_token(text)
 }
 

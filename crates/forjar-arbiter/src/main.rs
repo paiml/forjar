@@ -1,7 +1,7 @@
 //! forjar-arbiter command line:
 //! `board (--demo | --arbiter-state DIR) [--port N] [--page DIR]` and
 //! `merges --repo OWNER/NAME`.
-//! `board --arbiter-state` takes one `--repo OWNER/NAME`.
+//! `board --arbiter-state` takes `--repo OWNER/NAME`, up to 16 times.
 //! DIR of `--arbiter-state` is the folder that holds `runners.json` and `prs.json`.
 
 #[cfg(target_arch = "wasm32")]
@@ -38,14 +38,9 @@ fn run(args: &[String]) -> i32 {
     if page.is_some_and(|dir| dir.as_os_str().is_empty()) {
         return usage("--page needs a folder");
     }
-    let repo = match specs.as_slice() {
-        [] => Ok(None),
-        [spec] => forjar_arbiter::github::repo(spec).map(Some),
-        _ => Err("board takes one --repo".to_string()),
-    };
-    match (parse(rest), repo) {
+    match (parse(rest), forjar_arbiter::github::repos(&specs)) {
         (Ok((None, _)), _) if !specs.is_empty() => usage("--repo needs --arbiter-state"),
-        (Ok((state, port)), Ok(repo)) => serve(port, page, state, repo),
+        (Ok((state, port)), Ok(repos)) => serve(port, page, state, repos),
         (Err(msg), _) | (_, Err(msg)) => usage(&msg),
     }
 }
@@ -76,7 +71,7 @@ fn serve(
     port: u16,
     page: Option<&std::path::Path>,
     state: Option<PathBuf>,
-    repo: Option<forjar_arbiter::github::Repo>,
+    repos: Vec<forjar_arbiter::github::Repo>,
 ) -> i32 {
     let assets = match page.map(forjar_arbiter::assets::load).transpose() {
         Ok(assets) => assets,
@@ -92,7 +87,7 @@ fn serve(
     {
         eprintln!("forjar-arbiter: cannot read {why}");
     }
-    match forjar_arbiter::server::run(port, assets, state, repo) {
+    match forjar_arbiter::server::run(port, assets, state, repos) {
         Ok(()) => 0,
         Err(e) => {
             eprintln!("forjar-arbiter: cannot serve on 127.0.0.1:{port}: {e}");
