@@ -108,6 +108,7 @@ equations:
     domain: "an untrusted state file and the clock"
     invariants:
       - "A count is not measured unless summary.repos_unmeasured is the integer 0 and every entry holds each field it reads, with its type: nothing is skipped"
+      - "A green entry that is no draft, with merge_state UNKNOWN or empty, leaves green_unmerged not measured; red is still counted"
       - "No duration is claimed, and nothing of the file but the two counts and as_of reaches the feed"
 
 falsification_tests:
