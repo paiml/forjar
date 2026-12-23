@@ -5,6 +5,7 @@ use forjar_arbiter::conn::handle_with;
 use forjar_arbiter::serve::{route, Status};
 use forjar_arbiter::server::LIMITS;
 mod page_ask;
+mod temp_folder;
 use page_ask::{ask, body_ok, fetch, now_ok, SCRIPT, WASM};
 #[cfg(unix)]
 use std::ffi::OsString;
@@ -13,11 +14,12 @@ use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
 #[cfg(unix)]
 use std::os::unix::ffi::OsStringExt;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
+use temp_folder::Folder;
 
 const PATIENCE: Duration = Duration::from_secs(10);
 const FILES: [(&str, Status); 3] = [
@@ -163,10 +165,8 @@ fn the_page_reply_carries_the_content_security_policy() {
 }
 
 /// A fresh folder holding the two files.
-fn folder(name: &str) -> PathBuf {
-    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).expect("folder");
+fn folder(name: &str) -> Folder {
+    let dir = Folder::at(Path::new(env!("CARGO_TARGET_TMPDIR")).join(name));
     fs::write(dir.join("board.js"), SCRIPT).expect("script");
     fs::write(dir.join("board_bg.wasm"), WASM).expect("wasm");
     dir
