@@ -117,7 +117,16 @@ fn cell(text: Text, width: f32, ground: Color) -> Container {
         .child(text)
 }
 
-/// The width of `c` in em, never less than DejaVu Sans, Verdana or Arial draw an ASCII `c`.
+/// Whether `c` is drawn as it is: only characters whose width was checked in the fonts.
+fn checked(c: char) -> bool {
+    matches!(c, ' '..='~' | '\u{a0}'..='\u{ac}' | '\u{ae}'..='\u{17f}' | '–' | '—' | '…'
+        | '\u{3041}'..='\u{3096}' | '\u{309b}'..='\u{30ff}'
+        | '\u{4e00}'..='\u{9fef}' | '\u{ac00}'..='\u{d7a3}')
+}
+
+/// The width of `c` in em. Never less than what is drawn for printable ASCII in DejaVu Sans,
+/// Verdana and Arial; every other checked character is at most 1.07 em in those and Noto Sans
+/// CJK, and U+FFFD at most 1.03 em in DejaVu Sans. Normal weight; other fonts are not checked.
 fn em(c: char) -> f32 {
     match c {
         '%' | '@' => 1.1,
@@ -134,14 +143,19 @@ pub fn text_width(text: &str) -> f32 {
     text.chars().map(|c| em(c) * FONT_SIZE).sum()
 }
 
-/// `text` if it fits in `room` pixels, else its start and `…`. Never blank: an empty `Text`
+/// `text` if it fits in `room` pixels, else its start and `…`. A character that is not `checked`
+/// is drawn, and measured, as U+FFFD. Never blank: an empty `Text`
 /// fails the library's check and stops the whole page from painting.
 pub fn clip(text: &str, room: f32) -> String {
     if text.trim().is_empty() {
         return "(empty)".to_string();
     }
-    if text_width(text) <= room {
-        return text.to_string();
+    let text: String = text
+        .chars()
+        .map(|c| if checked(c) { c } else { '\u{fffd}' })
+        .collect();
+    if text_width(&text) <= room {
+        return text;
     }
     let mut left = room - text_width("…");
     let fits = |c: &char| {

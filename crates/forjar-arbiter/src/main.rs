@@ -1,25 +1,63 @@
-//! forjar-arbiter command line: `board --demo [--port N]`.
+//! forjar-arbiter command line: `board --demo [--port N] [--page DIR]`.
 
 #[cfg(target_arch = "wasm32")]
 fn main() {}
 
 #[cfg(not(target_arch = "wasm32"))]
 fn main() {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    let code = match parse(&args) {
-        Ok(port) => match forjar_arbiter::server::run(port) {
-            Ok(()) => 0,
-            Err(e) => {
-                eprintln!("forjar-arbiter: cannot serve on 127.0.0.1:{port}: {e}");
-                1
-            }
-        },
-        Err(msg) => {
-            eprintln!("forjar-arbiter: {msg}\nusage: forjar-arbiter board --demo [--port N]");
-            2
-        }
+    let args: Result<Vec<String>, _> = std::env::args_os()
+        .skip(1)
+        .map(std::ffi::OsString::into_string)
+        .collect();
+    let code = match args {
+        Ok(args) => run(&args),
+        Err(_) => usage("an argument is not UTF-8"),
     };
     std::process::exit(code);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn run(args: &[String]) -> i32 {
+    // A final `--page DIR` is taken off; anywhere else it stays and is refused.
+    let (rest, page) = match args {
+        [rest @ .., flag, dir] if flag == "--page" => (rest, Some(std::path::Path::new(dir))),
+        _ => (args, None),
+    };
+    match parse(rest) {
+        Ok(port) => serve(port, page),
+        Err(msg) => usage(&msg),
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn usage(why: &str) -> i32 {
+    eprintln!("forjar-arbiter: {why}\nusage: forjar-arbiter board --demo [--port N] [--page DIR]");
+    2
+}
+
+/// Reads the page's files, then serves. A refused file ends the run before anything is bound.
+#[cfg(not(target_arch = "wasm32"))]
+fn serve(port: u16, page: Option<&std::path::Path>) -> i32 {
+    let note = match page.map(forjar_arbiter::assets::load).transpose() {
+        Ok(files) => files.map_or_else(String::new, |f| {
+            format!(
+                " (page files read: board.js {} bytes, board_bg.wasm {} bytes; not served yet)",
+                f.script.len(),
+                f.wasm.len()
+            )
+        }),
+        Err(e) => {
+            eprintln!("forjar-arbiter: cannot read the page: {e}");
+            return 1;
+        }
+    };
+    match forjar_arbiter::server::run(port, &note) {
+        Ok(()) => 0,
+        Err(e) => {
+            eprintln!("forjar-arbiter: cannot serve on 127.0.0.1:{port}: {e}");
+            1
+        }
+    }
 }
 
 #[cfg(not(target_arch = "wasm32"))]

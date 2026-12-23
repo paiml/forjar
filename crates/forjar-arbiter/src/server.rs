@@ -38,13 +38,17 @@ pub fn bind(port: u16) -> io::Result<TcpListener> {
 
 /// Writes the feed URL line to `w`.
 pub fn announce(w: &mut dyn Write, port: u16) -> io::Result<()> {
-    writeln!(w, "http://127.0.0.1:{port}/feed.json")
+    announce_noted(w, port, "")
 }
 
-/// Binds, announces the URL, and serves until the process ends.
-pub fn run(port: u16) -> io::Result<()> {
+fn announce_noted(w: &mut dyn Write, port: u16, note: &str) -> io::Result<()> {
+    writeln!(w, "http://127.0.0.1:{port}/feed.json{note}")
+}
+
+/// Binds, announces the URL with `note` after it, and serves until the process ends.
+pub fn run(port: u16, note: &str) -> io::Result<()> {
     let listener = bind(port)?;
-    announce(&mut io::stdout(), listener.local_addr()?.port())?;
+    announce_noted(&mut io::stdout(), listener.local_addr()?.port(), note)?;
     serve_with(listener, LIMITS, unix_now, |now| demo_body(DEMO, now));
     Ok(())
 }
