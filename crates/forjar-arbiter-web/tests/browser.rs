@@ -5,9 +5,9 @@
 //! `BOARD_BIN=.. BOARD_PAGE=.. cargo test --locked --test browser -- --ignored`
 #![cfg(not(target_arch = "wasm32"))]
 
-use aprender_test_lib::driver::DriverConfig;
-use aprender_test_lib::playbook::{ActionExecutor, ChromiumExecutor};
-use aprender_test_lib::{VisualRegressionConfig, VisualRegressionTester};
+// The package aprender-test-lib names its library jugar_probar.
+use jugar_probar::playbook::ChromiumExecutor;
+use jugar_probar::{ActionExecutor, DriverConfig, VisualRegressionConfig, VisualRegressionTester};
 use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
