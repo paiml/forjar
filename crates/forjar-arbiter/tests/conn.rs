@@ -5,6 +5,8 @@ use forjar_arbiter::conn::handle;
 use forjar_arbiter::feed::DEMO;
 use std::io::{Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
+use std::os::fd::OwnedFd;
+use std::os::unix::fs::OpenOptionsExt;
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -355,4 +357,23 @@ fn a_client_that_never_reads_is_let_go_within_the_deadline() {
     let took = worker.join().expect("handle");
     assert!(took < DEADLINE * 4, "handle took {took:?}");
     drop(s);
+}
+
+#[test]
+fn a_stream_that_cannot_be_set_blocking_is_dropped_unanswered() {
+    // A handle opened with O_PATH refuses every ioctl, so the first call on it fails.
+    const O_PATH: i32 = 0o10_000_000;
+    let handle_only = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(O_PATH)
+        .open("/")
+        .expect("a path handle");
+    let stream = TcpStream::from(OwnedFd::from(handle_only));
+    assert!(stream.set_nonblocking(false).is_err(), "the premise");
+    handle(
+        stream,
+        DEADLINE,
+        || panic!("the clock was read"),
+        |_| panic!("a body was asked for"),
+    );
 }

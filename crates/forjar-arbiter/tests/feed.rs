@@ -390,3 +390,13 @@ fn token_run_bound_is_sixteen() {
     let path = "facts[0].value".into();
     assert_eq!(with_run(16), Err(FeedError::Secret { path }));
 }
+
+#[test]
+fn a_secret_inside_a_measured_array_is_refused() {
+    let list = format!(r#"{{"measured":[1,["{TOKEN}"]]}}"#);
+    let refused = parse(&doc("demo-a.load", &list, "src")).expect_err("a token in a list");
+    let path = "facts[0].value".into();
+    assert_eq!(refused, FeedError::Secret { path });
+    let plain = doc("demo-a.load", r#"{"measured":[1,"demo"]}"#, "src");
+    assert!(parse(&plain).is_ok());
+}

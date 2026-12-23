@@ -239,3 +239,18 @@ fn a_repo_is_refused_on_the_board_without_a_state_folder_or_a_good_name() {
         assert!(err.contains(said), "{args:?}: {err}");
     }
 }
+
+#[test]
+fn a_timeout_that_does_not_end_is_killed_at_the_bound() {
+    let dir = folder("stuck");
+    let pid = dir.join("pid");
+    // The program stops its own `timeout`, which then cannot end by itself.
+    let script = format!("echo $PPID > '{}'; kill -STOP $PPID", pid.display());
+    let start = Instant::now();
+    assert_eq!(run(&dir, &script, 1), None);
+    let took = start.elapsed();
+    assert!(took < Duration::from_secs(10), "{took:?}");
+    let pid = fs::read_to_string(&pid).expect("the process number");
+    let left = Path::new("/proc").join(pid.trim()).exists();
+    assert!(!left, "timeout was left behind");
+}
