@@ -5,8 +5,8 @@ use aprender_present_lib::{Color, DrawCommand, Rect};
 use forjar_arbiter::feed::{demo_feed, Fact, Feed, Reading, FEED_STALE_S, SCHEMA};
 use forjar_arbiter_web::model::{rows, Row};
 use forjar_arbiter_web::page::{
-    clip, page, CELL_HEIGHT, COLUMNS, COLUMN_GAP, GREY_GROUND, GREY_INK, HEIGHT, INK, PAD,
-    ROWS_THAT_FIT, TITLE, WIDTH,
+    clip, page, text_width, CELL_HEIGHT, COLUMNS, COLUMN_GAP, GREY_GROUND, GREY_INK, HEIGHT, INK,
+    PAD, ROWS_THAT_FIT, TITLE, WIDTH,
 };
 use serde_json::json;
 
@@ -166,7 +166,7 @@ fn a_tree_built_after_the_feed_stopped_draws_every_row_grey() {
 fn the_next_cell_ground_covers_what_a_cell_overflows() {
     let feed = feed_of(1, &"W".repeat(80), &"W".repeat(80));
     let texts = drawn(&feed, 100);
-    let shown = clip(&rows(&feed, 100)[0].name, COLUMNS[0].2);
+    let shown = clip(&rows(&feed, 100)[0].name, COLUMNS[0].1 - 2.0 * PAD);
     let at = texts
         .iter()
         .position(|t| t.text == shown)
@@ -213,12 +213,62 @@ fn an_empty_name_still_paints() {
     assert!(drawn(&feed, 100).iter().any(|t| t.text == "(empty)"));
 }
 
+/// Texts that count few characters and are still wider than the value cell.
+fn wide() -> [String; 4] {
+    [
+        "DEGRADED-STANDBY-WAITING-FOR-REPLICA-007".to_string(),
+        "0".repeat(40),
+        "W".repeat(40),
+        "界".repeat(30),
+    ]
+}
+
 #[test]
-fn long_text_is_cut_and_marked() {
-    assert_eq!(clip("abcd", 4), "abcd");
-    assert_eq!(clip("abcde", 4), "abc…");
-    assert_eq!(clip("ééééé", 4), "ééé…");
-    assert_eq!(clip("", 4), "(empty)");
+fn wide_values_are_drawn_cut_and_marked() {
+    for value in wide() {
+        let feed = feed_of(1, "demo-", &value);
+        let texts = drawn(&feed, 100);
+        let shown = &line(&texts, &rows(&feed, 100)[0])[1].text;
+        assert!(shown.ends_with('…'), "{shown}");
+        assert!(value.starts_with(shown.trim_end_matches('…')), "{shown}");
+    }
+}
+
+#[test]
+fn a_name_of_only_spaces_reads_empty() {
+    let mut feed = feed_of(1, "demo-", "v");
+    let fact = feed.facts.values().next().expect("a fact").clone();
+    feed.facts = [("   ".to_string(), fact)].into();
+    assert!(drawn(&feed, 100).iter().any(|t| t.text == "(empty)"));
+}
+
+#[test]
+fn a_cut_text_fits_with_its_mark() {
+    let room = COLUMNS[1].1 - 2.0 * PAD;
+    for text in wide() {
+        let shown = clip(&text, room);
+        assert!(shown.ends_with('…'), "{shown}");
+        assert!(text_width(&shown) <= room + 0.01, "{shown}");
+    }
+    for text in ["abcdefgh", "ééééé"] {
+        let start: String = text.chars().take(3).chain(['…']).collect();
+        assert_eq!(clip(text, text_width(&start) + 0.1), start);
+    }
+}
+
+#[test]
+fn a_text_that_just_fits_and_every_demo_row_stay_uncut() {
+    let text = "a text that fits";
+    assert_eq!(clip(text, text_width(text)), text);
+    assert!(clip(text, text_width(text) - 0.5).ends_with('…'));
+    for row in rows(&demo_feed().expect("demo feed"), 1000) {
+        let cells = [row.name.as_str(), &row.value, row.word, &row.age];
+        for (cell, column) in cells.into_iter().zip(COLUMNS) {
+            assert_eq!(clip(cell, column.1 - 2.0 * PAD), cell);
+        }
+    }
+    assert_eq!(clip("", 100.0), "(empty)");
+    assert_eq!(clip("   ", 100.0), "(empty)");
 }
 
 #[test]

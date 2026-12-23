@@ -76,6 +76,8 @@ equations:
     domain: "a feed and the page's clock"
     invariants:
       - "No value is empty, no unmeasured value is 0, and colour is never the only sign of a state"
+      - "A cut text always ends in a mark"
+      - "The page shows demo data only, until it redraws itself and a board left open turns stale; the change that adds the timer brings the test"
   no_popup:
     formula: |
       no file of the page crate names one of the browser calls listed in the test.
