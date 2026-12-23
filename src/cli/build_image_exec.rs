@@ -5,6 +5,7 @@
 //! of the base. This module decides WHAT runs and how it enters the cache key;
 //! the container work lives in the store module so it can be tested with a fake.
 
+use super::build_image_cache::{put_bytes, put_count};
 use crate::core::error::ForjarError;
 use crate::core::store::build_runtime::BuildRuntime;
 use crate::core::store::exec_capture::ExecLayer;
@@ -47,30 +48,24 @@ pub(super) fn exec_decl(res: &Resource) -> Option<ExecDecl> {
 
 /// Feed what is executed into the build-cache key. Declared package order is
 /// part of the key (it is the order they are installed). A resource with no
-/// steps and no entrypoint adds nothing, so phase-1 keys are unchanged.
+/// steps and no entrypoint adds only two zeros.
 pub(super) fn hash_exec_inputs(
     hasher: &mut blake3::Hasher,
     decl: Option<&ExecDecl>,
     entrypoint: &[String],
 ) {
+    put_count(hasher, usize::from(decl.is_some()));
     if let Some(d) = decl {
-        hasher.update(b"forjar-exec-v1\0");
-        hasher.update(d.provider.as_bytes());
-        hasher.update(b"\0");
+        put_bytes(hasher, d.provider.as_bytes());
+        put_count(hasher, d.packages.len());
         for p in &d.packages {
-            hasher.update(p.as_bytes());
-            hasher.update(b"\0");
+            put_bytes(hasher, p.as_bytes());
         }
-        hasher.update(b"\x01");
-        hasher.update(d.command.as_deref().unwrap_or("").as_bytes());
-        hasher.update(b"\0");
+        put_bytes(hasher, d.command.as_deref().unwrap_or("").as_bytes());
     }
-    if !entrypoint.is_empty() {
-        hasher.update(b"forjar-entrypoint-v1\0");
-        for e in entrypoint {
-            hasher.update(e.as_bytes());
-            hasher.update(b"\0");
-        }
+    put_count(hasher, entrypoint.len());
+    for e in entrypoint {
+        put_bytes(hasher, e.as_bytes());
     }
 }
 
