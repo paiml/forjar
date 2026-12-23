@@ -36,7 +36,7 @@ fn names_are_variables_and_only_times_are_asked_for() {
     let args = args(&repo("demo-org/demo_b.x").expect("a good name"));
     assert_eq!(args[..2], ["api", "graphql"]);
     let (query, rest): (Vec<_>, Vec<_>) = args[2..].iter().partition(|a| a.starts_with("query="));
-    let want = ["-f", "o=demo-org", "-f", "n=demo_b.x", "-f"];
+    let want = ["-f", "-f", "o=demo-org", "-f", "n=demo_b.x"];
     assert_eq!(rest, want);
     let query = query[0];
     assert!(!query.contains("demo"), "{query}");
