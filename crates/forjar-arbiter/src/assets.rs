@@ -6,13 +6,13 @@ use std::path::Path;
 
 macro_rules! loader {
     () => {
-        "import init from \"./board.js\"; init().then(w => w.main(0, 0));"
+        "import init from \"./board.js\"; init();"
     };
 }
 macro_rules! csp {
     () => {
         "default-src 'none'; \
-         script-src 'self' 'sha256-bNN870iVVdDM+FwpCjhlAccvDgvV/3nbkqvSMRinR2I=' 'wasm-unsafe-eval'; \
+         script-src 'self' 'sha256-MrIsh+FzniAmaWFXzvmJqQ0DKWxY144WFmLK4Fijq/Q=' 'wasm-unsafe-eval'; \
          connect-src 'self'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
     };
 }
