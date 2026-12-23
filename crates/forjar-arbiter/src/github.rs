@@ -76,17 +76,31 @@ pub fn args(repos: &[Repo]) -> Vec<String> {
     args
 }
 
-/// The merges of each of `n` repositories in the hour before `sent`. An answer with an error or
-/// without one of the repositories gives none; a list that is not whole gives none for its own.
+/// The merges of each of `n` repositories in the hour before `sent`; `None` for one that the
+/// answer does not give whole, or that an error names.
 #[contract("live-board-v1", equation = "github_merges")]
 pub fn counts(answer: &str, n: usize, sent: u64) -> Vec<Option<u64>> {
     let answer: Value = serde_json::from_str(answer).unwrap_or_default();
-    let repo = |i: usize| &answer["data"][format!("r{i}")];
-    if !answer["errors"].is_null() || (0..n).any(|i| !repo(i).is_object()) {
+    let Some(spoiled) = spoiled(&answer["errors"], n) else {
         return vec![None; n];
-    }
-    let count = |i: usize| merged(&repo(i)["pullRequests"]["nodes"], sent);
+    };
+    let count = |i: usize| {
+        let nodes = &answer["data"][format!("r{i}")]["pullRequests"]["nodes"];
+        merged(nodes, sent).filter(|_| !spoiled.contains(&i))
+    };
     (0..n).map(count).collect()
+}
+
+/// The repositories the errors name; `None` when one error names none of the `n`.
+fn spoiled(errors: &Value, n: usize) -> Option<Vec<usize>> {
+    if errors.is_null() {
+        return Some(Vec::new());
+    }
+    let named = |error: &Value| {
+        let alias = error["path"][0].as_str()?;
+        (0..n).find(|i| alias == format!("r{i}"))
+    };
+    errors.as_array()?.iter().map(named).collect()
 }
 
 /// The merges in the hour before `sent`, of a whole list. A full page is whole only when it

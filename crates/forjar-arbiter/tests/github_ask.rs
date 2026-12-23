@@ -30,11 +30,13 @@ fn run(dir: &Path, script: &str, secs: u64) -> Option<String> {
 }
 
 #[test]
-fn only_exit_0_is_read() {
+fn exit_0_and_1_are_read_and_any_other_end_is_no_answer() {
     let dir = folder("ends");
     let said = run(&dir, "echo demo; echo planted >&2", 5);
     assert_eq!(said, Some("demo\n".into()));
-    let ends = ["exit 1", "exit 75", "exit 124", "kill -9 $$"];
+    let one = run(&dir, "echo demo; exit 1", 5);
+    assert_eq!(one, Some("demo\n".into()));
+    let ends = ["exit 2", "exit 75", "exit 124", "exit 137", "kill -9 $$"];
     for end in ends {
         assert_eq!(run(&dir, &format!("echo demo; {end}"), 5), None, "{end}");
     }

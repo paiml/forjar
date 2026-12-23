@@ -113,9 +113,11 @@ equations:
     formula: |
       merged_count(answer, sent) = the nodes of one repository's merged pull requests with mergedAt at
       or after sent - 3600, if there are no errors, every node holds both times and fewer than 50 came
-      or one was updated before that time. gh from PATH is asked once, under timeout. The board asks for
-      up to 16 repositories in one query every 30 s: facts flow.<name>.merged_60m, max_age_s 120,
-      measured_at = when the query was sent; a count not given keeps its old value and time
+      or one was updated before that time, per repository. gh from PATH is asked once, under timeout. The board asks for
+      up to 16 repositories in one query every 30 s: facts flow.<name>.merged_60m and, renewed only when
+      every repository is, their sum flow.merged_60m; max_age_s 120, measured_at = when the query was
+      sent; a count not given keeps its old value and time. Only exit 0 and 1 are read. An error spoils
+      the repository its path starts with; one that names none of them spoils all
     domain: "an untrusted answer and the clock"
     invariants:
       - "No count is lower than the truth: what is not read whole is not measured"
@@ -254,8 +256,8 @@ falsification_tests:
     test: "crates/forjar-arbiter/tests/github.rs::{only_strict_names_are_taken,names_are_variables_and_only_times_are_asked_for}"
     if_fails: "a name rewrites the query, or private text is fetched"
   - id: FALSIFY-LIVE-BOARD-034
-    prediction: "only an exit 0 of at most 1 MiB is read"
-    test: crates/forjar-arbiter/tests/github_ask.rs::only_exit_0_is_read
+    prediction: "only an exit 0 or 1 of at most 1 MiB is read"
+    test: crates/forjar-arbiter/tests/github_ask.rs::exit_0_and_1_are_read_and_any_other_end_is_no_answer
     if_fails: "a failed query is read as good"
   - id: FALSIFY-LIVE-BOARD-035
     prediction: "at the deadline a program that obeys TERM ends with its child"
@@ -286,9 +288,9 @@ falsification_tests:
     test: crates/forjar-arbiter/tests/github.rs::at_most_16_repositories_and_each_name_once
     if_fails: "two repositories write one fact"
   - id: FALSIFY-LIVE-BOARD-042
-    prediction: "a missing repository fails the whole query"
-    test: crates/forjar-arbiter/tests/github.rs::one_missing_repository_fails_every_one
-    if_fails: "a partial answer is read as whole"
+    prediction: "an error spoils the repository it names, and one that names none spoils all"
+    test: crates/forjar-arbiter/tests/github.rs::an_error_spoils_its_own_repo_or_without_one_of_ours_all
+    if_fails: "one unknown repository hides every count, or a spoiled count is read"
 
 qa_gate:
   id: F-LIVE-BOARD-001

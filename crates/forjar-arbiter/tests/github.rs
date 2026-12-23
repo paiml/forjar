@@ -105,10 +105,6 @@ fn an_unreadable_part_is_not_counted() {
     for bad in [json!({}), node("soon", INSIDE), json!({"mergedAt": INSIDE})] {
         assert_eq!(counted(&answer(vec![bad.clone()])), None, "{bad}");
     }
-    // Any error fails the query, whatever data came with it.
-    let mut errors = answer(vec![node(INSIDE, INSIDE)]);
-    errors["errors"] = json!([{"type": "NOT_FOUND"}]);
-    assert_eq!(counted(&errors), None);
     let texts = [
         "",
         "{ half",
@@ -138,10 +134,33 @@ fn at_most_16_repositories_and_each_name_once() {
 }
 
 #[test]
-fn one_missing_repository_fails_every_one() {
-    let repo = json!({"pullRequests": {"nodes": []}});
-    let answer = json!({"data": {"r0": repo, "r1": null}});
-    assert_eq!(counts(&answer.to_string(), 2, SENT), [None, None]);
+fn an_error_spoils_its_own_repo_or_without_one_of_ours_all() {
+    let with = |errors: Value| {
+        let repo = json!({"pullRequests": {"nodes": [node(INSIDE, INSIDE)]}});
+        let mut answer = json!({"data": {"r0": repo, "r1": repo}});
+        answer["errors"] = errors;
+        counts(&answer.to_string(), 2, SENT)
+    };
+    // One unknown repository beside a good one, as the service answers it.
+    let unknown = json!({"data": {"r0": {"pullRequests": {"nodes": []}}, "r1": null},
+        "errors": [{"type": "NOT_FOUND", "path": ["r1"]}]});
+    assert_eq!(counts(&unknown.to_string(), 2, SENT), [Some(0), None]);
+    // An error inside a repository that still came back.
+    let inside = json!([{"path": ["r0", "pullRequests", "nodes", 0]}]);
+    assert_eq!(with(inside), [None, Some(1)]);
+    assert_eq!(with(json!([])), [Some(1), Some(1)]);
+    let bad = [
+        json!([{"type": "planted"}]),
+        json!([{"path": []}]),
+        json!([{"path": ["r2"]}]),
+        json!([{"path": ["rateLimit"]}]),
+        json!([{"path": [0]}]),
+        json!([{"path": ["r0"]}, {"type": "planted"}]),
+        json!("planted"),
+    ];
+    for errors in bad {
+        assert_eq!(with(errors.clone()), [None, None], "{errors}");
+    }
 }
 
 /// The value and time of each fact, by name.
@@ -161,12 +180,29 @@ fn told(held: &Held, now: u64) -> Vec<(String, Option<u64>, u64)> {
 
 #[test]
 fn a_failed_query_keeps_the_old_count_with_its_old_time() {
-    let [a, b] = ["demo-a", "demo_b.x"].map(|r| format!("flow.{r}.merged_60m"));
+    let [a, b, all] = ["demo-a.", "demo_b.x.", ""].map(|r| format!("flow.{r}merged_60m"));
     let mut held = Held::new(2);
     held.renew(&[Some(2), None], SENT);
-    let want = vec![(a.clone(), Some(2), SENT), (b.clone(), None, SENT + 5)];
+    let want = vec![
+        (a.clone(), Some(2), SENT),
+        (b.clone(), None, SENT + 5),
+        (all.clone(), None, SENT + 5),
+    ];
     assert_eq!(told(&held, SENT + 5), want);
+    // Each repository has been read once, never both at once: there is no sum yet.
     held.renew(&[None, Some(3)], SENT + 30);
-    let want = vec![(a, Some(2), SENT), (b, Some(3), SENT + 30)];
+    let want = vec![
+        (a.clone(), Some(2), SENT),
+        (b.clone(), Some(3), SENT + 30),
+        (all.clone(), None, SENT + 31),
+    ];
     assert_eq!(told(&held, SENT + 31), want);
+    held.renew(&[Some(4), Some(1)], SENT + 60);
+    held.renew(&[Some(9), None], SENT + 90);
+    let want = vec![
+        (a, Some(9), SENT + 90),
+        (b, Some(1), SENT + 60),
+        (all, Some(5), SENT + 60),
+    ];
+    assert_eq!(told(&held, SENT + 91), want);
 }
