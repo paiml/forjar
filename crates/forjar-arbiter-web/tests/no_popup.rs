@@ -1,4 +1,4 @@
-//! Spec test 15: no file of this crate may name the browser's popup, sound or permission calls.
+//! No file of this crate may name the browser's popup, sound or permission calls.
 //! The search words are built from parts, so this file passes its own search.
 //! Not caught: a call whose name is assembled at run time or from parts, as here.
 
