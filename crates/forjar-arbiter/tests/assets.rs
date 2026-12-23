@@ -418,9 +418,12 @@ fn the_command_serves_the_folder_it_is_given() {
     let out = board.0.stdout.take().expect("stdout");
     let (tx, rx) = mpsc::channel();
     thread::spawn(move || {
-        let mut line = String::new();
-        let _ = BufReader::new(out).read_line(&mut line);
-        let _ = tx.send(line);
+        let mut out = BufReader::new(out);
+        for _ in 0..2 {
+            let mut line = String::new();
+            let _ = out.read_line(&mut line);
+            let _ = tx.send(line);
+        }
     });
     let line = rx.recv_timeout(PATIENCE).expect("URL line");
     let addr: SocketAddr = line
@@ -430,6 +433,8 @@ fn the_command_serves_the_folder_it_is_given() {
         .expect("URL shape")
         .parse()
         .expect("address");
+    let page = rx.recv_timeout(PATIENCE).expect("page line");
+    assert_eq!(page, format!("http://{addr}/\n"));
     assert_eq!(fetch(addr, "GET", "/").1, HTML.as_bytes());
     assert_eq!(fetch(addr, "GET", "/board.js").1, SCRIPT);
     assert_eq!(fetch(addr, "GET", "/board_bg.wasm").1, WASM);

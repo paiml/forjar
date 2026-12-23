@@ -42,10 +42,15 @@ pub fn announce(w: &mut dyn Write, port: u16) -> io::Result<()> {
     writeln!(w, "http://127.0.0.1:{port}/feed.json")
 }
 
-/// Binds, announces the URL, and serves until the process ends.
+/// Binds, announces the feed URL and, with page files, the page URL, then serves until the
+/// process ends.
 pub fn run(port: u16, assets: Option<Assets>) -> io::Result<()> {
     let listener = bind(port)?;
-    announce(&mut io::stdout(), listener.local_addr()?.port())?;
+    let port = listener.local_addr()?.port();
+    announce(&mut io::stdout(), port)?;
+    if assets.is_some() {
+        writeln!(io::stdout(), "http://127.0.0.1:{port}/")?;
+    }
     let body = |now| demo_body(DEMO, now);
     serve_assets(listener, LIMITS, unix_now, body, assets.map(Arc::new));
     Ok(())
