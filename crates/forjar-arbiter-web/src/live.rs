@@ -6,6 +6,8 @@ use forjar_arbiter::feed::{parse, Feed, FEED_STALE_S};
 
 /// Every row is grey when the last good answer is older than this: three missed fetches.
 pub const ANSWER_STALE_S: u64 = 15;
+/// A fetch starts this long after the one before it, and never while one is open.
+pub const FETCH_EVERY_S: u64 = 5;
 
 /// Why a fetch gave no feed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -28,17 +30,33 @@ impl Failure {
     }
 }
 
+/// What an ended request brought, from its status and body; status 0 is no answer at all.
+pub fn fetched(status: u16, body: Option<String>) -> Result<String, Failure> {
+    match (status, body) {
+        (200, Some(body)) => Ok(body),
+        (200, None) => Err(Failure::NotParsed),
+        (0, _) => Err(Failure::NoAnswer),
+        (code, _) => Err(Failure::Status(code)),
+    }
+}
+
 /// What is held between two fetches.
 #[derive(Debug, Default)]
 pub struct Board {
-    /// The last good feed and when it arrived.
+    /// The last good feed and when it was asked for.
     last: Option<(Feed, u64)>,
     /// Why the latest fetch failed, if it did.
     failed: Option<Failure>,
+    /// When the latest fetch started.
+    sent: Option<u64>,
+    /// Whether that fetch is still open.
+    open: bool,
     /// The latest clock seen.
     seen: u64,
     /// Whether the clock was seen going back since the last good answer.
     set_back: bool,
+    /// The same since the open fetch was sent: its answer is dated on the old clock.
+    set_back_open: bool,
 }
 
 /// What to draw at one clock.
@@ -51,14 +69,33 @@ pub struct View {
 }
 
 impl Board {
-    /// Takes what one fetch brought at `now`: the body of a 200 answer, or why there is none.
-    pub fn answer(&mut self, now: u64, fetched: Result<&str, Failure>) {
+    /// Whether a fetch should start at `now`. A clock that went back does not hold it off.
+    /// Every tick asks, so a step back is seen while nothing is drawn.
+    pub fn due(&mut self, now: u64) -> bool {
         self.see(now);
+        let waited = |at| now.checked_sub(at).is_none_or(|s| s >= FETCH_EVERY_S);
+        !self.open && self.sent.is_none_or(waited)
+    }
+
+    /// Notes that a fetch started at `now`.
+    pub fn sent(&mut self, now: u64) {
+        self.see(now);
+        self.set_back_open = false;
+        self.sent = Some(now);
+        self.open = true;
+    }
+
+    /// Takes what one fetch brought, seen at `now`: the body of a 200 answer, or why there is
+    /// none. An answer is dated to when its fetch was sent: a frozen page may see it much later.
+    pub fn answer(&mut self, now: u64, fetched: Result<&str, Failure>) {
+        // Seen while the fetch is still open: a step back shown by its arrival counts.
+        self.see(now);
+        self.open = false;
         match fetched.and_then(|body| parse(body).map_err(|_| Failure::NotParsed)) {
             Ok(feed) => {
-                self.last = Some((feed, now));
+                self.last = Some((feed, self.sent.unwrap_or(now)));
                 self.failed = None;
-                self.set_back = false;
+                self.set_back = self.set_back_open;
             }
             Err(why) => self.failed = Some(why),
         }
@@ -66,7 +103,9 @@ impl Board {
 
     /// Notes the clock. A step back cannot be measured, so no age is trusted after one.
     fn see(&mut self, now: u64) {
-        self.set_back |= now < self.seen;
+        let back = now < self.seen;
+        self.set_back |= back;
+        self.set_back_open |= back && self.open;
         self.seen = now;
     }
 

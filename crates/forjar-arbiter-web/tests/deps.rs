@@ -9,6 +9,7 @@ const ALLOWED: &[&str] = &[
     "forjar-contracts-macros",
     "js-sys",
     "serde_json",
+    "web-sys",
 ];
 
 #[test]

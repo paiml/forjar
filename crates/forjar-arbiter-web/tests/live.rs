@@ -1,6 +1,6 @@
 //! A board left open: what it shows as the clock moves and fetches fail.
 
-use forjar_arbiter_web::live::{Board, Failure, View, ANSWER_STALE_S};
+use forjar_arbiter_web::live::{fetched, Board, Failure, View, ANSWER_STALE_S, FETCH_EVERY_S};
 
 /// When the good answer arrives.
 const T: u64 = 10_000;
@@ -114,6 +114,39 @@ fn a_clock_behind_the_answer_trusts_nothing() {
     assert_eq!(view.status.as_deref(), Some("last answer: age unknown"));
 }
 
+#[test]
+fn one_fetch_at_a_time_and_five_seconds_apart() {
+    let mut board = Board::default();
+    assert!(board.due(T));
+    board.sent(T);
+    assert!(!board.due(T + 100), "one is open");
+    board.answer(T + 1, Err(Failure::NoAnswer));
+    assert!(!board.due(T + FETCH_EVERY_S - 1));
+    assert!(board.due(T + FETCH_EVERY_S));
+    assert!(board.due(T - 1), "a clock that went back");
+}
+
+#[test]
+fn only_a_200_with_a_body_is_an_answer() {
+    let body = || Some("{}".to_string());
+    assert_eq!(fetched(200, body()), Ok("{}".to_string()));
+    assert_eq!(fetched(200, None), Err(Failure::NotParsed));
+    assert_eq!(fetched(0, body()), Err(Failure::NoAnswer));
+    assert_eq!(fetched(404, body()), Err(Failure::Status(404)));
+}
+
+#[test]
+fn an_answer_is_as_old_as_its_fetch() {
+    // The page was frozen: what was asked for at T is only seen 100 s later.
+    let mut board = Board::default();
+    board.sent(T);
+    board.answer(T + 100, Ok(&body(T)));
+    let view = board.view(T + 100);
+    assert_eq!(words(&view), GREY);
+    assert_eq!(view.status.as_deref(), Some("last answer 1m 40s ago"));
+    assert!(board.due(T + 100), "the next fetch starts in the same tick");
+}
+
 /// The view after the clock was seen going back: every row grey, no age trusted.
 fn assert_clock_lost(view: &View, status: &str) {
     assert_eq!(words(view), GREY, "{status}");
@@ -161,4 +194,59 @@ fn a_feed_made_after_the_clock_is_of_unknown_age() {
     let view = board.view(T);
     assert_eq!(words(&view), GREY);
     assert_eq!(view.status.as_deref(), Some("feed: age unknown"));
+}
+
+/// A board whose next fetch was sent at `T + 10` and is still open.
+fn asking() -> Board {
+    let mut board = answered();
+    board.sent(T + 10);
+    board
+}
+
+#[test]
+fn ticks_after_a_fetch_was_sent_are_not_a_step_back() {
+    // The answer is dated to T + 10; the ticks while it is open have seen later clocks.
+    let mut board = asking();
+    board.view(T + 11);
+    board.view(T + 13);
+    board.answer(T + 13, Ok(&body(T + 10)));
+    let view = board.view(T + 14);
+    assert_eq!(
+        (words(&view), view.status.as_deref()),
+        (FRESH.to_vec(), None)
+    );
+}
+
+#[test]
+fn an_answer_to_a_fetch_sent_before_a_step_back_is_not_trusted() {
+    // Seen by a tick while the fetch is open, or only as the answer arrives.
+    for tick in [true, false] {
+        let mut board = asking();
+        board.view(T + 12);
+        if tick {
+            board.view(T + 1);
+        }
+        let arrives = if tick { T + 13 } else { T + 11 };
+        board.answer(arrives, Ok(&body(T + 10)));
+        assert_clock_lost(&board.view(arrives + 1), LOST);
+        // The next fetch is sent on the new clock, and its answer counts.
+        board.sent(T + 18);
+        board.answer(T + 18, Ok(&body(T + 18)));
+        let view = board.view(T + 19);
+        assert_eq!(
+            (words(&view), view.status.as_deref()),
+            (FRESH.to_vec(), None),
+            "{tick}"
+        );
+    }
+}
+
+#[test]
+fn a_step_back_seen_only_by_the_fetch_timer_is_remembered() {
+    // A hidden page draws nothing: between two fetches only due() looks at the clock.
+    let mut board = asking();
+    board.answer(T + 10, Ok(&body(T + 10)));
+    assert!(!board.due(T + 14));
+    assert!(!board.due(T + 11));
+    assert_clock_lost(&board.view(T + 12), LOST);
 }

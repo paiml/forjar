@@ -72,13 +72,15 @@ equations:
 
   page_row:
     formula: |
-      one row per fact, in name order: word = fresh, stale or "not measured", as state says;
-      grey iff not fresh; an unmeasured value reads "not measured"; an unknown age reads "age unknown"
+      one row per fact, in name order: word = fresh, stale or "not measured", as state says; every
+      word but "not measured" is stale when the last good answer is over 15 s old or ahead of the
+      clock, or the clock was seen going back since it (then every age is unknown); grey iff not fresh; an unmeasured value reads "not measured"; an unknown age reads "age unknown"
     domain: "a feed and the page's clock"
     invariants:
       - "No value is empty, no unmeasured value is 0, and colour is never the only sign of a state"
       - "A cut text always ends in a mark"
-      - "The page shows demo data only, until it redraws itself and a board left open turns stale; the change that adds the timer brings the test"
+      - "A board left open turns stale: no row before the feed has answered, and none stays fresh once the last good answer is over 15 s old or the feed is older than FEED_STALE_S"
+      - "The data is the demo feed, and the title says so"
   no_popup:
     formula: |
       no file of the page crate names one of the browser calls listed in the test.
@@ -190,9 +192,13 @@ falsification_tests:
     prediction: "the policy's hash is the SHA-256 of the loader the page holds"
     test: crates/forjar-arbiter/tests/page_policy.rs::the_policy_hash_is_that_of_the_loader
     if_fails: "the browser refuses the loader, or the policy allows some other script"
+  - id: FALSIFY-LIVE-BOARD-026
+    prediction: "16 s after the last good answer no row is fresh, and before the first one no row is shown"
+    test: "crates/forjar-arbiter-web/tests/live.rs::{a_board_left_open_turns_stale,no_row_is_shown_before_the_first_good_answer}"
+    if_fails: "a board left open keeps looking fresh"
 
 qa_gate:
   id: F-LIVE-BOARD-001
   name: Live board feed v1, feed shape, age rule, reading, secret and routing refusals
   checks: [feed_shape, age_rule, not_measured_never_zero, no_secrets, read_only, demo_body, page_row, no_popup]
-  pass_criteria: "FALSIFY-LIVE-BOARD-001 to 025 pass; a renamed equation is a compile error."
+  pass_criteria: "FALSIFY-LIVE-BOARD-001 to 026 pass; a renamed equation is a compile error."
