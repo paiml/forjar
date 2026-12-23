@@ -1,6 +1,7 @@
 //! forjar-arbiter command line:
 //! `board (--demo | --arbiter-state DIR) [--port N] [--page DIR]` and
 //! `merges --repo OWNER/NAME`.
+//! DIR of `--arbiter-state` is the folder that holds `runners.json` and `prs.json`.
 
 #[cfg(target_arch = "wasm32")]
 fn main() {}
@@ -43,7 +44,7 @@ fn run(args: &[String]) -> i32 {
 
 #[cfg(not(target_arch = "wasm32"))]
 fn usage(why: &str) -> i32 {
-    eprintln!("forjar-arbiter: {why}\nusage: forjar-arbiter board (--demo | --arbiter-state DIR) [--port N] [--page DIR] | merges --repo OWNER/NAME");
+    eprintln!("forjar-arbiter: {why}\nusage: forjar-arbiter board (--demo | --arbiter-state DIR) [--port N] [--page DIR] | merges --repo OWNER/NAME\nDIR of --arbiter-state holds runners.json and prs.json");
     2
 }
 
@@ -57,6 +58,13 @@ fn serve(port: u16, page: Option<&std::path::Path>, state: Option<PathBuf>) -> i
             return 1;
         }
     };
+    // Said once: the file may come later, and until then the feed says not measured.
+    for why in state
+        .iter()
+        .flat_map(|dir| forjar_arbiter::arbiter::unreadable(dir))
+    {
+        eprintln!("forjar-arbiter: cannot read {why}");
+    }
     match forjar_arbiter::server::run(port, assets, state) {
         Ok(()) => 0,
         Err(e) => {
@@ -93,6 +101,12 @@ fn parse(args: &[String]) -> Result<Board, String> {
         ["board", "--demo", rest @ ..] => (None, rest),
         // An empty DIR would join to the bare file name, in whatever folder this is.
         ["board", "--arbiter-state", "", ..] => return Err("--arbiter-state needs a folder".into()),
+        // Most likely the folder was left out and the next option taken for it.
+        ["board", "--arbiter-state", dir, ..] if dir.starts_with("--") => {
+            return Err(format!(
+                "--arbiter-state needs a folder, not {dir}; write ./{dir} for a folder of that name"
+            ))
+        }
         ["board", "--arbiter-state", dir, rest @ ..] => (Some(PathBuf::from(dir)), rest),
         ["board", ..] => return Err("use exactly one of --demo and --arbiter-state DIR".into()),
         _ => return Err("unknown arguments".into()),
