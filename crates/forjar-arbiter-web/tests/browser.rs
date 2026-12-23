@@ -18,12 +18,20 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// The pixels of one row's ground that a screenshot shows: it is 800 wide and the canvas starts
 /// 8 in, so 792 of the 880, by 24.
 const ROW: usize = 792 * 24;
+
+/// The browser library gives every browser the same profile folder, so one test at a time.
+static ONE_BROWSER: Mutex<()> = Mutex::new(());
+
+fn alone() -> MutexGuard<'static, ()> {
+    ONE_BROWSER.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 /// The served board, stopped when dropped.
 struct Board(Child);
@@ -113,6 +121,7 @@ fn await_grey_rows(browser: &mut ChromiumExecutor, blank: &[u8], rows: usize, na
 #[test]
 #[ignore = "needs Chrome, a built board and its page; run with --ignored"]
 fn only_the_rows_that_are_not_fresh_are_drawn_grey() {
+    let _alone = alone();
     let (board, url) = serve();
     let mut browser =
         ChromiumExecutor::launch(DriverConfig::default(), env!("CARGO_TARGET_TMPDIR"))
@@ -197,6 +206,7 @@ fn launch() -> ChromiumExecutor {
 #[test]
 #[ignore = "needs Chrome, a built board and its page; run with --ignored"]
 fn the_canvas_and_the_tab_say_what_the_feed_holds() {
+    let _alone = alone();
     let (board, url) = serve();
     let port = url
         .trim_end_matches('/')
@@ -248,6 +258,7 @@ fn state_folder() -> PathBuf {
 #[test]
 #[ignore = "needs Chrome, a built board and its page; run with --ignored"]
 fn real_rows_are_said_as_the_feed_holds_them() {
+    let _alone = alone();
     let dir = state_folder();
     let dir = dir.to_str().expect("a path");
     let (_board, url) = serve_from(&["--arbiter-state", dir], "0");
