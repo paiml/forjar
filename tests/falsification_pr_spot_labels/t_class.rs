@@ -1,5 +1,6 @@
 //! Round 8: the classes behind the findings, planted RED first. Case, hosted detection, relays.
 
+use crate::t_tier2::OPTIN_PS;
 use crate::t_yaml::plant;
 use crate::*;
 
@@ -72,8 +73,9 @@ fn l1_1_opt_in_variable_names_compare_case_insensitively() {
             )),
         );
     }
-    let ci = real_mut("vars.PR_SPOT_OPTIN", "VARS.pr_spot_optin");
-    red("c1-canonical-respelled", &ci);
+    let respelled = OPTIN_PS.replace("vars.PR_SPOT_OPTIN", "VARS.pr_spot_optin");
+    let ci = job_mut("lockfile", PS, &respelled);
+    red_why("c1-canonical-respelled", &ci, "opt-in variable");
 }
 
 #[test]
