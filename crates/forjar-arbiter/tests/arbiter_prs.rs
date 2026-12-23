@@ -1,11 +1,13 @@
 //! The reader of the arbiter daemon's `prs.json`: two counts that never skip an entry they
 //! cannot read, and nothing else of the file in the feed. Every name and number is invented.
 
+mod temp_folder;
+
 use forjar_arbiter::arbiter::{body, prs_facts};
 use forjar_arbiter::feed::{parse, Reading};
 use serde_json::{json, Value};
 use std::fs;
-use std::path::PathBuf;
+use temp_folder::Folder;
 
 const NOW: u64 = 1_700_000_600;
 /// `as_of` of the good file, 600 s before [`NOW`].
@@ -131,11 +133,8 @@ fn an_unmeasured_repo_no_list_or_a_bad_envelope_measures_nothing() {
 }
 
 /// A fresh, empty state folder whose path holds the planted word.
-fn folder(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("planted-{name}-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).expect("folder");
-    dir
+fn folder(name: &str) -> Folder {
+    Folder::new(&format!("planted-{name}"))
 }
 
 /// Which of the feed's facts for `dir` are measured, checked by our own parse.
