@@ -23,10 +23,8 @@ use std::path::PathBuf;
 
 #[cfg(not(target_arch = "wasm32"))]
 fn run(args: &[String]) -> i32 {
-    if let [command, rest @ ..] = args {
-        if command == "merges" {
-            return merges(rest);
-        }
+    if let Some(("merges", rest)) = args.split_first().map(|(c, r)| (c.as_str(), r)) {
+        return merges(rest);
     }
     // A final `--page DIR` is taken off; anywhere else it stays and is refused.
     let (rest, page) = match args {
