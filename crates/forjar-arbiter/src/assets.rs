@@ -16,7 +16,7 @@ macro_rules! csp {
          connect-src 'self'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
     };
 }
-/// The page's only script of its own. It calls `main`: the module does not run it by itself.
+/// The page's only script of its own: it loads the module, whose start function draws.
 pub const LOADER: &str = loader!();
 /// What the page may load and run; the hash is that of `LOADER`.
 pub const CSP: &str = csp!();
