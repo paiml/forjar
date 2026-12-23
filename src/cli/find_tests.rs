@@ -90,21 +90,76 @@ fn entry(path: &str) -> WalkEntry {
     }
 }
 
+#[cfg(unix)]
 #[test]
-fn a_match_that_a_mount_shows_under_a_harmless_name_is_not_printed() {
-    let table = format!("{TABLE}33 1 8:2 /home/ann/.claude /srv/c rw - ext4 /dev/sda2 rw\n");
-    let names = Names::of(Path::new("/srv/c"), "33", &table).expect("the mount is in the table");
-    let entries = ["sessions", "auth.json", "other"].map(|n| entry(&format!("/srv/c/{n}")));
+fn an_entry_that_a_mount_shows_as_secret_or_a_second_time_is_not_printed() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    for folder in ["twice", "box"] {
+        std::fs::create_dir(root.join(folder)).unwrap();
+    }
+    for name in ["auth.json", "settings", "other", "twice/set", "box/set"] {
+        std::fs::write(root.join(name), b"x").unwrap();
+    }
+    // The scanned folder is also ~/.claude, `twice` shows a folder again, `box` is a token folder.
+    let at = root.display();
+    let table = format!(
+        "{TABLE}33 1 8:2 /home/ann/.claude {at} rw - ext4 /dev/sda2 rw\n\
+         34 1 8:2 /other {at}/twice rw - ext4 /dev/sda2 rw\n\
+         35 1 8:2 /home/ann/.claude/box /srv/my-tokens rw - ext4 /dev/sda2 rw\n"
+    );
+    let names = Names::of(&root, "33", &table).expect("the mount is in the table");
     let mut out = Vec::new();
-    print_matches(
-        &mut out,
-        &entries,
-        &Query::parse("s").unwrap(),
-        &names,
-        false,
-    )
-    .unwrap();
-    assert_eq!(String::from_utf8(out).unwrap(), "file    /srv/c/sessions\n");
+    scan(&mut out, &names, &Query::parse("t").unwrap(), false).unwrap();
+    let text = String::from_utf8(out).unwrap();
+    let mut rows: Vec<_> = text.lines().collect();
+    rows.sort_unstable();
+    let want = ["other", "settings"].map(|n| format!("file    {at}/{n}"));
+    assert_eq!(rows, want);
+}
+
+/// A writer that hands each write to a closure.
+struct Each<F: FnMut(&[u8]) -> std::io::Result<usize>>(F);
+
+impl<F: FnMut(&[u8]) -> std::io::Result<usize>> Write for Each<F> {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        (self.0)(bytes)
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_scan_prints_while_it_reads_and_ends_at_a_failed_write() {
+    let dir = tempfile::tempdir().unwrap();
+    // One folder still waits to be read when the entry in the other one is written.
+    for folder in ["d1", "d2"] {
+        std::fs::create_dir(dir.path().join(folder)).unwrap();
+        std::fs::write(dir.path().join(folder).join("a"), b"x").unwrap();
+    }
+    let names = Names::of(dir.path(), "1", "1 0 0:0 / / rw").unwrap();
+    let all = Query::parse("a").unwrap();
+    let mut writes = 0;
+    let mut closed = Each(|_: &[u8]| {
+        writes += 1;
+        Err(ErrorKind::BrokenPipe.into())
+    });
+    assert!(scan(&mut closed, &names, &all, false).is_ok());
+    assert_eq!(writes, 1, "nothing is written after the first failure");
+    let mut full = Each(|_: &[u8]| Err(ErrorKind::StorageFull.into()));
+    let error = scan(&mut full, &names, &all, false).unwrap_err();
+    assert!(error.to_string().contains("write stdout"), "{error}");
+    // The first row removes both folders: a scan that had read them already would print two.
+    let mut rows = 0;
+    let mut first = Each(|bytes: &[u8]| {
+        rows += bytes.iter().filter(|b| **b == b'\n').count();
+        let _ = std::fs::remove_dir_all(dir.path());
+        Ok(bytes.len())
+    });
+    assert!(scan(&mut first, &names, &all, false).is_ok());
+    assert_eq!(rows, 1);
 }
 
 #[test]

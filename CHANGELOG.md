@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- `forjar find TERM...` scans one filesystem live and prints each entry that matches every term: `kind:KIND`, `name:TEXT` or a bare word of the file name. `--root DIR` picks the folder and `--json` prints one object per line.
+- `forjar find TERM...` scans one filesystem live and prints each entry that matches every term as soon as it is found: `kind:KIND`, `name:TEXT` or a bare word of the file name. `--root DIR` picks the folder and `--json` prints one object per line.
 - `forjar observe` reads this machine once and prints one JSON line per value: load, tasks, memory, swap, uptime, boot id and CPUs.
 - `forjar permission-deny` refuses a Claude Code permission request for the Bash tool, for sessions where nobody is there to answer. It can refuse or say nothing, never approve; `--log` records each refusal with the first word of the command, never its arguments.
 
