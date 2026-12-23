@@ -1,5 +1,6 @@
-//! Falsifiers: the `lint.yml` `file-health` job shares the burst opt-in (forjar#1216).
+//! Falsifiers: the `lint.yml` `file-health` job is pinned to its two-way form (forjar#1216).
 
+use crate::t_tier2::OPTIN_BU_LINT;
 use crate::*;
 
 fn lint_text() -> String {
@@ -30,8 +31,8 @@ fn lint_red(name: &str, lint: &str, needle: &str) {
 }
 
 #[test]
-fn lint_file_health_opt_in_is_accepted() {
-    assert!(lint_text().contains("vars.BURST_OPTIN"), "opt-in not wired");
+fn lint_file_health_two_way_form_is_accepted() {
+    assert!(lint_text().contains(BU_LINT), "two-way form not wired");
     assert!(guard(&with_lint("lint-ok", &lint_text())));
 }
 
@@ -42,7 +43,7 @@ fn lint_file_health_off_canonical_value_fails() {
         "fromJSON('[\"self-hosted\",\"clean-room\",\"X64\"]') }}",
     );
     lint_red("lint-fallback", &m, "canonical");
-    let m = lint_mut("vars.BURST_OPTIN == '1'", "vars.PR_SPOT_OPTIN == '1'");
+    let m = lint_mut(BU_LINT, OPTIN_BU_LINT);
     lint_red("lint-var", &m, "canonical");
 }
 
@@ -83,7 +84,7 @@ fn lint_opt_in_in_another_job_or_file_fails() {
     );
     lint_red("lint-clippy", &m, "opt-in variable");
     let d = scratch("lint-elsewhere", &ci_text());
-    fs::write(d.join("other.yml"), lint_text()).unwrap();
+    fs::write(d.join("other.yml"), lint_mut(BU_LINT, OPTIN_BU_LINT)).unwrap();
     assert!(
         !guard(&d),
         "file-health opt-in accepted in a file the allowlist does not name"
