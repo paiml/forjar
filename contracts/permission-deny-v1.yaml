@@ -9,11 +9,12 @@ equations:
     formula: 'stdout(event) = "" if event names another hook event or another tool, else the fixed refusal'
     invariants:
       - "The answer type has two values, a refusal and nothing; an approval cannot be expressed"
-      - "An event that cannot be read (empty, broken, cut at the size limit, not UTF-8) is refused"
+      - "An event that is not read to its end, is over 4 MiB or is not JSON is refused"
   answer_before_log:
     formula: "the refusal is flushed before the log is opened; the log changes neither stdout nor the exit code"
     invariants:
-      - "A log that cannot be written is reported on stderr and never waited for"
+      - "A log that cannot be written is reported on stderr and changes nothing else"
+      - "The log holds only the first word of a command, or *** when that word holds a character outside [A-Za-z0-9_./-] or starts with a dash"
 
 falsification_tests:
   - id: FALSIFY-PERMISSION-DENY-001
@@ -28,3 +29,7 @@ falsification_tests:
     prediction: "the refusal is flushed before the log runs"
     test: src/cli/permission_deny_tests.rs::the_refusal_is_flushed_before_the_log_runs
     if_fails: "a slow log delays the refusal"
+  - id: FALSIFY-PERMISSION-DENY-004
+    prediction: "for any command text the log holds ***, or the first word, or the first word and ***"
+    test: src/cli/permission_deny_tests.rs::the_log_holds_at_most_the_first_word
+    if_fails: "a secret in an argument reaches the log"

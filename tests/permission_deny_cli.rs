@@ -52,7 +52,7 @@ fn a_bash_request_is_refused_and_logged() {
         let v: serde_json::Value = serde_json::from_str(line).unwrap();
         assert_eq!(v["session"], "blue");
         assert_eq!(v["agent"], "main");
-        assert_eq!(v["command"], "touch /srv/x");
+        assert_eq!(v["command"], "touch ***");
     }
 }
 

@@ -31,26 +31,9 @@ impl Answer {
     }
 }
 
-/// A larger event is cut here, does not parse, and is refused.
+/// The largest event that is read; a larger one is refused.
 const MAX_EVENT: u64 = 4 * 1024 * 1024;
 const MAX_LOGGED: usize = 80;
-
-/// The first match and all that follows it stay out of the log. A secret without any of these
-/// shapes cannot be told from an ordinary word.
-const SECRET: &str = concat!(
-    // A command that feeds a secret to a program: hidden from its start.
-    r"(?is)^.*(?:--password-stdin|--with-token|--passphrase-fd|\bchpasswd|\bhtpasswd)",
-    // NAME=value, "name": "value", Name: value, and "--name value".
-    r#"|(?:pass|pwd|secret|token|key|credential|auth|cookie|signature|\bsig|_pat)[\w-]*["'\\]*\s*[=:]"#,
-    r"|(?:pass(?:word|wd|phrase|code)?|-pwd|secret|token|[_-]key|credentials?|bearer)[\s\\]+\S",
-    // Logins in a URL or an option.
-    r"|://[^\s/@]+@|://[^\s@:]*:[^\s@]*@|\s(?:-u|--user|--proxy-user)[\s=]*[^\s:]+:",
-    r"|\b(?:mysql\w*|mariadb\w*|mongo\w*|redis-cli|sshpass|7z|zip|ldap\w+|login)\b.*?\s-[apw]",
-    // Well-known token prefixes, then any long opaque run.
-    r"|\bgh[a-z]_|github_pat_|glpat-|\bxox[a-z]-|\bsk-|\b[rs]k_(?:live|test)_|\bA[KS]IA|\bAIza|\beyJ",
-    r"|\bhf_|\bnpm_|\bpypi-|AGE-SECRET-KEY|-----BEGIN|hooks\.slack\.com|/webhooks?/",
-    r"|[\w+=-]{32,}",
-);
 
 pub(crate) fn cmd_permission_deny(args: &PermissionDenyArgs) -> Result<(), ForjarError> {
     answer(io::stdin().lock(), &mut io::stdout().lock(), |event| {
@@ -64,10 +47,7 @@ pub(super) fn answer(
     out: &mut impl Write,
     log: impl FnOnce(&Value),
 ) -> Result<(), ForjarError> {
-    let mut bytes = Vec::new();
-    // What a failed read leaves behind does not parse, and is refused.
-    let _ = input.take(MAX_EVENT).read_to_end(&mut bytes);
-    let event = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+    let event = read_event(input).unwrap_or(Value::Null);
     let decision = judge(&event);
     out.write_all(decision.text().as_bytes())
         .and_then(|()| out.flush())
@@ -76,6 +56,15 @@ pub(super) fn answer(
         log(&event);
     }
     Ok(())
+}
+
+/// The event, or `None` when it was not read to its end, is over the limit or is not JSON.
+fn read_event(input: impl Read) -> Option<Value> {
+    let mut bytes = Vec::new();
+    // One byte over the limit tells a larger event from one of exactly the limit.
+    let read = input.take(MAX_EVENT + 1).read_to_end(&mut bytes).ok()?;
+    let is_whole = read as u64 <= MAX_EVENT;
+    is_whole.then(|| serde_json::from_slice(&bytes).ok())?
 }
 
 /// Silence needs an event that names another hook event or another tool; the rest is refused.
@@ -104,7 +93,7 @@ pub(super) fn log_line(label: Option<&str>, event: &Value) -> String {
         "ts": now_iso8601(),
         "session": first_chars(session),
         "agent": first_chars(event["agent_id"].as_str().unwrap_or(no_agent)),
-        "command": first_chars(&cut_at_secret(command, SECRET)),
+        "command": first_chars(&without_arguments(command)),
     });
     format!("{line}\n")
 }
@@ -113,10 +102,16 @@ fn first_chars(text: &str) -> String {
     text.chars().take(MAX_LOGGED).collect()
 }
 
-/// `text` up to the first match of `pattern`. A pattern that does not compile hides all of it.
-pub(super) fn cut_at_secret(text: &str, pattern: &str) -> String {
-    let start = regex::Regex::new(pattern).map_or(Some(0), |re| re.find(text).map(|m| m.start()));
-    start.map_or_else(|| text.to_string(), |at| format!("{}***", &text[..at]))
+/// The first word of `command`, then ` ***` when anything follows it. An argument can be a secret of
+/// any shape, so none is kept. A first word that is not a plain name, such as `TOKEN=x`, is hidden too.
+fn without_arguments(command: &str) -> String {
+    let mut words = command.split_ascii_whitespace();
+    let is_plain = |c: char| c.is_ascii_alphanumeric() || "_./-".contains(c);
+    let name = words
+        .next()
+        .filter(|w| !w.starts_with('-') && w.chars().all(is_plain));
+    let rest = words.next().map_or("", |_| " ***");
+    name.map_or_else(|| "***".to_string(), |name| format!("{name}{rest}"))
 }
 
 /// Append to a regular file with mode 0600, without waiting on a pipe or following a symlink.

@@ -77,17 +77,18 @@ fn another_tool_or_event_gets_no_answer() {
     }
 }
 
-/// A reader that fails after its first bytes.
-struct Broken(bool);
+/// A reader that always fails, chained after the bytes that arrive before the failure.
+struct Broken;
 impl Read for Broken {
-    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        if std::mem::replace(&mut self.0, true) {
-            return Err(io::Error::other("gone"));
-        }
-        buf[0] = b'{';
-        Ok(1)
+    fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+        Err(io::Error::other("gone"))
     }
 }
+
+/// An event that is not ours: whole, it gets no answer.
+const OTHER: &[u8] = br#"{"tool_name":"Write"}"#;
+/// The size limit of the command, stated here again so that a changed limit is seen.
+const LIMIT: usize = 4 * 1024 * 1024;
 
 #[test]
 fn an_unreadable_event_is_refused() {
@@ -110,7 +111,31 @@ fn an_unreadable_event_is_refused() {
         assert_eq!(printed(input), Answer::Deny.text());
     }
     assert_eq!(printed(io::repeat(b' ')), Answer::Deny.text(), "endless");
-    assert_eq!(printed(Broken(false)), Answer::Deny.text(), "read error");
+}
+
+#[test]
+fn an_event_that_was_not_read_to_its_end_is_refused() {
+    assert_eq!(printed(OTHER), "", "whole");
+    assert_eq!(printed(OTHER.chain(Broken)), Answer::Deny.text());
+    assert_eq!(printed(b"{".as_slice().chain(Broken)), Answer::Deny.text());
+}
+
+#[test]
+fn an_event_over_the_size_limit_is_refused() {
+    let mut event = OTHER.to_vec();
+    event.resize(OTHER.len() + LIMIT, b' ');
+    event.extend(b"garbage");
+    assert_eq!(printed(&event[..]), Answer::Deny.text());
+    // Valid JSON, one byte too long.
+    event.truncate(LIMIT + 1);
+    assert_eq!(printed(&event[..]), Answer::Deny.text());
+}
+
+#[test]
+fn an_event_of_exactly_the_size_limit_is_read() {
+    let mut event = OTHER.to_vec();
+    event.resize(LIMIT, b' ');
+    assert_eq!(printed(&event[..]), "");
 }
 
 fn is_deny_or_nothing(input: &[u8]) -> bool {
@@ -192,7 +217,7 @@ fn the_log_line_names_the_session_and_the_agent() {
     let line = logged(None, &event);
     assert_eq!(line["session"], "s-1");
     assert_eq!(line["agent"], "main");
-    assert_eq!(line["command"], "ls /tmp");
+    assert_eq!(line["command"], "ls ***");
     let ts = line["ts"].as_str().unwrap();
     assert!(ts.len() == 20 && ts.ends_with('Z'), "{ts}");
     event["agent_id"] = json!("a13a");
@@ -212,7 +237,7 @@ fn an_unreadable_event_is_logged_as_unknown() {
 #[test]
 fn every_logged_text_is_cut_at_80_characters() {
     let long = "\u{e9}-".repeat(90);
-    let mut event = bash_event(&"/\u{e9}".repeat(90));
+    let mut event = bash_event(&"/a".repeat(90));
     event["agent_id"] = json!(long);
     let line = logged(Some(&long), &event);
     for key in ["session", "agent", "command"] {
@@ -258,12 +283,28 @@ fn secrets_never_reach_the_log() {
         "echo '-----BEGIN OPENSSH PRIVATE KEY-----\nS3cr'",
         "curl https://hooks.slack.com/services/S3cr",
         "echo S3cr0123456789abcdef0123456789abcdef",
+        "curl -su me:S3cr https://a.b",
+        "curl -sSu me:S3cr https://a.b",
+        "curl -fsSu me:S3cr https://a.b",
+        "curl -sku me:S3cr https://a.b",
+        "curl -u :S3cr https://a.b",
+        "curl -u 'John Doe:S3cr' https://a.b",
+        "curl 'https://a.b/x?access_token%3DS3cr'",
+        "curl 'https://a.b/x?next=https%3A%2F%2Fme%3AS3cr%40h'",
+        "export API_TOKEN+=S3cr",
+        "TOKEN+=S3cr run",
+        "DB_PW=S3cr run",
+        "tool \"--password\" S3cr",
+        "tool --apikey S3cr",
+        "echo S3cr | gh secret set DEPLOY_TOKEN",
+        "htpasswd /x me S3cr",
+        "echo S3cr",
     ] {
         let shown = logged_command(command);
         assert!(!shown.contains("S3cr"), "{command:?} logged as {shown:?}");
         assert!(shown.ends_with("***"), "{command:?} logged as {shown:?}");
     }
-    // The shape is only complete after character 80, so cutting first would log its start.
+    // A secret that starts before character 80 and ends after it.
     let crossing = format!(
         "echo {}/ S3cr0123456789abcdef0123456789abcdef",
         "a/".repeat(30)
@@ -277,21 +318,47 @@ fn secrets_never_reach_the_log() {
 }
 
 #[test]
-fn a_command_without_a_secret_is_logged_as_it_is() {
-    for command in [
-        "D=$(ls -d /srv/pics); rm -rf $D/*.png",
-        "git -C /srv/x log --oneline -5",
-        "mkdir -p /srv/a/b",
-        "PATH=/usr/bin ls /srv/task-list",
-        "cd /srv && pwd && ls",
+fn the_log_holds_the_name_of_the_command_and_no_argument() {
+    for (command, shown) in [
+        ("ls", "ls"),
+        (" ls \n", "ls"),
+        ("cd\n/srv/x", "cd ***"),
+        ("/usr/bin/git -C /srv/x log", "/usr/bin/git ***"),
+        ("cargo-nextest_2.0 run", "cargo-nextest_2.0 ***"),
+        ("curl -su me:S3cr https://a.b", "curl ***"),
+        ("aws configure set aws_secret_access_key S3cr", "aws ***"),
+        ("htpasswd /x me S3cr", "htpasswd ***"),
+        ("TOKEN+=S3cr run", "***"),
+        ("D=$(ls -d /srv/pics); rm -rf $D/*.png", "***"),
+        ("ls;id", "***"),
+        ("$(id)", "***"),
+        ("'S3cr' x", "***"),
+        ("-x y", "***"),
+        ("\u{e9}cho x", "***"),
+        ("ls\u{a0}S3cr", "***"),
+        ("", "***"),
+        (" \n", "***"),
     ] {
-        assert_eq!(logged_command(command), command);
+        assert_eq!(logged_command(command), shown, "{command:?}");
     }
 }
 
-#[test]
-fn a_pattern_that_does_not_compile_hides_the_whole_text() {
-    assert_eq!(cut_at_secret("ls", "("), "***");
+fn cut(text: &str) -> String {
+    text.chars().take(80).collect()
+}
+
+proptest! {
+    #[test]
+    fn the_log_holds_at_most_the_first_word(
+        command in r"(?s).{0,99}|[A-Za-z0-9_./-]{1,99}|\s?[A-Za-z0-9_./=:$-]{1,99}\s(?s).{0,99}",
+    ) {
+        let word = command.split_whitespace().next().unwrap_or_default();
+        let allowed = ["***".to_string(), cut(word), cut(&format!("{word} ***"))];
+        let shown = logged_command(&command);
+        prop_assert!(allowed.contains(&shown), "{command:?} logged as {shown:?}");
+        let is_plain = |c: char| c.is_ascii_alphanumeric() || "_./- *".contains(c);
+        prop_assert!(shown.chars().all(is_plain) && !shown.starts_with('-'), "{shown:?}");
+    }
 }
 
 #[cfg(unix)]

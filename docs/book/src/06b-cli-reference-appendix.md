@@ -727,15 +727,19 @@ Refuses a Claude Code `PermissionRequest` event for the `Bash` tool, for
 sessions where nobody is there to answer. It reads the event on stdin and prints
 a fixed refusal that asks for one plain command with full paths. It has no way
 to approve a request. An event for another tool or another hook event gets no
-output; an event that cannot be read is refused. The exit code is 0, or 1 when
-stdout cannot be written.
+output; an event that cannot be read, or is larger than 4 MiB, is refused. The
+exit code is 0, or 1 when stdout cannot be written.
 
 `--log` appends one JSON line per refusal, with the fields `ts`, `session`,
-`agent` and `command`, to a file with mode 0600. `command` holds the first 80
-characters, cut earlier at the first text that looks like a secret; a secret
-with no telling shape, such as `echo hunter2`, is not recognised. `session` is
-`--label`, or else the session id. The log is written after the refusal, and a
-log that cannot be written is only reported on stderr.
+`agent` and `command`, to a file with mode 0600. An argument can hold a secret,
+so `command` is only the first word of the command, followed by ` ***` when
+there is more: `curl -u me:pw https://a.b` is logged as `curl ***`. A first word
+is logged only if it is made of ASCII letters, digits, `_`, `.`, `/` and `-` and
+does not start with a dash; any other, such as `TOKEN=abc`, is logged as `***`.
+`session` is `--label`, or else the session id, and every field is cut at 80
+characters. The full command is in the session's own transcript: find it there by
+time, session and agent. The log is written after the refusal, and a log that
+cannot be written is only reported on stderr.
 
 If the binary is missing, crashes or hangs, this entry does not answer and the
 question stays open. A second entry that prints the same refusal without forjar
@@ -743,7 +747,7 @@ covers that:
 
 ```json
 {"hooks": {"PermissionRequest": [{"matcher": "Bash", "hooks": [
-  {"type": "command", "timeout": 5, "command": "/usr/local/bin/forjar permission-deny --log /var/log/refusals.jsonl"},
+  {"type": "command", "timeout": 5, "command": "/usr/local/bin/forjar permission-deny --log ~/refusals.jsonl"},
   {"type": "command", "timeout": 5, "command": "echo '{\"hookSpecificOutput\":{\"hookEventName\":\"PermissionRequest\",\"decision\":{\"behavior\":\"deny\",\"message\":\"refused, nobody is here to answer; write one plain command with full paths\"}}}'"}
 ]}]}}
 ```
