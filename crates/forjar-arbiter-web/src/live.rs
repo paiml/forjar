@@ -70,7 +70,9 @@ pub struct View {
 
 impl Board {
     /// Whether a fetch should start at `now`. A clock that went back does not hold it off.
-    pub fn due(&self, now: u64) -> bool {
+    /// Every tick asks, so a step back is seen while nothing is drawn.
+    pub fn due(&mut self, now: u64) -> bool {
+        self.see(now);
         let waited = |at| now.checked_sub(at).is_none_or(|s| s >= FETCH_EVERY_S);
         !self.open && self.sent.is_none_or(waited)
     }
