@@ -55,6 +55,8 @@ pub struct Board {
     seen: u64,
     /// Whether the clock was seen going back since the last good answer.
     set_back: bool,
+    /// The same since the open fetch was sent: its answer is dated on the old clock.
+    set_back_open: bool,
 }
 
 /// What to draw at one clock.
@@ -75,6 +77,8 @@ impl Board {
 
     /// Notes that a fetch started at `now`.
     pub fn sent(&mut self, now: u64) {
+        self.see(now);
+        self.set_back_open = false;
         self.sent = Some(now);
         self.open = true;
     }
@@ -82,13 +86,14 @@ impl Board {
     /// Takes what one fetch brought, seen at `now`: the body of a 200 answer, or why there is
     /// none. An answer is dated to when its fetch was sent: a frozen page may see it much later.
     pub fn answer(&mut self, now: u64, fetched: Result<&str, Failure>) {
-        self.open = false;
+        // Seen while the fetch is still open: a step back shown by its arrival counts.
         self.see(now);
+        self.open = false;
         match fetched.and_then(|body| parse(body).map_err(|_| Failure::NotParsed)) {
             Ok(feed) => {
                 self.last = Some((feed, self.sent.unwrap_or(now)));
                 self.failed = None;
-                self.set_back = false;
+                self.set_back = self.set_back_open;
             }
             Err(why) => self.failed = Some(why),
         }
@@ -96,7 +101,9 @@ impl Board {
 
     /// Notes the clock. A step back cannot be measured, so no age is trusted after one.
     fn see(&mut self, now: u64) {
-        self.set_back |= now < self.seen;
+        let back = now < self.seen;
+        self.set_back |= back;
+        self.set_back_open |= back && self.open;
         self.seen = now;
     }
 
