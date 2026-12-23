@@ -327,3 +327,13 @@ fn an_argument_that_is_not_utf8_gives_the_usage_line() {
     assert_eq!(out.status.code(), Some(2), "{err}");
     assert!(err.contains("usage: forjar-arbiter board"), "{err}");
 }
+
+#[test]
+fn a_file_that_opens_and_then_cannot_be_read_is_refused_by_name() {
+    let dir = Folder::at(Path::new(env!("CARGO_TARGET_TMPDIR")).join("demo-unreadable"));
+    // A regular file whose first read fails, for every user.
+    std::os::unix::fs::symlink("/proc/self/mem", dir.join("board.js")).expect("link");
+    let refused = load(&dir).expect_err("it cannot be read");
+    assert_eq!(refused.kind(), io::ErrorKind::InvalidData, "{refused}");
+    assert!(refused.to_string().contains("board.js"), "{refused}");
+}
