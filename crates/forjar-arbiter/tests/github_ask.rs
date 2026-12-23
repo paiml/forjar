@@ -1,12 +1,15 @@
 //! The child process of the merges command: which end is read, the deadline, a pipe kept open,
 //! and the command with an invented `gh`. Every name is invented.
 
+use forjar_arbiter::feed::{parse, Reading};
 use forjar_arbiter::github::{ask, MAX_ANSWER};
+use serde_json::json;
 use std::fs;
-use std::io::Write;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::TcpStream;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Child, Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -128,6 +131,88 @@ fn wrong_usage_ends_with_2() {
         (&["merges", "--demo"], "exactly one --repo"),
         (&twice, "exactly one --repo"),
         (&["merges", "--repo", "demo-a"], "bad repository"),
+    ];
+    for (args, said) in cases {
+        let (code, out, err) = command(Path::new("/nonexistent"), args);
+        assert_eq!((code, out.as_str()), (Some(2), ""), "{args:?}: {err}");
+        assert!(err.contains(said), "{args:?}: {err}");
+    }
+}
+
+/// A child process of this test, stopped when dropped.
+struct Board(Child);
+
+impl Drop for Board {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+#[test]
+fn the_board_shows_what_gh_on_its_path_answers() {
+    let dir = folder("served");
+    let node = r#"{"mergedAt":"$(date -u +%FT%TZ)","updatedAt":"$(date -u +%FT%TZ)"}"#;
+    let answer = format!(r#"{{"data":{{"repository":{{"pullRequests":{{"nodes":[{node}]}}}}}}}}"#);
+    fake_gh(&dir, &answer);
+    let path = format!("{}:{}", dir.display(), std::env::var("PATH").expect("PATH"));
+    let child = Command::new(env!("CARGO_BIN_EXE_forjar-arbiter"))
+        .args(["board", "--repo", "demo-org/demo-a", "--arbiter-state"])
+        .arg(&dir)
+        .args(["--port", "0"])
+        .env("PATH", path)
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("spawn");
+    let mut board = Board(child);
+    let out = board.0.stdout.take().expect("stdout");
+    let mut line = String::new();
+    BufReader::new(out).read_line(&mut line).expect("URL line");
+    let authority = line.trim_end().strip_prefix("http://");
+    let authority = authority.and_then(|u| u.strip_suffix("/feed.json"));
+    let authority = authority.expect("URL shape").to_string();
+    let merged = || {
+        let mut stream = TcpStream::connect(&authority).expect("connect");
+        let request = format!("GET /feed.json HTTP/1.1\r\nHost: {authority}\r\n\r\n");
+        stream.write_all(request.as_bytes()).expect("send");
+        let mut reply = String::new();
+        stream.read_to_string(&mut reply).expect("reply");
+        let (_, body) = reply.split_once("\r\n\r\n").expect("head ends");
+        let feed = parse(body).expect("our own parse");
+        feed.facts["flow.demo-a.merged_60m"].value.clone()
+    };
+    let start = Instant::now();
+    while merged() != Reading::Measured(json!(1)) {
+        assert!(start.elapsed() < Duration::from_secs(8), "never measured");
+        thread::sleep(Duration::from_millis(50));
+    }
+}
+
+#[test]
+fn a_repo_is_refused_on_the_board_without_a_state_folder_or_a_good_name() {
+    let twice = [
+        "board",
+        "--arbiter-state",
+        "d",
+        "--repo",
+        "demo-org/a",
+        "--repo",
+        "demo-org/b",
+    ];
+    let cases: [(&[&str], &str); 4] = [
+        (&twice, "one --repo"),
+        (
+            &["board", "--demo", "--repo", "demo-org/demo-a"],
+            "needs --arbiter-state",
+        ),
+        (
+            &["board", "--arbiter-state", "d", "--repo", "demo-a"],
+            "bad repository",
+        ),
+        (
+            &["board", "--arbiter-state", "d", "--repo"],
+            "unknown arguments",
+        ),
     ];
     for (args, said) in cases {
         let (code, out, err) = command(Path::new("/nonexistent"), args);

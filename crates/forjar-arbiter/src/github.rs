@@ -8,7 +8,9 @@ use serde_json::Value;
 use std::path::Path;
 
 mod ask;
+mod watch;
 pub use ask::{ask, MAX_ANSWER};
+pub use watch::{Held, Watch};
 
 const PAGE: usize = 50;
 const DEADLINE_S: u64 = 10;

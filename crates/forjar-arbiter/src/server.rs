@@ -5,6 +5,7 @@ use crate::arbiter;
 use crate::assets::Assets;
 use crate::conn::{handle_with, response, TEXT};
 use crate::feed::DEMO;
+use crate::github::{Repo, Watch};
 use crate::serve::demo_body;
 use std::io::{self, Write};
 use std::net::{Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream};
@@ -46,15 +47,25 @@ pub fn announce(w: &mut dyn Write, port: u16) -> io::Result<()> {
 
 /// Binds, announces the feed URL and, with page files, the page URL, then serves until the
 /// process ends. The feed is read from the state folder `state`, or is the demo without one.
-pub fn run(port: u16, assets: Option<Assets>, state: Option<PathBuf>) -> io::Result<()> {
+/// With a state folder, the merges of `repo` are asked of GitHub.
+pub fn run(
+    port: u16,
+    assets: Option<Assets>,
+    state: Option<PathBuf>,
+    repo: Option<Repo>,
+) -> io::Result<()> {
     let listener = bind(port)?;
     let port = listener.local_addr()?.port();
     announce(&mut io::stdout(), port)?;
     if assets.is_some() {
         writeln!(io::stdout(), "http://127.0.0.1:{port}/")?;
     }
+    let watch = repo.map(|repo| Watch::start(repo, unix_now));
     let body = move |now| match &state {
-        Some(dir) => arbiter::body(dir, now),
+        Some(dir) => {
+            let more = watch.as_ref().map(|w| w.facts(now)).unwrap_or_default();
+            arbiter::body_with(dir, now, more)
+        }
         None => demo_body(DEMO, now),
     };
     serve_assets(listener, LIMITS, unix_now, body, assets.map(Arc::new));

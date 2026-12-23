@@ -1,7 +1,8 @@
 //! The merges of the last hour: the names taken, the query, and a count that is never too low.
 //! Every name is invented.
 
-use forjar_arbiter::github::{args, merged_count, repo};
+use forjar_arbiter::feed::Reading;
+use forjar_arbiter::github::{args, merged_count, repo, Held};
 use serde_json::{json, Value};
 
 /// When the query is sent: 2023-11-14T22:13:20Z.
@@ -105,4 +106,33 @@ fn an_unreadable_part_is_not_counted() {
     for text in texts {
         assert_eq!(merged_count(text, SENT), None, "{text}");
     }
+}
+
+/// The value and time of the fact held at `now`.
+fn told(held: &Held, now: u64) -> (Option<u64>, u64) {
+    let repo = repo("demo-org/demo_b.x").expect("a good name");
+    let facts = held.facts(&repo, now);
+    assert_eq!(
+        facts.keys().collect::<Vec<_>>(),
+        ["flow.demo_b.x.merged_60m"]
+    );
+    let fact = facts.into_values().next().expect("one");
+    assert_eq!((fact.source.as_str(), fact.max_age_s), ("github", 120));
+    let value = match fact.value {
+        Reading::Measured(v) => v.as_u64(),
+        Reading::NotMeasured => None,
+    };
+    (value, fact.measured_at)
+}
+
+#[test]
+fn a_failed_query_keeps_the_old_count_with_its_old_time() {
+    let mut held = Held::default();
+    held.renew(None, SENT);
+    assert_eq!(told(&held, SENT + 5), (None, SENT + 5));
+    held.renew(Some(2), SENT + 30);
+    held.renew(None, SENT + 60);
+    assert_eq!(told(&held, SENT + 61), (Some(2), SENT + 30));
+    held.renew(Some(0), SENT + 90);
+    assert_eq!(told(&held, SENT + 91), (Some(0), SENT + 90));
 }
