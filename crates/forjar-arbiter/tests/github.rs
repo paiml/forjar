@@ -55,7 +55,10 @@ fn names_are_variables_and_only_times_are_asked_for() {
         "{query}"
     );
     assert!(
-        query.contains("first: 50) { nodes { mergedAt updatedAt } }"),
+        query.contains(
+            "states: MERGED, orderBy: {field: UPDATED_AT, direction: DESC}, first: 50) \
+             { nodes { mergedAt updatedAt } }"
+        ),
         "{query}"
     );
     for word in ["title", "author", "body", "headRef", "Branch"] {
