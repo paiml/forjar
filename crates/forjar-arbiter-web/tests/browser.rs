@@ -1,18 +1,25 @@
 //! The drawn page in a real browser: a row that is not fresh gets a grey ground, a fresh
 //! row a white one. Screenshots are compared with a blank page by the test library. This
 //! proves how many rows are grey, not which ones: that is the page model tests' part. Run by
-//! hand, with the built program and the built page:
+//! hand, with the built program and the built page (the canvas's text and the tab's title are
+//! compared with a feed the test fetches itself, not with the pixels):
 //! `BOARD_BIN=.. BOARD_PAGE=.. cargo test --locked --test browser -- --ignored`
 #![cfg(not(target_arch = "wasm32"))]
 
 // The package aprender-test-lib names its library jugar_probar.
+use forjar_arbiter::feed::{parse, Feed};
+use forjar_arbiter_web::live::View;
+use forjar_arbiter_web::model::{rows, Row, NOT_MEASURED, NO_AGE, UNKNOWN_AGE};
+use forjar_arbiter_web::page::{mirror, DEMO_TITLE, TITLE};
 use jugar_probar::playbook::ChromiumExecutor;
 use jugar_probar::{ActionExecutor, DriverConfig, VisualRegressionConfig, VisualRegressionTester};
-use std::io::{BufRead, BufReader};
+use std::fs;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::TcpStream;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// The pixels of one row's ground that a screenshot shows: it is 800 wide and the canvas starts
 /// 8 in, so 792 of the 880, by 24.
@@ -32,10 +39,17 @@ fn required(name: &str) -> String {
     std::env::var(name).unwrap_or_else(|_| panic!("set {name}"))
 }
 
-/// Starts the program on a port of its choice and returns the page's address.
+/// Starts the demo on a port of its choice and returns the page's address.
 fn serve() -> (Board, String) {
+    serve_from(&["--demo"], "0")
+}
+
+/// Starts the program on `port` with the given source and returns the page's address.
+fn serve_from(source: &[&str], port: &str) -> (Board, String) {
     let child = Command::new(required("BOARD_BIN"))
-        .args(["board", "--demo", "--port", "0", "--page"])
+        .arg("board")
+        .args(source)
+        .args(["--port", port, "--page"])
         .arg(required("BOARD_PAGE"))
         .stdout(Stdio::piped())
         .spawn()
@@ -111,4 +125,138 @@ fn only_the_rows_that_are_not_fresh_are_drawn_grey() {
     // With the server gone, every row turns grey.
     drop(board);
     await_grey_rows(&mut browser, &blank, 6, "stale");
+}
+
+/// The feed as the test itself reads it from the board at `url`.
+fn feed_at(url: &str) -> Feed {
+    let host = url.trim_start_matches("http://").trim_end_matches('/');
+    let mut stream = TcpStream::connect(host).expect("the board answers");
+    let ask = format!("GET /feed.json HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n");
+    stream.write_all(ask.as_bytes()).expect("a request");
+    let mut answer = String::new();
+    stream.read_to_string(&mut answer).expect("an answer");
+    let (_, body) = answer.split_once("\r\n\r\n").expect("a body");
+    parse(body).expect("a feed")
+}
+
+fn now() -> u64 {
+    let since = SystemTime::now().duration_since(UNIX_EPOCH);
+    since.expect("a clock after 1970").as_secs()
+}
+
+/// An age as its form only: the second it is read at is not compared.
+fn form(age: &str) -> &str {
+    let timed = age.starts_with(|c: char| c.is_ascii_digit())
+        && age
+            .chars()
+            .all(|c| c.is_ascii_digit() || "smhd ".contains(c));
+    if timed {
+        "a time"
+    } else {
+        assert!([NO_AGE, UNKNOWN_AGE, "Age"].contains(&age), "age {age}");
+        age
+    }
+}
+
+/// The lines under the title, each with its age as a form.
+fn body(text: &str) -> Vec<String> {
+    let line = |line: &str| {
+        let (cells, age) = line.rsplit_once('\t').expect("four cells");
+        format!("{cells}\t{}", form(age))
+    };
+    text.lines().skip(1).map(line).collect()
+}
+
+/// Waits until the canvas holds the lines of `rows` and the tab's title, which is the first
+/// line, begins with `title` and, without an `after`, ends there.
+fn await_text(browser: &mut ChromiumExecutor, rows: Vec<Row>, title: &str, after: &str) {
+    let want = body(&mirror(&View { status: None, rows }));
+    let until = Instant::now() + Duration::from_secs(30);
+    loop {
+        let text = browser.get_text("#board").unwrap_or_default();
+        let tab = browser.get_text("title").unwrap_or_default();
+        let titled = if after.is_empty() {
+            tab == title
+        } else {
+            tab.starts_with(&format!("{title} - {after}"))
+        };
+        if titled && text.lines().next() == Some(tab.as_str()) && body(&text) == want {
+            println!("title: {tab}\n{text}");
+            return;
+        }
+        assert!(Instant::now() < until, "title {tab:?}, text {text:?}");
+        thread::sleep(Duration::from_millis(500));
+    }
+}
+
+fn launch() -> ChromiumExecutor {
+    ChromiumExecutor::launch(DriverConfig::default(), env!("CARGO_TARGET_TMPDIR"))
+        .expect("a browser")
+}
+
+#[test]
+#[ignore = "needs Chrome, a built board and its page; run with --ignored"]
+fn the_canvas_and_the_tab_say_what_the_feed_holds() {
+    let (board, url) = serve();
+    let port = url
+        .trim_end_matches('/')
+        .rsplit(':')
+        .next()
+        .expect("a port");
+    let mut browser = launch();
+    browser.navigate(&url).expect("the page loads");
+    let up = rows(&feed_at(&url), now());
+    await_text(&mut browser, up.clone(), DEMO_TITLE, "");
+    drop(board);
+    let mut gone = up;
+    for row in &mut gone {
+        if row.word != NOT_MEASURED {
+            row.word = "stale";
+        }
+    }
+    await_text(&mut browser, gone, DEMO_TITLE, "no answer, last answer ");
+    // The same page, not reloaded, recovers when the board is back.
+    let (_board, again) = serve_from(&["--demo"], port);
+    assert_eq!(again, url);
+    let back = rows(&feed_at(&url), now());
+    await_text(&mut browser, back, DEMO_TITLE, "");
+}
+
+/// A state folder with invented counts: the runners are of now and one of their counts is
+/// missing, the pull requests are of 2023.
+fn state_folder() -> PathBuf {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("demo-state");
+    fs::create_dir_all(&dir).expect("a folder");
+    let date = Command::new("date")
+        .args(["-u", "+%Y-%m-%dT%H:%M:%SZ"])
+        .output()
+        .expect("date");
+    let as_of = String::from_utf8(date.stdout).expect("text");
+    let runners = format!(
+        r#"{{"schema":"arbiter/latest-v1","as_of":"{}","entity":{{"schema":"arbiter/runners-v1",
+        "runners_busy":3,"runners_declared":7,"unassigned_queued_jobs":2,"pools":{{}}}}}}"#,
+        as_of.trim_end()
+    );
+    let prs = r#"{"schema":"arbiter/latest-v1","as_of":"2023-11-14T22:13:20Z",
+        "entity":{"schema":"arbiter/prs-v1","repos":[{"repo":"demo-repo"}],
+        "summary":{"repos_unmeasured":0},"prs":[]}}"#;
+    fs::write(dir.join("runners.json"), runners).expect("write");
+    fs::write(dir.join("prs.json"), prs).expect("write");
+    dir
+}
+
+#[test]
+#[ignore = "needs Chrome, a built board and its page; run with --ignored"]
+fn real_rows_are_said_as_the_feed_holds_them() {
+    let dir = state_folder();
+    let dir = dir.to_str().expect("a path");
+    let (_board, url) = serve_from(&["--arbiter-state", dir], "0");
+    let want = rows(&feed_at(&url), now());
+    let words: Vec<&str> = want.iter().map(|r| r.word).collect();
+    for word in ["fresh", "stale", NOT_MEASURED] {
+        assert!(words.contains(&word), "{words:?}");
+    }
+    let mut browser = launch();
+    browser.navigate(&url).expect("the page loads");
+    await_text(&mut browser, want, TITLE, "");
 }

@@ -21,7 +21,7 @@ serde_json = "1.0"
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 js-sys = "0.3"
-web-sys = { version = "0.3", features = ["Document", "Window", "XmlHttpRequest"] }
+web-sys = { version = "0.3", features = ["Document", "Element", "Window", "XmlHttpRequest"] }
 
 # The browser test of the drawn page. It is ignored unless asked for: see tests/browser.rs.
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
