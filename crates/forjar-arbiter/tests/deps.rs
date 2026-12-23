@@ -33,7 +33,12 @@ fn metadata(dir: &Path) -> Value {
 
 /// What the browser page crate may use on top of [`ALLOWED`]. No other crate may.
 const PAGE_CRATE: &str = "forjar-arbiter-web";
-const PAGE_ALSO: &[&str] = &["aprender-present-lib", "forjar-arbiter", "js-sys"];
+const PAGE_ALSO: &[&str] = &[
+    "aprender-present-lib",
+    "forjar-arbiter",
+    "js-sys",
+    "web-sys",
+];
 
 /// Every package's manifest path with each unlisted direct dependency's real name.
 fn unlisted(meta: &Value) -> Vec<(PathBuf, String)> {
