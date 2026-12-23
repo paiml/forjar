@@ -142,6 +142,11 @@ pub(crate) fn unix_time(text: &str) -> Option<u64> {
 
 /// The feed served at `now` for the state folder `dir`, which is read on each call.
 pub fn body(dir: &Path, now: u64) -> Option<String> {
+    body_with(dir, now, BTreeMap::new())
+}
+
+/// [`body`] with the facts `more` of another source.
+pub fn body_with(dir: &Path, now: u64, more: BTreeMap<String, Fact>) -> Option<String> {
     let text = |name: &str| {
         read_file(&dir.join(name), MAX_STATE)
             .ok()
@@ -150,6 +155,7 @@ pub fn body(dir: &Path, now: u64) -> Option<String> {
     };
     let mut all = facts(&text("runners.json"), now);
     all.extend(prs_facts(&text("prs.json"), now));
+    all.extend(more);
     let feed = Feed {
         schema: SCHEMA.to_string(),
         generated_at: now,

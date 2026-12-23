@@ -113,10 +113,13 @@ equations:
     formula: |
       merged_count(answer, sent) = the nodes of one repository's merged pull requests with mergedAt at
       or after sent - 3600, if there are no errors, every node holds both times and fewer than 50 came
-      or one was updated before that time. gh from PATH is asked once, under timeout
+      or one was updated before that time. gh from PATH is asked once, under timeout. The board asks for
+      one repository every 30 s: the fact flow.<name>.merged_60m, max_age_s 120, measured_at = when the
+      query was sent; a failed query keeps the old count and time
     domain: "an untrusted answer and the clock"
     invariants:
       - "No count is lower than the truth: what is not read whole is not measured"
+      - "A request never waits for GitHub, and two queries never run at once"
       - "At the deadline TERM goes to the whole group, so a program that obeys TERM ends with its children; for one that ignores TERM only the answer is bounded (with GNU timeout its children end too)"
 
 falsification_tests:
@@ -266,9 +269,21 @@ falsification_tests:
     prediction: "merges prints one line, ends 0 when measured, 1 when not and 2 on wrong usage"
     test: "crates/forjar-arbiter/tests/github_ask.rs::{the_command_prints_the_count_of_its_repository,wrong_usage_ends_with_2}"
     if_fails: "a script reads a count that was not measured"
+  - id: FALSIFY-LIVE-BOARD-038
+    prediction: "a failed query keeps the old count with its old time"
+    test: crates/forjar-arbiter/tests/github.rs::a_failed_query_keeps_the_old_count_with_its_old_time
+    if_fails: "a count is lost, or an old one is dated as new"
+  - id: FALSIFY-LIVE-BOARD-039
+    prediction: "the board serves what gh from its PATH answers"
+    test: crates/forjar-arbiter/tests/github_ask.rs::the_board_shows_what_gh_on_its_path_answers
+    if_fails: "the board never shows a merge"
+  - id: FALSIFY-LIVE-BOARD-040
+    prediction: "the board takes one repository, only beside a state folder"
+    test: crates/forjar-arbiter/tests/github_ask.rs::a_repo_is_refused_on_the_board_without_a_state_folder_or_a_good_name
+    if_fails: "a second repository is silently dropped"
 
 qa_gate:
   id: F-LIVE-BOARD-001
   name: Live board feed v1, feed shape, age rule, reading, secret and routing refusals
   checks: [feed_shape, age_rule, not_measured_never_zero, no_secrets, read_only, demo_body, page_row, no_popup, arbiter_runners, arbiter_prs, github_merges]
-  pass_criteria: "FALSIFY-LIVE-BOARD-001 to 037 pass; a renamed equation is a compile error."
+  pass_criteria: "FALSIFY-LIVE-BOARD-001 to 040 pass; a renamed equation is a compile error."

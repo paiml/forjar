@@ -1,6 +1,7 @@
 //! forjar-arbiter command line:
 //! `board (--demo | --arbiter-state DIR) [--port N] [--page DIR]` and
 //! `merges --repo OWNER/NAME`.
+//! `board --arbiter-state` takes one `--repo OWNER/NAME`.
 
 #[cfg(target_arch = "wasm32")]
 fn main() {}
@@ -26,19 +27,40 @@ fn run(args: &[String]) -> i32 {
     if let Some(("merges", rest)) = args.split_first().map(|(c, r)| (c.as_str(), r)) {
         return merges(rest);
     }
+    let (args, specs) = take_repos(args);
     // A final `--page DIR` is taken off; anywhere else it stays and is refused.
-    let (rest, page) = match args {
+    let (rest, page) = match args.as_slice() {
         [rest @ .., flag, dir] if flag == "--page" => (rest, Some(std::path::Path::new(dir))),
-        _ => (args, None),
+        _ => (args.as_slice(), None),
     };
     // An empty DIR would join to the bare names, in whatever folder this is.
     if page.is_some_and(|dir| dir.as_os_str().is_empty()) {
         return usage("--page needs a folder");
     }
-    match parse(rest) {
-        Ok((state, port)) => serve(port, page, state),
-        Err(msg) => usage(&msg),
+    let repo = match specs.as_slice() {
+        [] => Ok(None),
+        [spec] => forjar_arbiter::github::repo(spec).map(Some),
+        _ => Err("board takes one --repo".to_string()),
+    };
+    match (parse(rest), repo) {
+        (Ok((None, _)), _) if !specs.is_empty() => usage("--repo needs --arbiter-state"),
+        (Ok((state, port)), Ok(repo)) => serve(port, page, state, repo),
+        (Err(msg), _) | (_, Err(msg)) => usage(&msg),
     }
+}
+
+/// Every `--repo NAME` pair taken off; a `--repo` with nothing after it stays and is refused.
+#[cfg(not(target_arch = "wasm32"))]
+fn take_repos(args: &[String]) -> (Vec<String>, Vec<String>) {
+    let (mut rest, mut specs) = (Vec::new(), Vec::new());
+    let mut args = args.iter().peekable();
+    while let Some(arg) = args.next() {
+        match args.next_if(|_| arg == "--repo") {
+            Some(spec) => specs.push(spec.clone()),
+            None => rest.push(arg.clone()),
+        }
+    }
+    (rest, specs)
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -49,7 +71,12 @@ fn usage(why: &str) -> i32 {
 
 /// Reads the page's files, then serves. A refused file ends the run before anything is bound.
 #[cfg(not(target_arch = "wasm32"))]
-fn serve(port: u16, page: Option<&std::path::Path>, state: Option<PathBuf>) -> i32 {
+fn serve(
+    port: u16,
+    page: Option<&std::path::Path>,
+    state: Option<PathBuf>,
+    repo: Option<forjar_arbiter::github::Repo>,
+) -> i32 {
     let assets = match page.map(forjar_arbiter::assets::load).transpose() {
         Ok(assets) => assets,
         Err(e) => {
@@ -57,7 +84,7 @@ fn serve(port: u16, page: Option<&std::path::Path>, state: Option<PathBuf>) -> i
             return 1;
         }
     };
-    match forjar_arbiter::server::run(port, assets, state) {
+    match forjar_arbiter::server::run(port, assets, state, repo) {
         Ok(()) => 0,
         Err(e) => {
             eprintln!("forjar-arbiter: cannot serve on 127.0.0.1:{port}: {e}");
