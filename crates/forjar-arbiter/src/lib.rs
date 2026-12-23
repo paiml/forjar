@@ -7,3 +7,5 @@
 pub mod conn;
 pub mod feed;
 pub mod serve;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod server;

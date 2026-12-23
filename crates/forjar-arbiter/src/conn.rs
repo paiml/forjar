@@ -12,7 +12,7 @@ const DRAIN_MAX: usize = 1 << 20;
 /// A longer `deadline` is cut to this, so that no value can overflow the clock.
 const MAX_WAIT: Duration = Duration::from_secs(3600);
 const JSON: &str = "Content-Type: application/json\r\n";
-const TEXT: &str = "Content-Type: text/plain; charset=utf-8\r\n";
+pub(crate) const TEXT: &str = "Content-Type: text/plain; charset=utf-8\r\n";
 const ALLOW: &str = "Allow: GET\r\nContent-Type: text/plain; charset=utf-8\r\n";
 
 enum Head {
@@ -89,7 +89,7 @@ fn read_head(stream: &mut TcpStream, deadline: Instant) -> Head {
 }
 
 /// The bytes of one reply, with the headers every reply carries.
-fn response(line: &str, extra: &str, body: &str) -> Vec<u8> {
+pub(crate) fn response(line: &str, extra: &str, body: &str) -> Vec<u8> {
     let head = format!(
         "HTTP/1.1 {line}\r\n{extra}Content-Length: {}\r\nConnection: close\r\n\
          Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n\r\n",
