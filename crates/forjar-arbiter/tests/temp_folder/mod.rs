@@ -1,4 +1,4 @@
-//! A folder for one test in the system's temporary folder, removed when the test ends.
+//! A folder for one test, removed when the test ends.
 
 use std::ffi::OsStr;
 use std::fs;
@@ -10,8 +10,14 @@ pub struct Folder(PathBuf);
 
 impl Folder {
     /// A fresh, empty folder; `name` and the process number make it this test's own.
+    // Not every test file that includes this module calls it.
+    #[allow(dead_code)]
     pub fn new(name: &str) -> Folder {
-        let dir = std::env::temp_dir().join(format!("{name}-{}", std::process::id()));
+        Folder::at(std::env::temp_dir().join(format!("{name}-{}", std::process::id())))
+    }
+
+    /// A fresh, empty folder at `dir`, which must be this test's own.
+    pub fn at(dir: PathBuf) -> Folder {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).expect("folder");
         Folder(dir)
