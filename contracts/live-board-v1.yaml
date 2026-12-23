@@ -88,7 +88,7 @@ equations:
       The canvas holds it as its fallback content; the tab's title is its first line
     domain: "what the page draws"
     invariants:
-      - "The text and the picture are built from one list of lines, so they cannot say different things; both are written only while the page is not hidden"
+      - "The text and the picture are built from one list of lines, so they cannot say different things; the text is written at the start, also on a page opened hidden, and after that only while the page is not hidden; the picture is painted only while the page is shown"
       - "Not proven: that the pixels show these words, that a screen reader reads them, or anything once the module has trapped"
   no_popup:
     formula: |
