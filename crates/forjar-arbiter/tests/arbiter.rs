@@ -223,6 +223,7 @@ fn a_time_after_now_is_left_to_the_age_rule() {
         &planted("/as_of", Some(json!("2030-01-01T00:00:00Z"))),
         NOW,
     ));
+    assert_eq!(feed.facts.len(), NAMES.len());
     for fact in feed.facts.values() {
         assert_eq!(state(&feed, fact, NOW), State::Stale(None));
     }

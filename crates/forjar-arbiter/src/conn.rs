@@ -66,12 +66,12 @@ pub fn handle_with(
 }
 
 /// Status line, own headers and body for what `route` answered.
-fn reply(
+fn reply<'a>(
     status: Status,
     clock: fn() -> Option<u64>,
     body: &dyn Fn(u64) -> Option<String>,
-    assets: Option<&Assets>,
-) -> (&'static str, &'static str, Cow<'_, [u8]>) {
+    assets: Option<&'a Assets>,
+) -> (&'static str, &'static str, Cow<'a, [u8]>) {
     let plain = |line, extra, text: &'static str| (line, extra, Cow::Borrowed(text.as_bytes()));
     let file = |extra, bytes| ("200 OK", extra, Cow::Borrowed(bytes));
     match (status, assets) {
