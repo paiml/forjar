@@ -141,6 +141,9 @@ jobs:
         run: cargo clippy --manifest-path crates/forjar-arbiter-web/Cargo.toml --locked --all-targets -- -D warnings
       - name: Page crate tests
         run: cargo test --manifest-path crates/forjar-arbiter-web/Cargo.toml --locked
+      # No other step runs this crate's tests: the shared jobs test the root crate's library only.
+      - name: Board engine tests
+        run: cargo test -p forjar-arbiter --locked
       # Audits this second lock file from its folder; no ignore flag is passed.
       # `--deny yanked` as in audit.yml.
       - name: Page crate advisories
