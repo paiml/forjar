@@ -1,6 +1,6 @@
-//! `server::run` and the reader of GitHub inside the test's own process, with an invented `gh`
-//! first on PATH. One test only: it sets PATH, which the whole process shares. Every name is
-//! invented.
+//! `server::run` and the reader of GitHub inside a test process, with an invented `gh` first on
+//! PATH. PATH is shared by a whole process, so the test starts its own program again with the
+//! PATH it needs; that second process ends by itself. Every name is invented.
 
 mod temp_folder;
 
@@ -9,11 +9,13 @@ use forjar_arbiter::feed::{parse, Fact, Reading};
 use forjar_arbiter::github::{repo, Watch};
 use forjar_arbiter::server::run;
 use serde_json::json;
+use std::convert::Infallible;
 use std::fs;
-use std::io::{Read, Write};
+use std::io::{self, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
+use std::process::Command;
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use temp_folder::Folder;
@@ -27,6 +29,20 @@ fn now() -> Option<u64> {
 fn free_port() -> u16 {
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
     listener.local_addr().expect("addr").port()
+}
+
+/// Runs a board on a free port in a thread and gives the port. A `run` that has ended could
+/// not take the port, which something else got in between: another one is tried.
+fn start(run: impl Fn(u16) -> io::Result<Infallible> + Clone + Send + 'static) -> u16 {
+    for _ in 0..5 {
+        let (port, run) = (free_port(), run.clone());
+        let board = thread::spawn(move || run(port));
+        thread::sleep(Duration::from_millis(200));
+        if !board.is_finished() {
+            return port;
+        }
+    }
+    panic!("no port could be taken")
 }
 
 /// The body of the answer to GET `path`, asked until the board is there.
@@ -77,28 +93,48 @@ fn wait_for(what: &str, within: Duration, done: impl Fn() -> bool) {
     }
 }
 
+const TEST: &str = "run_serves_and_a_failed_query_leaves_the_old_count_and_its_time";
+/// Set for the second process: the folder with its `gh`.
+const INSIDE: &str = "DEMO_IN_PROCESS_DIR";
+
 #[test]
 fn run_serves_and_a_failed_query_leaves_the_old_count_and_its_time() {
+    if let Some(dir) = std::env::var_os(INSIDE) {
+        return serve_and_ask(Path::new(&dir));
+    }
     let dir = Folder::new("demo-in-process");
     fake_gh(&dir);
     let path = std::env::var("PATH").expect("PATH");
-    std::env::set_var("PATH", format!("{}:{path}", dir.display()));
+    let out = Command::new(std::env::current_exe().expect("this program"))
+        .args(["--exact", TEST, "--nocapture"])
+        .env(INSIDE, &*dir)
+        .env("PATH", format!("{}:{path}", dir.display()))
+        .output()
+        .expect("the second process");
+    let text = String::from_utf8_lossy(&out.stdout);
+    let why = String::from_utf8_lossy(&out.stderr);
+    // "1 passed": a name that matches no test would end well too.
+    assert!(
+        out.status.success() && text.contains("1 passed"),
+        "{text}{why}"
+    );
+}
 
+fn serve_and_ask(dir: &Path) {
     // Without a state folder and with a page: the demo feed and the page.
     let page = dir.join("page");
     fs::create_dir(&page).expect("folder");
     fs::write(page.join("board.js"), "demo script").expect("write");
     fs::write(page.join("board_bg.wasm"), "demo module").expect("write");
     let assets = load(&page).expect("the page's files");
-    let port = free_port();
-    thread::spawn(move || run(port, Some(assets), None, Vec::new()));
+    let port = start(move |port| run(port, Some(assets.clone()), None, Vec::new()));
     assert!(parse(&get(port, "/feed.json")).is_ok());
     assert_eq!(get(port, "/board.js"), "demo script");
 
     // With a state folder and a repository: the reader asks, and the feed holds its count.
     let repos = vec![repo("demo-org/demo-a").expect("a name")];
-    let (port, state) = (free_port(), dir.to_path_buf());
-    thread::spawn(move || run(port, None, Some(state), repos));
+    let state = dir.to_path_buf();
+    let port = start(move |port| run(port, None, Some(state.clone()), repos.clone()));
     let one = Reading::Measured(json!(1));
     wait_for("never counted", Duration::from_secs(10), || {
         merged(port).value == one

@@ -370,10 +370,8 @@ fn a_stream_that_cannot_be_set_blocking_is_dropped_unanswered() {
         .expect("a path handle");
     let stream = TcpStream::from(OwnedFd::from(handle_only));
     assert!(stream.set_nonblocking(false).is_err(), "the premise");
-    handle(
-        stream,
-        DEADLINE,
-        || panic!("the clock was read"),
-        |_| panic!("a body was asked for"),
-    );
+    // The same type of body as the other tests: the tool counts the lines of a generic function
+    // for each type apart, and reports the best one.
+    let body: fn(u64) -> Option<String> = |_| panic!("a body was asked for");
+    handle(stream, DEADLINE, || panic!("the clock was read"), body);
 }
