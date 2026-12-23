@@ -13,7 +13,7 @@ macro_rules! csp {
     () => {
         "default-src 'none'; \
          script-src 'self' 'sha256-bNN870iVVdDM+FwpCjhlAccvDgvV/3nbkqvSMRinR2I=' 'wasm-unsafe-eval'; \
-         connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+         connect-src 'self'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
     };
 }
 /// The page's only script of its own. It calls `main`: the module does not run it by itself.
@@ -23,6 +23,8 @@ pub const CSP: &str = csp!();
 /// The page. The canvas has the size the page crate lays out for; a test there holds them equal.
 pub const HTML: &str = concat!(
     "<!doctype html><meta charset=\"utf-8\"><title>Board</title>",
+    // The empty icon keeps the browser from asking for /favicon.ico, which the policy refuses.
+    "<link rel=\"icon\" href=\"data:,\">",
     "<canvas id=\"board\" width=\"900\" height=\"600\"></canvas>",
     "<script type=\"module\">",
     loader!(),

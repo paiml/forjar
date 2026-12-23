@@ -242,6 +242,9 @@ fn fault(html: &str) -> Option<&'static str> {
 fn the_page_has_our_loader_and_no_other_script() {
     assert_eq!(fault(HTML), None, "{HTML}");
     assert!(HTML.contains("<canvas id=\"board\""), "{HTML}");
+    let icon = "<link rel=\"icon\" href=\"data:,\">";
+    assert!(HTML.contains(icon), "{HTML}");
+    assert_eq!(HTML.matches("<link").count(), 1, "{HTML}");
 }
 
 #[test]
@@ -325,7 +328,9 @@ fn the_policy_allows_our_script_and_wasm_only() {
     assert!(parts.contains(&"base-uri 'none'"), "{CSP}");
     assert!(parts.contains(&"form-action 'none'"), "{CSP}");
     assert!(parts.contains(&"frame-ancestors 'none'"), "{CSP}");
-    assert_eq!(parts.len(), 6, "{CSP}");
+    assert!(parts.contains(&"img-src data:"), "{CSP}");
+    assert_eq!(CSP.matches("data:").count(), 1, "{CSP}");
+    assert_eq!(parts.len(), 7, "{CSP}");
     let script = parts
         .iter()
         .find_map(|p| p.strip_prefix("script-src "))
