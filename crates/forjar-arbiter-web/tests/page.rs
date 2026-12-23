@@ -345,3 +345,10 @@ fn a_live_page_says_demo_data_only_while_every_fact_is_from_the_demo() {
         assert!(texts.iter().any(|t| t.text == want), "{names:?}");
     }
 }
+
+#[test]
+fn a_percent_and_an_at_sign_are_the_widest_there_are() {
+    let widest = text_width("%");
+    assert_eq!(text_width("@"), widest);
+    assert!(widest > text_width("M"), "wider than the widest letter");
+}
