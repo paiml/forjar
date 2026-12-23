@@ -16,7 +16,7 @@ pub(crate) fn judge_job(
     };
     let canon = canonical(file, name);
     let all = all_scalars(job, why);
-    check_opt_in_vars(&ctx, canon, &all, why);
+    check_opt_in_vars(&ctx, &all, why);
     let uses = key(j, "uses").is_some();
     match (canon, key(j, "runs-on")) {
         (Some(c), _) => {
