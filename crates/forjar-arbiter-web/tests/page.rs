@@ -347,7 +347,7 @@ fn a_live_page_says_demo_data_only_while_every_fact_is_from_the_demo() {
 }
 
 #[test]
-fn a_percent_and_an_at_sign_are_the_widest_there_are() {
+fn a_percent_and_an_at_sign_are_wider_than_the_widest_letter() {
     let widest = text_width("%");
     assert_eq!(text_width("@"), widest);
     assert!(widest > text_width("M"), "wider than the widest letter");
