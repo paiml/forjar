@@ -196,9 +196,13 @@ falsification_tests:
     prediction: "16 s after the last good answer no row is fresh, and before the first one no row is shown"
     test: "crates/forjar-arbiter-web/tests/live.rs::{a_board_left_open_turns_stale,no_row_is_shown_before_the_first_good_answer}"
     if_fails: "a board left open keeps looking fresh"
+  - id: FALSIFY-LIVE-BOARD-027
+    prediction: "in a real browser as many row grounds are grey as there are rows that are not fresh, and all of them once the server is gone (how many, not which); run by hand, the test is ignored otherwise"
+    test: crates/forjar-arbiter-web/tests/browser.rs::only_the_rows_that_are_not_fresh_are_drawn_grey
+    if_fails: "the drawn board does not show the state"
 
 qa_gate:
   id: F-LIVE-BOARD-001
   name: Live board feed v1, feed shape, age rule, reading, secret and routing refusals
   checks: [feed_shape, age_rule, not_measured_never_zero, no_secrets, read_only, demo_body, page_row, no_popup]
-  pass_criteria: "FALSIFY-LIVE-BOARD-001 to 026 pass; a renamed equation is a compile error."
+  pass_criteria: "FALSIFY-LIVE-BOARD-001 to 027 pass; a renamed equation is a compile error."
