@@ -32,7 +32,7 @@ pub fn handle(
     stream: TcpStream,
     deadline: Duration,
     clock: fn() -> Option<u64>,
-    body: fn(u64) -> Option<String>,
+    body: impl Fn(u64) -> Option<String>,
 ) {
     handle_with(stream, deadline, clock, body, None);
 }
@@ -42,7 +42,7 @@ pub fn handle_with(
     mut stream: TcpStream,
     deadline: Duration,
     clock: fn() -> Option<u64>,
-    body: fn(u64) -> Option<String>,
+    body: impl Fn(u64) -> Option<String>,
     assets: Option<&Assets>,
 ) {
     // A stream from a non-blocking listener can be non-blocking itself.
@@ -60,18 +60,18 @@ pub fn handle_with(
     let (method, path, host) = parse_head(&head);
     let port = stream.local_addr().map_or(0, |a| a.port());
     let status = route(method, path, host, port);
-    let (line, extra, out) = reply(status, clock, body, assets);
+    let (line, extra, out) = reply(status, clock, &body, assets);
     let head_only = head.starts_with("HEAD ");
     answer(stream, deadline, head_only, line, extra, &out);
 }
 
 /// Status line, own headers and body for what `route` answered.
-fn reply(
+fn reply<'a>(
     status: Status,
     clock: fn() -> Option<u64>,
-    body: fn(u64) -> Option<String>,
-    assets: Option<&Assets>,
-) -> (&'static str, &'static str, Cow<'_, [u8]>) {
+    body: &dyn Fn(u64) -> Option<String>,
+    assets: Option<&'a Assets>,
+) -> (&'static str, &'static str, Cow<'a, [u8]>) {
     let plain = |line, extra, text: &'static str| (line, extra, Cow::Borrowed(text.as_bytes()));
     let file = |extra, bytes| ("200 OK", extra, Cow::Borrowed(bytes));
     match (status, assets) {

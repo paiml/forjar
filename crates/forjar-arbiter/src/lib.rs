@@ -4,10 +4,14 @@
 #![deny(missing_docs)]
 
 #[cfg(not(target_arch = "wasm32"))]
+pub mod arbiter;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod assets;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod conn;
 pub mod feed;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod github;
 pub mod serve;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod server;

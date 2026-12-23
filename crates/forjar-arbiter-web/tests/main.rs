@@ -18,7 +18,7 @@ fn the_program_prints_one_line_per_demo_row() {
     for want in [
         "demo-alpha.load | 0.42 | fresh | 5s",
         "demo-alpha.disk | 71 | stale | 1m 40s",
-        "demo-alpha.uptime | not measured | not measured | 10s",
+        "demo-alpha.uptime | not measured | not measured | -",
     ] {
         assert!(lines.contains(&want), "{want} missing in:\n{text}");
     }

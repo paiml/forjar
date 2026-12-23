@@ -1,4 +1,8 @@
-//! forjar-arbiter command line: `board --demo [--port N] [--page DIR]`.
+//! forjar-arbiter command line:
+//! `board (--demo | --arbiter-state DIR) [--port N] [--page DIR]` and
+//! `merges --repo OWNER/NAME`.
+//! `board --arbiter-state` takes one `--repo OWNER/NAME`.
+//! DIR of `--arbiter-state` is the folder that holds `runners.json` and `prs.json`.
 
 #[cfg(target_arch = "wasm32")]
 fn main() {}
@@ -17,31 +21,63 @@ fn main() {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
+use std::path::PathBuf;
+
+#[cfg(not(target_arch = "wasm32"))]
 fn run(args: &[String]) -> i32 {
+    if let Some(("merges", rest)) = args.split_first().map(|(c, r)| (c.as_str(), r)) {
+        return merges(rest);
+    }
+    let (args, specs) = take_repos(args);
     // A final `--page DIR` is taken off; anywhere else it stays and is refused.
-    let (rest, page) = match args {
+    let (rest, page) = match args.as_slice() {
         [rest @ .., flag, dir] if flag == "--page" => (rest, Some(std::path::Path::new(dir))),
-        _ => (args, None),
+        _ => (args.as_slice(), None),
     };
     // An empty DIR would join to the bare names, in whatever folder this is.
     if page.is_some_and(|dir| dir.as_os_str().is_empty()) {
         return usage("--page needs a folder");
     }
-    match parse(rest) {
-        Ok(port) => serve(port, page),
-        Err(msg) => usage(&msg),
+    let repo = match specs.as_slice() {
+        [] => Ok(None),
+        [spec] => forjar_arbiter::github::repo(spec).map(Some),
+        _ => Err("board takes one --repo".to_string()),
+    };
+    match (parse(rest), repo) {
+        (Ok((None, _)), _) if !specs.is_empty() => usage("--repo needs --arbiter-state"),
+        (Ok((state, port)), Ok(repo)) => serve(port, page, state, repo),
+        (Err(msg), _) | (_, Err(msg)) => usage(&msg),
     }
+}
+
+/// Every `--repo NAME` pair taken off; a `--repo` with nothing after it stays and is refused.
+#[cfg(not(target_arch = "wasm32"))]
+fn take_repos(args: &[String]) -> (Vec<String>, Vec<String>) {
+    let (mut rest, mut specs) = (Vec::new(), Vec::new());
+    let mut args = args.iter().peekable();
+    while let Some(arg) = args.next() {
+        match args.next_if(|_| arg == "--repo") {
+            Some(spec) => specs.push(spec.clone()),
+            None => rest.push(arg.clone()),
+        }
+    }
+    (rest, specs)
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 fn usage(why: &str) -> i32 {
-    eprintln!("forjar-arbiter: {why}\nusage: forjar-arbiter board --demo [--port N] [--page DIR]");
+    eprintln!("forjar-arbiter: {why}\nusage: forjar-arbiter board (--demo | --arbiter-state DIR) [--port N] [--page DIR] | merges --repo OWNER/NAME\nDIR of --arbiter-state holds runners.json and prs.json");
     2
 }
 
 /// Reads the page's files, then serves. A refused file ends the run before anything is bound.
 #[cfg(not(target_arch = "wasm32"))]
-fn serve(port: u16, page: Option<&std::path::Path>) -> i32 {
+fn serve(
+    port: u16,
+    page: Option<&std::path::Path>,
+    state: Option<PathBuf>,
+    repo: Option<forjar_arbiter::github::Repo>,
+) -> i32 {
     let assets = match page.map(forjar_arbiter::assets::load).transpose() {
         Ok(assets) => assets,
         Err(e) => {
@@ -49,7 +85,14 @@ fn serve(port: u16, page: Option<&std::path::Path>) -> i32 {
             return 1;
         }
     };
-    match forjar_arbiter::server::run(port, assets) {
+    // Said once: the file may come later, and until then the feed says not measured.
+    for why in state
+        .iter()
+        .flat_map(|dir| forjar_arbiter::arbiter::unreadable(dir))
+    {
+        eprintln!("forjar-arbiter: cannot read {why}");
+    }
+    match forjar_arbiter::server::run(port, assets, state, repo) {
         Ok(()) => 0,
         Err(e) => {
             eprintln!("forjar-arbiter: cannot serve on 127.0.0.1:{port}: {e}");
@@ -58,18 +101,46 @@ fn serve(port: u16, page: Option<&std::path::Path>) -> i32 {
     }
 }
 
+/// Prints the merges of the last hour of one repository: 0 when measured, else 1.
+#[cfg(not(target_arch = "wasm32"))]
+fn merges(args: &[String]) -> i32 {
+    let repo = match args {
+        [flag, spec] if flag == "--repo" => forjar_arbiter::github::repo(spec),
+        _ => Err("merges needs exactly one --repo OWNER/NAME".to_string()),
+    };
+    match repo {
+        Ok(repo) => forjar_arbiter::github::report(&repo),
+        Err(msg) => usage(&msg),
+    }
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 const DEFAULT_PORT: u16 = 8787;
 
+/// The state folder, `None` for the demo, and the port.
 #[cfg(not(target_arch = "wasm32"))]
-fn parse(args: &[String]) -> Result<u16, String> {
+type Board = (Option<PathBuf>, u16);
+
+#[cfg(not(target_arch = "wasm32"))]
+fn parse(args: &[String]) -> Result<Board, String> {
     let refs: Vec<&str> = args.iter().map(String::as_str).collect();
-    match refs.as_slice() {
-        ["board", "--demo"] => Ok(DEFAULT_PORT),
-        ["board", "--demo", "--port", n] => chosen_port(n),
-        ["board", ..] if !refs.contains(&"--demo") => {
-            Err("only the demo exists so far: use board --demo".into())
+    let (state, rest) = match refs.as_slice() {
+        ["board", "--demo", rest @ ..] => (None, rest),
+        // An empty DIR would join to the bare file name, in whatever folder this is.
+        ["board", "--arbiter-state", "", ..] => return Err("--arbiter-state needs a folder".into()),
+        // Most likely the folder was left out and the next option taken for it.
+        ["board", "--arbiter-state", dir, ..] if dir.starts_with("--") => {
+            return Err(format!(
+                "--arbiter-state needs a folder, not {dir}; write ./{dir} for a folder of that name"
+            ))
         }
+        ["board", "--arbiter-state", dir, rest @ ..] => (Some(PathBuf::from(dir)), rest),
+        ["board", ..] => return Err("use exactly one of --demo and --arbiter-state DIR".into()),
+        _ => return Err("unknown arguments".into()),
+    };
+    match rest {
+        [] => Ok((state, DEFAULT_PORT)),
+        ["--port", n] => Ok((state, chosen_port(n)?)),
         _ => Err("unknown arguments".into()),
     }
 }

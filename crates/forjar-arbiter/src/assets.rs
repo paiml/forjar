@@ -63,7 +63,7 @@ pub fn read_bounded(from: impl Read, max: u64) -> io::Result<Vec<u8>> {
         .map(|_| bytes)
 }
 /// A regular file of 1 to `max` bytes. The error names the path.
-fn read_file(path: &Path, max: u64) -> io::Result<Vec<u8>> {
+pub(crate) fn read_file(path: &Path, max: u64) -> io::Result<Vec<u8>> {
     let refuse =
         |why: String| io::Error::new(io::ErrorKind::InvalidData, format!("{path:?}: {why}"));
     // Asked before opening: opening a pipe would wait for a writer.

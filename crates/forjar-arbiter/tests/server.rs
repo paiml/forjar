@@ -234,7 +234,7 @@ fn finish(args: &[&str]) -> (Option<i32>, String) {
 #[test]
 fn usage_errors_exit_2_and_say_so() {
     let cases: [(&[&str], &str); 4] = [
-        (&["board"], "only the demo"),
+        (&["board"], "exactly one of"),
         (&["board", "--demo", "--port", "x"], "bad port"),
         (&["board", "--demo", "--port", "65536"], "bad port"),
         (&["board", "--demo", "extra"], "unknown arguments"),
