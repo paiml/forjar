@@ -5,11 +5,11 @@
 //! that is wider than its own cell, whatever the font measures. Text is first cut to an
 //! estimated width, as the library can neither measure a text nor bound a drawn one.
 
-use crate::model::{rows, Row};
+use crate::live::View;
+use crate::model::Row;
 use aprender_present_lib::widgets::row::CrossAxisAlignment;
 use aprender_present_lib::widgets::{Column, Container, Row as Line, Text};
 use aprender_present_lib::{Color, FontWeight, Widget};
-use forjar_arbiter::feed::Feed;
 
 /// The canvas width the layout is made for.
 pub const WIDTH: f32 = 900.0;
@@ -51,15 +51,19 @@ const fn grey(v: f32) -> Color {
     }
 }
 
-/// The whole page for `feed` at `now`.
-pub fn page(feed: &Feed, now: u64) -> Box<dyn Widget> {
+/// The whole page for `view`; what is wrong is said on the title line.
+pub fn page(view: &View) -> Box<dyn Widget> {
+    let title = match &view.status {
+        Some(status) => format!("{TITLE} - {status}"),
+        None => TITLE.to_string(),
+    };
     let heads = COLUMNS.map(|c| c.0);
     let mut column = Column::new()
         .cross_axis_alignment(CrossAxisAlignment::Start)
         .gap(COLUMN_GAP)
-        .child(Text::new(TITLE).font_size(24.0))
+        .child(Text::new(title).font_size(24.0))
         .child(line(heads, INK, Color::WHITE, FontWeight::Bold));
-    let rows = rows(feed, now);
+    let rows = &view.rows;
     // A fact that does not fit is counted on the last line, never dropped in silence.
     let shown = if rows.len() > ROWS_THAT_FIT {
         ROWS_THAT_FIT - 1

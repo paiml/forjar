@@ -3,6 +3,7 @@
 use aprender_present_lib::browser::{Frame, Mounted};
 use aprender_present_lib::{Color, DrawCommand, Rect};
 use forjar_arbiter::feed::{demo_feed, Fact, Feed, Reading, FEED_STALE_S, SCHEMA};
+use forjar_arbiter_web::live::View;
 use forjar_arbiter_web::model::{rows, Row};
 use forjar_arbiter_web::page::{
     clip, page, text_width, CELL_HEIGHT, COLUMNS, COLUMN_GAP, GREY_GROUND, GREY_INK, HEIGHT, INK,
@@ -28,7 +29,14 @@ fn filled(command: Option<&DrawCommand>) -> Option<(Rect, Color)> {
 }
 
 fn drawn(feed: &Feed, now: u64) -> Vec<Drawn> {
-    let mut mounted = Mounted::new(page(feed, now), WIDTH, HEIGHT);
+    drawn_view(&View {
+        status: None,
+        rows: rows(feed, now),
+    })
+}
+
+fn drawn_view(view: &View) -> Vec<Drawn> {
+    let mut mounted = Mounted::new(page(view), WIDTH, HEIGHT);
     let Frame::Painted(commands) = mounted.frame() else {
         panic!("the page did not paint");
     };
@@ -149,6 +157,16 @@ fn the_title_and_the_headers_are_drawn() {
     for want in heads.into_iter().chain([TITLE]) {
         assert!(texts.iter().any(|t| t.text == want), "{want}");
     }
+}
+
+#[test]
+fn what_is_wrong_is_said_on_the_title_line() {
+    let texts = drawn_view(&View {
+        status: Some("no answer".to_string()),
+        rows: Vec::new(),
+    });
+    let want = format!("{TITLE} - no answer");
+    assert!(texts.iter().any(|t| t.text == want), "{want}");
 }
 
 #[test]
