@@ -140,7 +140,10 @@ fn a_small_step_back_greys_every_row_until_the_next_good_answer() {
     assert_clock_lost(&board.view(T + 2), LOST);
     board.answer(T + 3, Ok(&body(T + 3)));
     let view = board.view(T + 3);
-    assert_eq!((words(&view), view.status), (FRESH.to_vec(), None));
+    assert_eq!(
+        (words(&view), view.status.as_deref()),
+        (FRESH.to_vec(), None)
+    );
 }
 
 #[test]
