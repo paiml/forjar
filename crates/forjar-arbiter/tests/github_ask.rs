@@ -112,11 +112,11 @@ const ASK: [&str; 3] = ["merges", "--repo", "demo-org/demo-a"];
 fn the_command_prints_the_count_of_its_repository() {
     let dir = folder("command");
     let node = r#"{"mergedAt":"$(date -u +%FT%TZ)","updatedAt":"$(date -u +%FT%TZ)"}"#;
-    let answer = format!(r#"{{"data":{{"repository":{{"pullRequests":{{"nodes":[{node}]}}}}}}}}"#);
+    let answer = format!(r#"{{"data":{{"r0":{{"pullRequests":{{"nodes":[{node}]}}}}}}}}"#);
     fake_gh(&dir, &answer);
     let (code, out, _) = command(&dir, &ASK);
     assert_eq!((code, out.as_str()), (Some(0), "demo-org/demo-a 1\n"));
-    fake_gh(&dir, r#"{{"data":{{"repository":null}}}}"#);
+    fake_gh(&dir, r#"{{"data":{{"r0":null}}}}"#);
     let (code, out, _) = command(&dir, &ASK);
     let want = "demo-org/demo-a not measured\n";
     assert_eq!((code, out.as_str()), (Some(1), want));
@@ -153,7 +153,7 @@ impl Drop for Board {
 fn the_board_shows_what_gh_on_its_path_answers() {
     let dir = folder("served");
     let node = r#"{"mergedAt":"$(date -u +%FT%TZ)","updatedAt":"$(date -u +%FT%TZ)"}"#;
-    let answer = format!(r#"{{"data":{{"repository":{{"pullRequests":{{"nodes":[{node}]}}}}}}}}"#);
+    let answer = format!(r#"{{"data":{{"r0":{{"pullRequests":{{"nodes":[{node}]}}}}}}}}"#);
     fake_gh(&dir, &answer);
     let path = format!("{}:{}", dir.display(), std::env::var("PATH").expect("PATH"));
     let child = Command::new(env!("CARGO_BIN_EXE_forjar-arbiter"))
@@ -190,17 +190,7 @@ fn the_board_shows_what_gh_on_its_path_answers() {
 
 #[test]
 fn a_repo_is_refused_on_the_board_without_a_state_folder_or_a_good_name() {
-    let twice = [
-        "board",
-        "--arbiter-state",
-        "d",
-        "--repo",
-        "demo-org/a",
-        "--repo",
-        "demo-org/b",
-    ];
-    let cases: [(&[&str], &str); 4] = [
-        (&twice, "one --repo"),
+    let cases: [(&[&str], &str); 3] = [
         (
             &["board", "--demo", "--repo", "demo-org/demo-a"],
             "needs --arbiter-state",

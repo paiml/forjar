@@ -114,12 +114,12 @@ equations:
       merged_count(answer, sent) = the nodes of one repository's merged pull requests with mergedAt at
       or after sent - 3600, if there are no errors, every node holds both times and fewer than 50 came
       or one was updated before that time. gh from PATH is asked once, under timeout. The board asks for
-      one repository every 30 s: the fact flow.<name>.merged_60m, max_age_s 120, measured_at = when the
-      query was sent; a failed query keeps the old count and time
+      up to 16 repositories in one query every 30 s: facts flow.<name>.merged_60m, max_age_s 120,
+      measured_at = when the query was sent; a count not given keeps its old value and time
     domain: "an untrusted answer and the clock"
     invariants:
       - "No count is lower than the truth: what is not read whole is not measured"
-      - "A request never waits for GitHub, and two queries never run at once"
+      - "A request never waits for GitHub, and two queries never run at once; a name is taken once"
       - "At the deadline TERM goes to the whole group, so a program that obeys TERM ends with its children; for one that ignores TERM only the answer is bounded (with GNU timeout its children end too)"
 
 falsification_tests:
@@ -278,12 +278,20 @@ falsification_tests:
     test: crates/forjar-arbiter/tests/github_ask.rs::the_board_shows_what_gh_on_its_path_answers
     if_fails: "the board never shows a merge"
   - id: FALSIFY-LIVE-BOARD-040
-    prediction: "the board takes one repository, only beside a state folder"
+    prediction: "the board takes a repository only beside a state folder"
     test: crates/forjar-arbiter/tests/github_ask.rs::a_repo_is_refused_on_the_board_without_a_state_folder_or_a_good_name
-    if_fails: "a second repository is silently dropped"
+    if_fails: "demo numbers and real ones share a board"
+  - id: FALSIFY-LIVE-BOARD-041
+    prediction: "at most 16 repositories are taken, each name once"
+    test: crates/forjar-arbiter/tests/github.rs::at_most_16_repositories_and_each_name_once
+    if_fails: "two repositories write one fact"
+  - id: FALSIFY-LIVE-BOARD-042
+    prediction: "a missing repository fails the whole query"
+    test: crates/forjar-arbiter/tests/github.rs::one_missing_repository_fails_every_one
+    if_fails: "a partial answer is read as whole"
 
 qa_gate:
   id: F-LIVE-BOARD-001
   name: Live board feed v1, feed shape, age rule, reading, secret and routing refusals
   checks: [feed_shape, age_rule, not_measured_never_zero, no_secrets, read_only, demo_body, page_row, no_popup, arbiter_runners, arbiter_prs, github_merges]
-  pass_criteria: "FALSIFY-LIVE-BOARD-001 to 040 pass; a renamed equation is a compile error."
+  pass_criteria: "FALSIFY-LIVE-BOARD-001 to 042 pass; a renamed equation is a compile error."

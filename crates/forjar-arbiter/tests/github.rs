@@ -2,7 +2,7 @@
 //! Every name is invented.
 
 use forjar_arbiter::feed::Reading;
-use forjar_arbiter::github::{args, merged_count, repo, Held};
+use forjar_arbiter::github::{args, counts, repo, repos, Held, Repo};
 use serde_json::{json, Value};
 
 /// When the query is sent: 2023-11-14T22:13:20Z.
@@ -33,14 +33,27 @@ fn only_strict_names_are_taken() {
 
 #[test]
 fn names_are_variables_and_only_times_are_asked_for() {
-    let args = args(&repo("demo-org/demo_b.x").expect("a good name"));
+    let args = args(&two());
     assert_eq!(args[..2], ["api", "graphql"]);
     let (query, rest): (Vec<_>, Vec<_>) = args[2..].iter().partition(|a| a.starts_with("query="));
-    let want = ["-f", "o=demo-org", "-f", "n=demo_b.x", "-f"];
+    let want = [
+        "-f",
+        "o0=demo-org",
+        "-f",
+        "n0=demo-a",
+        "-f",
+        "o1=demo-org",
+        "-f",
+        "n1=demo_b.x",
+        "-f",
+    ];
     assert_eq!(rest, want);
     let query = query[0];
     assert!(!query.contains("demo"), "{query}");
-    assert!(query.contains("repository(owner: $o, name: $n)"), "{query}");
+    assert!(
+        query.contains("r1: repository(owner: $o1, name: $n1)"),
+        "{query}"
+    );
     assert!(
         query.contains("first: 50) { nodes { mergedAt updatedAt } }"),
         "{query}"
@@ -56,11 +69,11 @@ fn node(merged: &str, updated: &str) -> Value {
 
 /// An answer with these nodes.
 fn answer(nodes: Vec<Value>) -> Value {
-    json!({"data": {"repository": {"pullRequests": {"nodes": nodes}}}})
+    json!({"data": {"r0": {"pullRequests": {"nodes": nodes}}}})
 }
 
 fn counted(answer: &Value) -> Option<u64> {
-    merged_count(&answer.to_string(), SENT)
+    counts(&answer.to_string(), 1, SENT)[0]
 }
 
 #[test]
@@ -101,38 +114,59 @@ fn an_unreadable_part_is_not_counted() {
         "{ half",
         "[]",
         r#"{"data": null}"#,
-        r#"{"data": {"repository": null}}"#,
+        r#"{"data": {"r0": null}}"#,
     ];
     for text in texts {
-        assert_eq!(merged_count(text, SENT), None, "{text}");
+        assert_eq!(counts(text, 1, SENT), [None], "{text}");
     }
 }
 
-/// The value and time of the fact held at `now`.
-fn told(held: &Held, now: u64) -> (Option<u64>, u64) {
-    let repo = repo("demo-org/demo_b.x").expect("a good name");
-    let facts = held.facts(&repo, now);
-    assert_eq!(
-        facts.keys().collect::<Vec<_>>(),
-        ["flow.demo_b.x.merged_60m"]
-    );
-    let fact = facts.into_values().next().expect("one");
-    assert_eq!((fact.source.as_str(), fact.max_age_s), ("github", 120));
-    let value = match fact.value {
-        Reading::Measured(v) => v.as_u64(),
-        Reading::NotMeasured => None,
-    };
-    (value, fact.measured_at)
+fn two() -> Vec<Repo> {
+    repos(&["demo-org/demo-a".into(), "demo-org/demo_b.x".into()]).expect("good names")
+}
+
+#[test]
+fn at_most_16_repositories_and_each_name_once() {
+    let take = |specs: &[&str]| repos(&specs.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+    // Facts are named by the name alone, and GitHub does not tell its cases apart.
+    for twice in ["demo-org/demo-a", "demo-two/demo-a", "demo-org/DEMO-A"] {
+        assert!(take(&["demo-org/demo-a", twice]).is_err(), "{twice}");
+    }
+    let many: Vec<String> = (0..17).map(|i| format!("demo-org/demo-{i}")).collect();
+    assert_eq!(repos(&many[..16]).map(|r| r.len()), Ok(16));
+    assert!(repos(&many).is_err());
+}
+
+#[test]
+fn one_missing_repository_fails_every_one() {
+    let repo = json!({"pullRequests": {"nodes": []}});
+    let answer = json!({"data": {"r0": repo, "r1": null}});
+    assert_eq!(counts(&answer.to_string(), 2, SENT), [None, None]);
+}
+
+/// The value and time of each fact, by name.
+fn told(held: &Held, now: u64) -> Vec<(String, Option<u64>, u64)> {
+    let facts = held.facts(&two(), now).into_iter();
+    facts
+        .map(|(name, f)| {
+            assert_eq!((f.source.as_str(), f.max_age_s), ("github", 120));
+            let value = match f.value {
+                Reading::Measured(v) => v.as_u64(),
+                Reading::NotMeasured => None,
+            };
+            (name, value, f.measured_at)
+        })
+        .collect()
 }
 
 #[test]
 fn a_failed_query_keeps_the_old_count_with_its_old_time() {
-    let mut held = Held::default();
-    held.renew(None, SENT);
-    assert_eq!(told(&held, SENT + 5), (None, SENT + 5));
-    held.renew(Some(2), SENT + 30);
-    held.renew(None, SENT + 60);
-    assert_eq!(told(&held, SENT + 61), (Some(2), SENT + 30));
-    held.renew(Some(0), SENT + 90);
-    assert_eq!(told(&held, SENT + 91), (Some(0), SENT + 90));
+    let [a, b] = ["demo-a", "demo_b.x"].map(|r| format!("flow.{r}.merged_60m"));
+    let mut held = Held::new(2);
+    held.renew(&[Some(2), None], SENT);
+    let want = vec![(a.clone(), Some(2), SENT), (b.clone(), None, SENT + 5)];
+    assert_eq!(told(&held, SENT + 5), want);
+    held.renew(&[None, Some(3)], SENT + 30);
+    let want = vec![(a, Some(2), SENT), (b, Some(3), SENT + 30)];
+    assert_eq!(told(&held, SENT + 31), want);
 }
