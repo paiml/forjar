@@ -175,3 +175,17 @@ fn a_crate_with_its_own_workspace_is_still_held_to_the_list() {
         assert_eq!(names, [want], "{name}");
     }
 }
+
+#[test]
+#[should_panic(expected = "is not in cargo metadata")]
+fn a_folder_that_is_no_workspace_of_its_own_is_refused() {
+    let outer = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("planted-outsider");
+    let inner = outer.join("forjar-arbiter-web");
+    fs::create_dir_all(inner.join("src")).expect("planted dir");
+    let members = "[workspace]\nmembers = [\"forjar-arbiter-web\"]\n";
+    fs::write(outer.join("Cargo.toml"), members).expect("outer manifest");
+    let text = "[package]\nname = \"forjar-arbiter-web\"\nversion = \"0.1.0\"\n";
+    fs::write(inner.join("Cargo.toml"), text).expect("inner manifest");
+    fs::write(inner.join("src/lib.rs"), "").expect("planted lib");
+    own_workspace_unlisted(&inner);
+}

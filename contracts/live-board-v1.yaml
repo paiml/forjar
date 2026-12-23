@@ -72,7 +72,8 @@ equations:
       - "No value is empty, no unmeasured value is 0, and colour is never the only sign of a state"
   no_popup:
     formula: |
-      no file of the page crate names a browser popup or sound call, a permission request or push
+      no file of the page crate names one of the browser calls listed in the test.
+      Known limit: a name put together at run time, or a call inside a library, is not found
     domain: "the source of the page crate"
     invariants:
       - "A red state shows on the board only"
@@ -149,7 +150,7 @@ falsification_tests:
     if_fails: "a missing source looks like a healthy zero"
   # no_popup is a rule about source text: no function carries it, so it has no #[contract].
   - id: FALSIFY-LIVE-BOARD-018
-    prediction: "a popup call, its permission request or push planted in the page crate is found; the crate has none"
+    prediction: "a listed browser call planted in the page crate is found; the crate names none"
     test: "crates/forjar-arbiter-web/tests/no_popup.rs::{planted_faults_are_found,a_planted_file_in_a_subfolder_is_found,the_crate_never_asks_to_interrupt}"
     if_fails: "the board interrupts its reader, or the scan passes while blind"
 

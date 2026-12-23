@@ -1,32 +1,70 @@
 //! No file of this crate may name the browser's popup, sound or permission calls.
 //! The search words are built from parts, so this file passes its own search.
-//! Not caught: a call whose name is assembled at run time or from parts, as here.
+//! Not caught: a name put together at run time, or a call made inside a library.
 
 use std::fs;
 use std::path::Path;
 
-/// Compared after lower-casing and dropping `_` and `-`.
-const WORDS: [&str; 15] = [
-    concat!("notifi", "cation"),
-    concat!("request", "permission"),
-    concat!("push", "manager"),
-    concat!("ale", "rt("),
-    concat!("ale", "rtwith"),
-    concat!("conf", "irm("),
-    concat!("conf", "irmwith"),
-    concat!("prom", "pt("),
-    concat!("prom", "ptwith"),
-    concat!("window.", "open"),
-    concat!("openwith", "url"),
+// Identifiers are whole words, compared after lower-casing and dropping `_` and `-`.
+
+/// Banned wherever they stand: with a dot, with `::` or bare.
+const NAMES: [&str; 17] = [
+    concat!("ale", "rt"),
+    concat!("conf", "irm"),
+    concat!("prom", "pt"),
     concat!("show", "modal"),
+    concat!("notifi", "cation"),
+    concat!("shownoti", "fication"),
+    concat!("push", "manager"),
+    concat!("request", "permission"),
     concat!("audio", "context"),
     concat!("html", "audio"),
-    concat!(".pl", "ay("),
+    concat!("html", "audioelement"),
+    concat!("htmlmedia", "element"),
+    concat!("geolo", "cation"),
+    concat!("getcurrent", "position"),
+    concat!("watch", "position"),
+    concat!("media", "devices"),
+    concat!("getuser", "media"),
 ];
+
+/// Banned as the start of a word: each name has longer forms.
+const PREFIXES: [&str; 4] = [
+    concat!("openwith", "url"),
+    concat!("ale", "rtwith"),
+    concat!("conf", "irmwith"),
+    concat!("prom", "ptwith"),
+];
+
+/// Banned only when called, so that prose may use the words. The last one hides any call.
+const CALLS: [&str; 3] = [
+    concat!("op", "en"),
+    concat!("pl", "ay"),
+    concat!("ev", "al"),
+];
+
+/// `word` is one identifier and `after` the text behind it.
+fn banned(word: &str, after: &str) -> bool {
+    NAMES.contains(&word)
+        || PREFIXES.iter().any(|p| word.starts_with(p))
+        || (CALLS.contains(&word) && after.trim_start().starts_with('('))
+        // A function built from text hides any call too.
+        || (word == "function" && after.starts_with("::new"))
+}
 
 fn flagged(text: &str) -> bool {
     let plain = text.to_lowercase().replace(['_', '-'], "");
-    WORDS.iter().any(|w| plain.contains(w))
+    let mut rest = plain.as_str();
+    while let Some(start) = rest.find(char::is_alphanumeric) {
+        rest = &rest[start..];
+        let end = rest.find(|c: char| !c.is_alphanumeric());
+        let (word, after) = rest.split_at(end.unwrap_or(rest.len()));
+        if banned(word, after) {
+            return true;
+        }
+        rest = after;
+    }
+    false
 }
 
 /// Files under `dir` that are flagged, and how many files were read. The build folder
@@ -79,19 +117,45 @@ fn planted_faults_are_found() {
         concat!("window.conf", "irm_with_message(\"go?\")"),
         concat!("prom", "pt('name?')"),
         concat!("window.prom", "pt_with_message(\"name?\")"),
+        concat!("let ask = web_sys::Window::ale", "rt;"),
         concat!("window.op", "en('https://example.com')"),
         concat!("window.op", "en_with_url(\"https://example.com\")"),
+        concat!("web_sys::window().unwrap().op", "en()"),
+        concat!("web_sys::Window::op", "en(&w)"),
         concat!("dialog.show", "Modal()"),
         concat!("dialog.show_", "modal()"),
         concat!("new Audio", "Context()"),
         concat!("web_sys::HtmlAu", "dioElement::new()"),
         concat!("sound.pl", "ay()"),
+        concat!("web_sys::HtmlMedia", "Element::pl", "ay(&el)"),
+        concat!(
+            "navigator().geolo",
+            "cation()?.get_current_",
+            "position(&cb)"
+        ),
+        concat!("geo.watch_", "position(&cb)"),
+        concat!("navigator.media_", "devices().get_user_", "media()"),
+        concat!("js_sys::ev", "al(\"1\")"),
+        concat!("js_sys::Func", "tion::n", "ew_with_args(\"a\", \"1\")"),
     ];
     for text in planted {
         assert!(flagged(text), "{text}");
     }
-    assert!(!flagged("notify the reader in the row; request the feed"));
-    assert!(!flagged("the display opens and confirms nothing"));
+}
+
+#[test]
+fn ordinary_text_is_not_found() {
+    let free = [
+        "notify the reader in the row; request the feed",
+        "the display opens and confirms nothing",
+        "an open row, and nothing to play in it (see the note)",
+        "replay(); reopen(); display(); is_open(x)",
+        "File::create(path); my_function::new(); evaluate(x)",
+        "the position of a row on the page; a media type",
+    ];
+    for text in free {
+        assert!(!flagged(text), "{text}");
+    }
 }
 
 #[test]

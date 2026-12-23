@@ -20,7 +20,6 @@ exclude = [
 resolver = "2"
 members = ["crates/*"]
 exclude = ["crates/forjar-arbiter-web"]
-
 [workspace.package]
 edition = "2021"
 license = "MIT OR Apache-2.0"
