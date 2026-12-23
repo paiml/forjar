@@ -87,13 +87,9 @@ fn serve(
     {
         eprintln!("forjar-arbiter: cannot read {why}");
     }
-    match forjar_arbiter::server::run(port, assets, state, repos) {
-        Ok(()) => 0,
-        Err(e) => {
-            eprintln!("forjar-arbiter: cannot serve on 127.0.0.1:{port}: {e}");
-            1
-        }
-    }
+    let Err(e) = forjar_arbiter::server::run(port, assets, state, repos);
+    eprintln!("forjar-arbiter: cannot serve on 127.0.0.1:{port}: {e}");
+    1
 }
 
 /// Prints the merges of the last hour of one repository: 0 when measured, else 1.

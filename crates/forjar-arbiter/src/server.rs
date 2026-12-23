@@ -7,6 +7,7 @@ use crate::conn::{handle_with, response, TEXT};
 use crate::feed::DEMO;
 use crate::github::{Repo, Watch};
 use crate::serve::demo_body;
+use std::convert::Infallible;
 use std::io::{self, Write};
 use std::net::{Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::path::PathBuf;
@@ -47,13 +48,13 @@ pub fn announce(w: &mut dyn Write, port: u16) -> io::Result<()> {
 
 /// Binds, announces the feed URL and, with page files, the page URL, then serves until the
 /// process ends. The feed is read from the state folder `state`, or is the demo without one.
-/// With a state folder, the merges of `repos` are asked of GitHub.
+/// With a state folder, the merges of `repos` are asked of GitHub. Returns only on an error.
 pub fn run(
     port: u16,
     assets: Option<Assets>,
     state: Option<PathBuf>,
     repos: Vec<Repo>,
-) -> io::Result<()> {
+) -> io::Result<Infallible> {
     let listener = bind(port)?;
     let port = listener.local_addr()?.port();
     announce(&mut io::stdout(), port)?;
@@ -65,8 +66,7 @@ pub fn run(
         Some(dir) => arbiter::body_with(dir, now, watch.facts(now)),
         None => demo_body(DEMO, now),
     };
-    serve_assets(listener, LIMITS, unix_now, body, assets.map(Arc::new));
-    Ok(())
+    serve_assets(listener, LIMITS, unix_now, body, assets.map(Arc::new))
 }
 
 /// Accepts connections forever. Each one gets a thread while fewer than `max_conns` are open;
@@ -87,7 +87,7 @@ pub fn serve_assets(
     clock: fn() -> Option<u64>,
     body: impl Fn(u64) -> Option<String> + Clone + Send + 'static,
     assets: Option<Arc<Assets>>,
-) {
+) -> ! {
     let active = Arc::new(AtomicUsize::new(0));
     loop {
         let Some(stream) = accept_once(&listener, limits.backoff) else {

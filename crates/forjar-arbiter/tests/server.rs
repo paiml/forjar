@@ -281,3 +281,16 @@ fn board_demo_serves_the_feed_on_the_url_it_prints() {
     let foreign = get(addr, &ok_get("evil.example"));
     assert!(foreign.starts_with("HTTP/1.1 403"), "{foreign}");
 }
+
+#[test]
+fn an_accept_that_fails_does_not_end_the_serving() {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+    listener.set_nonblocking(true).expect("non-blocking");
+    let addr = listener.local_addr().expect("addr");
+    std::thread::spawn(move || serve_with(listener, FAST, now_ok, body_ok));
+    // With nobody there yet, every accept fails.
+    std::thread::sleep(FAST.backoff * 4);
+    let ask = ok_get(&addr.to_string());
+    let reply = get_until(addr, &ask, "HTTP/1.1 200", PATIENCE);
+    assert!(reply.starts_with("HTTP/1.1 200"), "{reply}");
+}

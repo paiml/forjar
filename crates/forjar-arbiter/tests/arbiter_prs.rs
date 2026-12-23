@@ -3,7 +3,7 @@
 
 mod temp_folder;
 
-use forjar_arbiter::arbiter::{body, prs_facts};
+use forjar_arbiter::arbiter::{body, prs_facts, unreadable};
 use forjar_arbiter::feed::{parse, Reading};
 use serde_json::{json, Value};
 use std::fs;
@@ -184,4 +184,17 @@ fn a_green_entry_of_unknown_merge_state_leaves_green_not_measured() {
     for state in ["BLOCKED", "BEHIND", "UNSTABLE", "DIRTY"] {
         assert_eq!(with(pr("green", false, state)), ALL, "{state}");
     }
+}
+
+#[test]
+fn each_state_file_that_cannot_be_read_is_named_with_why() {
+    let dir = Folder::new("demo-unreadable");
+    fs::write(dir.join("prs.json"), [0xff]).expect("write");
+    let why = unreadable(&dir);
+    assert_eq!(why.len(), 2, "{why:?}");
+    assert!(why[0].contains("runners.json") && why[0].contains("No such file"));
+    assert!(why[1].contains("prs.json") && why[1].contains("not UTF-8"));
+    fs::write(dir.join("prs.json"), "{}").expect("write");
+    fs::write(dir.join("runners.json"), "{}").expect("write");
+    assert_eq!(unreadable(&dir), Vec::<String>::new());
 }

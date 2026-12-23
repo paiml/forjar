@@ -276,3 +276,6 @@ fn is_token(text: &str) -> bool {
         })
     })
 }
+
+#[cfg(test)]
+mod tests;
