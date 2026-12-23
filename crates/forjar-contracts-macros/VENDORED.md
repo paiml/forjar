@@ -9,12 +9,16 @@ A copy of `aprender-contracts-macros` 0.31.2 from the crates.io registry cache
 
 ## Deviations from the registry copy
 
-- `src/lib.rs` carries one later upstream check, taken from 0.82.0:
-  `registry_miss` with its helper and test. It takes the variable lookup as an
-  argument, so the test sets no process-wide variable. When a build script sets
-  `CONTRACT_BINDING_SOURCE=binding.yaml`, a `#[contract]` whose name it did not
-  emit is a compile error. Without that variable nothing changes. The rest of
-  `src/` is the 0.31.2 text.
+- `src/lib.rs` carries two later upstream checks, taken from 0.82.0. Both take
+  the variable lookup as an argument, so the tests set no process-wide variable.
+  - `registry_miss`: when a build script sets
+    `CONTRACT_BINDING_SOURCE=binding.yaml`, a `#[contract]` whose name it did
+    not emit is a compile error. Without that variable nothing changes.
+  - `read_contract_assertions` and `condition_assert`: once a build script has
+    emitted a `_PRE_COUNT` or `_POST_COUNT`, a count that is not a number, a
+    missing numbered condition or one that is not a Rust expression is a compile
+    error; 0.31.2 dropped the assertion.
+  - The rest of `src/` is the 0.31.2 text.
 - `tests/` and its `[[test]]` targets are not carried: they exercise the macro
   against upstream fixtures that are not in this repository. forjar's own
   `tests/contract_macros_are_not_inert.rs` covers the macro as forjar uses it.
