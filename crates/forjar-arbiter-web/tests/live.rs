@@ -49,7 +49,7 @@ fn no_row_is_shown_before_the_first_good_answer() {
 
 #[test]
 fn a_board_left_open_turns_stale() {
-    let board = answered();
+    let mut board = answered();
     let view = board.view(T + ANSWER_STALE_S);
     assert_eq!(
         (words(&view), view.status.as_deref()),
@@ -112,4 +112,50 @@ fn a_clock_behind_the_answer_trusts_nothing() {
     let view = answered().view(T - 1);
     assert_eq!(words(&view), GREY);
     assert_eq!(view.status.as_deref(), Some("last answer: age unknown"));
+}
+
+/// The view after the clock was seen going back: every row grey, no age trusted.
+fn assert_clock_lost(view: &View, status: &str) {
+    assert_eq!(words(view), GREY, "{status}");
+    assert_eq!(view.status.as_deref(), Some(status));
+    assert!(view.rows.iter().all(|r| r.age == "age unknown"), "{status}");
+}
+
+const LOST: &str = "last answer: age unknown";
+
+#[test]
+fn a_clock_set_back_after_a_failure_does_not_refresh_the_rows() {
+    let mut board = answered();
+    board.answer(T + 5, Err(Failure::NoAnswer));
+    assert_eq!(words(&board.view(T + 100)), GREY);
+    assert_clock_lost(&board.view(T + 5), "no answer, last answer: age unknown");
+}
+
+#[test]
+fn a_small_step_back_greys_every_row_until_the_next_good_answer() {
+    let mut board = answered();
+    assert_eq!(words(&board.view(T + 14)), FRESH);
+    assert_clock_lost(&board.view(T + 1), LOST);
+    // Time going on again does not give the trust back.
+    assert_clock_lost(&board.view(T + 2), LOST);
+    board.answer(T + 3, Ok(&body(T + 3)));
+    let view = board.view(T + 3);
+    assert_eq!((words(&view), view.status), (FRESH.to_vec(), None));
+}
+
+#[test]
+fn a_step_back_seen_only_by_a_failed_fetch_is_remembered() {
+    let mut board = answered();
+    board.view(T + 10);
+    board.answer(T + 4, Err(Failure::NoAnswer));
+    assert_clock_lost(&board.view(T + 12), "no answer, last answer: age unknown");
+}
+
+#[test]
+fn a_feed_made_after_the_clock_is_of_unknown_age() {
+    let mut board = Board::default();
+    board.answer(T, Ok(&body(T + 30)));
+    let view = board.view(T);
+    assert_eq!(words(&view), GREY);
+    assert_eq!(view.status.as_deref(), Some("feed: age unknown"));
 }

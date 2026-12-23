@@ -35,6 +35,10 @@ pub struct Board {
     last: Option<(Feed, u64)>,
     /// Why the latest fetch failed, if it did.
     failed: Option<Failure>,
+    /// The latest clock seen.
+    seen: u64,
+    /// Whether the clock was seen going back since the last good answer.
+    set_back: bool,
 }
 
 /// What to draw at one clock.
@@ -49,17 +53,26 @@ pub struct View {
 impl Board {
     /// Takes what one fetch brought at `now`: the body of a 200 answer, or why there is none.
     pub fn answer(&mut self, now: u64, fetched: Result<&str, Failure>) {
+        self.see(now);
         match fetched.and_then(|body| parse(body).map_err(|_| Failure::NotParsed)) {
             Ok(feed) => {
                 self.last = Some((feed, now));
                 self.failed = None;
+                self.set_back = false;
             }
             Err(why) => self.failed = Some(why),
         }
     }
 
+    /// Notes the clock. A step back cannot be measured, so no age is trusted after one.
+    fn see(&mut self, now: u64) {
+        self.set_back |= now < self.seen;
+        self.seen = now;
+    }
+
     /// The rows and the status at `now`. One failed fetch alone greys nothing.
-    pub fn view(&self, now: u64) -> View {
+    pub fn view(&mut self, now: u64) -> View {
+        self.see(now);
         let why = self.failed.map(Failure::words);
         let Some((feed, answered)) = &self.last else {
             let status = why.unwrap_or_else(|| "waiting for the feed".to_string());
@@ -68,12 +81,16 @@ impl Board {
                 rows: Vec::new(),
             };
         };
-        // `None` when the page's clock is behind the answer: nothing is trusted then.
-        let since = now.checked_sub(*answered);
+        // `None` when the clock is behind the answer or was set back: nothing is trusted then.
+        let since = now.checked_sub(*answered).filter(|_| !self.set_back);
         let lost = !matches!(since, Some(s) if s <= ANSWER_STALE_S);
         let mut rows = rows(feed, now);
         if lost {
             rows.iter_mut().for_each(grey);
+        }
+        if self.set_back {
+            rows.iter_mut()
+                .for_each(|row| row.age = UNKNOWN_AGE.to_string());
         }
         let ago = || match since {
             Some(s) => format!("last answer {} ago", age_text(s)),
