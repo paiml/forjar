@@ -111,7 +111,7 @@ equations:
       - "No duration is claimed, and nothing of the file but the two counts and as_of reaches the feed"
   github_merges:
     formula: |
-      merged_count(answer, sent) = the nodes of one repository's merged pull requests with mergedAt at
+      counts(answer, n, sent) = per repository, the nodes of its merged pull requests with mergedAt at
       or after sent - 3600, if there are no errors, every node holds both times and fewer than 50 came
       or one was updated before that time. gh from PATH is asked once, under timeout. The board asks for
       up to 16 repositories in one query every 30 s: facts flow.<name>.merged_60m, max_age_s 120,
