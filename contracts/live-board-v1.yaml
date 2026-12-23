@@ -74,7 +74,7 @@ equations:
     formula: |
       one row per fact, in name order: word = fresh, stale or "not measured", as state says; every
       word but "not measured" is stale when the last good answer is over 15 s old or ahead of the
-      clock; grey iff not fresh; an unmeasured value reads "not measured"; an unknown age reads "age unknown"
+      clock, or the clock was seen going back since it (then every age is unknown); grey iff not fresh; an unmeasured value reads "not measured"; an unknown age reads "age unknown"
     domain: "a feed and the page's clock"
     invariants:
       - "No value is empty, no unmeasured value is 0, and colour is never the only sign of a state"
