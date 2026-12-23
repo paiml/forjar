@@ -54,6 +54,8 @@ equations:
       parse_head gives no Host unless, up to the first empty line, no line holds a bare CR or LF, the request
       line is method, path and HTTP/1.0 or HTTP/1.1 split on single spaces, none empty, each header line is
       a name of RFC 9110 token characters, a colon and a value, and exactly one name is Host in any case. Only spaces and tabs are trimmed from its value.
+      Page files, when a folder is given, are board.js and board_bg.wasm, each a regular file of 1 byte or
+      more, board.js at most 1 MiB and board_bg.wasm at most 16 MiB, else the command ends before it binds.
     domain: "a request head on the loopback board"
     invariants:
       - "Only GET of /feed.json, /, /board.js or /board_bg.wasm on a loopback host name with the served port is served"
