@@ -128,7 +128,7 @@ impl Drop for Slot {
     }
 }
 
-fn unix_now() -> Option<u64> {
+pub(crate) fn unix_now() -> Option<u64> {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .ok()

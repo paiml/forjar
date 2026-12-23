@@ -1,5 +1,6 @@
 //! forjar-arbiter command line:
-//! `board (--demo | --arbiter-state DIR) [--port N] [--page DIR]`.
+//! `board (--demo | --arbiter-state DIR) [--port N] [--page DIR]` and
+//! `merges --repo OWNER/NAME`.
 //! DIR of `--arbiter-state` is the folder that holds `runners.json` and `prs.json`.
 
 #[cfg(target_arch = "wasm32")]
@@ -23,6 +24,9 @@ use std::path::PathBuf;
 
 #[cfg(not(target_arch = "wasm32"))]
 fn run(args: &[String]) -> i32 {
+    if let Some(("merges", rest)) = args.split_first().map(|(c, r)| (c.as_str(), r)) {
+        return merges(rest);
+    }
     // A final `--page DIR` is taken off; anywhere else it stays and is refused.
     let (rest, page) = match args {
         [rest @ .., flag, dir] if flag == "--page" => (rest, Some(std::path::Path::new(dir))),
@@ -40,7 +44,7 @@ fn run(args: &[String]) -> i32 {
 
 #[cfg(not(target_arch = "wasm32"))]
 fn usage(why: &str) -> i32 {
-    eprintln!("forjar-arbiter: {why}\nusage: forjar-arbiter board (--demo | --arbiter-state DIR) [--port N] [--page DIR]\nDIR of --arbiter-state holds runners.json and prs.json");
+    eprintln!("forjar-arbiter: {why}\nusage: forjar-arbiter board (--demo | --arbiter-state DIR) [--port N] [--page DIR] | merges --repo OWNER/NAME\nDIR of --arbiter-state holds runners.json and prs.json");
     2
 }
 
@@ -67,6 +71,19 @@ fn serve(port: u16, page: Option<&std::path::Path>, state: Option<PathBuf>) -> i
             eprintln!("forjar-arbiter: cannot serve on 127.0.0.1:{port}: {e}");
             1
         }
+    }
+}
+
+/// Prints the merges of the last hour of one repository: 0 when measured, else 1.
+#[cfg(not(target_arch = "wasm32"))]
+fn merges(args: &[String]) -> i32 {
+    let repo = match args {
+        [flag, spec] if flag == "--repo" => forjar_arbiter::github::repo(spec),
+        _ => Err("merges needs exactly one --repo OWNER/NAME".to_string()),
+    };
+    match repo {
+        Ok(repo) => forjar_arbiter::github::report(&repo),
+        Err(msg) => usage(&msg),
     }
 }
 
