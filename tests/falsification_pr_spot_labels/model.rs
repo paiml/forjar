@@ -2,19 +2,24 @@
 
 use crate::*;
 
-/// Three-way PR routing (ORDER 146): opt-in on a pull_request event -> burst; any other
-/// pull_request event -> tier2; every other event (push, schedule) -> clean-room.
-pub(crate) const PS: &str = "${{ (github.event_name == 'pull_request' && vars.PR_SPOT_OPTIN == '1') && fromJSON('[\"self-hosted\",\"burst-x64\",\"burst-public\"]') || (github.event_name == 'pull_request') && fromJSON('[\"self-hosted\",\"tier2\",\"X64\"]') || fromJSON('[\"self-hosted\",\"clean-room\",\"X64\"]') }}";
-pub(crate) const BU: &str = "${{ (github.event_name == 'pull_request' && vars.BURST_OPTIN == '1') && fromJSON('[\"self-hosted\",\"burst-x64\"]') || (github.event_name == 'pull_request') && fromJSON('[\"self-hosted\",\"tier2\",\"X64\"]') || fromJSON('[\"self-hosted\",\"clean-room\",\"X64\"]') }}";
-/// `lint.yml` `file-health`: same opt-in as `BU`; its tier2 arm is `[self-hosted, tier2]` and its
-/// clean-room fallback is `[self-hosted, clean-room]`.
-pub(crate) const BU_LINT: &str = "${{ (github.event_name == 'pull_request' && vars.BURST_OPTIN == '1') && fromJSON('[\"self-hosted\",\"burst-x64\"]') || (github.event_name == 'pull_request') && fromJSON('[\"self-hosted\",\"tier2\"]') || fromJSON('[\"self-hosted\",\"clean-room\"]') }}";
+/// Two-way PR routing: a pull_request event -> tier2; every other event (push, schedule) ->
+/// clean-room. The six pinned `ci.yml` jobs carry exactly this.
+pub(crate) const PS: &str = "${{ (github.event_name == 'pull_request') && fromJSON('[\"self-hosted\",\"tier2\",\"X64\"]') || fromJSON('[\"self-hosted\",\"clean-room\",\"X64\"]') }}";
+/// `lint.yml` `file-health`: the same two-way form without the `X64` label.
+pub(crate) const BU_LINT: &str = "${{ (github.event_name == 'pull_request') && fromJSON('[\"self-hosted\",\"tier2\"]') || fromJSON('[\"self-hosted\",\"clean-room\"]') }}";
 pub(crate) const REUSABLE_RUNS_ON: &str = "[\"self-hosted\",\"clean-room\",\"X64\"]";
 
 pub(crate) fn canonical(file: &str, job: &str) -> Option<&'static str> {
     match (file, job) {
-        ("ci.yml", "lockfile" | "examples-validate" | "dogfood-surface") => Some(PS),
-        ("ci.yml", "no-default-features" | "doctests" | "dogfood-guards") => Some(BU),
+        (
+            "ci.yml",
+            "lockfile"
+            | "examples-validate"
+            | "dogfood-surface"
+            | "no-default-features"
+            | "doctests"
+            | "dogfood-guards",
+        ) => Some(PS),
         ("lint.yml", "file-health") => Some(BU_LINT),
         _ => None,
     }
@@ -159,19 +164,12 @@ pub(crate) fn literal_matrix_ok(job: &serde_yaml_ng::Mapping, name: &str, why: &
     }
 }
 
-pub(crate) fn check_opt_in_vars(
-    ctx: &str,
-    canon: Option<&str>,
-    all: &[String],
-    why: &mut Vec<String>,
-) {
+/// The two retired switch variables may not come back anywhere in a job.
+pub(crate) fn check_opt_in_vars(ctx: &str, all: &[String], why: &mut Vec<String>) {
     for s in all {
-        let allowed_here = canon.is_some_and(|c| s == c);
         let l = s.to_lowercase();
-        if (l.contains("pr_spot_optin") || l.contains("burst_optin")) && !allowed_here {
-            why.push(format!(
-                "{ctx}: opt-in variable outside its canonical runs-on: {s}"
-            ));
+        if l.contains("pr_spot_optin") || l.contains("burst_optin") {
+            why.push(format!("{ctx}: retired opt-in variable: {s}"));
         }
     }
 }
