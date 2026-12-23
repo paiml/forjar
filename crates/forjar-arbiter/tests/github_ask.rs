@@ -1,6 +1,8 @@
 //! The child process of the merges command: which end is read, the deadline, a pipe kept open,
 //! and the command with an invented `gh`. Every name is invented.
 
+mod temp_folder;
+
 use forjar_arbiter::feed::{parse, Reading};
 use forjar_arbiter::github::{ask, MAX_ANSWER};
 use serde_json::json;
@@ -8,17 +10,15 @@ use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
 use std::os::unix::fs::PermissionsExt;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
+use temp_folder::Folder;
 
 /// A fresh folder for one test.
-fn folder(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("demo-github-{name}-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).expect("folder");
-    dir
+fn folder(name: &str) -> Folder {
+    Folder::new(&format!("demo-github-{name}"))
 }
 
 /// Writes an invented program in shell and runs it through [`ask`].
