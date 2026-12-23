@@ -46,17 +46,21 @@ equations:
   read_only:
     formula: |
       route(method, path, host, port) = Forbidden unless host is exactly one Host header with the value
-      127.0.0.1:port or localhost:port; else MethodNotAllowed unless method is GET; else NotFound unless path is /feed.json; else Ok.
+      127.0.0.1:port or localhost:port; else MethodNotAllowed unless method is GET; else by the exact path:
+      /feed.json Ok, / Page, /board.js Script, /board_bg.wasm Wasm, every other NotFound.
       parse_head gives no Host unless, up to the first empty line, no line holds a bare CR or LF, the request
       line is method, path and HTTP/1.0 or HTTP/1.1 split on single spaces, none empty, each header line is
       a name of RFC 9110 token characters, a colon and a value, and exactly one name is Host in any case. Only spaces and tabs are trimmed from its value.
-      Page files, when a folder is given, are board.js and board_bg.wasm, each a regular file of 1 byte or
-      more, board.js at most 1 MiB and board_bg.wasm at most 16 MiB, else the command ends before it binds.
+      Page, Script and Wasm are answered 404 when no folder was given; when one was given, both files were
+      loaded before the port was bound: each a regular file of 1 byte or more, board.js at most 1 MiB and
+      board_bg.wasm at most 16 MiB, else the command ends before it binds.
+      The page's only script is one inline loader whose SHA-256 its Content-Security-Policy names.
     domain: "a request head on the loopback board"
     invariants:
-      - "Only GET /feed.json on a loopback host name with the served port is served"
+      - "Only GET of /feed.json, /, /board.js or /board_bg.wasm on a loopback host name with the served port is served"
       - "A missing, repeated or foreign Host is refused before the method is read"
       - "A request never names a file: the files are two fixed names, read once before the port is bound"
+      - "The page may run only its loader, scripts of its own origin and wasm"
   demo_body:
     formula: |
       demo_body(text, now) = Some(body) iff parse(text) is Ok, now, generated_at and each measured_at fit i64,
@@ -163,20 +167,32 @@ falsification_tests:
     test: "crates/forjar-arbiter-web/tests/no_popup.rs::{planted_faults_are_found,a_planted_file_in_a_subfolder_is_found,the_crate_never_asks_to_interrupt}"
     if_fails: "the board interrupts its reader, or the scan passes while blind"
   - id: FALSIFY-LIVE-BOARD-020
-    prediction: "a missing, empty or non-regular page file is refused"
+    prediction: "a missing, empty, non-regular or oversized page file is refused"
     test: crates/forjar-arbiter/tests/assets.rs::a_missing_empty_or_odd_file_is_refused_by_name
-    if_fails: "a half page is accepted"
+    if_fails: "a half page is served"
   - id: FALSIFY-LIVE-BOARD-021
     prediction: "a page file one byte over its limit is refused, and the bounded read stops at that byte"
     test: crates/forjar-arbiter/tests/assets.rs::a_file_at_the_limit_loads_and_one_byte_more_is_refused
     if_fails: "a huge file is held in memory"
   - id: FALSIFY-LIVE-BOARD-022
-    prediction: "page files that are read are named on the start line with their sizes, and their paths still answer 404"
-    test: crates/forjar-arbiter/tests/assets.rs::the_command_reads_the_folder_and_serves_no_page_yet
-    if_fails: "the command serves what it says it does not"
+    prediction: "of GET paths only /feed.json, /, /board.js and /board_bg.wasm are routed, under the same Host and method rules"
+    test: crates/forjar-arbiter/tests/assets.rs::only_the_four_paths_are_routed
+    if_fails: "another path, host or verb reaches a file"
+  - id: FALSIFY-LIVE-BOARD-023
+    prediction: "each file is served with its content type and its exact bytes"
+    test: crates/forjar-arbiter/tests/assets.rs::each_file_is_served_with_its_type_and_exact_bytes
+    if_fails: "the browser refuses or receives a damaged file"
+  - id: FALSIFY-LIVE-BOARD-024
+    prediction: "a second script, a handler attribute or an outside source planted in the page is found; the page has none"
+    test: crates/forjar-arbiter/tests/assets.rs::planted_scripts_are_found
+    if_fails: "a hand-written script reaches the page"
+  - id: FALSIFY-LIVE-BOARD-025
+    prediction: "the policy's hash is the SHA-256 of the loader the page holds"
+    test: crates/forjar-arbiter/tests/assets.rs::the_policy_hash_is_that_of_the_loader
+    if_fails: "the browser refuses the loader, or the policy allows some other script"
 
 qa_gate:
   id: F-LIVE-BOARD-001
   name: Live board feed v1, feed shape, age rule, reading, secret and routing refusals
   checks: [feed_shape, age_rule, not_measured_never_zero, no_secrets, read_only, demo_body, page_row, no_popup]
-  pass_criteria: "FALSIFY-LIVE-BOARD-001 to 022 pass; a renamed equation is a compile error."
+  pass_criteria: "FALSIFY-LIVE-BOARD-001 to 025 pass; a renamed equation is a compile error."

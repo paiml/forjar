@@ -14,11 +14,17 @@ pub enum Status {
     Forbidden,
     /// Any method but GET.
     MethodNotAllowed,
-    /// Any path but /feed.json.
+    /// Any path but the four that are served.
     NotFound,
+    /// The page, at /.
+    Page,
+    /// The page's script.
+    Script,
+    /// The page's wasm.
+    Wasm,
 }
 
-/// Host first, then method, then path. Only GET /feed.json on a loopback name is served.
+/// Host first, then method, then path. Only GET of four exact paths on a loopback name is served.
 #[contract("live-board-v1", equation = "read_only")]
 pub fn route(method: &str, path: &str, host: Option<&str>, port: u16) -> Status {
     let names = [format!("127.0.0.1:{port}"), format!("localhost:{port}")];
@@ -26,10 +32,14 @@ pub fn route(method: &str, path: &str, host: Option<&str>, port: u16) -> Status 
         Status::Forbidden
     } else if method != "GET" {
         Status::MethodNotAllowed
-    } else if path != "/feed.json" {
-        Status::NotFound
     } else {
-        Status::Ok
+        match path {
+            "/feed.json" => Status::Ok,
+            "/" => Status::Page,
+            "/board.js" => Status::Script,
+            "/board_bg.wasm" => Status::Wasm,
+            _ => Status::NotFound,
+        }
     }
 }
 

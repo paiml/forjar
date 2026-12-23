@@ -1,19 +1,51 @@
-//! The page's two built files, read once from a folder, with a size limit each.
+//! The page: HTML written here, and its script and wasm read once from a folder.
+
 use std::fs::{self, File};
 use std::io::{self, Read};
 use std::path::Path;
 
-/// The largest script that is read.
+macro_rules! loader {
+    () => {
+        "import init from \"./board.js\"; init();"
+    };
+}
+macro_rules! csp {
+    () => {
+        "default-src 'none'; \
+         script-src 'self' 'sha256-MrIsh+FzniAmaWFXzvmJqQ0DKWxY144WFmLK4Fijq/Q=' 'wasm-unsafe-eval'; \
+         connect-src 'self'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+    };
+}
+/// The page's only script of its own: it loads the module, whose start function draws.
+pub const LOADER: &str = loader!();
+/// What the page may load and run; the hash is that of `LOADER`.
+pub const CSP: &str = csp!();
+/// The page. The canvas has the size the page crate lays out for; a test there holds them equal.
+pub const HTML: &str = concat!(
+    "<!doctype html><meta charset=\"utf-8\"><title>Board</title>",
+    // The empty icon keeps the browser from asking for /favicon.ico, which the policy refuses.
+    "<link rel=\"icon\" href=\"data:,\">",
+    "<canvas id=\"board\" width=\"900\" height=\"600\"></canvas>",
+    "<script type=\"module\">",
+    loader!(),
+    "</script>"
+);
+pub(crate) const HTML_HEADERS: &str = concat!(
+    "Content-Type: text/html; charset=utf-8\r\nContent-Security-Policy: ",
+    csp!(),
+    "\r\n"
+);
+/// The largest script that is served.
 pub const MAX_SCRIPT: u64 = 1 << 20;
-/// The largest wasm file that is read.
+/// The largest wasm file that is served.
 pub const MAX_WASM: u64 = 16 << 20;
 
 /// The two built files, held in memory.
 #[derive(Debug, Clone)]
 pub struct Assets {
-    /// The bytes of board.js.
+    /// Served as /board.js.
     pub script: Vec<u8>,
-    /// The bytes of board_bg.wasm.
+    /// Served as /board_bg.wasm.
     pub wasm: Vec<u8>,
 }
 /// Reads `board.js` and `board_bg.wasm` of `dir`. No other name is read.
@@ -26,7 +58,9 @@ pub fn load(dir: &Path) -> io::Result<Assets> {
 /// At most `max` + 1 bytes of `from`: enough to see that it is over `max`.
 pub fn read_bounded(from: impl Read, max: u64) -> io::Result<Vec<u8>> {
     let mut bytes = Vec::new();
-    from.take(max + 1).read_to_end(&mut bytes).map(|_| bytes)
+    from.take(max.saturating_add(1))
+        .read_to_end(&mut bytes)
+        .map(|_| bytes)
 }
 /// A regular file of 1 to `max` bytes. The error names the path.
 fn read_file(path: &Path, max: u64) -> io::Result<Vec<u8>> {

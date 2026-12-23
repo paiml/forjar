@@ -272,6 +272,12 @@ fn a_text_that_just_fits_and_every_demo_row_stay_uncut() {
 }
 
 #[test]
+fn the_served_canvas_has_the_size_the_page_lays_out_for() {
+    let want = format!("<canvas id=\"board\" width=\"{WIDTH}\" height=\"{HEIGHT}\"></canvas>");
+    assert!(forjar_arbiter::assets::HTML.contains(&want), "{want}");
+}
+
+#[test]
 fn an_unchecked_character_is_drawn_as_the_replacement_mark() {
     let room = COLUMNS[1].1 - 2.0 * PAD;
     // U+2031 is 1.74 em wide, more than any character is taken to be.

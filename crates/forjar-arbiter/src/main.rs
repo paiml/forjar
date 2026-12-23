@@ -23,6 +23,10 @@ fn run(args: &[String]) -> i32 {
         [rest @ .., flag, dir] if flag == "--page" => (rest, Some(std::path::Path::new(dir))),
         _ => (args, None),
     };
+    // An empty DIR would join to the bare names, in whatever folder this is.
+    if page.is_some_and(|dir| dir.as_os_str().is_empty()) {
+        return usage("--page needs a folder");
+    }
     match parse(rest) {
         Ok(port) => serve(port, page),
         Err(msg) => usage(&msg),
@@ -38,20 +42,14 @@ fn usage(why: &str) -> i32 {
 /// Reads the page's files, then serves. A refused file ends the run before anything is bound.
 #[cfg(not(target_arch = "wasm32"))]
 fn serve(port: u16, page: Option<&std::path::Path>) -> i32 {
-    let note = match page.map(forjar_arbiter::assets::load).transpose() {
-        Ok(files) => files.map_or_else(String::new, |f| {
-            format!(
-                " (page files read: board.js {} bytes, board_bg.wasm {} bytes; not served yet)",
-                f.script.len(),
-                f.wasm.len()
-            )
-        }),
+    let assets = match page.map(forjar_arbiter::assets::load).transpose() {
+        Ok(assets) => assets,
         Err(e) => {
             eprintln!("forjar-arbiter: cannot read the page: {e}");
             return 1;
         }
     };
-    match forjar_arbiter::server::run(port, &note) {
+    match forjar_arbiter::server::run(port, assets) {
         Ok(()) => 0,
         Err(e) => {
             eprintln!("forjar-arbiter: cannot serve on 127.0.0.1:{port}: {e}");
