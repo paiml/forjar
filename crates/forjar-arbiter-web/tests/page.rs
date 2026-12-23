@@ -220,3 +220,9 @@ fn long_text_is_cut_and_marked() {
     assert_eq!(clip("ééééé", 4), "ééé…");
     assert_eq!(clip("", 4), "(empty)");
 }
+
+#[test]
+fn the_served_canvas_has_the_size_the_page_lays_out_for() {
+    let want = format!("<canvas id=\"board\" width=\"{WIDTH}\" height=\"{HEIGHT}\"></canvas>");
+    assert!(forjar_arbiter::assets::HTML.contains(&want), "{want}");
+}

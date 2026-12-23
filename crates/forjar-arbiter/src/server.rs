@@ -1,7 +1,8 @@
 //! Loopback accept loop for the demo board. It admits connections and moves no request
 //! bytes: everything about one admitted connection is `conn::handle`.
 
-use crate::conn::{handle, response, TEXT};
+use crate::assets::Assets;
+use crate::conn::{handle_with, response, TEXT};
 use crate::feed::DEMO;
 use crate::serve::demo_body;
 use std::io::{self, Write};
@@ -38,18 +39,15 @@ pub fn bind(port: u16) -> io::Result<TcpListener> {
 
 /// Writes the feed URL line to `w`.
 pub fn announce(w: &mut dyn Write, port: u16) -> io::Result<()> {
-    announce_noted(w, port, "")
+    writeln!(w, "http://127.0.0.1:{port}/feed.json")
 }
 
-fn announce_noted(w: &mut dyn Write, port: u16, note: &str) -> io::Result<()> {
-    writeln!(w, "http://127.0.0.1:{port}/feed.json{note}")
-}
-
-/// Binds, announces the URL with `note` after it, and serves until the process ends.
-pub fn run(port: u16, note: &str) -> io::Result<()> {
+/// Binds, announces the URL, and serves until the process ends.
+pub fn run(port: u16, assets: Option<Assets>) -> io::Result<()> {
     let listener = bind(port)?;
-    announce_noted(&mut io::stdout(), listener.local_addr()?.port(), note)?;
-    serve_with(listener, LIMITS, unix_now, |now| demo_body(DEMO, now));
+    announce(&mut io::stdout(), listener.local_addr()?.port())?;
+    let body = |now| demo_body(DEMO, now);
+    serve_assets(listener, LIMITS, unix_now, body, assets.map(Arc::new));
     Ok(())
 }
 
@@ -60,6 +58,17 @@ pub fn serve_with(
     limits: Limits,
     clock: fn() -> Option<u64>,
     body: fn(u64) -> Option<String>,
+) {
+    serve_assets(listener, limits, clock, body, None);
+}
+
+/// `serve_with`, with the page's files.
+pub fn serve_assets(
+    listener: TcpListener,
+    limits: Limits,
+    clock: fn() -> Option<u64>,
+    body: fn(u64) -> Option<String>,
+    assets: Option<Arc<Assets>>,
 ) {
     let active = Arc::new(AtomicUsize::new(0));
     loop {
@@ -72,10 +81,11 @@ pub fn serve_with(
         }
         active.fetch_add(1, Ordering::SeqCst);
         let slot = Slot(Arc::clone(&active));
+        let assets = assets.clone();
         // A spawn error drops the closure, which drops the slot and the stream.
         let _ = thread::Builder::new().spawn(move || {
             let _slot = slot;
-            handle(stream, limits.deadline, clock, body);
+            handle_with(stream, limits.deadline, clock, body, assets.as_deref());
         });
     }
 }
@@ -98,7 +108,8 @@ fn refuse(mut stream: TcpStream) {
     let _ = stream.shutdown(Shutdown::Write);
 }
 
-/// One admitted connection; dropping it frees the place, also when the handler panics.
+/// One admitted connection; dropping it frees the place. A panic of the handler frees it too,
+/// in builds that unwind.
 struct Slot(Arc<AtomicUsize>);
 
 impl Drop for Slot {
