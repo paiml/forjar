@@ -173,7 +173,10 @@ fn a_small_step_back_greys_every_row_until_the_next_good_answer() {
     assert_clock_lost(&board.view(T + 2), LOST);
     board.answer(T + 3, Ok(&body(T + 3)));
     let view = board.view(T + 3);
-    assert_eq!((words(&view), view.status), (FRESH.to_vec(), None));
+    assert_eq!(
+        (words(&view), view.status.as_deref()),
+        (FRESH.to_vec(), None)
+    );
 }
 
 #[test]
@@ -208,7 +211,10 @@ fn ticks_after_a_fetch_was_sent_are_not_a_step_back() {
     board.view(T + 13);
     board.answer(T + 13, Ok(&body(T + 10)));
     let view = board.view(T + 14);
-    assert_eq!((words(&view), view.status), (FRESH.to_vec(), None));
+    assert_eq!(
+        (words(&view), view.status.as_deref()),
+        (FRESH.to_vec(), None)
+    );
 }
 
 #[test]
@@ -228,7 +234,7 @@ fn an_answer_to_a_fetch_sent_before_a_step_back_is_not_trusted() {
         board.answer(T + 18, Ok(&body(T + 18)));
         let view = board.view(T + 19);
         assert_eq!(
-            (words(&view), view.status),
+            (words(&view), view.status.as_deref()),
             (FRESH.to_vec(), None),
             "{tick}"
         );
