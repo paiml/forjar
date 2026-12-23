@@ -81,6 +81,15 @@ equations:
       - "A cut text always ends in a mark"
       - "A board left open turns stale: no row before the feed has answered, and none stays fresh once the last good answer is over 15 s old or the feed is older than FEED_STALE_S"
       - "The title says demo data only while the feed has facts and every name begins demo-"
+  page_text:
+    formula: |
+      text(view) = the drawn title line, then one line for each line drawn under it: header, facts and
+      the count of those that do not fit, four cells held apart by tabs, each cut as it is drawn.
+      The canvas holds it as its fallback content; the tab's title is its first line
+    domain: "what the page draws"
+    invariants:
+      - "The text and the picture are built from one list of lines, so they cannot say different things; both are written only while the page is not hidden"
+      - "Not proven: that the pixels show these words, that a screen reader reads them, or anything once the module has trapped"
   no_popup:
     formula: |
       no file of the page crate names one of the browser calls listed in the test.
@@ -233,6 +242,10 @@ falsification_tests:
     prediction: "16 s after the last good answer no row is fresh, and before the first one no row is shown"
     test: "crates/forjar-arbiter-web/tests/live.rs::{a_board_left_open_turns_stale,no_row_is_shown_before_the_first_good_answer}"
     if_fails: "a board left open keeps looking fresh"
+  - id: FALSIFY-LIVE-BOARD-027
+    prediction: "in a real browser as many row grounds are grey as there are rows that are not fresh, and all of them once the server is gone (how many, not which); run by hand, the test is ignored otherwise"
+    test: crates/forjar-arbiter-web/tests/browser.rs::only_the_rows_that_are_not_fresh_are_drawn_grey
+    if_fails: "the drawn board does not show the state"
   - id: FALSIFY-LIVE-BOARD-028
     prediction: "a bad count, pool, envelope or as_of is not measured, and the calendar is kept"
     test: "crates/forjar-arbiter/tests/arbiter.rs::{one_bad_count_spoils_only_its_own_fact,queued_needs_every_pool_and_the_unassigned_number,a_bad_envelope_or_as_of_measures_nothing,as_of_is_read_strictly_by_the_calendar}"
@@ -301,9 +314,17 @@ falsification_tests:
     prediction: "a gh that hangs does not hold up a request for the feed"
     test: crates/forjar-arbiter/tests/github_ask.rs::a_hanging_gh_does_not_hold_up_a_request_for_the_feed
     if_fails: "the board stops answering while GitHub is slow"
+  - id: FALSIFY-LIVE-BOARD-045
+    prediction: "the text holds every drawn text in drawing order, cut alike, four cells to a line"
+    test: "crates/forjar-arbiter-web/tests/mirror.rs::{the_mirror_says_what_is_drawn_line_by_line,the_mirror_of_a_board_without_an_answer_is_its_title_and_header}"
+    if_fails: "who cannot see the picture is told something else than who can"
+  - id: FALSIFY-LIVE-BOARD-046
+    prediction: "in a real browser the canvas's text and the tab's title hold the names, values, state words and age forms of the feed, with the server up, gone and back, and for rows from a state folder; run by hand, the tests are ignored otherwise"
+    test: "crates/forjar-arbiter-web/tests/browser.rs::{the_canvas_and_the_tab_say_what_the_feed_holds,real_rows_are_said_as_the_feed_holds_them}"
+    if_fails: "the served page does not say what the feed holds"
 
 qa_gate:
   id: F-LIVE-BOARD-001
   name: Live board feed v1, feed shape, age rule, reading, secret and routing refusals
-  checks: [feed_shape, age_rule, not_measured_never_zero, no_secrets, read_only, demo_body, page_row, no_popup, arbiter_runners, arbiter_prs, github_merges]
-  pass_criteria: "FALSIFY-LIVE-BOARD-001 to 044 pass; a renamed equation is a compile error."
+  checks: [feed_shape, age_rule, not_measured_never_zero, no_secrets, read_only, demo_body, page_row, no_popup, arbiter_runners, arbiter_prs, github_merges, page_text]
+  pass_criteria: "FALSIFY-LIVE-BOARD-001 to 046 pass; a renamed equation is a compile error."

@@ -10,6 +10,7 @@ use crate::model::Row;
 use aprender_present_lib::widgets::row::CrossAxisAlignment;
 use aprender_present_lib::widgets::{Column, Container, Row as Line, Text};
 use aprender_present_lib::{Color, FontWeight, Widget};
+use provable_contracts_macros::contract;
 
 /// The canvas width the layout is made for.
 pub const WIDTH: f32 = 900.0;
@@ -55,17 +56,56 @@ const fn grey(v: f32) -> Color {
 
 /// The whole page for `view`; what is wrong is said on the title line.
 pub fn page(view: &View) -> Box<dyn Widget> {
-    let name = title(&view.rows);
-    let title = match &view.status {
-        Some(status) => format!("{name} - {status}"),
-        None => name.to_string(),
-    };
-    let heads = COLUMNS.map(|c| c.0);
     let mut column = Column::new()
         .cross_axis_alignment(CrossAxisAlignment::Start)
         .gap(COLUMN_GAP)
-        .child(Text::new(title).font_size(24.0))
-        .child(line(heads, INK, Color::WHITE, FontWeight::Bold));
+        .child(Text::new(title_line(view)).font_size(24.0));
+    for written in under_title(view) {
+        column = column.child(line(written));
+    }
+    Box::new(column)
+}
+
+/// What the page draws, as text: the title line, then one line for each line under it, its four
+/// cells cut as they are drawn and held apart by tabs, which no cut cell holds. The canvas
+/// carries it for who cannot see the picture.
+#[contract("live-board-v1", equation = "page_text")]
+pub fn mirror(view: &View) -> String {
+    let lines = under_title(view).into_iter().map(|l| l.cells.join("\t"));
+    let all: Vec<String> = std::iter::once(title_line(view)).chain(lines).collect();
+    all.join("\n")
+}
+
+/// The title as it is drawn, with what is wrong.
+pub fn title_line(view: &View) -> String {
+    let name = title(&view.rows);
+    match &view.status {
+        Some(status) => format!("{name} - {status}"),
+        None => name.to_string(),
+    }
+}
+
+/// One line under the title: its texts, cut to their columns, and how they are drawn.
+struct Written {
+    cells: [String; 4],
+    ink: Color,
+    ground: Color,
+    weight: FontWeight,
+}
+
+fn written(texts: [&str; 4], ink: Color, ground: Color, weight: FontWeight) -> Written {
+    let cells = std::array::from_fn(|i| clip(texts[i], COLUMNS[i].1 - 2.0 * PAD));
+    Written {
+        cells,
+        ink,
+        ground,
+        weight,
+    }
+}
+
+/// The header, a line for each fact that fits, and the count of those that do not.
+fn under_title(view: &View) -> Vec<Written> {
+    let head = |texts| written(texts, INK, Color::WHITE, FontWeight::Bold);
     let rows = &view.rows;
     // A fact that does not fit is counted on the last line, never dropped in silence.
     let shown = if rows.len() > ROWS_THAT_FIT {
@@ -73,15 +113,13 @@ pub fn page(view: &View) -> Box<dyn Widget> {
     } else {
         rows.len()
     };
-    for row in &rows[..shown] {
-        column = column.child(fact_line(row));
-    }
+    let mut lines = vec![head(COLUMNS.map(|c| c.0))];
+    lines.extend(rows[..shown].iter().map(fact_line));
     if shown < rows.len() {
         let more = format!("{} more facts do not fit", rows.len() - shown);
-        let texts = ["(more)", more.as_str(), "not shown", "-"];
-        column = column.child(line(texts, INK, Color::WHITE, FontWeight::Bold));
+        lines.push(head(["(more)", more.as_str(), "not shown", "-"]));
     }
-    Box::new(column)
+    lines
 }
 
 /// Demo data is what every name says it is; no fact at all is not the demo.
@@ -95,14 +133,14 @@ fn title(rows: &[Row]) -> &'static str {
 }
 
 /// One row, grey in text and ground unless fresh.
-fn fact_line(row: &Row) -> Line {
+fn fact_line(row: &Row) -> Written {
     let (ink, ground) = if row.grey {
         (GREY_INK, GREY_GROUND)
     } else {
         (INK, Color::WHITE)
     };
     let (name, value, age) = (row.name.as_str(), row.value.as_str(), row.age.as_str());
-    line(
+    written(
         [name, value, row.word, age],
         ink,
         ground,
@@ -110,14 +148,14 @@ fn fact_line(row: &Row) -> Line {
     )
 }
 
-fn line(texts: [&str; 4], ink: Color, ground: Color, weight: FontWeight) -> Line {
+fn line(written: Written) -> Line {
     let mut line = Line::new().cross_axis_alignment(CrossAxisAlignment::Start);
-    for (&(_, width), text) in COLUMNS.iter().zip(texts) {
-        let text = Text::new(clip(text, width - 2.0 * PAD))
+    for (&(_, width), text) in COLUMNS.iter().zip(written.cells) {
+        let text = Text::new(text)
             .font_size(FONT_SIZE)
-            .font_weight(weight)
-            .color(ink);
-        line = line.child(cell(text, width, ground));
+            .font_weight(written.weight)
+            .color(written.ink);
+        line = line.child(cell(text, width, written.ground));
     }
     line
 }

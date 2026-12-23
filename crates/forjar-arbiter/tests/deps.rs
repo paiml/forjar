@@ -39,6 +39,8 @@ const PAGE_ALSO: &[&str] = &[
     "js-sys",
     "web-sys",
 ];
+/// What the page crate may use as a dev-dependency only.
+const PAGE_TESTS_ONLY: &[&str] = &["aprender-test-lib"];
 
 /// Every package's manifest path with each unlisted direct dependency's real name.
 fn unlisted(meta: &Value) -> Vec<(PathBuf, String)> {
@@ -48,7 +50,8 @@ fn unlisted(meta: &Value) -> Vec<(PathBuf, String)> {
         let page = pkg["name"] == PAGE_CRATE;
         for dep in pkg["dependencies"].as_array().expect("dependencies") {
             let name = dep["name"].as_str().expect("name");
-            if !(ALLOWED.contains(&name) || page && PAGE_ALSO.contains(&name)) {
+            let tests = dep["kind"] == "dev" && PAGE_TESTS_ONLY.contains(&name);
+            if !(ALLOWED.contains(&name) || page && (PAGE_ALSO.contains(&name) || tests)) {
                 out.push((path.clone(), name.to_string()));
             }
         }
@@ -160,6 +163,21 @@ fn a_crate_with_its_own_workspace_is_still_held_to_the_list() {
             "reqwest",
         ),
         ("forjar-arbiter-other", "js-sys = \"0.3\"\n", "js-sys"),
+        (
+            "forjar-arbiter-web",
+            "aprender-test-lib = \"1\"\n",
+            "aprender-test-lib",
+        ),
+        (
+            "forjar-arbiter-web",
+            "[build-dependencies]\naprender-test-lib = \"1\"\n",
+            "aprender-test-lib",
+        ),
+        (
+            "forjar-arbiter-other",
+            "[dev-dependencies]\naprender-test-lib = \"1\"\n",
+            "aprender-test-lib",
+        ),
         (
             "forjar-arbiter-other",
             "forjar-arbiter = \"0.1\"\n",
