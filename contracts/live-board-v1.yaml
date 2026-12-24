@@ -174,9 +174,9 @@ equations:
     formula: |
       a run or job is Passed (completed, success), Failed (failure, timed_out, startup_failure,
       action_required), Aside (skipped, neutral), Running (not completed) or else Unjudged. judged(runs),
-      newest first = the first Passed or Failed, with whether a newer one is Running or Unjudged. worded =
+      newest first = the first Passed or Failed, with whether a newer one is Running or Unjudged (Rerun is both). worded =
       red or green, "running", "newer unchecked" above a red, "unclear" for a green below an Unjudged, the
-      age of its end and the commits the head is ahead; "old:" in front when it ended over 26 h ago
+      age of its end and the commits the head is ahead; "old:" when it ended over 26 h ago and the head is not 0 ahead
     domain: "an untrusted answer and the clock"
     invariants:
       - "A run cut off at its time limit is reported as cancelled, so a cancelled run never leaves a main green"
