@@ -26,7 +26,8 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// The pixels of one row's ground that a screenshot shows: it is 800 wide and the canvas starts
-/// 8 in, so 792 of the 880, by 24.
+/// 8 in, so 792 of the 880, by 24. It is also only as high as the window, so rows below about the
+/// twentieth are not in it: what is counted here is a demo of six.
 const ROW: usize = 792 * 24;
 
 /// The browser library gives every browser the same profile folder, so one test at a time.
