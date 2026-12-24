@@ -1,6 +1,6 @@
 //! What the board holds of the full runs, and all it holds of GitHub put together.
 
-use super::watch::fact;
+use super::watch::{fact, red_count};
 use super::{Full, FullRead, Held, HeldMains, Repo};
 use crate::feed::Fact;
 use provable_contracts_macros::contract;
@@ -28,7 +28,7 @@ impl HeldFull {
     }
 
     /// Takes one round: an unread repository keeps what it had, which grows old. The number of
-    /// red ones is renewed only when every repository with a workflow reads red or green.
+    /// red ones, among the repositories with a workflow, follows `red_count`.
     #[contract("live-board-v1", equation = "full_rows")]
     pub fn renew(&mut self, repos: &[Repo], reads: &[FullRead], sent: u64) {
         for (held, read) in self.each.iter_mut().zip(reads) {
@@ -46,9 +46,9 @@ impl HeldFull {
                 _ => None,
             })
             .collect();
-        let sum: Option<u64> = named.iter().copied().sum();
-        let sum = sum.filter(|_| !named.is_empty());
-        self.red = sum.map(|n| (n, sent)).or(self.red);
+        if !named.is_empty() {
+            self.red = red_count(self.red, &named, sent);
+        }
     }
 
     /// One fact per repository and the number of red ones, at `now`.

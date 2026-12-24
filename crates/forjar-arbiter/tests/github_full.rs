@@ -52,21 +52,21 @@ fn a_red_full_run_is_seen_under_a_green_state() {
 }
 
 #[test]
-fn the_red_full_runs_are_counted_only_when_every_named_one_is_known() {
+fn the_red_full_runs_are_not_counted_from_a_part_with_no_red() {
     let repos = named(&[A, B, "demo-org/demo-c"]);
     let mut held = HeldAll::new(3);
     let red = said(Some(true), "old: red, 9d 0h ago, 1 behind");
     let count = |held: &HeldAll, now| held.facts(&repos, now)["main.full_red"].clone();
+    let green = said(Some(false), "green, 1h 0m ago, 0 behind");
     for unknown in [
         said(None, "old: green, 2d 0h ago, 0 behind"),
         FullRead::Nothing,
         FullRead::Unread,
     ] {
-        let reads = [red.clone(), unknown, FullRead::Unread];
+        let reads = [green.clone(), unknown, FullRead::Unread];
         held.full.renew(&repos, &reads, 1000);
         assert_eq!(count(&held, 1000).value, Reading::NotMeasured);
     }
-    let green = said(Some(false), "green, 1h 0m ago, 0 behind");
     let reads = [red.clone(), green, FullRead::Unread];
     held.full.renew(&repos, &reads, 1000);
     // An old red is a red one; a repository that names no workflow has none to be red.

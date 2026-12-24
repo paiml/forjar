@@ -67,6 +67,23 @@ impl Held {
     }
 }
 
+/// The red ones after a round. All known: their sum. Some unknown: at least as many are red as
+/// were read red, so that number can only raise the held one, and renews none as high.
+pub(super) fn red_count(
+    held: Option<(u64, u64)>,
+    reds: &[Option<u64>],
+    sent: u64,
+) -> Option<(u64, u64)> {
+    if let Some(sum) = reds.iter().copied().sum::<Option<u64>>() {
+        return Some((sum, sent));
+    }
+    let read: u64 = reds.iter().flatten().sum();
+    match read > held.map_or(0, |h| h.0) {
+        true => Some((read, sent)),
+        false => held,
+    }
+}
+
 /// The last words for each main and the number of red ones, each with the time its query was
 /// sent.
 #[derive(Debug, Clone)]
@@ -84,8 +101,7 @@ impl HeldMains {
         }
     }
 
-    /// Takes one query's answer; what it does not give stays as it was, and grows old. The
-    /// number of red mains is renewed only when every main reads red or green.
+    /// Takes one query's answer; what it does not give stays as it was, and grows old.
     pub fn renew(&mut self, mains: &[Option<Main>], sent: u64) {
         for (held, main) in self.each.iter_mut().zip(mains) {
             if let Some(main) = main {
@@ -93,8 +109,8 @@ impl HeldMains {
             }
         }
         let red = |main: &Option<Main>| main.as_ref().and_then(|m| m.red).map(u64::from);
-        let sum: Option<u64> = mains.iter().map(red).sum();
-        self.red = sum.map(|n| (n, sent)).or(self.red);
+        let reds: Vec<Option<u64>> = mains.iter().map(red).collect();
+        self.red = red_count(self.red, &reds, sent);
     }
 
     /// One fact per main and the number of red ones, at `now`.
