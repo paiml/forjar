@@ -77,6 +77,40 @@ const GUARDS_RUN: &str = r####"cargo test --locked \
 --test falsification_budget_dry_run \
 --test falsification_ci_wires_the_858_falsifiers \
 --test falsification_nightly_linux_legs_need_docker_and_sudo \
+--test falsification_group_01 \
+--test contract_citations_resolve \
+--test contract_macros_are_not_inert \
+--test dogfood_p4_cli \
+--test e2e_mcp_stdio_t \
+--test e2e_verb_http_t \
+--test e2e_verb_surface_t \
+--test falsification_a_branch_names_its_own_ticket \
+--test falsification_a_namespace_is_not_the_controller \
+--test falsification_disk_budget \
+--test falsification_every_ci_job_runs_on_the_fleet \
+--test falsification_group_02 \
+--test falsification_group_03 \
+--test falsification_group_04 \
+--test falsification_group_05 \
+--test falsification_group_06 \
+--test falsification_group_07 \
+--test falsification_group_08 \
+--test falsification_group_09 \
+--test falsification_group_10 \
+--test falsification_group_11 \
+--test falsification_group_12 \
+--test falsification_group_13 \
+--test falsification_mcp_publishes_readonly_hint_over_stdio \
+--test falsification_order146_runner_labels \
+--test falsification_plan_file_runs_every_gate \
+--test falsification_publish_from_tag \
+--test falsification_state_stamp_per_name \
+--test falsification_verb_pending_discharge \
+--test find_cli \
+--test integration_smoke \
+--test misc_consolidated_01 \
+--test observe_cli \
+--test permission_deny_cli \
 --test falsification_ci_light_jobs_are_hardened
 "####;
 
@@ -366,7 +400,7 @@ fn mutants() -> Vec<Mutant> {
     let verify = "      - name: Verify Cargo.lock is committed and current\n";
     let ex = format!("      - uses: Actions/checkout@{SHA}\n");
     let guards = format!("      - name: {GUARD_NAME}\n");
-    let host = "          --test falsification_nightly_linux_legs_need_docker_and_sudo";
+    let host = "          --test permission_deny_cli";
     let last = format!("{host} \\\n          --test {TARGET}");
     let first = "          cargo test --locked \\\n";
     let gate_step = "      - name: Check required jobs\n";
