@@ -23,6 +23,12 @@ instead of mis-framing it, and checks `Content-Length` against the body cap
 *before* buffering. Writing a second parser would mean getting all of that right
 twice, with only one of the two exercised by the webhook tests.
 
+Every route and method answers 403 unless `Host` (required, once) is `localhost`, `127.0.0.1`, `[::1]`,
+the `--bind` value when it is a name, or the address dialled, alone or with the server's port; any `Origin`
+(at most one) is `http://`, one of those and that port, which may be left out only when it is 80; and the
+target is a path. So under `--bind 0.0.0.0` or `::` a client dials an IP address or `localhost`.
+A request that cannot be framed keeps its 400, 408, 413, 431 or 501.
+
 `rules serve` (#205) is deliberately NOT that transport. It is an
 HMAC-authenticated inbound webhook receiver: it accepts events, it does not
 expose forjar's capability set, so it is bucketed `CliOnly` with that reason.

@@ -21,6 +21,8 @@ their import now fails with "staging directory is empty" (#2543).
 
 ### Fixed
 
+**`forjar verb serve` refuses requests with a foreign `Host` or `Origin` header with 403.** On every route, `Host` must be `localhost`, `127.0.0.1`, `[::1]`, the `--bind` value when it is a name, or the address dialled, alone or with the served port, so a port forward or proxy under another name or port is refused. An `Origin`, if sent, must be `http://`, one of those and the served port, which may be left out only when it is 80.
+
 **`forjar find` looks twice at a folder renamed while it runs (#2071).** If the
 folder is back at the end, its content is in the answer. The library function
 `find_walker::walk_all` also names what it could not read or what moved under it.
