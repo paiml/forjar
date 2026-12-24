@@ -78,8 +78,7 @@ fn job(node: &Value) -> &str {
     name.unwrap_or("(unnamed)")
 }
 
-/// What the checks of one commit of an answer say. A failure is red at once: waiting cannot
-/// turn it green.
+/// What the checks of one commit of an answer say. A failure is red at once.
 #[contract("live-board-v1", equation = "github_checks")]
 pub fn judge(node: &Value) -> Commit {
     let rollup = &node["statusCheckRollup"];
@@ -96,8 +95,7 @@ pub fn judge(node: &Value) -> Commit {
         return Commit::Red { jobs, running };
     }
     let whole = rollup["contexts"]["pageInfo"]["hasNextPage"] == false;
-    // GitHub counted a failure and the list is cut short, so the failed check is past it: red,
-    // whatever still runs. With the whole list read and no failed check in it, such a sum comes
+    // A counted failure in a cut list is past the cut: red. In a whole list without one it is
     // from a cancelled or stale run, which judged nothing.
     if !whole && ["FAILURE", "ERROR"].contains(&sum) {
         let jobs = vec![UNREAD.to_string()];
