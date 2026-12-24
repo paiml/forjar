@@ -1,0 +1,110 @@
+//! One round over all repositories: the default branch as GitHub names it, what each call
+//! that fails takes with it, and the words. Every name is invented.
+
+use forjar_arbiter::github::{full_runs, repos, Full, FullRead, Repo};
+use serde_json::{json, Value};
+use std::cell::RefCell;
+
+/// When the calls are made: 2023-11-14T22:13:20Z.
+const SENT: u64 = 1_700_000_000;
+const ONE: &str = "demo-org/demo-a=full.yml";
+
+fn named(specs: &[&str]) -> Vec<Repo> {
+    repos(&specs.iter().map(|s| s.to_string()).collect::<Vec<_>>()).expect("good names")
+}
+
+/// One run that ended an hour before the call, on the commit `sha-ID`.
+fn run(id: u64, event: &str, status: &str, conclusion: Value) -> Value {
+    json!({"id": id, "event": event, "status": status, "conclusion": conclusion,
+        "head_sha": format!("sha-{id}"), "updated_at": "2023-11-14T21:13:20Z"})
+}
+
+fn pushed(id: u64, conclusion: &str) -> Value {
+    run(id, "push", "completed", json!(conclusion))
+}
+
+/// An invented GitHub: one green run for every repository but `demo-b`, whose runs cannot be
+/// read. The default branch is `trunk` and every commit is 4 behind its head.
+#[derive(Default)]
+struct Hub {
+    calls: RefCell<Vec<String>>,
+}
+
+impl Hub {
+    fn ask(&self, args: &[String]) -> Option<String> {
+        let all = args.join(" ");
+        self.calls.borrow_mut().push(all.clone());
+        if !all.starts_with("api graphql") {
+            let runs = json!({"runs": [pushed(1, "success")]});
+            return (!all.contains("/demo-b/")).then(|| runs.to_string());
+        }
+        let node = if all.contains("compare") {
+            json!({"compare": {"behindBy": 4}})
+        } else {
+            json!({"name": "trunk"})
+        };
+        let data: serde_json::Map<String, Value> = (0..3)
+            .map(|i| (format!("r{i}"), json!({"defaultBranchRef": node})))
+            .collect();
+        Some(json!({ "data": data }).to_string())
+    }
+
+    fn calls_with(&self, part: &str) -> usize {
+        self.calls
+            .borrow()
+            .iter()
+            .filter(|c| c.contains(part))
+            .count()
+    }
+}
+
+fn green(behind: &str) -> FullRead {
+    let said = format!("green, 1h 0m ago, {behind} behind");
+    FullRead::Said(Full {
+        red: Some(false),
+        said,
+    })
+}
+
+#[test]
+fn a_round_asks_the_branch_then_its_runs_then_how_far_behind() {
+    let hub = Hub::default();
+    let got = full_runs(&named(&[ONE]), SENT, &|args| hub.ask(args));
+    assert_eq!(got, [green("4")]);
+    assert_eq!(hub.calls_with("defaultBranchRef { name }"), 1);
+    assert_eq!(hub.calls_with("-f branch=trunk"), 1);
+    assert_eq!(hub.calls_with("h0=sha-1"), 1);
+}
+
+#[test]
+fn a_failed_call_for_one_repository_does_not_take_the_others() {
+    let hub = Hub::default();
+    let three = named(&[ONE, "demo-org/demo-b=full.yml", "demo-org/demo-c"]);
+    let got = full_runs(&three, SENT, &|args| hub.ask(args));
+    assert_eq!(got, [green("4"), FullRead::Unread, FullRead::Unread]);
+    assert_eq!(
+        hub.calls_with("demo-c"),
+        0,
+        "nothing to ask without a workflow"
+    );
+    let none = Hub::default();
+    let got = full_runs(&named(&["demo-org/demo-a"]), SENT, &|args| none.ask(args));
+    assert_eq!(got, [FullRead::Unread]);
+    assert_eq!(none.calls.borrow().len(), 0);
+}
+
+#[test]
+fn an_answer_that_is_not_one_reads_nothing() {
+    let repos = named(&[ONE]);
+    for text in ["", "{ half", r#"{"data": null}"#, r#"{"errors": [{}]}"#] {
+        let got = full_runs(&repos, SENT, &|_| Some(text.to_string()));
+        assert_eq!(got, [FullRead::Unread], "{text}");
+    }
+    // The commit cannot be compared: the words stay, the count of commits does not.
+    let hub = Hub::default();
+    let got = full_runs(&repos, SENT, &|args| {
+        let compare = args.iter().any(|a| a.contains("compare"));
+        hub.ask(args).filter(|_| !compare)
+    });
+    assert_eq!(got, [green("?")]);
+}
