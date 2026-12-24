@@ -65,13 +65,12 @@ fn the_release_lists_exactly_the_shipped_binaries() {
 }
 
 #[test]
-fn a_package_with_no_binary_fails_the_list_and_is_not_built() {
-    let (passed, outputs) = run("Discover binary names", "forjar-contracts");
-    assert!(!passed, "an empty list passed: {outputs}");
-    assert_eq!(outputs, "");
-    let (passed, outputs) = run("Detect binary targets", "forjar-contracts");
-    assert!(passed, "the count step failed");
-    assert_eq!(outputs, "has_binaries=false\n");
+fn a_package_with_no_binary_stops_the_release() {
+    for step in ["Detect binary targets", "Discover binary names"] {
+        let (passed, outputs) = run(step, "forjar-contracts");
+        assert!(!passed, "`{step}` passed with nothing to ship: {outputs}");
+        assert_eq!(outputs, "", "`{step}`");
+    }
 }
 
 /// The runs above set `CRATE_NAME` themselves, so the workflow's own wiring is pinned here.

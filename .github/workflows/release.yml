@@ -154,6 +154,11 @@ jobs:
               echo "::error::cannot read a binary target count (got '$HAS_BINS')"
               exit 1
               ;;
+            0)
+              # Nothing to build: going on would publish a release with no archive in it.
+              echo "::error::package '${CRATE_NAME:-forjar}' has no binary target, so there is nothing to ship"
+              exit 1
+              ;;
           esac
           echo "has_binaries=$( [ "$HAS_BINS" -gt 0 ] && echo true || echo false )" >> "$GITHUB_OUTPUT"
           echo "Binary targets found: $HAS_BINS"
