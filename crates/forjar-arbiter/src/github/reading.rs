@@ -82,6 +82,10 @@ fn told(read: &[(Wanted, Found)], sent: u64, ask: Ask) -> Vec<(usize, FullRead)>
             red: None,
             said: format!("not measured: no job of that name in {runs} runs"),
         }),
+        Found::Missing(runs) => FullRead::Said(Full {
+            red: None,
+            said: format!("not measured: job missing in {runs} runs"),
+        }),
     };
     read.iter().map(|((i, ..), f)| (*i, words(f))).collect()
 }

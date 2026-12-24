@@ -320,7 +320,7 @@ fn the_board_holds_the_mains_beside_the_merges() {
     assert_eq!(merged(&authority), Reading::Measured(json!(0)));
 }
 
-const FULL: &str = "demo-org/demo-a=full.yml";
+const FULL: &str = "demo-org/demo-a=full.yml#all tests";
 
 /// An invented `gh` that runs `branch` when asked for the default branch, and else answers
 /// with a green main, one failed full run and a commit 3 behind the head.
@@ -336,10 +336,14 @@ fn full_gh(dir: &Path, branch: &str) {
     let run = format!(
         r#"{{"runs":[{{"id":1,"event":"schedule","status":"completed","conclusion":"failure","head_sha":"demo-sha","updated_at":"{now}"}}]}}"#
     );
+    let jobs = format!(
+        r#"{{"total":1,"jobs":[{{"name":"all tests","status":"completed","conclusion":"failure","completed_at":"{now}"}}]}}"#
+    );
     let behind = r#"{"data":{"r0":{"defaultBranchRef":{"compare":{"behindBy":3}}}}}"#;
     let script = format!(
         "#!/bin/sh\ncase \"$*\" in\n*compare*) cat <<END\n{behind}\nEND\n;;\n\
          *'defaultBranchRef {{ name }}'*) {branch};;\n*actions/workflows*) cat <<END\n{run}\nEND\n;;\n\
+         *actions/runs/*) cat <<END\n{jobs}\nEND\n;;\n\
          *) cat <<END\n{main}\nEND\n;;\nesac\n"
     );
     let gh = dir.join("gh");

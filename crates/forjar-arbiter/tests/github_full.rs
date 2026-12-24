@@ -23,7 +23,7 @@ fn measured(value: Value) -> Reading {
     Reading::Measured(value)
 }
 
-const A: &str = "demo-org/demo-a=full.yml";
+const A: &str = "demo-org/demo-a=full.yml#all tests";
 const B: &str = "demo-org/demo-b=full.yml#all tests";
 
 #[test]
