@@ -121,7 +121,7 @@ fn reach_block(rule: &ReclaimRule) -> String {
 }
 
 /// The per-rule reclaim block.
-fn rule_block(rule: &ReclaimRule) -> String {
+fn rule_block(rule: &ReclaimRule, skip: &str) -> String {
     let name = label(&rule.name);
     let log_msg = sh_squote(&format!("rule {}: scanning", label(&rule.name)));
     let finder = detect::fn_name(rule.kind);
@@ -192,7 +192,7 @@ if [ "$FB_MET" != "1" ] && [ "$FB_UNREACH" != "1" ] && [ "$FB_HALT" != "1" ] && 
     # high, or to empty, abort on it rather than delete. `fb_sweepable` also
     # requires it to sit strictly under the literal prefix of a declared root.
     fb_sweepable "$cand" {prefixes} || continue
-    sz=$(fb_bytes "$cand")
+{skip}    sz=$(fb_bytes "$cand")
 {pre}    if [ "$FB_DRY" = "1" ]; then
       fb_log "  DRY-RUN would reclaim ${{sz:-0}} bytes: $cand"
       echo "${{sz:-0}}" >>"$FB_WOULD"
@@ -235,9 +235,13 @@ pub(super) fn script(budget: &DiskBudget, status_json: &str, log_tag: &str) -> S
     let high = budget.high_watermark_pct;
     let target_used = budget.target_used_pct();
     let crit = budget.critical_free_gb;
-    let rules: String = budget.reclaim.iter().map(rule_block).collect();
+    let [functions, start, guard, exit, skip] = inodes::shell(budget);
+    let rules: String = budget
+        .reclaim
+        .iter()
+        .map(|r| rule_block(r, &skip))
+        .collect();
     let reach: String = budget.reclaim.iter().map(reach_block).collect();
-    let [functions, start, guard, exit] = inodes::shell(budget);
     let inodes = super::inode_branches(budget, "FB_TIER=unmeasured", "FB_TIER=pressure");
 
     format!(

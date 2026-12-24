@@ -464,6 +464,8 @@ mod exec_unmeasured_heartbeat;
 #[cfg(unix)]
 mod execution;
 #[cfg(unix)]
+mod inode_count;
+#[cfg(unix)]
 mod inode_limit;
 #[cfg(unix)]
 mod inode_reach;
