@@ -138,12 +138,17 @@ jobs:
 
       - name: Detect binary targets
         id: bincheck
+        env:
+          CRATE_NAME: ${{ steps.parse.outputs.crate_name }}
         run: |
           # forjar#2098: a failed cargo metadata fails this step (pipefail), and an empty or
           # non-numeric count fails it too: it must not read as has_binaries=false.
           set -euo pipefail
+          # Count the released package's binaries only (a v<x.y.z> tag releases `forjar`):
+          # other workspace members' binaries are not built or shipped.
           HAS_BINS=$(cargo metadata --format-version 1 --no-deps \
-            | jq '[.packages[].targets[] | select(.kind[] == "bin")] | length')
+            | jq --arg crate "${CRATE_NAME:-forjar}" \
+              '[.packages[] | select(.name == $crate) | .targets[] | select(.kind[] == "bin")] | length')
           case "$HAS_BINS" in
             ''|*[!0-9]*)
               echo "::error::cannot read a binary target count (got '$HAS_BINS')"
@@ -187,11 +192,12 @@ jobs:
   # Until that's set up (https://crates.io/trusted-publishing), publish to
   # crates.io manually from a host with `~/.cargo/credentials.toml`:
   #
-  #     git checkout v<x.y.z> && cargo publish --workspace
+  #     make publish-from-tag TAG=v<x.y.z>      # DRY_RUN=1 to rehearse
   #
-  # (#423: `--workspace` publishes forjar-contracts-macros, forjar-contracts
-  # and forjar in dependency order; the two contract crates must exist on
-  # crates.io at the pinned version before `forjar` can.)
+  # (scripts/publish-from-tag.sh publishes from a clean worktree of the tag, never
+  # from the working tree. #423: it goes crate by crate in dependency order, since
+  # the two contract crates must exist on crates.io at the pinned version before
+  # `forjar` can; crates marked `publish = false` are left out.)
   #
   # This workflow now only builds binary release artifacts and creates the
   # GitHub Release.
@@ -378,13 +384,19 @@ jobs:
 
       - name: Discover binary names
         id: bins
+        env:
+          CRATE_NAME: ${{ needs.verify.outputs.crate_name }}
         run: |
           # forjar#2094: under pipefail a failed `cargo metadata` fails this leg;
           # without it the pipeline status is jq's and the leg goes on with no names.
           set -euo pipefail
+          # The released package's binaries only: the build step below builds no other
+          # member, so another member's binary here would fail 'Package binaries'.
+          CRATE="${CRATE_NAME:-forjar}"
           BINS=$(cargo metadata --format-version 1 --no-deps \
-            | jq -r '[.packages[].targets[] | select(.kind[] == "bin") | .name] | join(" ")')
-          [ -n "$BINS" ] || { echo "::error::cargo metadata listed no binary targets"; exit 1; }
+            | jq -r --arg crate "$CRATE" \
+              '[.packages[] | select(.name == $crate) | .targets[] | select(.kind[] == "bin") | .name] | join(" ")')
+          [ -n "$BINS" ] || { echo "::error::cargo metadata listed no binary targets for package '$CRATE'"; exit 1; }
           echo "names=$BINS" >> "$GITHUB_OUTPUT"
           echo "Binaries to build: $BINS"
 
