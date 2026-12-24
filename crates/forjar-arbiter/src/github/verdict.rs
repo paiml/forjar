@@ -21,6 +21,8 @@ pub enum Outcome {
     Unjudged,
     /// Skipped or neutral: it was no full run.
     Aside,
+    /// Being run again: not finished, and what it said before is gone.
+    Rerun,
 }
 
 /// The outcome of a run or a job from its `status` and `conclusion`.
@@ -61,6 +63,8 @@ pub struct Judged {
     pub running: bool,
     /// Whether a newer run ended with no judgement.
     pub unjudged: bool,
+    /// Whether the run, or a newer one, lacks a named job.
+    pub missing: bool,
     /// The commit it ran on.
     pub sha: String,
     /// When it ended.
@@ -72,14 +76,15 @@ pub struct Judged {
 pub fn judged(runs: &[Run]) -> Option<Judged> {
     let (mut running, mut unjudged) = (false, false);
     let run = runs.iter().find(|run| {
-        running |= run.outcome == Outcome::Running;
-        unjudged |= run.outcome == Outcome::Unjudged;
+        running |= matches!(run.outcome, Outcome::Running | Outcome::Rerun);
+        unjudged |= matches!(run.outcome, Outcome::Unjudged | Outcome::Rerun);
         matches!(run.outcome, Outcome::Passed | Outcome::Failed)
     })?;
     Some(Judged {
         red: run.outcome == Outcome::Failed,
         running,
         unjudged,
+        missing: false,
         sha: run.sha.clone(),
         ended: run.ended?,
     })
@@ -98,22 +103,30 @@ pub struct Full {
 #[contract("live-board-v1", equation = "full_verdict")]
 pub fn worded(run: &Judged, behind: Option<u64>, now: u64) -> Full {
     let age = now.saturating_sub(run.ended);
-    let unclear = run.unjudged && !run.red;
+    let unclear = (run.unjudged || run.missing) && !run.red;
+    // A result of the head of its branch still holds, however long ago it was.
+    let old = age > OLD_S && behind != Some(0);
     let behind = behind.map_or_else(|| "?".to_string(), |n| n.to_string());
     let when = format!("{} ago, {behind} behind", duration(age));
     let running = if run.running { ", running" } else { "" };
     let said = if unclear {
-        format!("unclear{running}: newest not judged, green {when}")
+        let why = if run.missing {
+            "job missing"
+        } else {
+            "newest not judged"
+        };
+        format!("unclear{running}: {why}, green {when}")
     } else {
         let word = if run.red { "red" } else { "green" };
-        let newer = if run.unjudged {
+        let newer = if run.missing {
+            ", job missing"
+        } else if run.unjudged {
             ", newer unchecked"
         } else {
             ""
         };
         format!("{word}{running}{newer}, {when}")
     };
-    let old = age > OLD_S;
     let said = if old { format!("old: {said}") } else { said };
     // An old red is still red; an old green says nothing of today.
     let red = (run.red || !(unclear || old)).then_some(run.red);

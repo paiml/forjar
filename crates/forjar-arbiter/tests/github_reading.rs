@@ -7,10 +7,16 @@ use std::cell::RefCell;
 
 /// When the calls are made: 2023-11-14T22:13:20Z.
 const SENT: u64 = 1_700_000_000;
-const ONE: &str = "demo-org/demo-a=full.yml";
+const ONE: &str = "demo-org/demo-a=full.yml#all tests";
 
 fn named(specs: &[&str]) -> Vec<Repo> {
     repos(&specs.iter().map(|s| s.to_string()).collect::<Vec<_>>()).expect("good names")
+}
+
+/// The one job of a run, which succeeded.
+fn jobs() -> Value {
+    json!({"total": 1, "jobs": [{"name": "all tests", "status": "completed",
+        "conclusion": "success", "completed_at": "2023-11-14T21:13:20Z"}]})
 }
 
 /// One run that ended an hour before the call, on the commit `sha-ID`.
@@ -34,6 +40,9 @@ impl Hub {
     fn ask(&self, args: &[String]) -> Option<String> {
         let all = args.join(" ");
         self.calls.borrow_mut().push(all.clone());
+        if all.contains("/jobs") {
+            return Some(jobs().to_string());
+        }
         if !all.starts_with("api graphql") {
             let runs = json!({"runs": [pushed(1, "success")]});
             return (!all.contains("/demo-b/")).then(|| runs.to_string());
@@ -79,7 +88,7 @@ fn a_round_asks_the_branch_then_its_runs_then_how_far_behind() {
 #[test]
 fn a_failed_call_for_one_repository_does_not_take_the_others() {
     let hub = Hub::default();
-    let three = named(&[ONE, "demo-org/demo-b=full.yml", "demo-org/demo-c"]);
+    let three = named(&[ONE, "demo-org/demo-b=full.yml#all tests", "demo-org/demo-c"]);
     let got = full_runs(&three, SENT, &|args| hub.ask(args));
     assert_eq!(got, [green("4"), FullRead::Unread, FullRead::Unread]);
     assert_eq!(
@@ -107,4 +116,22 @@ fn an_answer_that_is_not_one_reads_nothing() {
         hub.ask(args).filter(|_| !compare)
     });
     assert_eq!(got, [green("?")]);
+}
+
+#[test]
+fn what_is_wrong_with_the_job_names_is_said_in_the_row() {
+    let row = |spec: &str| {
+        let hub = Hub::default();
+        let got = full_runs(&named(&[spec]), SENT, &|args| hub.ask(args));
+        assert_eq!(hub.calls_with("compare"), 0, "no run is judged");
+        got
+    };
+    let said = |words: &str| {
+        let said = words.to_string();
+        [FullRead::Said(Full { red: None, said })]
+    };
+    let got = row("demo-org/demo-a=full.yml#no such job");
+    assert_eq!(got, said("not measured: no job of that name in 1 runs"));
+    let got = row("demo-org/demo-a=full.yml#all tests#doctests");
+    assert_eq!(got, said("not measured: job missing in 1 runs"));
 }

@@ -10,6 +10,7 @@ use std::path::Path;
 
 mod ask;
 mod checks;
+mod jobs;
 mod mains;
 mod reading;
 mod runs;
@@ -18,9 +19,10 @@ mod verdict;
 mod watch;
 pub use ask::{ask, MAX_ANSWER};
 pub use checks::{judge, Commit};
+pub use jobs::{one_run, Named, Workflow};
 pub use mains::{mains, mains_args, report_main, Main};
 pub use reading::{full_runs, FullRead};
-pub use runs::{last_run, Found, Workflow};
+pub use runs::{last_run, Found};
 pub use text::{duration, failing};
 pub use verdict::{judged, outcome, worded, Full, Judged, Outcome, Run, OLD_S};
 pub use watch::{Held, HeldMains, Watch};
@@ -77,7 +79,7 @@ fn fact_name(name: &str) -> String {
 }
 
 /// The repositories of a board: at most 16, each name once, each as `OWNER/NAME` or
-/// `OWNER/NAME=FILE[#JOB]`.
+/// `OWNER/NAME=FILE[@clock]#JOB[#JOB...]`.
 pub fn repos(specs: &[String]) -> Result<Vec<Repo>, String> {
     if specs.len() > MAX_REPOS {
         return Err(format!("more than {MAX_REPOS} repositories"));
@@ -87,7 +89,7 @@ pub fn repos(specs: &[String]) -> Result<Vec<Repo>, String> {
         let new = match spec.split_once('=') {
             None => repo(spec)?,
             Some((spec, text)) => Repo {
-                full: Some(runs::workflow(text)?),
+                full: Some(jobs::workflow(text)?),
                 ..repo(spec)?
             },
         };
