@@ -195,7 +195,9 @@ fn a_job_name_that_no_run_has_is_said_to_be_missing() {
     let two = "demo-org/demo-a=full.yml#all tests#doctests";
     assert_eq!(half.read(two), Some(Found::Missing(2)));
     // More jobs than are read: the job may be among the others.
-    let cut = Hub::new(vec![pushed(1)], |_| Some(json!({"total": 101, "jobs": []})));
+    let cut = Hub::new(vec![pushed(1)], |_| {
+        Some(json!({"total": 101, "jobs": [job("another", "success")]}))
+    });
     assert_eq!(cut.read(ONE), Some(Found::Nothing));
     // A run still going may not have listed it yet.
     let going = run(1, "push", "in_progress", Value::Null);
