@@ -134,3 +134,40 @@ fn an_old_run_says_old_and_an_old_red_stays_red() {
     let want = "old: unclear: newest not judged, green 1d 2h ago, 1 behind";
     assert_eq!(got, full(None, want));
 }
+
+#[test]
+fn a_run_being_run_again_is_unclear_over_a_green_one_and_red_over_a_red_one() {
+    use Outcome::{Failed, Passed, Rerun};
+    let got = said(&[run(Rerun, 1), run(Passed, 30)], Some(2));
+    let want = "unclear, running: newest not judged, green 30m ago, 2 behind";
+    assert_eq!(got, full(None, want));
+    let got = said(&[run(Rerun, 1), run(Failed, 30)], Some(2));
+    let want = "red, running, newer unchecked, 30m ago, 2 behind";
+    assert_eq!(got, full(Some(true), want));
+}
+
+#[test]
+fn a_result_of_the_head_of_main_is_not_old() {
+    use Outcome::{Failed, Passed};
+    let days = 5 * 24 * 60;
+    let got = said(&[run(Passed, days)], Some(0));
+    assert_eq!(got, full(Some(false), "green, 5d 0h ago, 0 behind"));
+    let got = said(&[run(Failed, days)], Some(0));
+    assert_eq!(got, full(Some(true), "red, 5d 0h ago, 0 behind"));
+    let got = said(&[run(Passed, days)], None);
+    assert_eq!(got, full(None, "old: green, 5d 0h ago, ? behind"));
+}
+
+#[test]
+fn a_missing_job_is_said_near_the_start_of_the_row() {
+    use Outcome::{Failed, Passed};
+    let lacking = |outcome| {
+        let mut run = judged(&[run(outcome, 30)]).expect("judged");
+        run.missing = true;
+        worded(&run, Some(2), NOW)
+    };
+    let want = "unclear: job missing, green 30m ago, 2 behind";
+    assert_eq!(Some(lacking(Passed)), full(None, want));
+    let want = "red, job missing, 30m ago, 2 behind";
+    assert_eq!(Some(lacking(Failed)), full(Some(true), want));
+}

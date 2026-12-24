@@ -174,24 +174,39 @@ equations:
     formula: |
       a run or job is Passed (completed, success), Failed (failure, timed_out, startup_failure,
       action_required), Aside (skipped, neutral), Running (not completed) or else Unjudged. judged(runs),
-      newest first = the first Passed or Failed, with whether a newer one is Running or Unjudged. worded =
+      newest first = the first Passed or Failed, with whether a newer one is Running or Unjudged (Rerun is both). worded =
       red or green, "running", "newer unchecked" above a red, "unclear" for a green below an Unjudged, the
-      age of its end and the commits the head is ahead; "old:" in front when it ended over 26 h ago
+      age of its end and the commits the head is ahead; "old:" when it ended over 26 h ago and the head is not 0 ahead
     domain: "an untrusted answer and the clock"
     invariants:
       - "A run cut off at its time limit is reported as cancelled, so a cancelled run never leaves a main green"
       - "A run still going hides nothing, and an old red stays red"
 
+  full_jobs:
+    formula: |
+      NAME=FILE[@clock]#JOB[#JOB...], at least one job, each matched whole. one_run over the named jobs of
+      one run, in this order: any failed = Failed; else all succeeded = Passed; else, in an unfinished run
+      with run_attempt over 1, Rerun; else any unfinished = Running; else all skipped or neutral = Aside;
+      else Unjudged, also when a named job is missing
+    domain: "an untrusted list of jobs"
+    invariants:
+      - "The end of a run is never taken for its jobs: a green run with skipped jobs is no full run"
+      - "Green only when every named job succeeded in the same run"
+      - "A run without run_attempt is taken for the first attempt"
+
   full_runs:
     formula: |
-      last_run(repo, branch, ask), for a repository given as NAME=FILE[#JOB]: the newest 20 runs of FILE on
-      the branch, of which push, schedule and workflow_dispatch count; with JOB the job of that name in up
-      to 5 of them, to the first Passed or Failed, its own end taken. A failed call reads nothing
+      last_run(repo, branch, ask) = the newest 20 runs of FILE on the branch: push, schedule and
+      workflow_dispatch, under @clock the last two only, asked for by event. Newest first, one_run over the
+      jobs of each, to the first Passed or Failed or 5 runs that are not Aside. A failed call reads nothing
     domain: "untrusted answers of GitHub"
     invariants:
       - "A run whose jobs cannot be read is not skipped, as it may be red"
-      - "A job that no run lists is said to be missing, and is never green"
-      - "Known limits: runs that another workflow started are not counted, a re-run of an older commit keeps its place, and only 20 runs are read"
+      - "Runs passed over as skipped use up no look, and with nothing judged nothing is green"
+      - "A job that no run lists is said to be missing"
+      - "Cost: 1 call for the runs, 2 under @clock, and 1 per run looked at, at most 20"
+      - "Known limits: runs that workflow_run started are not counted, so a full run started that way is not measured; a re-run keeps its place; only 20 runs are read"
+
 
 falsification_tests:
   - id: FALSIFY-LIVE-BOARD-001
@@ -476,25 +491,69 @@ falsification_tests:
     prediction: "a character that is not seen is replaced in a name"
     test: "crates/forjar-arbiter/tests/github_text.rs::characters_that_are_not_seen_are_replaced"
     if_fails: "a check's name turns or hides the words of a row"
-  - id: FALSIFY-LIVE-BOARD-071
-    prediction: "a repository may name a workflow file and a job, and nothing that could change an address"
-    test: "crates/forjar-arbiter/tests/github_runs.rs::a_repository_may_name_its_full_workflow_and_one_job"
-    if_fails: "a name on the command line reaches another address"
+  - id: FALSIFY-LIVE-BOARD-082
+    prediction: "a workflow without a job is refused at the start"
+    test: "crates/forjar-arbiter/tests/github_jobs.rs::a_repository_names_its_workflow_and_at_least_one_job"
+    if_fails: "the end of a run alone is taken for a full run"
+  - id: FALSIFY-LIVE-BOARD-083
+    prediction: "green only when every named job succeeded"
+    test: "crates/forjar-arbiter/tests/github_jobs.rs::a_run_is_green_only_when_every_named_job_succeeded"
+    if_fails: "a red or cancelled shard reads green"
+  - id: FALSIFY-LIVE-BOARD-084
+    prediction: "a failed job is red while others still run"
+    test: "crates/forjar-arbiter/tests/github_jobs.rs::a_failed_job_is_red_at_once_and_an_unfinished_one_is_running"
+    if_fails: "a red full run waits for its slowest job"
+  - id: FALSIFY-LIVE-BOARD-085
+    prediction: "a missing job is not judged and is told"
+    test: "crates/forjar-arbiter/tests/github_jobs.rs::a_missing_job_is_not_judged_and_is_told"
+    if_fails: "a renamed job leaves main green"
+  - id: FALSIFY-LIVE-BOARD-086
+    prediction: "an unfinished run that is run again is not judged"
+    test: "crates/forjar-arbiter/tests/github_jobs.rs::an_unfinished_run_being_run_again_is_not_judged"
+    if_fails: "a run again hides what it said before"
+  - id: FALSIFY-LIVE-BOARD-087
+    prediction: "a run being run again is unclear over a green one"
+    test: "crates/forjar-arbiter/tests/github_verdict.rs::a_run_being_run_again_is_unclear_over_a_green_one_and_red_over_a_red_one"
+    if_fails: "an older green comes back"
+  - id: FALSIFY-LIVE-BOARD-088
+    prediction: "a result of the head of main is not old"
+    test: "crates/forjar-arbiter/tests/github_verdict.rs::a_result_of_the_head_of_main_is_not_old"
+    if_fails: "a quiet repository reads old"
+  - id: FALSIFY-LIVE-BOARD-089
+    prediction: "a missing job is said near the start of the row"
+    test: "crates/forjar-arbiter/tests/github_verdict.rs::a_missing_job_is_said_near_the_start_of_the_row"
+    if_fails: "the row is cut before it says so"
   - id: FALSIFY-LIVE-BOARD-072
-    prediction: "only pushed, scheduled and dispatched runs of the branch GitHub names are counted"
+    prediction: "only pushed, scheduled and dispatched runs of the branch are counted"
     test: "crates/forjar-arbiter/tests/github_runs.rs::only_pushed_scheduled_and_started_runs_of_the_default_branch_count"
     if_fails: "a pull request's run words the main"
   - id: FALSIFY-LIVE-BOARD-073
-    prediction: "with a job at most five runs are looked at, to the first judged one"
+    prediction: "at most five runs that are not passed over are looked at, to the first judged one"
     test: "crates/forjar-arbiter/tests/github_runs.rs::a_named_job_words_the_row_and_at_most_five_runs_are_looked_at"
     if_fails: "the calls grow with the history, or an old result is taken for the newest"
   - id: FALSIFY-LIVE-BOARD-074
     prediction: "a job name that no run has is said to be missing"
     test: "crates/forjar-arbiter/tests/github_runs.rs::a_job_name_that_no_run_has_is_said_to_be_missing"
     if_fails: "a mistyped job name looks like a quiet repository, or green"
+  - id: FALSIFY-LIVE-BOARD-090
+    prediction: "under @clock no push run counts and many pushes do not hide the clock run"
+    test: "crates/forjar-arbiter/tests/github_runs.rs::under_clock_no_push_run_counts_and_many_do_not_hide_the_last_one"
+    if_fails: "a quick check on push reads as the full run"
+  - id: FALSIFY-LIVE-BOARD-091
+    prediction: "a green run with skipped jobs over a red full run stays red"
+    test: "crates/forjar-arbiter/tests/github_runs.rs::a_green_run_with_skipped_jobs_over_a_red_full_run_stays_red"
+    if_fails: "a night with nothing new turns a red main green"
+  - id: FALSIFY-LIVE-BOARD-092
+    prediction: "a failed run that is run again does not bring back an older green"
+    test: "crates/forjar-arbiter/tests/github_runs.rs::a_failed_run_that_is_run_again_does_not_bring_back_an_older_green"
+    if_fails: "main reads green for hours while its failed run is run again"
+  - id: FALSIFY-LIVE-BOARD-093
+    prediction: "one red shard is red and one cancelled shard is not green"
+    test: "crates/forjar-arbiter/tests/github_runs.rs::one_red_shard_is_red_and_one_cancelled_shard_is_not_green"
+    if_fails: "a part of the shards stands for all"
 
 qa_gate:
   id: F-LIVE-BOARD-001
   name: Live board feed v1, feed shape, age rule, reading, secret and routing refusals
-  checks: [feed_shape, age_rule, not_measured_never_zero, no_secrets, read_only, demo_body, page_row, no_popup, arbiter_runners, arbiter_prs, github_merges, page_text, github_checks, github_mains, full_verdict, full_runs]
-  pass_criteria: "FALSIFY-LIVE-BOARD-001 to 074 pass; a renamed equation is a compile error."
+  checks: [feed_shape, age_rule, not_measured_never_zero, no_secrets, read_only, demo_body, page_row, no_popup, arbiter_runners, arbiter_prs, github_merges, page_text, github_checks, github_mains, full_verdict, full_jobs, full_runs]
+  pass_criteria: "FALSIFY-LIVE-BOARD-001 to 070, 072 to 074 and 082 to 093 pass; a renamed equation is a compile error."
