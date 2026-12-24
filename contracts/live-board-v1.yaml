@@ -138,17 +138,28 @@ equations:
 
   github_checks:
     formula: |
-      judge(commit) from statusCheckRollup, the first that holds: Red if a check run concluded FAILURE,
-      TIMED_OUT, STARTUP_FAILURE or ACTION_REQUIRED, or a status is FAILURE or ERROR (running when also a
-      check is unfinished); Red also, naming "(failed check not read)", if the rollup's state is FAILURE
-      or ERROR and the list of checks is not whole; Running if a check run is not COMPLETED, a status is
-      PENDING or EXPECTED, or the rollup's state is; Green if the list of checks is whole, one is SUCCESS,
-      every other is SUCCESS, SKIPPED or NEUTRAL, and the rollup's state is SUCCESS; else Unknown
+      judge(commit) from statusCheckRollup and from the runs, the suites of checkSuites whose
+      workflowRun has the event push; a suite whose workflowRun is null or of another event is not
+      looked at, one with no workflowRun key is in doubt. The list of suites counts as whole if
+      hasNextPage is false, or if it is true and every createdAt can be read, the times never go
+      down and the last is at least 600 s after the first. A
+      run is read as a check run. The first that holds: Unknown without a list of checks; Red if a
+      check run concluded FAILURE, TIMED_OUT, STARTUP_FAILURE or ACTION_REQUIRED, or a status is
+      FAILURE or ERROR, naming those checks; Red also, naming "(failed check not read)", if the
+      rollup's state is FAILURE or ERROR and the list of checks is not whole; Red also, naming
+      "(failed run without a check)", if a run is COMPLETED with one of those four words (a Red is
+      running when also a check or a run is unfinished); Running if a check run or a run is not
+      COMPLETED, a status is PENDING or EXPECTED, or the rollup's state is; Green if the list of
+      checks is whole and that of suites counts as whole, one check is SUCCESS, every other is SUCCESS, SKIPPED
+      or NEUTRAL, so is every completed run, and the rollup's state is SUCCESS; else Unknown
     domain: "one commit of an untrusted answer"
     invariants:
-      - "No commit is Green while a check is unfinished, unread or judged nothing, or unless the rollup says SUCCESS; a failure it counts past the checks read is Red"
-      - "Green says only what the checks of that commit say, not that all was tested; a check that never reported is seen only through the rollup's state"
+      - "No commit is Green while a check or a push run is unfinished, unread or judged nothing, or unless the rollup says SUCCESS; a failure it counts past the checks read is Red"
+      - "A push run that waits, was replaced or could not start has no check and is still never Green; a run alone never makes Green"
+      - "Green says only what the checks and runs of that commit say, not that all was tested; a check that never reported is seen only through the rollup's state"
       - "A check's name cannot make the feed refuse itself: controls are replaced, a secret shape is withheld, 60 characters at most"
+      - "Known limits: the runs of a tag or of another branch pushed at a commit of main are push runs too; a commit with no rollup is Unknown even when a run of it failed"
+      - "Known limits: up to 264 suites were seen on a commit, as scheduled runs add to a quiet main; 100 are read. A push run that starts on the same commit after the first 100 suites, as of a tag, a later push or after an outage, is not seen"
 
   github_mains:
     formula: |
@@ -160,7 +171,8 @@ equations:
       a Red. Above a Green a newer Unknown one makes the word "unclear", which is neither red nor green.
       No Red and no Green: not measured. The time since is sent minus committedDate of the oldest commit
       of the unbroken same word, Running and Unknown skipped, with "over" when no other word was seen
-      behind it. A red one names the first failed check, at most 60 characters, and counts the others.
+      behind it. A red one names the first failed check or else the failed run, at most 60 characters, and counts
+      the other checks.
       An error spoils the repository its path starts with; one that names none spoils all
     domain: "an untrusted answer and the clock"
     invariants:
@@ -169,7 +181,9 @@ equations:
       - "The word says what the checks of the newest judged commit say, not that everything was tested"
       - "Known limits: the time is the commit's, not the end of its run; a break inside a skipped commit is not seen"
       - "The board asks once every 30 s, after the merges and never beside them: main.<name>.state and, renewed only when every main reads red or green, main.red; max_age_s 120; what is not read keeps its old words and time, and while one main is unclear or unread main.red grows old, on purpose"
-      - "Known limits: a commit with only cancelled or stale checks beside successes is not judged, so an older red stays and an older green reads unclear; a job ended by its time limit can be reported as cancelled, and a workflow that did not start gives no check at all"
+      - "Known limits: a commit with only cancelled or stale checks beside successes is not judged, so an older red stays and an older green reads unclear; a job ended by its time limit can be reported as cancelled"
+      - "Known limits: a commit with a push run replaced or cancelled and nothing failed is not judged; above an older green the main reads unclear, above an older red it stays red with \"newer unchecked\", until a newer commit is judged"
+      - "Known limits: a commit with one replaced and one waiting run reads running, so an older green stays green, running, until that run ends"
   full_verdict:
     formula: |
       a run or job is Passed (completed, success), Failed (failure, timed_out, startup_failure,
@@ -194,7 +208,6 @@ equations:
       - "Green only when every named job succeeded in the same run"
       - "A run without run_attempt is taken for the first attempt"
       - "A run with no job at all is not judged, and lacks no name"
-
 
 falsification_tests:
   - id: FALSIFY-LIVE-BOARD-001
@@ -261,7 +274,6 @@ falsification_tests:
     prediction: "a time shift that leaves the u64 range is refused"
     test: crates/forjar-arbiter/tests/serve.rs::shift_is_identity_at_fixed_now_and_checked
     if_fails: "an overflowing clock wraps a timestamp into the past"
-
   - id: FALSIFY-LIVE-BOARD-017
     prediction: "an unmeasured value reads as words, never 0 or empty, and its row is grey"
     test: crates/forjar-arbiter-web/tests/model.rs::not_measured_shows_words_never_zero_or_nothing
@@ -487,10 +499,6 @@ falsification_tests:
     prediction: "green only when every named job succeeded"
     test: "crates/forjar-arbiter/tests/github_jobs.rs::a_run_is_green_only_when_every_named_job_succeeded"
     if_fails: "a red or cancelled shard reads green"
-  - id: FALSIFY-LIVE-BOARD-098
-    prediction: "every listed job of a name counts, in any order, and no name at all is never green"
-    test: "crates/forjar-arbiter/tests/github_jobs.rs::{every_job_of_a_name_counts_whatever_the_order_of_the_list,a_run_of_no_named_job_is_never_green}"
-    if_fails: "a failed job hides behind another of its name"
   - id: FALSIFY-LIVE-BOARD-084
     prediction: "a failed job is red while others still run"
     test: "crates/forjar-arbiter/tests/github_jobs.rs::a_failed_job_is_red_at_once_and_an_unfinished_one_is_running"
@@ -515,9 +523,53 @@ falsification_tests:
     prediction: "a missing job is said near the start of the row"
     test: "crates/forjar-arbiter/tests/github_verdict.rs::a_missing_job_is_said_near_the_start_of_the_row"
     if_fails: "the row is cut before it says so"
+  - id: FALSIFY-LIVE-BOARD-098
+    prediction: "every listed job of a name counts, in any order, and no name at all is never green"
+    test: "crates/forjar-arbiter/tests/github_jobs.rs::{every_job_of_a_name_counts_whatever_the_order_of_the_list,a_run_of_no_named_job_is_never_green}"
+    if_fails: "a failed job hides behind another of its name"
+  - id: FALSIFY-LIVE-BOARD-102
+    prediction: "green checks beside a push run that waits without a check are running"
+    test: "crates/forjar-arbiter/tests/github_checks.rs::a_push_run_that_waits_without_a_check_is_running"
+    if_fails: "a main whose run has not started reads green"
+  - id: FALSIFY-LIVE-BOARD-103
+    prediction: "green checks beside a push run that was cancelled or is unread are not green"
+    test: "crates/forjar-arbiter/tests/github_checks.rs::a_push_run_that_judged_nothing_is_never_green"
+    if_fails: "a main whose run was replaced reads green"
+  - id: FALSIFY-LIVE-BOARD-104
+    prediction: "a push run that failed without a check is red under a name of its own, a listed failed check keeps its name alone"
+    test: "crates/forjar-arbiter/tests/github_checks.rs::a_push_run_that_failed_without_a_check_is_red"
+    if_fails: "a main whose workflow file is broken reads green"
+  - id: FALSIFY-LIVE-BOARD-105
+    prediction: "a suite with no run, or a run of another event, changes nothing"
+    test: "crates/forjar-arbiter/tests/github_checks.rs::only_the_runs_of_a_push_are_looked_at"
+    if_fails: "a suite that stays queued for ever keeps every main running"
+  - id: FALSIFY-LIVE-BOARD-106
+    prediction: "a green run beside no passed check, or with no rollup, is not green"
+    test: "crates/forjar-arbiter/tests/github_checks.rs::a_run_alone_never_makes_a_commit_green"
+    if_fails: "a commit that no check judged reads green"
+  - id: FALSIFY-LIVE-BOARD-107
+    prediction: "a suite list that is missing or not a list, or cut with no times that span it, is never green"
+    test: "crates/forjar-arbiter/tests/github_checks.rs::a_suite_list_that_is_not_whole_is_never_green"
+    if_fails: "a run that was not read is taken for a run that passed"
+  - id: FALSIFY-LIVE-BOARD-108
+    prediction: "a red commit below one whose run waits or was replaced stays the word"
+    test: "crates/forjar-arbiter/tests/github_mains.rs::a_run_that_waits_or_was_replaced_does_not_hide_an_older_red"
+    if_fails: "a newer commit with no judgement hides a red main"
+  - id: FALSIFY-LIVE-BOARD-109
+    prediction: "the one query asks each commit for its suites and their events"
+    test: "crates/forjar-arbiter/tests/github_mains.rs::one_query_asks_every_repository_for_checks_and_nothing_private"
+    if_fails: "no suite is read and no main is green"
+  - id: FALSIFY-LIVE-BOARD-110
+    prediction: "every bracket of the query for the mains is closed in its turn"
+    test: "crates/forjar-arbiter/tests/github_mains.rs::the_query_closes_every_bracket_it_opens"
+    if_fails: "GitHub refuses the query and no main is ever measured"
+  - id: FALSIFY-LIVE-BOARD-111
+    prediction: "a cut list of suites counts only if it is in order of time and goes on 600 s past its first"
+    test: "crates/forjar-arbiter/tests/github_checks.rs::{a_cut_list_of_suites_counts_when_it_spans_ten_minutes,a_cut_list_of_suites_that_may_have_lost_a_run_is_never_green}"
+    if_fails: "a quiet green main reads unclear for good, or a run that was not read is taken for one that passed"
 
 qa_gate:
   id: F-LIVE-BOARD-001
   name: Live board feed v1, feed shape, age rule, reading, secret and routing refusals
   checks: [feed_shape, age_rule, not_measured_never_zero, no_secrets, read_only, demo_body, page_row, no_popup, arbiter_runners, arbiter_prs, github_merges, page_text, github_checks, github_mains, full_verdict, full_jobs]
-  pass_criteria: "FALSIFY-LIVE-BOARD-001 to 070 and 082 to 089 pass; a renamed equation is a compile error."
+  pass_criteria: "FALSIFY-LIVE-BOARD-001 to 070, 082 to 089, 098 and 102 to 111 pass; a renamed equation is a compile error."

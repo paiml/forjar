@@ -286,18 +286,31 @@ const HOLD: Duration = Duration::from_millis(2500);
 /// The title and the header line of a page that has no feed yet.
 const HEADER: &str = "Name\tValue\tState\tAge";
 
+/// How long after a request arrived the page is looked at again: more than one tick.
+const SECOND_LOOK: Duration = Duration::from_millis(1500);
+
 /// What a small server was asked for its feed.
 #[derive(Default)]
 struct Seen {
-    asked: AtomicUsize,
+    /// When each feed request arrived.
+    arrived: Mutex<Vec<Instant>>,
     answered: AtomicUsize,
     /// The most feed requests that were unanswered at one time.
     most: AtomicUsize,
 }
 
 impl Seen {
+    fn arrivals(&self) -> MutexGuard<'_, Vec<Instant>> {
+        self.arrived.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+    /// Notes a request and gives back how many have arrived.
+    fn arrive(&self) -> usize {
+        let mut arrivals = self.arrivals();
+        arrivals.push(Instant::now());
+        arrivals.len()
+    }
     fn asked(&self) -> usize {
-        self.asked.load(Ordering::SeqCst)
+        self.arrivals().len()
     }
     fn answered(&self) -> usize {
         self.answered.load(Ordering::SeqCst)
@@ -343,7 +356,7 @@ fn answer(mut stream: TcpStream, files: &Files, seen: &Seen) {
         "/board.js" => ("text/javascript; charset=utf-8", files.script.clone()),
         "/board_bg.wasm" => ("application/wasm", files.wasm.clone()),
         "/feed.json" => {
-            let open = seen.asked.fetch_add(1, Ordering::SeqCst) + 1 - seen.answered();
+            let open = seen.arrive() - seen.answered();
             seen.most.fetch_max(open, Ordering::SeqCst);
             thread::sleep(HOLD);
             seen.answered.fetch_add(1, Ordering::SeqCst);
@@ -399,6 +412,32 @@ fn demo_rows() -> Vec<Row> {
     rows(&parse(&feed).expect("a feed"), now())
 }
 
+/// Looks at the page twice while the answer to feed request `nth` is held, at once and
+/// [`SECOND_LOOK`] after the request arrived, and has `check` judge each look. Whether the
+/// answer was still held is asked after the look. A slow machine may end a look only after
+/// [`HOLD`]: the test then fails with "the answer went before the page was read", and what
+/// the look saw is not judged.
+fn look_while_held(
+    browser: &mut ChromiumExecutor,
+    seen: &Seen,
+    nth: usize,
+    check: impl Fn(&str, &str, &str),
+) {
+    wait_until("the feed is not asked for", || seen.asked() >= nth);
+    let arrived = seen.arrivals()[nth - 1];
+    for (look, after) in [("first look", Duration::ZERO), ("second look", SECOND_LOOK)] {
+        thread::sleep((arrived + after).saturating_duration_since(Instant::now()));
+        let (tab, text) = said(browser);
+        let answered = seen.answered();
+        assert_eq!(
+            answered,
+            nth - 1,
+            "{look}: the answer went before the page was read"
+        );
+        check(look, &tab, &text);
+    }
+}
+
 #[test]
 #[ignore = "needs Chrome, a built board and its page; run with --ignored"]
 fn a_slow_answer_greys_nothing_and_no_second_fetch_is_open() {
@@ -407,22 +446,21 @@ fn a_slow_answer_greys_nothing_and_no_second_fetch_is_open() {
     let mut browser = launch();
     browser.navigate(&url).expect("the page loads");
     // While the first answer is held: the title and the header, no row.
-    wait_until("the feed is never asked for", || seen.asked() >= 1);
-    let (tab, text) = said(&mut browser);
-    assert_eq!(seen.answered(), 0, "read while the answer was held");
-    assert_eq!(tab, format!("{TITLE} - waiting for the feed"));
-    assert_eq!(text, format!("{tab}\n{HEADER}"));
+    look_while_held(&mut browser, &seen, 1, |look, tab, text| {
+        assert_eq!(tab, format!("{TITLE} - waiting for the feed"), "{look}");
+        assert_eq!(text, format!("{tab}\n{HEADER}"), "{look}");
+    });
     await_text(&mut browser, demo_rows(), DEMO_TITLE, "");
     // While the second is held: the rows of the first stay, and nothing is said to be wrong.
-    wait_until("the feed is asked for only once", || seen.asked() >= 2);
-    let (tab, text) = said(&mut browser);
-    assert_eq!(seen.answered(), 1, "read while the answer was held");
-    assert_eq!(tab, DEMO_TITLE);
     let up = View {
         status: None,
         rows: demo_rows(),
     };
-    assert_eq!(body(&text), body(&mirror(&up)));
+    let up = body(&mirror(&up));
+    look_while_held(&mut browser, &seen, 2, |look, tab, text| {
+        assert_eq!(tab, DEMO_TITLE, "{look}");
+        assert_eq!(body(text), up, "{look}");
+    });
     wait_until("the second answer never went", || seen.answered() >= 2);
     // This cannot fail through the page's "one fetch open" rule alone: it gives up a fetch
     // before the next one is due. It guards those two times.

@@ -47,14 +47,19 @@
 //! change every second and would make every machine permanently drifted — so
 //! `forjar drift` fails when a machine is over budget, when its reaper has gone
 //! stale, or when a triggered pass reclaimed nothing.
+//!
+//! Inodes: `budget_inode_high_watermark_pct` is the used share at which the tier is `pressure`.
+//! With `budget_inode_target_used_pct` the pass also frees inodes down to that share. It deletes
+//! nothing for inodes unless the eligible candidates are measured to hold enough of them.
 
 use crate::core::shell_escape::sh_squote;
-use crate::core::types::{DiskBudget, Resource};
+use crate::core::types::{validate_pct, DiskBudget, Resource};
 use crate::core::types::{
     DEFAULT_CRITICAL_FREE_GB, DEFAULT_HIGH_WATERMARK_PCT, DEFAULT_SCHEDULE, DEFAULT_TARGET_FREE_PCT,
 };
 
 mod detect;
+mod inodes;
 mod reaper;
 mod ttl;
 mod units;
@@ -76,7 +81,7 @@ pub fn budget_of(resource: &Resource) -> Result<DiskBudget, String> {
         .path
         .as_deref()
         .ok_or_else(|| "disk_budget requires `path` (the filesystem to budget)".to_string())?;
-    let budget = DiskBudget::new(
+    let mut budget = DiskBudget::new(
         path,
         resource
             .budget
@@ -97,6 +102,12 @@ pub fn budget_of(resource: &Resource) -> Result<DiskBudget, String> {
             .unwrap_or(DEFAULT_SCHEDULE),
         resource.budget.reclaim.clone(),
     )?;
+    if let Some(pct) = resource.budget.inode_high_watermark_pct {
+        validate_pct("inode_high_watermark_pct", pct)?;
+        budget.inode_high_watermark_pct = Some(pct);
+    }
+    budget.inode_target_used_pct =
+        inodes::target_of(&resource.budget).map_err(|e| e.to_string())?;
     for rule in &budget.reclaim {
         ttl::validate_rule(rule).map_err(|e| e.to_string())?;
     }
@@ -151,7 +162,44 @@ fn stale_secs(schedule: &str) -> u64 {
     period * STALE_AFTER_MISSED_RUNS
 }
 
-/// Check script: report whether the budget is currently satisfied.
+/// Shell that sets IUSED to the used-% of inodes and prints it with `say` on stderr. It stays
+/// empty when `df` gives no plain 0-100 figure, such as the `-` of a filesystem without a fixed
+/// number of inodes. No limit: no shell, so a budget without one never depends on inodes.
+fn read_inodes(budget: &DiskBudget, say: &str) -> String {
+    let Some(n) = budget.inode_high_watermark_pct else {
+        return String::new();
+    };
+    // With an inode target the same call also reads the inode total; IUSED stays the percentage.
+    let (form, more, split) = match budget.inode_target_used_pct {
+        Some(_) => (
+            "%d %.0f",
+            ", $(i-3)",
+            "FB_ITOTAL=${IUSED#* }; IUSED=${IUSED% *}\n",
+        ),
+        None => ("%d", "", ""),
+    };
+    format!(
+        "IUSED=$(df -P -i {} 2>/dev/null | awk 'NR==2{{for (i=5; i<=NF; i++) if ($i ~ /^[0-9]+%$/ && $(i-1) ~ /^[0-9]+$/ && $(i-2) ~ /^[0-9]+$/ && $(i-3) ~ /^[0-9]+$/) {{sub(/%/,\"\",$i); if (length($i) <= 3 && $i + 0 <= 100) printf \"{form}\", $i{more}; exit}}}}')\n{split}\
+         {say} \"inodes_used_pct=$IUSED inode_limit_pct={n}\" >&2\n",
+        sh_squote(&budget.path)
+    )
+}
+
+/// The two `elif` branches that judge IUSED (no figure, at the limit), or nothing without one.
+fn inode_branches(budget: &DiskBudget, unmeasured: &str, over: &str) -> String {
+    budget
+        .inode_high_watermark_pct
+        .map_or_else(String::new, |n| {
+            format!(
+                "elif [ -z \"$IUSED\" ]; then {unmeasured}\n\
+                 elif [ \"$IUSED\" -ge {n} ]; then {over}\n"
+            )
+        })
+}
+
+/// Check script: exits 0 only when the reclaim pass is installed and the disk is measured to
+/// be below its high watermark. With `state: absent` it exits 0 only when nothing is installed.
+/// With an inode limit, the inodes must be measured below it too.
 pub fn check_script(resource: &Resource) -> String {
     let budget = match budget_of(resource) {
         Ok(b) => b,
@@ -160,6 +208,13 @@ pub fn check_script(resource: &Resource) -> String {
     let p = sh_squote(&budget.path);
     let svc = service_path(&budget.path);
     let scr = script_path(&budget.path);
+    let tmr = timer_path(&budget.path);
+    if resource.state.as_deref() == Some("absent") {
+        return format!(
+            "if [ -f {scr} ] || [ -f {svc} ] || [ -f {tmr} ]; then echo 'present'; echo 'the reclaim script or one of its units is still installed' >&2; exit 1; fi\n\
+             echo 'absent'\n"
+        );
+    }
     // The health boundary is the TRIGGER, not the target. Between the two lies
     // the hysteresis band, which is where a healthy machine spends most of its
     // life: reclaim has run, brought usage below the target, and usage has
@@ -167,13 +222,30 @@ pub fn check_script(resource: &Resource) -> String {
     // health against the target would report a permanently over-budget fleet
     // and train everyone to ignore it.
     let high = budget.high_watermark_pct;
+    let inodes = inode_branches(
+        &budget,
+        "echo 'unmeasured'; exit 1",
+        "echo 'over-budget'; exit 1",
+    );
+    let inode_gate = if inodes.is_empty() {
+        inodes
+    } else {
+        format!(
+            "{}if [ \"$USED\" -ge {high} ]; then echo 'over-budget'; exit 1\n{inodes}fi\n",
+            read_inodes(&budget, "echo")
+        )
+    };
+    // `df -P` does not escape a space in the name of a source or a mount point, so the
+    // columns are found by the used percentage with three numbers before it, not by position.
     format!(
         "set -u\n\
-         if [ ! -f {scr} ] || [ ! -f {svc} ]; then echo 'absent'; exit 0; fi\n\
-         set -- $(df -P -k {p} 2>/dev/null | awk 'NR==2{{gsub(/%/,\"\",$5); print $5, $4}}')\n\
-         USED=\"${{1:-0}}\"; FREEGB=$((${{2:-0}} / 1024 / 1024))\n\
-         if [ \"$USED\" -lt {high} ]; then echo 'present'; else echo 'over-budget'; fi\n\
-         echo \"used_pct=$USED free_gb=$FREEGB\" >&2\n"
+         if [ ! -f {scr} ] || [ ! -f {svc} ] || [ ! -f {tmr} ]; then echo 'absent'; echo 'the reclaim script or one of its units is not installed' >&2; exit 1; fi\n\
+         set -- $(df -P -k {p} 2>/dev/null | awk 'NR==2{{for (i=5; i<=NF; i++) if ($i ~ /^[0-9]+%$/ && $(i-1) ~ /^-?[0-9]+$/ && $(i-2) ~ /^[0-9]+$/ && $(i-3) ~ /^[0-9]+$/) {{sub(/%/,\"\",$i); print $i, $(i-1); exit}}}}')\n\
+         USED=$(awk -v v=\"${{1-}}\" 'BEGIN{{if (v ~ /^[0-9]+$/ && length(v) <= 3 && v + 0 <= 100) printf \"%d\", v}}')\n\
+         echo \"used_pct=$USED free_kb=${{2-}} limit_pct={high}\" >&2\n\
+         if [ -z \"$USED\" ]; then echo 'unmeasured'; exit 1; fi\n\
+         {inode_gate}\
+         if [ \"$USED\" -lt {high} ]; then echo 'present'; else echo 'over-budget'; exit 1; fi\n"
     )
 }
 
@@ -282,6 +354,13 @@ pub fn state_query_script(resource: &Resource) -> String {
     // status file disagree about the same machine in the hysteresis band.
     let high = budget.high_watermark_pct;
     let crit = budget.critical_free_gb;
+    let read_inodes = read_inodes(&budget, "echo");
+    // Critical and byte pressure come first, also when the inode figure cannot be read.
+    let inodes = inode_branches(
+        &budget,
+        "echo 'disk_budget_tier=unmeasured'",
+        "echo 'disk_budget_tier=pressure'",
+    );
     let stale_min = stale_secs(&budget.schedule) / 60;
     let scr = script_path(&budget.path);
     let svc = service_path(&budget.path);
@@ -297,9 +376,11 @@ pub fn state_query_script(resource: &Resource) -> String {
          FREEKB=$(awk -v v=\"${{2-}}\" 'BEGIN{{neg = (substr(v, 1, 1) == \"-\"); if (neg) v = substr(v, 2); if (v ~ /^[0-9]+$/ && length(v) <= 15) printf \"%d\", (neg ? 0 : v)}}')\n\
          FREEGB=\"\"\n\
          if [ -n \"$FREEKB\" ]; then FREEGB=$((FREEKB / 1024 / 1024)); fi\n\
+         {read_inodes}\
          if [ -z \"$USED\" ] || [ -z \"$FREEGB\" ]; then echo 'disk_budget_tier=unmeasured'\n\
          elif [ \"$FREEGB\" -lt {crit} ]; then echo 'disk_budget_tier=critical'\n\
          elif [ \"$USED\" -ge {high} ]; then echo 'disk_budget_tier=pressure'\n\
+         {inodes}\
          else echo 'disk_budget_tier=ok'; fi\n\
          echo \"disk_budget_installed=$([ -f {scr} ] && echo yes || echo no)\"\n\
          # Hash the DEPLOYED reaper. Without this, the state hash is computed\n\

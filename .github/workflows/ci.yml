@@ -8,7 +8,8 @@
 #   security: cargo audit + advisory gate (blocking; no continue-on-error)
 #   provenance: SLSA attest-build-provenance (continue-on-error: forjar#1160;
 #     job-level AND on the attest step, so a red provenance never blocks)
-#   gate: aggregates test+lint results
+#   runner-smells: scan of the workflow files (without a baseline, only mutation testing outside a nightly is red)
+#   gate: aggregates the results of the jobs above, but not runner-smells
 #   continue-on-error upstream, checked at the pinned SHA below: provenance
 #   (job + step), bench (job + a step), and the codecov upload step in
 #   coverage. security has none.
@@ -31,7 +32,8 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.head_ref || github.run_id }}
+  # Push to main: one run runs, one waits, a newer merge replaces the waiting one.
+  group: ${{ github.workflow }}-${{ github.head_ref || (github.event_name == 'push' && github.ref == 'refs/heads/main' && github.run_attempt == 1 && 'push:main') || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # runner-smells RS-06: no debug info, no incremental artefacts on CI runners.
@@ -63,9 +65,8 @@ jobs:
   ci:
     if: needs.classify.outputs.code == 'true'
     needs: classify
-    # Pinned to a commit whose `gate` roll-up job runs on the light gate seat (it only sums `needs` results);
-    # the other jobs of the reusable workflow still use the `runs_on` input below.
-    uses: paiml/.github/.github/workflows/sovereign-ci.yml@8adbee1d793df71a31867eb875829b55e04a7c02
+    # Pinned to a commit that names an exact Rust release in `security`; its `gate` roll-up runs on the light gate seat.
+    uses: paiml/.github/.github/workflows/sovereign-ci.yml@5d2716be477d8fe82e7d22fce44618f312995dbf
     with:
       repo: ${{ github.event.repository.name }}
       # Routing: the reusable workflow's jobs run on the `runs_on` input below, the X64
@@ -194,8 +195,8 @@ jobs:
           persist-credentials: false
       # One `cargo test` over every integration target below (same job, same
       # default feature set, same --locked): one resolution/compile plan instead
-      # of one invocation per target. Targets run in this order and a failing target fails
-      # the step (cargo's default fail-fast, as the former per-step chain did).
+      # of one invocation per target. Cargo picks the order the targets run in, not this list;
+      # --no-fail-fast runs every one of them, and any failing target still fails the step.
       # Each guards what its own test file's header says (#292 orphaned sources,
       # #298 contract citations, #376/#377 undo, #386 hosted cache, #400/PMAT-554
       # quorum gates, #401 gitignored files, #614/#629/#683 nightly + cross,
@@ -203,7 +204,7 @@ jobs:
       # version coherence -- `--locked` is load-bearing for the latter).
       - name: Integration guards (examples, orphans, undo, quorum gates, nightly, version)
         run: |
-          cargo test --locked \
+          cargo test --locked --no-fail-fast \
           --test examples_validate \
           --test falsification_no_orphaned_source_files \
           --test falsification_722_cache_key_arch \
