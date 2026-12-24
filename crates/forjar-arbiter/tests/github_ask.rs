@@ -162,9 +162,13 @@ impl Drop for Board {
 
 /// A board on `dir` with one repository and `dir` first on PATH, and its host and port.
 fn board(dir: &Path) -> (Board, String) {
+    board_of(dir, "demo-org/demo-a")
+}
+
+fn board_of(dir: &Path, repo: &str) -> (Board, String) {
     let path = format!("{}:{}", dir.display(), std::env::var("PATH").expect("PATH"));
     let child = Command::new(env!("CARGO_BIN_EXE_forjar-arbiter"))
-        .args(["board", "--repo", "demo-org/demo-a", "--arbiter-state"])
+        .args(["board", "--repo", repo, "--arbiter-state"])
         .arg(dir)
         .args(["--port", "0"])
         .env("PATH", path)
@@ -314,4 +318,78 @@ fn the_board_holds_the_mains_beside_the_merges() {
         Reading::Measured(said)
     );
     assert_eq!(merged(&authority), Reading::Measured(json!(0)));
+}
+
+const FULL: &str = "demo-org/demo-a=full.yml";
+
+/// An invented `gh` that runs `branch` when asked for the default branch, and else answers
+/// with a green main, one failed full run and a commit 3 behind the head.
+fn full_gh(dir: &Path, branch: &str) {
+    let now = "$(date -u +%FT%TZ)";
+    let checks = r#"{"pageInfo":{"hasNextPage":false},"nodes":[{"name":"demo-job","status":"COMPLETED","conclusion":"SUCCESS"}]}"#;
+    let commit = format!(
+        r#"{{"committedDate":"{now}","statusCheckRollup":{{"state":"SUCCESS","contexts":{checks}}}}}"#
+    );
+    let main = format!(
+        r#"{{"data":{{"r0":{{"defaultBranchRef":{{"target":{{"history":{{"nodes":[{commit}]}}}}}},"pullRequests":{{"nodes":[]}}}}}}}}"#
+    );
+    let run = format!(
+        r#"{{"runs":[{{"id":1,"event":"schedule","status":"completed","conclusion":"failure","head_sha":"demo-sha","updated_at":"{now}"}}]}}"#
+    );
+    let behind = r#"{"data":{"r0":{"defaultBranchRef":{"compare":{"behindBy":3}}}}}"#;
+    let script = format!(
+        "#!/bin/sh\ncase \"$*\" in\n*compare*) cat <<END\n{behind}\nEND\n;;\n\
+         *'defaultBranchRef {{ name }}'*) {branch};;\n*actions/workflows*) cat <<END\n{run}\nEND\n;;\n\
+         *) cat <<END\n{main}\nEND\n;;\nesac\n"
+    );
+    let gh = dir.join("gh");
+    fs::write(&gh, script).expect("write");
+    fs::set_permissions(&gh, fs::Permissions::from_mode(0o700)).expect("mode");
+}
+
+#[test]
+fn the_board_shows_a_red_full_run_beside_a_green_main() {
+    let dir = folder("served-full");
+    let named = r#"echo '{"data":{"r0":{"defaultBranchRef":{"name":"trunk"}}}}'"#;
+    full_gh(&dir, named);
+    let (_board, authority) = board_of(&dir, FULL);
+    let start = Instant::now();
+    while fact(&authority, "main.full_red") != Reading::Measured(json!(1))
+        || fact(&authority, "main.red") != Reading::Measured(json!(0))
+    {
+        assert!(start.elapsed() < Duration::from_secs(8), "never measured");
+        thread::sleep(Duration::from_millis(50));
+    }
+    let said = json!("red, 0m ago, 3 behind");
+    let full = fact(&authority, "main.demo-a.full");
+    assert_eq!(full, Reading::Measured(said));
+    let state = json!("green, over 0m");
+    let got = fact(&authority, "main.demo-a.state");
+    assert_eq!(got, Reading::Measured(state));
+}
+
+#[test]
+fn a_full_run_call_that_hangs_holds_up_nothing_and_ends_after_the_board() {
+    let dir = folder("hanging-full");
+    let asked = dir.join("asked");
+    full_gh(
+        &dir,
+        &format!("echo $$ > '{}'; exec sleep 60", asked.display()),
+    );
+    let (board, authority) = board_of(&dir, FULL);
+    let start = Instant::now();
+    while fact(&authority, "main.red") != Reading::Measured(json!(0)) || !asked.exists() {
+        assert!(start.elapsed() < Duration::from_secs(8), "never measured");
+        thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(fact(&authority, "main.full_red"), Reading::NotMeasured);
+    drop(board);
+    // The call ends at its own deadline, with no board to wait for it.
+    let pid = fs::read_to_string(&asked).expect("the process number");
+    let process = Path::new("/proc").join(pid.trim());
+    let start = Instant::now();
+    while process.exists() {
+        assert!(start.elapsed() < Duration::from_secs(20), "left behind");
+        thread::sleep(Duration::from_millis(100));
+    }
 }

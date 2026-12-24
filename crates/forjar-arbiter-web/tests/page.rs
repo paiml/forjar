@@ -4,7 +4,7 @@ use aprender_present_lib::browser::{Frame, Mounted};
 use aprender_present_lib::{Color, DrawCommand, Rect};
 use forjar_arbiter::arbiter::{facts, prs_facts};
 use forjar_arbiter::feed::{demo_feed, Fact, Feed, Reading, FEED_STALE_S, SCHEMA};
-use forjar_arbiter::github::{repos, Held, HeldMains, MAX_REPOS};
+use forjar_arbiter::github::{repos, HeldAll, MAX_REPOS};
 use forjar_arbiter_web::live::{Board, View};
 use forjar_arbiter_web::model::{rows, Row};
 use forjar_arbiter_web::page::{
@@ -355,28 +355,23 @@ fn a_percent_and_an_at_sign_are_wider_than_the_widest_letter() {
     assert!(widest > text_width("M"), "wider than the widest letter");
 }
 
-/// The arbiter's facts, and for each repository at the cap and for all of them together two:
-/// the merges of the last hour and the state of main. Raising the cap without the page turns
-/// this red.
-#[test]
-fn the_page_has_a_line_for_every_fact_the_board_can_hold() {
-    let arbiter = facts("", 0).len() + prs_facts("", 0).len();
-    assert_eq!(ROWS_THAT_FIT, arbiter + 2 * (MAX_REPOS + 1));
+/// Every fact the board builds with `n` repositories: the arbiter's and GitHub's.
+fn board_facts(n: usize) -> usize {
+    let names: Vec<String> = (0..n).map(|i| format!("demo-org/demo-{i}")).collect();
+    let github = HeldAll::new(n).facts(&repos(&names).expect("names"), 0);
+    facts("", 0).len() + prs_facts("", 0).len() + github.len()
 }
 
-/// The same, counted from what the board builds with as many repositories as it takes.
+/// The facts of no repository, and what each one adds, up to the cap. Raising the cap or
+/// adding a row without the page turns this red.
+#[test]
+fn the_page_has_a_line_for_every_fact_the_board_can_hold() {
+    let per_repository = board_facts(1) - board_facts(0);
+    assert_eq!(ROWS_THAT_FIT, board_facts(0) + per_repository * MAX_REPOS);
+}
+
+/// The same, built with as many repositories as the board takes.
 #[test]
 fn a_full_board_has_no_fact_left_over() {
-    let names: Vec<String> = (0..MAX_REPOS)
-        .map(|i| format!("demo-org/demo-{i}"))
-        .collect();
-    let most = repos(&names).expect("names");
-    let held = [
-        facts("", 0),
-        prs_facts("", 0),
-        Held::new(MAX_REPOS).facts(&most, 0),
-        HeldMains::new(MAX_REPOS).facts(&most, 0),
-    ];
-    let count: usize = held.iter().map(std::collections::BTreeMap::len).sum();
-    assert_eq!(count, ROWS_THAT_FIT);
+    assert_eq!(board_facts(MAX_REPOS), ROWS_THAT_FIT);
 }
