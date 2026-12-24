@@ -192,6 +192,15 @@ equations:
       - "A run whose jobs cannot be read is not skipped, as it may be red"
       - "A job that no run lists is said to be missing, and is never green"
       - "Known limits: runs that another workflow started are not counted, a re-run of an older commit keeps its place, and only 20 runs are read"
+  full_read:
+    formula: |
+      full_runs(repos, sent, ask) = for each repository with a workflow: the default branch as GitHub
+      names it, last_run on it, then one query for the commits the head is ahead of the judged ones
+    domain: "untrusted answers of GitHub"
+    invariants:
+      - "A call that fails takes no other repository with it"
+      - "A commit that cannot be compared reads ? behind, never 0"
+
 
 falsification_tests:
   - id: FALSIFY-LIVE-BOARD-001
@@ -492,9 +501,17 @@ falsification_tests:
     prediction: "a job name that no run has is said to be missing"
     test: "crates/forjar-arbiter/tests/github_runs.rs::a_job_name_that_no_run_has_is_said_to_be_missing"
     if_fails: "a mistyped job name looks like a quiet repository, or green"
+  - id: FALSIFY-LIVE-BOARD-075
+    prediction: "a failed call for one repository leaves the others read"
+    test: "crates/forjar-arbiter/tests/github_reading.rs::a_failed_call_for_one_repository_does_not_take_the_others"
+    if_fails: "one repository without the workflow hides every full run"
+  - id: FALSIFY-LIVE-BOARD-076
+    prediction: "the branch is the one GitHub names, and a commit that cannot be compared is not 0 behind"
+    test: "crates/forjar-arbiter/tests/github_reading.rs::{a_round_asks_the_branch_then_its_runs_then_how_far_behind,an_answer_that_is_not_one_reads_nothing}"
+    if_fails: "a branch is guessed, or an old run reads as of the head"
 
 qa_gate:
   id: F-LIVE-BOARD-001
   name: Live board feed v1, feed shape, age rule, reading, secret and routing refusals
-  checks: [feed_shape, age_rule, not_measured_never_zero, no_secrets, read_only, demo_body, page_row, no_popup, arbiter_runners, arbiter_prs, github_merges, page_text, github_checks, github_mains, full_verdict, full_runs]
-  pass_criteria: "FALSIFY-LIVE-BOARD-001 to 074 pass; a renamed equation is a compile error."
+  checks: [feed_shape, age_rule, not_measured_never_zero, no_secrets, read_only, demo_body, page_row, no_popup, arbiter_runners, arbiter_prs, github_merges, page_text, github_checks, github_mains, full_verdict, full_runs, full_read]
+  pass_criteria: "FALSIFY-LIVE-BOARD-001 to 076 pass; a renamed equation is a compile error."
