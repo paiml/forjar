@@ -109,20 +109,22 @@ fn workspace_reports_the_selected_workspace_and_its_siblings() {
     );
 }
 
-/// `read_dir` returns entries in no defined order — on the filesystems forjar
-/// runs on it is a hash order, not creation order — so an unsorted listing can
+/// `read_dir` returns entries in no defined order. On ext4 it is a hash order
+/// and on tmpfs it follows creation, so an unsorted listing can
 /// differ between two calls over an unchanged directory. That is a poor
 /// property for a tool whose output an agent diffs.
 ///
-/// Twelve names, created in reverse, is the falsifier: an unsorted read would
+/// Twelve names, created in an order that is sorted neither forwards nor
+/// backwards, is the falsifier: tmpfs lists oldest or newest first
+/// depending on the kernel, and on a hash order an unsorted read would
 /// have to land on the sorted permutation by chance (1 in 12!).
 #[test]
 fn workspace_listing_is_sorted_not_left_in_read_dir_order() {
     let d = tempfile::tempdir().unwrap();
     let cfg = write_config(d.path());
     let names: Vec<String> = (0..12).map(|i| format!("ws{i:02}")).collect();
-    for n in names.iter().rev() {
-        std::fs::create_dir_all(d.path().join("state").join(n)).unwrap();
+    for i in [5, 0, 7, 2, 9, 4, 11, 6, 1, 8, 3, 10] {
+        std::fs::create_dir_all(d.path().join("state").join(&names[i])).unwrap();
     }
 
     let out = workspace_report(&cfg);

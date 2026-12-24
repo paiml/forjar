@@ -128,7 +128,7 @@ fn no_committed_ratchet_config_names_this_script() {
 ///
 /// | stub says | expected |
 /// |---|---|
-/// | one thread | the cap lands at 513, far below this account's real thread count, and the script's OWN fork fails — which is the only proof the `ulimit` took effect |
+/// | one thread | the cap is 513: a stubbed `pmat` reports the limit it runs under, or, on an account that already runs more threads, the script's own fork fails |
 /// | nothing (exit 1) | refused, exit 4, no count |
 /// | a normal count | measures |
 ///
@@ -168,19 +168,46 @@ fn the_process_cap_is_applied_and_fails_closed() {
         )
     };
 
-    // A thread count of 1 puts the cap at 513, far below what this account is
-    // really running. If the ulimit took effect the script cannot fork; if it
-    // did not, the measurement would sail through. This is the case that
-    // distinguishes an applied cap from a written one.
+    // The stand-in for pmat writes down the limit it runs under. Its answer is
+    // a valid count, so only the limit decides this case, on a quiet account as
+    // on a busy one, and with or without pmat installed.
+    let seen = bin.join("limit-seen");
+    let pmat = bin.join("pmat");
+    std::fs::write(
+        &pmat,
+        format!(
+            "#!/usr/bin/env bash\nulimit -u >'{}'\nprintf '%s' '{{\"checks\":[{{\"name\":\"CB-2110: Fixture\",\"status\":\"Fail\",\"message\":\"7 finding(s)\"}}]}}'\n",
+            seen.display()
+        ),
+    )
+    .expect("write pmat stub");
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&pmat, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    }
+
+    // A thread count of 1 puts the cap at 513.
     let (code, stdout, stderr) = with_stub("#!/usr/bin/env bash\nprintf 'x\\n'\n", &["CB-2110"]);
-    assert_ne!(
-        code, 0,
-        "with the cap at 513 the script measured anyway, so `ulimit -u` never took effect:\n         stdout={stdout}\nstderr={stderr}"
-    );
-    assert!(
-        stdout.trim().parse::<i64>().is_err(),
-        "a capped run printed {stdout:?}, which a caller reads as the check's finding count"
-    );
+    match std::fs::read_to_string(&seen) {
+        // The account runs fewer threads than that: the limit itself is the proof.
+        Ok(limit) => assert_eq!(
+            limit.trim(),
+            "513",
+            "the measurement ran under another limit, so `ulimit -u` never took effect:\n\
+             stdout={stdout}\nstderr={stderr}"
+        ),
+        // It runs more: the script cannot fork, and must not print a count.
+        Err(_) => {
+            assert_ne!(
+                code, 0,
+                "no measurement ran, yet the script succeeded: {stdout}"
+            );
+            assert!(
+                stdout.trim().parse::<i64>().is_err(),
+                "a capped run printed {stdout:?}, which a caller reads as the check's finding count"
+            );
+        }
+    }
 
     // A `ps` that cannot answer must REFUSE, not warn and run unbounded.
     let (code, stdout, stderr) = with_stub("#!/usr/bin/env bash\nexit 1\n", &["CB-2110"]);

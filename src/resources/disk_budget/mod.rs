@@ -151,7 +151,8 @@ fn stale_secs(schedule: &str) -> u64 {
     period * STALE_AFTER_MISSED_RUNS
 }
 
-/// Check script: report whether the budget is currently satisfied.
+/// Check script: exits 0 only when the reclaim pass is installed and the disk is measured to
+/// be below its high watermark. With `state: absent` it exits 0 only when nothing is installed.
 pub fn check_script(resource: &Resource) -> String {
     let budget = match budget_of(resource) {
         Ok(b) => b,
@@ -160,6 +161,13 @@ pub fn check_script(resource: &Resource) -> String {
     let p = sh_squote(&budget.path);
     let svc = service_path(&budget.path);
     let scr = script_path(&budget.path);
+    let tmr = timer_path(&budget.path);
+    if resource.state.as_deref() == Some("absent") {
+        return format!(
+            "if [ -f {scr} ] || [ -f {svc} ] || [ -f {tmr} ]; then echo 'present'; echo 'the reclaim script or one of its units is still installed' >&2; exit 1; fi\n\
+             echo 'absent'\n"
+        );
+    }
     // The health boundary is the TRIGGER, not the target. Between the two lies
     // the hysteresis band, which is where a healthy machine spends most of its
     // life: reclaim has run, brought usage below the target, and usage has
@@ -167,13 +175,16 @@ pub fn check_script(resource: &Resource) -> String {
     // health against the target would report a permanently over-budget fleet
     // and train everyone to ignore it.
     let high = budget.high_watermark_pct;
+    // `df -P` does not escape a space in the name of a source or a mount point, so the
+    // columns are found by the used percentage with three numbers before it, not by position.
     format!(
         "set -u\n\
-         if [ ! -f {scr} ] || [ ! -f {svc} ]; then echo 'absent'; exit 0; fi\n\
-         set -- $(df -P -k {p} 2>/dev/null | awk 'NR==2{{gsub(/%/,\"\",$5); print $5, $4}}')\n\
-         USED=\"${{1:-0}}\"; FREEGB=$((${{2:-0}} / 1024 / 1024))\n\
-         if [ \"$USED\" -lt {high} ]; then echo 'present'; else echo 'over-budget'; fi\n\
-         echo \"used_pct=$USED free_gb=$FREEGB\" >&2\n"
+         if [ ! -f {scr} ] || [ ! -f {svc} ] || [ ! -f {tmr} ]; then echo 'absent'; echo 'the reclaim script or one of its units is not installed' >&2; exit 1; fi\n\
+         set -- $(df -P -k {p} 2>/dev/null | awk 'NR==2{{for (i=5; i<=NF; i++) if ($i ~ /^[0-9]+%$/ && $(i-1) ~ /^-?[0-9]+$/ && $(i-2) ~ /^[0-9]+$/ && $(i-3) ~ /^[0-9]+$/) {{sub(/%/,\"\",$i); print $i, $(i-1); exit}}}}')\n\
+         USED=$(awk -v v=\"${{1-}}\" 'BEGIN{{if (v ~ /^[0-9]+$/ && length(v) <= 3 && v + 0 <= 100) printf \"%d\", v}}')\n\
+         echo \"used_pct=$USED free_kb=${{2-}} limit_pct={high}\" >&2\n\
+         if [ -z \"$USED\" ]; then echo 'unmeasured'; exit 1; fi\n\
+         if [ \"$USED\" -lt {high} ]; then echo 'present'; else echo 'over-budget'; exit 1; fi\n"
     )
 }
 
