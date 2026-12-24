@@ -268,17 +268,18 @@ fn main_is(red: bool, said: &str) -> Option<Main> {
 
 #[test]
 fn an_unclear_main_is_told_but_not_counted() {
+    let words = "unclear: newest not judged, older green since 9m";
     let unclear = Some(Main {
         red: None,
-        said: "unclear: newest not judged, older green since 9m".into(),
+        said: words.into(),
     });
     let mut held = HeldMains::new(2);
     let green = main_is(false, "green, 3m");
     held.renew(&[green.clone(), green.clone()], SENT);
-    held.renew(&[unclear.clone(), green], SENT + 30);
+    held.renew(&[unclear, green], SENT + 30);
     let [a, b, sum] = ["main.demo-a.state", "main.demo-b.state", "main.red"].map(String::from);
     let want = vec![
-        (a, json!(unclear.expect("a main").said), SENT + 30),
+        (a, json!(words), SENT + 30),
         (b, json!("green, 3m"), SENT + 30),
         (sum, json!(0), SENT),
     ];
