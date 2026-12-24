@@ -12,11 +12,13 @@ mod ask;
 mod checks;
 mod mains;
 mod text;
+mod verdict;
 mod watch;
 pub use ask::{ask, MAX_ANSWER};
 pub use checks::{judge, Commit};
 pub use mains::{mains, mains_args, report_main, Main};
 pub use text::{duration, failing};
+pub use verdict::{judged, outcome, worded, Full, Judged, Outcome, Run, OLD_S};
 pub use watch::{Held, HeldMains, Watch};
 
 /// The most repositories of a board.
