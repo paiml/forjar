@@ -60,3 +60,32 @@ fn a_job_name_the_feed_would_refuse_is_withheld() {
     }
     assert_eq!(of(&["demo\tjob"]), ": demo\u{fffd}job");
 }
+
+#[test]
+fn characters_that_are_not_seen_are_replaced() {
+    // Text direction marks and overrides, zero-width characters, joiners, the line and
+    // paragraph separators, fillers and tag characters.
+    for hidden in [
+        '\u{ad}',
+        '\u{61c}',
+        '\u{115f}',
+        '\u{180e}',
+        '\u{200b}',
+        '\u{200f}',
+        '\u{2028}',
+        '\u{2029}',
+        '\u{202e}',
+        '\u{2066}',
+        '\u{2069}',
+        '\u{3164}',
+        '\u{feff}',
+        '\u{ffa0}',
+        '\u{fffb}',
+        '\u{e0001}',
+        '\u{e007f}',
+    ] {
+        let name = format!("demo{hidden}job");
+        assert_eq!(of(&[name.as_str()]), ": demo\u{fffd}job", "{hidden:?}");
+    }
+    assert_eq!(of(&["demo-ärger ✓ job"]), ": demo-ärger ✓ job");
+}
