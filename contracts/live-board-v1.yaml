@@ -146,19 +146,9 @@ equations:
       every other is SUCCESS, SKIPPED or NEUTRAL, and the rollup's state is SUCCESS; else Unknown
     domain: "one commit of an untrusted answer"
     invariants:
-      - "No commit is Green while a check is unfinished, unread or judged nothing, or unless the rollup says SUCCESS"
-      - "A failure that the rollup counts past the checks read is Red, not skipped over"
-      - "Green says only what the checks of that commit say, not that everything was tested"
-      - "Known limit: a check that never reported is seen only through the rollup's state"
-  github_text:
-    formula: |
-      failing(jobs) = "" for none, else ": " and the first name, and " +n" for n others; the name cut at
-      60 characters, control characters replaced, and "(name withheld)" if it or its cleaned form is
-      secret-shaped. duration(secs) = minutes, hours or days in the two largest units
-    domain: "check names from an untrusted answer"
-    invariants:
-      - "A check's name cannot make the feed refuse itself"
-
+      - "No commit is Green while a check is unfinished, unread or judged nothing, or unless the rollup says SUCCESS; a failure it counts past the checks read is Red"
+      - "Green says only what the checks of that commit say, not that all was tested; a check that never reported is seen only through the rollup's state"
+      - "A check's name cannot make the feed refuse itself: controls are replaced, a secret shape is withheld, 60 characters at most"
 
   github_mains:
     formula: |
@@ -174,7 +164,6 @@ equations:
     domain: "an untrusted answer and the clock"
     invariants:
       - "A red main is not hidden by a newer run, and a commit nobody judged is never green"
-      - "A check's name cannot make the feed refuse itself: controls are replaced, a secret shape is withheld"
       - "A commit of a merged branch neither hides a red main nor colours a green one"
       - "The word says what the checks of the newest judged commit say, not that everything was tested"
       - "Known limits: the time is the commit's, not the end of its run; a break inside a skipped commit is not seen"
@@ -431,5 +420,5 @@ falsification_tests:
 qa_gate:
   id: F-LIVE-BOARD-001
   name: Live board feed v1, feed shape, age rule, reading, secret and routing refusals
-  checks: [feed_shape, age_rule, not_measured_never_zero, no_secrets, read_only, demo_body, page_row, no_popup, arbiter_runners, arbiter_prs, github_merges, page_text, github_checks, github_mains, github_text]
+  checks: [feed_shape, age_rule, not_measured_never_zero, no_secrets, read_only, demo_body, page_row, no_popup, arbiter_runners, arbiter_prs, github_merges, page_text, github_checks, github_mains]
   pass_criteria: "FALSIFY-LIVE-BOARD-001 to 057 and 060 to 063 pass; a renamed equation is a compile error."
