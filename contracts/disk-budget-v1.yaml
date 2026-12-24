@@ -89,13 +89,14 @@ equations:
     invariants:
       - "The pass MUST observe actual free space, never only file age (D3)"
       - "The idle floor is a safety floor on in-flight work, NOT the reclaim policy (D1)"
-      - "The pass halts at the low watermark — it MUST NOT delete every candidate it can find"
+      - "The pass halts at the low watermark. For the byte target it MUST NOT delete every candidate it can find; whether an inode target can be reached is not estimated, so one that cannot be met deletes every idle sweepable candidate on every pass for inodes alone"
       - "Candidates are consumed oldest-first"
+      - "With an inode target the pass also starts at the inode limit, and its target is met when each resource that was over its limit at the start is at or below its target"
 
   inert_pass_fails:
     formula: |
       triggered(pass) ∧ ¬target_met(pass) ⟹ exit ≠ 0
-      triggered(pass) ∧ reclaimed = 0    ⟹ health = "inert"
+      triggered(pass) ∧ reclaimed = 0    ⟹ health = "inert", unless a pass for inodes deleted something
     domain: "one reclaim pass"
     codomain: "exit code, status.health"
     invariants:

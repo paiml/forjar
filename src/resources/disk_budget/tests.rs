@@ -302,6 +302,7 @@ fn every_emitted_script_passes_the_purifier() {
 
     let mut r = res();
     r.budget.inode_high_watermark_pct = Some(90);
+    r.budget.inode_target_used_pct = Some(80);
     r.budget.reclaim = vec![
         ReclaimRule {
             name: "scratchpads".into(),
@@ -464,6 +465,8 @@ mod exec_unmeasured_heartbeat;
 mod execution;
 #[cfg(unix)]
 mod inode_limit;
+#[cfg(unix)]
+mod inode_reclaim;
 mod reaper_cost;
 #[cfg(unix)]
 mod state_unmeasured;

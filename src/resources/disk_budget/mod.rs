@@ -55,6 +55,7 @@ use crate::core::types::{
 };
 
 mod detect;
+mod inodes;
 mod reaper;
 mod ttl;
 mod units;
@@ -101,6 +102,8 @@ pub fn budget_of(resource: &Resource) -> Result<DiskBudget, String> {
         validate_pct("inode_high_watermark_pct", pct)?;
         budget.inode_high_watermark_pct = Some(pct);
     }
+    budget.inode_target_used_pct =
+        inodes::target_of(&resource.budget).map_err(|e| e.to_string())?;
     for rule in &budget.reclaim {
         ttl::validate_rule(rule).map_err(|e| e.to_string())?;
     }
