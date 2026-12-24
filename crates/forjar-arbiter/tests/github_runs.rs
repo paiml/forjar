@@ -215,3 +215,32 @@ fn one_red_shard_is_red_and_one_cancelled_shard_is_not_green() {
     assert_eq!(read(|_| shards("failure")), found(1, true));
     assert_eq!(read(|_| shards("cancelled")), Some(Found::Nothing));
 }
+
+#[test]
+fn a_cancelled_run_that_ran_no_job_is_passed_over() {
+    let cancelled = |id| run(id, "push", "completed", json!("cancelled"));
+    // A newer commit's run took its place before any job began: nothing is said by it.
+    let runs: Vec<Value> = (3..=9).rev().map(cancelled).chain([pushed(2)]).collect();
+    let hub = Hub::new(runs, |id| match id {
+        2 => all_tests("success"),
+        _ => jobs(vec![]),
+    });
+    assert_eq!(hub.read(ONE), found(2, false));
+    // A list that cannot be read is not an empty one.
+    let unread = Hub::new(vec![cancelled(3), pushed(2)], |_| None);
+    assert_eq!(unread.read(ONE), None);
+    // With any job, as one cut off at its time limit, it stays not judged.
+    let cut = Hub::new(vec![cancelled(3), pushed(2)], |id| match id {
+        3 => all_tests("cancelled"),
+        _ => all_tests("success"),
+    });
+    let mut want = judged(2, false);
+    want.unjudged = true;
+    assert_eq!(cut.read(ONE), Some(Found::Judged(want.clone())));
+    // And a run with no job that was not cancelled is not judged either.
+    let empty = Hub::new(vec![pushed(3), pushed(2)], |id| match id {
+        3 => jobs(vec![]),
+        _ => all_tests("success"),
+    });
+    assert_eq!(empty.read(ONE), Some(Found::Judged(want)));
+}
