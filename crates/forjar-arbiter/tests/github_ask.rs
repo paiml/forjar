@@ -182,6 +182,10 @@ fn board(dir: &Path) -> (Board, String) {
 
 /// What the board at `authority` now says of its repository.
 fn merged(authority: &str) -> Reading {
+    fact(authority, "flow.demo-a.merged_60m")
+}
+
+fn fact(authority: &str, name: &str) -> Reading {
     let mut stream = TcpStream::connect(authority).expect("connect");
     let request = format!("GET /feed.json HTTP/1.1\r\nHost: {authority}\r\n\r\n");
     stream.write_all(request.as_bytes()).expect("send");
@@ -189,7 +193,7 @@ fn merged(authority: &str) -> Reading {
     stream.read_to_string(&mut reply).expect("reply");
     let (_, body) = reply.split_once("\r\n\r\n").expect("head ends");
     let feed = parse(body).expect("our own parse");
-    feed.facts["flow.demo-a.merged_60m"].value.clone()
+    feed.facts[name].value.clone()
 }
 
 #[test]
@@ -264,4 +268,50 @@ fn a_timeout_that_does_not_end_is_killed_at_the_bound() {
     let pid = fs::read_to_string(&pid).expect("the process number");
     let left = Path::new("/proc").join(pid.trim()).exists();
     assert!(!left, "timeout was left behind");
+}
+
+#[test]
+fn the_command_prints_what_is_said_of_a_main() {
+    let dir = folder("main-command");
+    let checks = r#"{"pageInfo":{"hasNextPage":false},"nodes":[{"name":"demo-job","status":"COMPLETED","conclusion":"SUCCESS"}]}"#;
+    let commit = format!(
+        r#"{{"committedDate":"$(date -u +%FT%TZ)","statusCheckRollup":{{"state":"SUCCESS","contexts":{checks}}}}}"#
+    );
+    let history = format!(r#"{{"history":{{"nodes":[{commit}]}}}}"#);
+    let answer = format!(r#"{{"data":{{"r0":{{"defaultBranchRef":{{"target":{history}}}}}}}}}"#);
+    fake_gh(&dir, &answer);
+    let ask = ["mains", "--repo", "demo-org/demo-a"];
+    let (code, out, _) = command(&dir, &ask);
+    let want = "demo-org/demo-a green, over 0m\n";
+    assert_eq!((code, out.as_str()), (Some(0), want));
+    fake_gh(&dir, r#"{"data":{"r0":null}}"#);
+    let (code, out, _) = command(&dir, &ask);
+    let want = "demo-org/demo-a not measured\n";
+    assert_eq!((code, out.as_str()), (Some(1), want));
+}
+
+#[test]
+fn the_board_holds_the_mains_beside_the_merges() {
+    let dir = folder("served-main");
+    // One answer that serves both queries.
+    let checks = r#"{"pageInfo":{"hasNextPage":false},"nodes":[{"name":"demo-job","status":"COMPLETED","conclusion":"FAILURE"}]}"#;
+    let commit = format!(
+        r#"{{"committedDate":"$(date -u +%FT%TZ)","statusCheckRollup":{{"state":"FAILURE","contexts":{checks}}}}}"#
+    );
+    let history = format!(r#"{{"history":{{"nodes":[{commit}]}}}}"#);
+    let repo =
+        format!(r#"{{"defaultBranchRef":{{"target":{history}}},"pullRequests":{{"nodes":[]}}}}"#);
+    fake_gh(&dir, &format!(r#"{{"data":{{"r0":{repo}}}}}"#));
+    let (_board, authority) = board(&dir);
+    let start = Instant::now();
+    while fact(&authority, "main.red") != Reading::Measured(json!(1)) {
+        assert!(start.elapsed() < Duration::from_secs(8), "never measured");
+        thread::sleep(Duration::from_millis(50));
+    }
+    let said = json!("red, over 0m: demo-job");
+    assert_eq!(
+        fact(&authority, "main.demo-a.state"),
+        Reading::Measured(said)
+    );
+    assert_eq!(merged(&authority), Reading::Measured(json!(0)));
 }

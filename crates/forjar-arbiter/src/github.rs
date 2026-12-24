@@ -15,9 +15,9 @@ mod text;
 mod watch;
 pub use ask::{ask, MAX_ANSWER};
 pub use checks::{judge, Commit};
-pub use mains::{mains, mains_args, Main};
+pub use mains::{mains, mains_args, report_main, Main};
 pub use text::{duration, failing};
-pub use watch::{Held, Watch};
+pub use watch::{Held, HeldMains, Watch};
 
 /// The most repositories of a board.
 pub const MAX_REPOS: usize = 16;
