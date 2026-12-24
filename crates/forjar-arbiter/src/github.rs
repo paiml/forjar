@@ -10,12 +10,14 @@ use std::path::Path;
 
 mod ask;
 mod checks;
+mod jobs;
 mod mains;
 mod text;
 mod verdict;
 mod watch;
 pub use ask::{ask, MAX_ANSWER};
 pub use checks::{judge, Commit};
+pub use jobs::{one_run, Named, Workflow};
 pub use mains::{mains, mains_args, report_main, Main};
 pub use text::{duration, failing};
 pub use verdict::{judged, outcome, worded, Full, Judged, Outcome, Run, OLD_S};
@@ -33,6 +35,14 @@ const FIELDS: &str = "{ pullRequests(states: MERGED, orderBy: {field: UPDATED_AT
 pub struct Repo {
     owner: String,
     name: String,
+    full: Option<Workflow>,
+}
+
+impl Repo {
+    /// The full-run workflow, if one was named.
+    pub fn workflow(&self) -> Option<&Workflow> {
+        self.full.as_ref()
+    }
 }
 
 /// `OWNER/NAME` of ASCII letters, digits, `-`, `_` and `.`, at most 100 characters.
@@ -55,7 +65,8 @@ pub fn repo(spec: &str) -> Result<Repo, String> {
         ));
     }
     let (owner, name) = (owner.to_string(), name.to_string());
-    Ok(Repo { owner, name })
+    let full = None;
+    Ok(Repo { owner, name, full })
 }
 
 /// The name of the fact that holds the count of the repository `name`.
@@ -63,14 +74,21 @@ fn fact_name(name: &str) -> String {
     format!("flow.{name}.merged_60m")
 }
 
-/// The repositories of a board: at most 16, each name once.
+/// The repositories of a board: at most 16, each name once, each as `OWNER/NAME` or
+/// `OWNER/NAME=FILE[@clock]#JOB[#JOB...]`.
 pub fn repos(specs: &[String]) -> Result<Vec<Repo>, String> {
     if specs.len() > MAX_REPOS {
         return Err(format!("more than {MAX_REPOS} repositories"));
     }
     let mut out: Vec<Repo> = Vec::new();
     for spec in specs {
-        let new = repo(spec)?;
+        let new = match spec.split_once('=') {
+            None => repo(spec)?,
+            Some((spec, text)) => Repo {
+                full: Some(jobs::workflow(text)?),
+                ..repo(spec)?
+            },
+        };
         // Facts are named by the name alone, and GitHub does not tell its cases apart.
         if out.iter().any(|r| r.name.eq_ignore_ascii_case(&new.name)) {
             return Err(format!("repository name given twice: {}", new.name));
