@@ -325,6 +325,13 @@ no-pull-request-target=success"
 post_case post-cancelled-newest-commit-rerun-once DECIDE "$C_RES" "" "src/lib.rs" "$C_FAIL" "$C_RUNS" 0 error 1
 export STUB_PULLS="open cafebabe"
 post_case post-cancelled-replaced-commit-not-rerun DECIDE "$C_RES" "" "src/lib.rs" "$C_FAIL" "$C_RUNS" 0 error 0
+# the stub answers any question, so the question itself is pinned: this commit, state and newest commit
+n=$((n + 1))
+if grep -Fq 'repos/paiml/forjar/commits/deadbeef/pulls -q .[] | .state + " " + .head.sha' "$c/gh.log"; then
+  printf 'PASS  post-asks-for-the-newest-commit-of-the-requests\n'
+else
+  red=$((red + 1)); printf 'FAIL  post-asks-for-the-newest-commit-of-the-requests: %s\n' "$(grep pulls "$c/gh.log")"
+fi
 export STUB_PULLS="closed deadbeef"
 post_case post-cancelled-closed-request-not-rerun DECIDE "$C_RES" "" "src/lib.rs" "$C_FAIL" "$C_RUNS" 0 error 0
 export STUB_PULLS="open cafebabe

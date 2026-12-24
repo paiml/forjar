@@ -7,7 +7,7 @@
 #   any other state (WAIT, absent): exit 0, nothing posted.
 # Exit code: 0 once the PR commit status is confirmed on SHA (so workflow_run never pollutes
 # default-branch main check-runs with PR-level DEFECT/INFRA/UNMEASURED); non-zero only on
-# status-post or rerun API errors.
+# errors of the API: status post, read of the pull requests, rerun.
 # env: RUNNER_TEMP, REPO, SHA, PR_NUMBER, GITHUB_STEP_SUMMARY, GITHUB_OUTPUT; gh on PATH.
 HERE=$(cd "$(dirname "$0")" && pwd)
 T=$RUNNER_TEMP
