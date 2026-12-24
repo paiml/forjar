@@ -139,13 +139,25 @@ equations:
     formula: |
       judge(commit) from statusCheckRollup, the first that holds: Red if a check run concluded FAILURE,
       TIMED_OUT, STARTUP_FAILURE or ACTION_REQUIRED, or a status is FAILURE or ERROR (running when also a
-      check is unfinished); Running if a check run is not COMPLETED, a status is PENDING or EXPECTED, or
-      the rollup's state is; Green if the list of checks is whole, one is SUCCESS, every other is SUCCESS,
-      SKIPPED or NEUTRAL, and the rollup's state is not FAILURE or ERROR; else Unknown
+      check is unfinished); Red also, naming "(failed check not read)", if the rollup's state is FAILURE
+      or ERROR and the list of checks is not whole; Running if a check run is not COMPLETED, a status is
+      PENDING or EXPECTED, or the rollup's state is; Green if the list of checks is whole, one is SUCCESS,
+      every other is SUCCESS, SKIPPED or NEUTRAL, and the rollup's state is SUCCESS; else Unknown
     domain: "one commit of an untrusted answer"
     invariants:
-      - "No commit is Green while a check is unfinished, unread or judged nothing"
+      - "No commit is Green while a check is unfinished, unread or judged nothing, or unless the rollup says SUCCESS"
+      - "A failure that the rollup counts past the checks read is Red, not skipped over"
+      - "Green says only what the checks of that commit say, not that everything was tested"
       - "Known limit: a check that never reported is seen only through the rollup's state"
+  github_text:
+    formula: |
+      failing(jobs) = "" for none, else ": " and the first name, and " +n" for n others; the name cut at
+      60 characters, control characters replaced, and "(name withheld)" if it or its cleaned form is
+      secret-shaped. duration(secs) = minutes, hours or days in the two largest units
+    domain: "check names from an untrusted answer"
+    invariants:
+      - "A check's name cannot make the feed refuse itself"
+
 
   github_mains:
     formula: |
@@ -383,7 +395,7 @@ falsification_tests:
     if_fails: "the time red is shown too short as if it were known"
   - id: FALSIFY-LIVE-BOARD-055
     prediction: "a job name is cut, cleaned or withheld, and the feed still parses"
-    test: "crates/forjar-arbiter/tests/github_mains.rs::{the_job_is_the_first_failed_one_and_the_rest_are_counted,a_job_name_the_feed_would_refuse_is_withheld}"
+    test: "crates/forjar-arbiter/tests/github_text.rs::{the_job_is_the_first_failed_one_and_the_rest_are_counted,a_job_name_the_feed_would_refuse_is_withheld}"
     if_fails: "one job name empties the whole board"
   - id: FALSIFY-LIVE-BOARD-056
     prediction: "a repository that cannot be read does not take the others with it"
@@ -393,9 +405,17 @@ falsification_tests:
     prediction: "one query asks every repository, names as variables, no private text"
     test: "crates/forjar-arbiter/tests/github_mains.rs::one_query_asks_every_repository_for_checks_and_nothing_private"
     if_fails: "a title or message is read, or a name is pasted into the query"
+  - id: FALSIFY-LIVE-BOARD-060
+    prediction: "a sum that says failure with the list of checks cut short is red"
+    test: "crates/forjar-arbiter/tests/github_checks.rs::a_failure_past_the_checks_read_is_red"
+    if_fails: "a red main with many checks shows the green of an older commit"
+  - id: FALSIFY-LIVE-BOARD-061
+    prediction: "only a sum that says success is green"
+    test: "crates/forjar-arbiter/tests/github_checks.rs::only_a_sum_that_says_success_is_green"
+    if_fails: "a commit GitHub did not call good shows as green"
 
 qa_gate:
   id: F-LIVE-BOARD-001
   name: Live board feed v1, feed shape, age rule, reading, secret and routing refusals
-  checks: [feed_shape, age_rule, not_measured_never_zero, no_secrets, read_only, demo_body, page_row, no_popup, arbiter_runners, arbiter_prs, github_merges, page_text, github_checks, github_mains]
-  pass_criteria: "FALSIFY-LIVE-BOARD-001 to 057 pass; a renamed equation is a compile error."
+  checks: [feed_shape, age_rule, not_measured_never_zero, no_secrets, read_only, demo_body, page_row, no_popup, arbiter_runners, arbiter_prs, github_merges, page_text, github_checks, github_mains, github_text]
+  pass_criteria: "FALSIFY-LIVE-BOARD-001 to 057, 060 and 061 pass; a renamed equation is a compile error."

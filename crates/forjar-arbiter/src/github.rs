@@ -11,10 +11,12 @@ use std::path::Path;
 mod ask;
 mod checks;
 mod mains;
+mod text;
 mod watch;
 pub use ask::{ask, MAX_ANSWER};
 pub use checks::{judge, Commit};
 pub use mains::{mains, mains_args, report_main, Main};
+pub use text::{duration, failing};
 pub use watch::{Held, Watch};
 
 const MAX_REPOS: usize = 16;
