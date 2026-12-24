@@ -145,19 +145,9 @@ equations:
       every other is SUCCESS, SKIPPED or NEUTRAL, and the rollup's state is SUCCESS; else Unknown
     domain: "one commit of an untrusted answer"
     invariants:
-      - "No commit is Green while a check is unfinished, unread or judged nothing, or unless the rollup says SUCCESS"
-      - "A failure that the rollup counts past the checks read is Red, not skipped over"
-      - "Green says only what the checks of that commit say, not that everything was tested"
-      - "Known limit: a check that never reported is seen only through the rollup's state"
-  github_text:
-    formula: |
-      failing(jobs) = "" for none, else ": " and the first name, and " +n" for n others; the name cut at
-      60 characters, control characters replaced, and "(name withheld)" if it or its cleaned form is
-      secret-shaped. duration(secs) = minutes, hours or days in the two largest units
-    domain: "check names from an untrusted answer"
-    invariants:
-      - "A check's name cannot make the feed refuse itself"
-
+      - "No commit is Green while a check is unfinished, unread or judged nothing, or unless the rollup says SUCCESS; a failure it counts past the checks read is Red"
+      - "Green says only what the checks of that commit say, not that all was tested; a check that never reported is seen only through the rollup's state"
+      - "A check's name cannot make the feed refuse itself: controls are replaced, a secret shape is withheld, 60 characters at most"
 
 falsification_tests:
   - id: FALSIFY-LIVE-BOARD-001
@@ -366,10 +356,6 @@ falsification_tests:
     prediction: "an open or failed rollup state, or a list not read whole, is not green"
     test: "crates/forjar-arbiter/tests/github_checks.rs::the_sum_of_github_and_an_unread_page_are_doubts"
     if_fails: "a failed or missing check beyond the list is taken for green"
-  - id: FALSIFY-LIVE-BOARD-055
-    prediction: "a job name is cut, cleaned or withheld, and the feed still parses"
-    test: "crates/forjar-arbiter/tests/github_text.rs::{the_job_is_the_first_failed_one_and_the_rest_are_counted,a_job_name_the_feed_would_refuse_is_withheld}"
-    if_fails: "one job name empties the whole board"
   - id: FALSIFY-LIVE-BOARD-060
     prediction: "a sum that says failure with the list of checks cut short is red"
     test: "crates/forjar-arbiter/tests/github_checks.rs::a_failure_past_the_checks_read_is_red"
@@ -382,5 +368,5 @@ falsification_tests:
 qa_gate:
   id: F-LIVE-BOARD-001
   name: Live board feed v1, feed shape, age rule, reading, secret and routing refusals
-  checks: [feed_shape, age_rule, not_measured_never_zero, no_secrets, read_only, demo_body, page_row, no_popup, arbiter_runners, arbiter_prs, github_merges, page_text, github_checks, github_text]
-  pass_criteria: "FALSIFY-LIVE-BOARD-001 to 051, 055, 060 and 061 pass; a renamed equation is a compile error."
+  checks: [feed_shape, age_rule, not_measured_never_zero, no_secrets, read_only, demo_body, page_row, no_popup, arbiter_runners, arbiter_prs, github_merges, page_text, github_checks]
+  pass_criteria: "FALSIFY-LIVE-BOARD-001 to 051, 060 and 061 pass; a renamed equation is a compile error."

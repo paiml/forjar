@@ -18,7 +18,7 @@ pub fn duration(secs: u64) -> String {
 
 /// The first failed job and the count of the others, as `: name +n`; nothing for no job. A
 /// name that the feed would refuse is withheld, so that the feed still parses.
-#[contract("live-board-v1", equation = "github_text")]
+#[contract("live-board-v1", equation = "github_checks")]
 pub fn failing(jobs: &[String]) -> String {
     let Some((first, rest)) = jobs.split_first() else {
         return String::new();
