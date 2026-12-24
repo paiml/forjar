@@ -82,14 +82,14 @@ impl HeldMains {
     }
 
     /// Takes one query's answer; what it does not give stays as it was, and grows old. The
-    /// number of red mains is renewed only when every main is read.
+    /// number of red mains is renewed only when every main reads red or green.
     pub fn renew(&mut self, mains: &[Option<Main>], sent: u64) {
         for (held, main) in self.each.iter_mut().zip(mains) {
             if let Some(main) = main {
                 *held = Some((main.clone(), sent));
             }
         }
-        let red = |main: &Option<Main>| main.as_ref().map(|m| u64::from(m.red));
+        let red = |main: &Option<Main>| main.as_ref().and_then(|m| m.red).map(u64::from);
         let sum: Option<u64> = mains.iter().map(red).sum();
         self.red = sum.map(|n| (n, sent)).or(self.red);
     }

@@ -19,8 +19,8 @@ const FIELDS: &str = "{ defaultBranchRef { target { ... on Commit { history(firs
 /// What the board says of one main.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Main {
-    /// Whether the newest finished commit failed.
-    pub red: bool,
+    /// Whether main is red or green; `None` when it is unclear.
+    pub red: Option<bool>,
     /// The word, what is newer, since when and, if red, the failing job.
     pub said: String,
 }
@@ -53,6 +53,16 @@ fn main_line(nodes: &[Value]) -> Vec<&Value> {
     line
 }
 
+/// What follows the word: since when, and what failed. Of an unclear main only the age of the
+/// older commits is known.
+fn behind(unclear: bool, age: String, jobs: &[String]) -> String {
+    if unclear {
+        format!(": newest not judged, older green since {age}")
+    } else {
+        format!(", {age}{}", failing(jobs))
+    }
+}
+
 /// What is said of one repository, its history newest first; `None` when no commit of main is
 /// red or green.
 fn main_of(nodes: &[Value], sent: u64) -> Option<Main> {
@@ -72,15 +82,20 @@ fn main_of(nodes: &[Value], sent: u64) -> Option<Main> {
         Commit::Red { jobs, running } => (jobs, *running),
         _ => (&[], false),
     };
-    let mut said = if red { "red" } else { "green" }.to_string();
-    for (is, word) in [(running || open, "running"), (unchecked, "newer unchecked")] {
+    // A green below a commit that nobody judged is no green main: that one may have broken it.
+    let unclear = unchecked && !red;
+    let word = if unclear { "unclear" } else { "green" };
+    let mut said = if red { "red" } else { word }.to_string();
+    let newer = unchecked && red;
+    for (is, word) in [(running || open, "running"), (newer, "newer unchecked")] {
         if is {
             said = format!("{said}, {word}");
         }
     }
     let over = if over { "over " } else { "" };
-    let age = duration(sent.saturating_sub(at));
-    let said = format!("{said}, {over}{age}{}", failing(jobs));
+    let age = format!("{over}{}", duration(sent.saturating_sub(at)));
+    let said = said + &behind(unclear, age, jobs);
+    let red = (!unclear).then_some(red);
     Some(Main { red, said })
 }
 
