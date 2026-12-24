@@ -7,7 +7,8 @@
 #![cfg(not(target_arch = "wasm32"))]
 
 // The package aprender-test-lib names its library jugar_probar.
-use forjar_arbiter::feed::{parse, Feed};
+use forjar_arbiter::feed::{parse, Feed, DEMO};
+use forjar_arbiter::serve::demo_body;
 use forjar_arbiter_web::live::View;
 use forjar_arbiter_web::model::{rows, Row, NOT_MEASURED, NO_AGE, UNKNOWN_AGE};
 use forjar_arbiter_web::page::{mirror, DEMO_TITLE, TITLE};
@@ -15,9 +16,11 @@ use jugar_probar::playbook::ChromiumExecutor;
 use jugar_probar::{ActionExecutor, DriverConfig, VisualRegressionConfig, VisualRegressionTester};
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
-use std::net::TcpStream;
+use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -136,16 +139,21 @@ fn only_the_rows_that_are_not_fresh_are_drawn_grey() {
     await_grey_rows(&mut browser, &blank, 6, "stale");
 }
 
-/// The feed as the test itself reads it from the board at `url`.
-fn feed_at(url: &str) -> Feed {
+/// What the board at `url` answers for `path`.
+fn get(url: &str, path: &str) -> String {
     let host = url.trim_start_matches("http://").trim_end_matches('/');
     let mut stream = TcpStream::connect(host).expect("the board answers");
-    let ask = format!("GET /feed.json HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n");
+    let ask = format!("GET {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n");
     stream.write_all(ask.as_bytes()).expect("a request");
     let mut answer = String::new();
     stream.read_to_string(&mut answer).expect("an answer");
     let (_, body) = answer.split_once("\r\n\r\n").expect("a body");
-    parse(body).expect("a feed")
+    body.to_string()
+}
+
+/// The feed as the test itself reads it from the board at `url`.
+fn feed_at(url: &str) -> Feed {
+    parse(&get(url, "/feed.json")).expect("a feed")
 }
 
 fn now() -> u64 {
@@ -270,4 +278,176 @@ fn real_rows_are_said_as_the_feed_holds_them() {
     let mut browser = launch();
     browser.navigate(&url).expect("the page loads");
     await_text(&mut browser, want, TITLE, "");
+}
+
+/// Longer than one tick of the page, shorter than the time after which it gives up a fetch.
+const HOLD: Duration = Duration::from_millis(2500);
+/// The title and the header line of a page that has no feed yet.
+const HEADER: &str = "Name\tValue\tState\tAge";
+
+/// What a small server was asked for its feed.
+#[derive(Default)]
+struct Seen {
+    asked: AtomicUsize,
+    answered: AtomicUsize,
+    /// The most feed requests that were unanswered at one time.
+    most: AtomicUsize,
+}
+
+impl Seen {
+    fn asked(&self) -> usize {
+        self.asked.load(Ordering::SeqCst)
+    }
+    fn answered(&self) -> usize {
+        self.answered.load(Ordering::SeqCst)
+    }
+}
+
+/// The page as the running board serves it, with its two files from the page's folder.
+struct Files {
+    page: String,
+    script: Vec<u8>,
+    wasm: Vec<u8>,
+}
+
+fn files() -> Files {
+    let (_board, url) = serve();
+    let read = |name: &str| {
+        let path = PathBuf::from(required("BOARD_PAGE")).join(name);
+        fs::read(path).expect("a file of the page")
+    };
+    Files {
+        page: get(&url, "/"),
+        script: read("board.js"),
+        wasm: read("board_bg.wasm"),
+    }
+}
+
+/// Answers one request: the page, its files, or the demo feed after [`HOLD`]. It sends no
+/// content security policy: the board's own would stop what one of the tests puts in the page.
+fn answer(mut stream: TcpStream, files: &Files, seen: &Seen) {
+    let mut head = Vec::new();
+    let mut part = [0; 1024];
+    while !head.windows(4).any(|w| w == b"\r\n\r\n") {
+        match stream.read(&mut part) {
+            // A browser also opens connections that it never uses.
+            Ok(0) | Err(_) => return,
+            Ok(n) => head.extend_from_slice(&part[..n]),
+        }
+    }
+    let head = String::from_utf8_lossy(&head);
+    let path = head.split(' ').nth(1).unwrap_or("");
+    let (kind, body) = match path {
+        "/" => ("text/html; charset=utf-8", files.page.clone().into_bytes()),
+        "/board.js" => ("text/javascript; charset=utf-8", files.script.clone()),
+        "/board_bg.wasm" => ("application/wasm", files.wasm.clone()),
+        "/feed.json" => {
+            let open = seen.asked.fetch_add(1, Ordering::SeqCst) + 1 - seen.answered();
+            seen.most.fetch_max(open, Ordering::SeqCst);
+            thread::sleep(HOLD);
+            seen.answered.fetch_add(1, Ordering::SeqCst);
+            let feed = demo_body(DEMO, now()).expect("the demo feed");
+            ("application/json", feed.into_bytes())
+        }
+        _ => return,
+    };
+    let length = body.len();
+    let head = format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: {kind}\r\nContent-Length: {length}\r\n\
+         Connection: close\r\nCache-Control: no-store\r\n\r\n"
+    );
+    // The browser may be gone by now.
+    let _ = stream
+        .write_all(head.as_bytes())
+        .and_then(|()| stream.write_all(&body));
+}
+
+/// Serves `files`, changed by `change` once the address is known, until the test ends.
+fn small_server(change: impl FnOnce(&mut Files, &str)) -> (String, Arc<Seen>) {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("a port");
+    let url = format!("http://{}/", listener.local_addr().expect("an address"));
+    let mut files = files();
+    change(&mut files, &url);
+    let (files, seen) = (Arc::new(files), Arc::new(Seen::default()));
+    let counted = Arc::clone(&seen);
+    thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let (files, seen) = (Arc::clone(&files), Arc::clone(&counted));
+            thread::spawn(move || answer(stream, &files, &seen));
+        }
+    });
+    (url, seen)
+}
+
+fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
+    let until = Instant::now() + Duration::from_secs(30);
+    while !done() {
+        assert!(Instant::now() < until, "{what}");
+        thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// The tab's title and the canvas's text, as they are now.
+fn said(browser: &mut ChromiumExecutor) -> (String, String) {
+    let tab = browser.get_text("title").unwrap_or_default();
+    (tab, browser.get_text("#board").unwrap_or_default())
+}
+
+fn demo_rows() -> Vec<Row> {
+    let feed = demo_body(DEMO, now()).expect("the demo feed");
+    rows(&parse(&feed).expect("a feed"), now())
+}
+
+#[test]
+#[ignore = "needs Chrome, a built board and its page; run with --ignored"]
+fn a_slow_answer_greys_nothing_and_no_second_fetch_is_open() {
+    let _alone = alone();
+    let (url, seen) = small_server(|_, _| {});
+    let mut browser = launch();
+    browser.navigate(&url).expect("the page loads");
+    // While the first answer is held: the title and the header, no row.
+    wait_until("the feed is never asked for", || seen.asked() >= 1);
+    let (tab, text) = said(&mut browser);
+    assert_eq!(seen.answered(), 0, "read while the answer was held");
+    assert_eq!(tab, format!("{TITLE} - waiting for the feed"));
+    assert_eq!(text, format!("{tab}\n{HEADER}"));
+    await_text(&mut browser, demo_rows(), DEMO_TITLE, "");
+    // While the second is held: the rows of the first stay, and nothing is said to be wrong.
+    wait_until("the feed is asked for only once", || seen.asked() >= 2);
+    let (tab, text) = said(&mut browser);
+    assert_eq!(seen.answered(), 1, "read while the answer was held");
+    assert_eq!(tab, DEMO_TITLE);
+    let up = View {
+        status: None,
+        rows: demo_rows(),
+    };
+    assert_eq!(body(&text), body(&mirror(&up)));
+    wait_until("the second answer never went", || seen.answered() >= 2);
+    // This cannot fail through the page's "one fetch open" rule alone: it gives up a fetch
+    // before the next one is due. It guards those two times.
+    let most = seen.most.load(Ordering::SeqCst);
+    assert_eq!(most, 1, "two fetches were open at once");
+}
+
+#[test]
+#[ignore = "needs Chrome, a built board and its page; run with --ignored"]
+fn a_fetch_that_the_browser_refuses_is_said_as_no_answer() {
+    let _alone = alone();
+    // Nothing relative can be resolved against this base, so the browser refuses to open the
+    // fetch of the feed. The loader's own relative address is given in full for that reason.
+    let (url, seen) = small_server(|files, url| {
+        for part in ["<meta charset=\"utf-8\">", "\"./board.js\""] {
+            assert!(files.page.contains(part), "{part} is not in the page");
+        }
+        let meta = "<meta charset=\"utf-8\"><base href=\"mailto:demo\">";
+        let page = files.page.replace("<meta charset=\"utf-8\">", meta);
+        files.page = page.replace("\"./board.js\"", &format!("\"{url}board.js\""));
+    });
+    let mut browser = launch();
+    browser.navigate(&url).expect("the page loads");
+    let want = format!("{TITLE} - no answer");
+    wait_until("the page does not say that there is no answer", || {
+        said(&mut browser) == (want.clone(), format!("{want}\n{HEADER}"))
+    });
+    assert_eq!(seen.asked(), 0, "a request was sent");
 }
