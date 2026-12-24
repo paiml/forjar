@@ -90,6 +90,7 @@ equations:
       - "The pass MUST observe actual free space, never only file age (D3)"
       - "The idle floor is a safety floor on in-flight work, NOT the reclaim policy (D1)"
       - "The pass halts at the low watermark. For the byte target it MUST NOT delete every candidate it can find; nothing is deleted for an inode target unless the eligible candidates are measured to hold the inodes it needs"
+      - "Those inodes are the ones deleting all candidates on the budget filesystem would free: each once (also a folder a bind mount shows twice), a hard-linked file only when all its links are inside; when no more bytes are needed, the pass MUST NOT delete a candidate on another filesystem"
       - "Candidates are consumed oldest-first"
       - "With an inode target the pass also starts at the inode limit, and its target is met when each resource that was over its limit at the start is at or below its target"
 

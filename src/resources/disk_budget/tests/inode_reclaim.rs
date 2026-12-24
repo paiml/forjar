@@ -54,7 +54,7 @@ fn a_pass_frees_what_was_over_its_limit() {
         );
         let stubs = df_stub(tmp.path(), &body);
         if what.ends_with("du says 0") {
-            let du = df_stub(&tmp.path().join("du"), "[ $1 = -sx ]; echo $(($?*2))").join("df");
+            let du = df_stub(&tmp.path().join("du"), "echo 0").join("df");
             std::fs::rename(du, stubs.join("du")).unwrap();
         }
         let (log, ok, json) = run_reaper(&script, &stubs);
