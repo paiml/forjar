@@ -313,8 +313,8 @@ jobs:
       - name: Install Rust toolchain (macOS)
         if: contains(matrix.target, 'darwin')
         run: |
-          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain stable
-          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --no-modify-path --default-toolchain stable
+          echo "$CARGO_HOME/bin" >> "$GITHUB_PATH"
           # ADD THE TARGET. The Linux branch below already does this; macOS did
           # not, and it only mattered once the macOS runner became ARM: with an
           # aarch64 host, aarch64-apple-darwin is NATIVE and builds fine, while
@@ -327,7 +327,7 @@ jobs:
           # NOT `|| true`: a swallowed failure would surface later as this same
           # inscrutable `core` error rather than at the point of cause. A target
           # that cannot be installed must fail here, loudly (as on Linux below).
-          export PATH="$HOME/.cargo/bin:$PATH"
+          export PATH="$CARGO_HOME/bin:$PATH"
           rustup target add "${{ matrix.target }}"
           rustup target list --installed | grep -qx "${{ matrix.target }}" || {
             echo "::error::rustup reported success but ${{ matrix.target }} is not installed"
