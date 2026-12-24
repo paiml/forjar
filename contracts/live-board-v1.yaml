@@ -81,6 +81,7 @@ equations:
       - "A cut text always ends in a mark"
       - "A board left open turns stale: no row before the feed has answered, and none stays fresh once the last good answer is over 15 s old or the feed is older than FEED_STALE_S"
       - "The title says demo data only while the feed has facts and every name begins demo-"
+      - "The page has a line for every fact the board can hold: the arbiter's, and two for each repository at the cap and for their sum; more are counted on the last line. The canvas comes from the program and the rows from the page, so both must be of one commit"
   page_text:
     formula: |
       text(view) = the drawn title line, then one line for each line drawn under it: header, facts and
@@ -139,17 +140,31 @@ equations:
     formula: |
       judge(commit) from statusCheckRollup, the first that holds: Red if a check run concluded FAILURE,
       TIMED_OUT, STARTUP_FAILURE or ACTION_REQUIRED, or a status is FAILURE or ERROR (running when also a
-      check is unfinished); Running if a check run is not COMPLETED, a status is PENDING or EXPECTED, or
-      the rollup's state is; Green if the list of checks is whole, one is SUCCESS, every other is SUCCESS,
-      SKIPPED or NEUTRAL, and the rollup's state is not FAILURE or ERROR; else Unknown
+      check is unfinished); Red also, naming "(failed check not read)", if the rollup's state is FAILURE
+      or ERROR and the list of checks is not whole; Running if a check run is not COMPLETED, a status is
+      PENDING or EXPECTED, or the rollup's state is; Green if the list of checks is whole, one is SUCCESS,
+      every other is SUCCESS, SKIPPED or NEUTRAL, and the rollup's state is SUCCESS; else Unknown
     domain: "one commit of an untrusted answer"
     invariants:
-      - "No commit is Green while a check is unfinished, unread or judged nothing"
+      - "No commit is Green while a check is unfinished, unread or judged nothing, or unless the rollup says SUCCESS"
+      - "A failure that the rollup counts past the checks read is Red, not skipped over"
+      - "Green says only what the checks of that commit say, not that everything was tested"
       - "Known limit: a check that never reported is seen only through the rollup's state"
+  github_text:
+    formula: |
+      failing(jobs) = "" for none, else ": " and the first name, and " +n" for n others; the name cut at
+      60 characters, control characters replaced, and "(name withheld)" if it or its cleaned form is
+      secret-shaped. duration(secs) = minutes, hours or days in the two largest units
+    domain: "check names from an untrusted answer"
+    invariants:
+      - "A check's name cannot make the feed refuse itself"
+
 
   github_mains:
     formula: |
-      mains(answer, n, sent) = per repository, from the newest 10 commits of the default branch, newest
+      mains(answer, n, sent) = per repository, from the newest 10 commits in the history of the default
+      branch: main is the newest of them and then, one after the other, the first parent of the last,
+      as long as it is among the 10 and can be read; no other commit is looked at. Of main, newest
       first: the first that github_checks judges Red or Green gives the word; "running" is added for a
       newer Running commit or an unfinished check of that one, "newer unchecked" for a newer Unknown one.
       No Red and no Green: not measured. The time since is sent minus committedDate of the oldest commit
@@ -160,8 +175,11 @@ equations:
     invariants:
       - "A red main is not hidden by a newer run, and a commit nobody judged is never green"
       - "A check's name cannot make the feed refuse itself: controls are replaced, a secret shape is withheld"
+      - "A commit of a merged branch neither hides a red main nor colours a green one"
+      - "The word says what the checks of the newest judged commit say, not that everything was tested"
       - "Known limits: the time is the commit's, not the end of its run; a break inside a skipped commit is not seen"
       - "The board asks once every 30 s, after the merges and never beside them: main.<name>.state and, renewed only when every main is read, main.red; max_age_s 120; what is not read keeps its old words and time"
+      - "Known limits: a commit with only cancelled or stale checks beside successes is not judged, and an older word shows with newer unchecked; a job ended by its time limit can be reported as cancelled, and a workflow that did not start gives no check at all"
 
 falsification_tests:
   - id: FALSIFY-LIVE-BOARD-001
@@ -384,7 +402,7 @@ falsification_tests:
     if_fails: "the time red is shown too short as if it were known"
   - id: FALSIFY-LIVE-BOARD-055
     prediction: "a job name is cut, cleaned or withheld, and the feed still parses"
-    test: "crates/forjar-arbiter/tests/github_mains.rs::{the_job_is_the_first_failed_one_and_the_rest_are_counted,a_job_name_the_feed_would_refuse_is_withheld}"
+    test: "crates/forjar-arbiter/tests/github_text.rs::{the_job_is_the_first_failed_one_and_the_rest_are_counted,a_job_name_the_feed_would_refuse_is_withheld}"
     if_fails: "one job name empties the whole board"
   - id: FALSIFY-LIVE-BOARD-056
     prediction: "a repository that cannot be read does not take the others with it"
@@ -402,9 +420,25 @@ falsification_tests:
     prediction: "the running board holds the state of each main beside the merges"
     test: "crates/forjar-arbiter/tests/github_ask.rs::the_board_holds_the_mains_beside_the_merges"
     if_fails: "the rule exists and the board never shows it"
+  - id: FALSIFY-LIVE-BOARD-060
+    prediction: "a sum that says failure with the list of checks cut short is red"
+    test: "crates/forjar-arbiter/tests/github_checks.rs::a_failure_past_the_checks_read_is_red"
+    if_fails: "a red main with many checks shows the green of an older commit"
+  - id: FALSIFY-LIVE-BOARD-061
+    prediction: "only a sum that says success is green"
+    test: "crates/forjar-arbiter/tests/github_checks.rs::only_a_sum_that_says_success_is_green"
+    if_fails: "a commit GitHub did not call good shows as green"
+  - id: FALSIFY-LIVE-BOARD-062
+    prediction: "only the first parents are main: a commit of a merged branch is not looked at"
+    test: "crates/forjar-arbiter/tests/github_mains.rs::{a_commit_of_a_merged_branch_is_not_main,main_ends_where_the_first_parent_cannot_be_followed}"
+    if_fails: "a green branch commit covers a red main"
+  - id: FALSIFY-LIVE-BOARD-063
+    prediction: "every fact the board can hold has a line on the page"
+    test: "crates/forjar-arbiter-web/tests/page.rs::the_page_has_a_line_for_every_fact_the_board_can_hold"
+    if_fails: "a red main is among the facts that are only counted"
 
 qa_gate:
   id: F-LIVE-BOARD-001
   name: Live board feed v1, feed shape, age rule, reading, secret and routing refusals
-  checks: [feed_shape, age_rule, not_measured_never_zero, no_secrets, read_only, demo_body, page_row, no_popup, arbiter_runners, arbiter_prs, github_merges, page_text, github_checks, github_mains]
-  pass_criteria: "FALSIFY-LIVE-BOARD-001 to 059 pass; a renamed equation is a compile error."
+  checks: [feed_shape, age_rule, not_measured_never_zero, no_secrets, read_only, demo_body, page_row, no_popup, arbiter_runners, arbiter_prs, github_merges, page_text, github_checks, github_mains, github_text]
+  pass_criteria: "FALSIFY-LIVE-BOARD-001 to 063 pass; a renamed equation is a compile error."

@@ -275,7 +275,7 @@ fn the_command_prints_what_is_said_of_a_main() {
     let dir = folder("main-command");
     let checks = r#"{"pageInfo":{"hasNextPage":false},"nodes":[{"name":"demo-job","status":"COMPLETED","conclusion":"SUCCESS"}]}"#;
     let commit = format!(
-        r#"{{"committedDate":"$(date -u +%FT%TZ)","statusCheckRollup":{{"contexts":{checks}}}}}"#
+        r#"{{"committedDate":"$(date -u +%FT%TZ)","statusCheckRollup":{{"state":"SUCCESS","contexts":{checks}}}}}"#
     );
     let history = format!(r#"{{"history":{{"nodes":[{commit}]}}}}"#);
     let answer = format!(r#"{{"data":{{"r0":{{"defaultBranchRef":{{"target":{history}}}}}}}}}"#);
@@ -296,7 +296,7 @@ fn the_board_holds_the_mains_beside_the_merges() {
     // One answer that serves both queries.
     let checks = r#"{"pageInfo":{"hasNextPage":false},"nodes":[{"name":"demo-job","status":"COMPLETED","conclusion":"FAILURE"}]}"#;
     let commit = format!(
-        r#"{{"committedDate":"$(date -u +%FT%TZ)","statusCheckRollup":{{"contexts":{checks}}}}}"#
+        r#"{{"committedDate":"$(date -u +%FT%TZ)","statusCheckRollup":{{"state":"FAILURE","contexts":{checks}}}}}"#
     );
     let history = format!(r#"{{"history":{{"nodes":[{commit}]}}}}"#);
     let repo =

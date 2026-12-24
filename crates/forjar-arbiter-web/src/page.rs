@@ -14,10 +14,11 @@ use provable_contracts_macros::contract;
 
 /// The canvas width the layout is made for.
 pub const WIDTH: f32 = 900.0;
-/// The canvas height the layout is made for.
-pub const HEIGHT: f32 = 600.0;
-/// Lines that fit under the title and header.
-pub const ROWS_THAT_FIT: usize = 20;
+/// The canvas height the layout is made for: the title and header, and a line for each row. A
+/// smaller window scrolls.
+pub const HEIGHT: f32 = 80.0 + ROWS_THAT_FIT as f32 * (CELL_HEIGHT + COLUMN_GAP);
+/// Lines that fit under the title and header: enough for every fact the board can hold.
+pub const ROWS_THAT_FIT: usize = 40;
 /// The page's title.
 pub const TITLE: &str = "Board";
 /// The title while every fact shown is from the demo.

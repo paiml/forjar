@@ -31,8 +31,26 @@ fn commit(ago: u64, checks: Vec<Value>) -> Value {
         day % 3600 / 60,
         day % 60
     );
+    let sum = sum_of(&checks);
     let contexts = json!({"pageInfo": {"hasNextPage": false}, "nodes": checks});
-    json!({"committedDate": at, "statusCheckRollup": {"contexts": contexts}})
+    json!({"committedDate": at, "statusCheckRollup": {"state": sum, "contexts": contexts}})
+}
+
+/// The sum GitHub would give over these checks, as far as these tests need it.
+fn sum_of(checks: &[Value]) -> &'static str {
+    let failed = checks.iter().any(|c| c["conclusion"] == "FAILURE");
+    match checks.iter().any(|c| c["status"] != "COMPLETED") {
+        _ if failed => "FAILURE",
+        true => "PENDING",
+        false => "SUCCESS",
+    }
+}
+
+/// `commit` with the name `oid` and the first parent `parent`.
+fn at(oid: &str, parent: &str, mut commit: Value) -> Value {
+    commit["oid"] = json!(oid);
+    commit["parents"] = json!({"nodes": [{"oid": parent}]});
+    commit
 }
 
 fn green(ago: u64) -> Value {
@@ -47,7 +65,14 @@ fn running(ago: u64) -> Value {
     commit(ago, vec![done("SUCCESS"), open()])
 }
 
+/// A repository with these commits, newest first. One without a name of its own is on the one
+/// line of main, its first parent the next in the list.
 fn repository(commits: Vec<Value>) -> Value {
+    let line = |(i, commit): (usize, Value)| match commit.get("oid") {
+        Some(_) => commit,
+        None => at(&format!("demo-{i}"), &format!("demo-{}", i + 1), commit),
+    };
+    let commits: Vec<Value> = commits.into_iter().enumerate().map(line).collect();
     json!({"defaultBranchRef": {"target": {"history": {"nodes": commits}}}})
 }
 
@@ -202,10 +227,11 @@ fn one_query_asks_every_repository_for_checks_and_nothing_private() {
         "r1: repository",
         "history(first: 10)",
         "contexts(first: 100)",
+        "oid parents(first: 1) { nodes { oid } }",
     ] {
         assert!(query.contains(part), "{part}: {query}");
     }
-    for word in ["title", "author", "message", "body", "Url", "oid"] {
+    for word in ["title", "author", "message", "body", "Url"] {
         assert!(!query.contains(word), "{word}");
     }
 }
@@ -258,4 +284,66 @@ fn a_main_not_read_keeps_its_words_and_time_and_the_sum_waits() {
         (sum, json!(1), SENT + 30),
     ];
     assert_eq!(told(&held, SENT + 61), want);
+}
+
+#[test]
+fn a_failure_past_the_first_hundred_checks_of_the_newest_commit_reads_red() {
+    let mut newest = commit(1, vec![done("SUCCESS"); 100]);
+    newest["statusCheckRollup"]["state"] = json!("FAILURE");
+    newest["statusCheckRollup"]["contexts"]["pageInfo"]["hasNextPage"] = json!(true);
+    let got = said(vec![newest, green(9)]);
+    assert_eq!(got.as_deref(), Some("red, 1m: (failed check not read)"));
+}
+
+/// A merge commit on top of main: the list also holds the commit of the merged branch, newer
+/// than the main the merge went onto. Only first parents are main.
+fn merged(merge: Value, branch: Value, before: Value) -> Vec<Value> {
+    vec![
+        at("demo-merge", "demo-before", merge),
+        at("demo-branch", "demo-branch-base", branch),
+        at("demo-before", "demo-old", before),
+    ]
+}
+
+#[test]
+fn a_commit_of_a_merged_branch_is_not_main() {
+    let got = said(merged(running(1), green(5), red(30)));
+    assert_eq!(got.as_deref(), Some("red, running, over 30m: demo-job"));
+    let got = said(merged(green(1), red(5), green(30)));
+    assert_eq!(got.as_deref(), Some("green, over 30m"));
+    let got = said(merged(running(1), red(5), green(30)));
+    assert_eq!(got.as_deref(), Some("green, running, over 30m"));
+}
+
+#[test]
+fn main_ends_where_the_first_parent_cannot_be_followed() {
+    // The first parent is not among the commits read.
+    let far = |first: Value| {
+        vec![
+            at("demo-merge", "demo-far", first),
+            at("demo-branch", "demo-base", red(5)),
+        ]
+    };
+    assert_eq!(said(far(running(1))), None);
+    assert_eq!(said(far(green(1))).as_deref(), Some("green, over 1m"));
+    // The parents or the name cannot be read.
+    let mut blind = running(1);
+    blind["oid"] = json!("demo-blind");
+    assert_eq!(said(vec![blind, red(5)]), None);
+    let mut nameless = red(5);
+    nameless["oid"] = Value::Null;
+    let onto = at("demo-merge", "demo-far", running(1));
+    assert_eq!(said(vec![onto, nameless]), None);
+}
+
+#[test]
+fn an_unknown_sum_is_never_green() {
+    for sum in [Value::Null, json!("A_NEW_WORD")] {
+        let mut newest = green(1);
+        newest["statusCheckRollup"]["state"] = sum;
+        assert_eq!(said(vec![newest.clone()]), None);
+        let got = said(vec![newest, red(9)]);
+        let want = "red, newer unchecked, over 9m: demo-job";
+        assert_eq!(got.as_deref(), Some(want));
+    }
 }

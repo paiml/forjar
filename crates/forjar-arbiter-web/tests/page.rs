@@ -2,7 +2,9 @@
 
 use aprender_present_lib::browser::{Frame, Mounted};
 use aprender_present_lib::{Color, DrawCommand, Rect};
+use forjar_arbiter::arbiter::{facts, prs_facts};
 use forjar_arbiter::feed::{demo_feed, Fact, Feed, Reading, FEED_STALE_S, SCHEMA};
+use forjar_arbiter::github::MAX_REPOS;
 use forjar_arbiter_web::live::{Board, View};
 use forjar_arbiter_web::model::{rows, Row};
 use forjar_arbiter_web::page::{
@@ -351,4 +353,13 @@ fn a_percent_and_an_at_sign_are_wider_than_the_widest_letter() {
     let widest = text_width("%");
     assert_eq!(text_width("@"), widest);
     assert!(widest > text_width("M"), "wider than the widest letter");
+}
+
+/// The arbiter's facts, and for each repository at the cap and for all of them together two:
+/// the merges of the last hour and the state of main. Raising the cap without the page turns
+/// this red.
+#[test]
+fn the_page_has_a_line_for_every_fact_the_board_can_hold() {
+    let arbiter = facts("", 0).len() + prs_facts("", 0).len();
+    assert_eq!(ROWS_THAT_FIT, arbiter + 2 * (MAX_REPOS + 1));
 }
