@@ -121,7 +121,7 @@ fn only_pushed_scheduled_and_started_runs_of_the_default_branch_count() {
 fn under_clock_no_push_run_counts_and_many_do_not_hide_the_last_one() {
     let mut runs: Vec<Value> = (75..100).rev().map(pushed).collect();
     runs.push(run(5, "schedule", "completed", json!("failure")));
-    let jobs = |id| all_tests(if id == 5 { "failure" } else { "success" });
+    let jobs = |id: u64| all_tests(if id == 5 { "failure" } else { "success" });
     let hub = Hub::new(runs.clone(), jobs);
     assert_eq!(hub.read(CLOCK), found(5, true));
     assert_eq!(hub.calls_with("-f event=schedule"), 1);
@@ -188,7 +188,7 @@ fn a_named_job_words_the_row_and_at_most_five_runs_are_looked_at() {
 
 #[test]
 fn a_job_name_that_no_run_has_is_said_to_be_missing() {
-    let other = |_| jobs(vec![job("another", "success")]);
+    let other = |_: u64| jobs(vec![job("another", "success")]);
     let hub = Hub::new(vec![pushed(2), pushed(1)], other);
     assert_eq!(hub.read(ONE), Some(Found::NoJob(2)));
     let half = Hub::new(vec![pushed(2), pushed(1)], passing);
@@ -210,7 +210,7 @@ fn one_red_shard_is_red_and_one_cancelled_shard_is_not_green() {
         let of = |n| job(&format!("shard ({n}, 4)"), "success");
         jobs(vec![of(1), of(2), of(3), job("shard (4, 4)", last)])
     }
-    let read = |jobs| Hub::new(vec![pushed(1)], jobs).read(spec);
+    let read = |jobs: fn(u64) -> Option<Value>| Hub::new(vec![pushed(1)], jobs).read(spec);
     assert_eq!(read(|_| shards("success")), found(1, false));
     assert_eq!(read(|_| shards("failure")), found(1, true));
     assert_eq!(read(|_| shards("cancelled")), Some(Found::Nothing));
