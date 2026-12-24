@@ -301,6 +301,8 @@ fn every_emitted_script_passes_the_purifier() {
     use crate::core::purifier::validate_script;
 
     let mut r = res();
+    r.budget.inode_high_watermark_pct = Some(90);
+    r.budget.inode_target_used_pct = Some(80);
     r.budget.reclaim = vec![
         ReclaimRule {
             name: "scratchpads".into(),
@@ -355,6 +357,7 @@ fn every_emitted_script_passes_the_purifier() {
         ..r
     };
     assert!(validate_script(&apply_script(&absent)).is_ok());
+    assert!(validate_script(&check_script(&absent)).is_ok());
 }
 
 #[test]
@@ -449,11 +452,21 @@ fn systemctl_probes_emit_exactly_one_line_each() {
 #[cfg(unix)]
 mod exec_bounded;
 #[cfg(unix)]
+mod exec_check;
+#[cfg(unix)]
+mod exec_reason;
+#[cfg(unix)]
+mod exec_signal;
+#[cfg(unix)]
 mod exec_unmeasured;
 #[cfg(unix)]
 mod exec_unmeasured_heartbeat;
 #[cfg(unix)]
 mod execution;
+#[cfg(unix)]
+mod inode_limit;
+#[cfg(unix)]
+mod inode_reclaim;
 mod reaper_cost;
 #[cfg(unix)]
 mod state_unmeasured;
