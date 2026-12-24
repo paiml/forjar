@@ -4,7 +4,7 @@ use aprender_present_lib::browser::{Frame, Mounted};
 use aprender_present_lib::{Color, DrawCommand, Rect};
 use forjar_arbiter::arbiter::{facts, prs_facts};
 use forjar_arbiter::feed::{demo_feed, Fact, Feed, Reading, FEED_STALE_S, SCHEMA};
-use forjar_arbiter::github::{repos, HeldAll, MAX_REPOS};
+use forjar_arbiter::github::{repos, HeldAll, Main, MAX_REPOS};
 use forjar_arbiter_web::live::{Board, View};
 use forjar_arbiter_web::model::{rows, Row};
 use forjar_arbiter_web::page::{
@@ -374,4 +374,22 @@ fn the_page_has_a_line_for_every_fact_the_board_can_hold() {
 #[test]
 fn a_full_board_has_no_fact_left_over() {
     assert_eq!(board_facts(MAX_REPOS), ROWS_THAT_FIT);
+}
+
+#[test]
+fn a_count_from_a_part_of_a_round_is_drawn_as_words() {
+    let two = ["demo-org/demo-a".to_string(), "demo-org/demo-b".to_string()];
+    let mut held = HeldAll::new(2);
+    let red = Main {
+        red: Some(true),
+        said: "red".to_string(),
+    };
+    held.mains.renew(&[Some(red), None], 1000);
+    let feed = Feed {
+        schema: SCHEMA.to_string(),
+        generated_at: 1000,
+        facts: held.facts(&repos(&two).expect("names"), 1000),
+    };
+    let texts = drawn(&feed, 1000);
+    assert!(texts.iter().any(|t| t.text == "at least 1"));
 }

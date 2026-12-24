@@ -1,6 +1,6 @@
 //! What the board holds of the full runs, and all it holds of GitHub put together.
 
-use super::watch::{fact, red_count};
+use super::watch::{fact, red_count, red_value, Reds};
 use super::{Full, FullRead, Held, HeldMains, Repo};
 use crate::feed::Fact;
 use provable_contracts_macros::contract;
@@ -15,7 +15,7 @@ const MAX_AGE_S: u64 = 900;
 #[derive(Debug, Clone)]
 pub struct HeldFull {
     each: Vec<Option<(Full, u64)>>,
-    red: Option<(u64, u64)>,
+    red: Reds,
 }
 
 impl HeldFull {
@@ -63,7 +63,7 @@ impl HeldFull {
             let name = format!("main.{}.full", repo.name);
             row(name, said, held.as_ref().map_or(now, |h| h.1))
         });
-        let red = self.red.map(|h| Value::from(h.0));
+        let red = red_value(self.red);
         let red = row(
             "main.full_red".to_string(),
             red,

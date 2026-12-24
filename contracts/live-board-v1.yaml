@@ -168,7 +168,7 @@ equations:
       - "A commit of a merged branch neither hides a red main nor colours a green one"
       - "The word says what the checks of the newest judged commit say, not that everything was tested"
       - "Known limits: the time is the commit's, not the end of its run; a break inside a skipped commit is not seen"
-      - "The board asks once every 30 s, after the merges and never beside them: main.<name>.state and main.red; max_age_s 120; what is not read keeps its old words and time. main.red is the sum when every main reads red or green; while one is unknown the count can only rise: it is then at least that many, and a number not above the held one leaves it to grow old, on purpose"
+      - "The board asks once every 30 s, after the merges and never beside them: main.<name>.state and main.red; max_age_s 120; what is not read keeps its old words and time. main.red is the sum when every main reads red or green; while one is unknown the count can only rise: it is then at least that many, and a number not above the held one leaves it to grow old, on purpose. A count so raised reads at least N until every main is known; an exact count is a number"
       - "Known limits: a commit with only cancelled or stale checks beside successes is not judged, so an older red stays and an older green reads unclear; a job ended by its time limit can be reported as cancelled, and a workflow that did not start gives no check at all"
   full_verdict:
     formula: |
@@ -223,7 +223,8 @@ equations:
       main.<name>.full = the words of full_read, measured when its round was sent, stale after 900 s, asked
       every 300 s on a thread of its own; not measured without a workflow or with nothing judged.
       main.full_red = the red ones, the sum when every repository with a workflow reads red or green; while one
-      is unknown the count can only rise: it is then at least that many;
+      is unknown the count can only rise: it is then at least that many, and a count so raised reads
+      at least N until all are known; an exact count is a number;
       a repository given without =FILE is left out of this count
     domain: "what full_read gives, and the clock"
     invariants:
@@ -615,6 +616,10 @@ falsification_tests:
     prediction: "while one is unknown a count of red ones only rises, on main and on the full runs"
     test: "crates/forjar-arbiter/tests/github_count.rs::{a_red_beside_an_unknown_one_raises_a_count_of_zero,a_red_beside_an_unknown_one_is_counted_when_no_count_is_held,a_green_beside_an_unknown_one_measures_no_count,a_part_of_a_round_never_lowers_a_count_nor_renews_it}"
     if_fails: "a red one just read is hidden behind an older, lower count"
+  - id: FALSIFY-LIVE-BOARD-101
+    prediction: "a count raised by a part of a round reads at least N, on main and on the full runs, until a full round"
+    test: "crates/forjar-arbiter/tests/github_count.rs::{a_red_beside_an_unknown_one_raises_a_count_of_zero,a_raised_lower_bound_stays_at_least_until_a_full_round}"
+    if_fails: "a lower bound is read as the count"
   - id: FALSIFY-LIVE-BOARD-096
     prediction: "a cancelled run is passed over only when its job list was read and holds no job"
     test: "crates/forjar-arbiter/tests/github_runs.rs::a_cancelled_run_that_ran_no_job_is_passed_over"
@@ -628,4 +633,4 @@ qa_gate:
   id: F-LIVE-BOARD-001
   name: Live board feed v1, feed shape, age rule, reading, secret and routing refusals
   checks: [feed_shape, age_rule, not_measured_never_zero, no_secrets, read_only, demo_body, page_row, no_popup, arbiter_runners, arbiter_prs, github_merges, page_text, github_checks, github_mains, full_verdict, full_jobs, full_runs, full_read, full_rows]
-  pass_criteria: "FALSIFY-LIVE-BOARD-001 to 070 and 072 to 094 and 096 and 097 and 098 and 100 pass; a renamed equation is a compile error."
+  pass_criteria: "FALSIFY-LIVE-BOARD-001 to 070 and 072 to 094 and 096 and 097 and 098 and 100 and 101 pass; a renamed equation is a compile error."
