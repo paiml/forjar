@@ -2,6 +2,8 @@
 
 use super::execution::{mk_target, reaper_command, script_for, settle_exec, wait_until_inside};
 use super::*;
+use nix::sys::signal::{kill, Signal};
+use nix::unistd::Pid;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -10,7 +12,13 @@ use std::time::Duration;
 /// Run a pass with a stub for `tool` first on PATH. When the sh test `when` holds for the
 /// stub's arguments, it marks that it started and waits `secs` before the real `tool`
 /// runs, and `signal` then goes to the shell alone. Returns the exit code and the log.
-fn signalled(tmp: &Path, signal: &str, tool: &str, when: &str, secs: u8) -> (Option<i32>, String) {
+fn signalled(
+    tmp: &Path,
+    signal: Signal,
+    tool: &str,
+    when: &str,
+    secs: u8,
+) -> (Option<i32>, String) {
     let script = tmp.join("reaper.sh");
     let root = tmp.join("src");
     let rule = script_for(&root.to_string_lossy(), ReclaimKind::CargoTarget);
@@ -48,13 +56,11 @@ fn signalled(tmp: &Path, signal: &str, tool: &str, when: &str, secs: u8) -> (Opt
         }
         std::thread::sleep(Duration::from_millis(25));
     }
-    let sent = Command::new("kill")
-        .args([signal, &pass.id().to_string()])
-        .status()
-        .unwrap();
+    let pid = Pid::from_raw(i32::try_from(pass.id()).unwrap());
+    let sent = kill(pid, signal);
     let out = pass.wait_with_output().unwrap();
     let log = String::from_utf8_lossy(&out.stdout).into_owned();
-    assert!(started.exists() && sent.success(), "no {tool} began: {log}");
+    assert!(started.exists() && sent.is_ok(), "no {tool} began: {log}");
     assert!(!status.exists(), "a stopped pass wrote a heartbeat: {log}");
     assert!(!log.contains("complete:"), "{log}");
     (out.status.code(), log)
@@ -63,7 +69,7 @@ fn signalled(tmp: &Path, signal: &str, tool: &str, when: &str, secs: u8) -> (Opt
 /// Signal a pass while a walk that reads `slow_arg` is running. The walk ends normally
 /// 2 s later, so only the signal can stop the pass. `live` is a process's cwd and `dead`
 /// is idle; the pass must leave both.
-fn signalled_during(signal: &str, slow_arg: &str) -> (Option<i32>, String) {
+fn signalled_during(signal: Signal, slow_arg: &str) -> (Option<i32>, String) {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path().join("src");
     let dead = mk_target(&root, "a-dead");
@@ -88,7 +94,7 @@ fn signalled_during(signal: &str, slow_arg: &str) -> (Option<i32>, String) {
 
 #[test]
 fn sigterm_during_an_idle_check_ends_the_pass() {
-    let (code, log) = signalled_during("-TERM", "a-dead");
+    let (code, log) = signalled_during(Signal::SIGTERM, "a-dead");
     assert_eq!(code, Some(143), "{log}");
     assert!(log.contains("signal received: pass stopped"), "{log}");
 }
@@ -96,7 +102,7 @@ fn sigterm_during_an_idle_check_ends_the_pass() {
 /// The finder's stdout is redirected here; the log line must still come out.
 #[test]
 fn sigint_during_a_marker_walk_ends_the_pass_and_is_logged() {
-    let (code, log) = signalled_during("-INT", "");
+    let (code, log) = signalled_during(Signal::SIGINT, "");
     assert_eq!(code, Some(130), "{log}");
     assert!(log.contains("signal received: pass stopped"), "{log}");
 }
@@ -107,7 +113,7 @@ fn sigterm_during_a_delete_ends_the_pass_after_it_is_logged() {
     let dead = mk_target(&tmp.path().join("src"), "a-dead");
     let dead_s = dead.to_string_lossy();
     let when = format!("[ \"$1 $3\" = '-rf {dead_s}' ]");
-    let (code, log) = signalled(tmp.path(), "-TERM", "rm", &when, 2);
+    let (code, log) = signalled(tmp.path(), Signal::SIGTERM, "rm", &when, 2);
     assert_eq!(code, Some(143), "{log}");
     assert!(!dead.exists(), "{log}");
     let reclaimed = |l: &str| l.contains("  reclaimed ") && l.ends_with(&*dead_s);
