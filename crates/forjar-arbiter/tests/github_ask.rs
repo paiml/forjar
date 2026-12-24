@@ -271,7 +271,7 @@ fn the_command_prints_what_is_said_of_a_main() {
     let dir = folder("main-command");
     let checks = r#"{"pageInfo":{"hasNextPage":false},"nodes":[{"name":"demo-job","status":"COMPLETED","conclusion":"SUCCESS"}]}"#;
     let commit = format!(
-        r#"{{"committedDate":"$(date -u +%FT%TZ)","statusCheckRollup":{{"contexts":{checks}}}}}"#
+        r#"{{"committedDate":"$(date -u +%FT%TZ)","statusCheckRollup":{{"state":"SUCCESS","contexts":{checks}}}}}"#
     );
     let history = format!(r#"{{"history":{{"nodes":[{commit}]}}}}"#);
     let answer = format!(r#"{{"data":{{"r0":{{"defaultBranchRef":{{"target":{history}}}}}}}}}"#);
