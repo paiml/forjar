@@ -40,20 +40,21 @@ fn a_pass_frees_what_was_over_its_limit() {
         let root = tmp.path().join("src");
         let dirs = [mk_target(&root, "one"), mk_target(&root, "two")];
         let mut r = limits(Some(85), Some(80));
+        r.path = Some(tmp.path().display().to_string());
         r.budget.reclaim[0].roots = vec![root.display().to_string()];
         r.budget.reclaim[0].min_idle_minutes = 1;
         let script = tmp.path().join("reaper.sh");
         std::fs::write(&script, reaper_script(&r).unwrap()).unwrap();
         let body = format!(
-            "case \" $* \" in *' -i '*) k=i; all='{inodes}' ;; *) k=b; all='{bytes}' ;; esac\n\
+            "case \" $* \" in *' -i '*) k=i; t=40; all='{inodes}' ;; *) k=b; t={total}; all='{bytes}' ;; esac\n\
              f='{}'/$k; echo x >>\"$f\"; n=$(wc -l <\"$f\")\n\
              v=$(echo \"$all\" | awk -v n=\"$n\" '{{print $(n < NF ? n : NF)}}')\n\
-             echo header; echo \"/dev/stub {total} 3 60000000 $v% /\"",
+             echo header; echo \"/dev/stub $t 3 60000000 $v% /\"",
             tmp.path().display(),
         );
         let stubs = df_stub(tmp.path(), &body);
         if what.ends_with("du says 0") {
-            let du = df_stub(&tmp.path().join("du"), "echo 0").join("df");
+            let du = df_stub(&tmp.path().join("du"), "[ $1 = -sx ]; echo $(($?*2))").join("df");
             std::fs::rename(du, stubs.join("du")).unwrap();
         }
         let (log, ok, json) = run_reaper(&script, &stubs);
