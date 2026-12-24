@@ -282,7 +282,7 @@ pub(crate) const EXTERNAL_CALLS: [ExternalCall; 3] = [
     ExternalCall {
         file: "ci.yml",
         job: "ci",
-        uses: "paiml/.github/.github/workflows/sovereign-ci.yml@8adbee1d793df71a31867eb875829b55e04a7c02",
+        uses: "paiml/.github/.github/workflows/sovereign-ci.yml@5d2716be477d8fe82e7d22fce44618f312995dbf",
         secrets: Secrets::Inherit,
         required: &[("runs_on", REUSABLE_RUNS_ON)],
         optional: &["repo", "use_nextest", "coverage_on", "heavy_on"],
@@ -291,12 +291,12 @@ pub(crate) const EXTERNAL_CALLS: [ExternalCall; 3] = [
     ExternalCall {
         file: "nightly-bench.yml",
         job: "bench",
-        uses: "paiml/.github/.github/workflows/sovereign-ci.yml@fbee3788a0ed92d09974ac21ea9bc97d373af6f0",
+        uses: "paiml/.github/.github/workflows/sovereign-ci.yml@5d2716be477d8fe82e7d22fce44618f312995dbf",
         secrets: Secrets::Inherit,
         required: &[],
         optional: &["repo", "run_benchmarks"],
         why: "scheduled benchmark run; no runs_on input is accepted, because at this pin the input's \
-              default is the literal clean-room list (read from that commit's workflow file)",
+              default is the literal clean-room X64 list (read from that commit's workflow file)",
     },
     ExternalCall {
         file: "pr-gate.yml",
@@ -384,7 +384,11 @@ pub(crate) fn judge_call(
     if let Some(local) = u.strip_prefix("./") {
         return judge_local_call(ctx, dir, local, j, depth, why);
     }
-    match EXTERNAL_CALLS.iter().find(|e| e.uses == u) {
+    // two sites may call the same pinned file: take the entry of this site first
+    let here = EXTERNAL_CALLS
+        .iter()
+        .find(|e| e.uses == u && (e.file, e.job) == site);
+    match here.or_else(|| EXTERNAL_CALLS.iter().find(|e| e.uses == u)) {
         None => why.push(format!(
             "{ctx}: external or unresolvable reusable call is not on the external-call allowlist: {u}"
         )),

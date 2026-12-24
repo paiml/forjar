@@ -89,13 +89,14 @@ equations:
     invariants:
       - "The pass MUST observe actual free space, never only file age (D3)"
       - "The idle floor is a safety floor on in-flight work, NOT the reclaim policy (D1)"
-      - "The pass halts at the low watermark — it MUST NOT delete every candidate it can find"
+      - "The pass halts at the low watermark. For the byte target it MUST NOT delete every candidate it can find; nothing is deleted for an inode target unless the eligible candidates are measured to hold the inodes it needs"
       - "Candidates are consumed oldest-first"
+      - "With an inode target the pass also starts at the inode limit, and its target is met when each resource that was over its limit at the start is at or below its target"
 
   inert_pass_fails:
     formula: |
       triggered(pass) ∧ ¬target_met(pass) ⟹ exit ≠ 0
-      triggered(pass) ∧ reclaimed = 0    ⟹ health = "inert"
+      triggered(pass) ∧ reclaimed = 0    ⟹ health = "inert", unless a pass for inodes deleted something
     domain: "one reclaim pass"
     codomain: "exit code, status.health"
     invariants:
@@ -166,10 +167,11 @@ equations:
     formula: |
       healthy(fs) ⟺ used%(fs) < high_watermark
     domain: "fs ∈ declared budgets"
-    codomain: "{present, over-budget} × {ok, pressure, critical}"
+    codomain: "{present, over-budget} × {ok, pressure, critical, unmeasured}"
     invariants:
       - "Between target and trigger lies the hysteresis band, where a healthy machine spends most of its life"
       - "Judging health against the TARGET reports a permanently over-budget fleet, and a permanently-red signal is one everyone learns to ignore"
+      - "With an inode limit, after `critical` and byte `pressure`, the tier is `unmeasured` when the filesystem gives no inode figure and `pressure` when inodes_used% ≥ that limit"
       - "check_script and state_query_script MUST use the same boundary as the reaper's own tier logic, or drift and the status file contradict each other"
 
 proof_obligations:

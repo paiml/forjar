@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # .gates/forjar-manifest-test.sh - GATE-FLOW-001 M4 verification suite for paiml/forjar.
 # Validates .gates/gates.yaml, exact per-gate budgets, falsifiers (live and
-# hermetic stub-cargo end-to-end), runner scripts, rendered must-pass.yml,
+# hermetic stub-cargo end-to-end), runner scripts, the must-pass.yml text that
+# gate-render.sh renders into a temporary directory (none is committed),
 # live file-health check, and fail-closed cross-tool admission/render checks.
 
 set -euo pipefail
@@ -9,7 +10,7 @@ unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
 export LC_ALL=C
 
 MANIFEST='.gates/gates.yaml'
-WORKFLOW='.github/workflows/must-pass.yml'
+WORKFLOW=''
 OWNERS='.gates/owners.txt'
 ADMIT_BIN=''
 RENDER_BIN=''
@@ -870,7 +871,14 @@ main() {
     fail 'run-file-health.sh failed on real src/ tree'
   fi
 
-  check_workflow "${WORKFLOW}"
+  if [[ -n "${RENDER_BIN}" && -r "${RENDER_BIN}" ]]; then
+    TMP_DIR="${TMP_DIR:-$(mktemp -d)}"
+    WORKFLOW="${TMP_DIR}/must-pass.yml"
+    if ! bash "${RENDER_BIN}" --manifest "${MANIFEST}" --out-must "${WORKFLOW}" >/dev/null 2>&1; then
+      fail 'gate-render.sh could not render the manifest'
+    fi
+    check_workflow "${WORKFLOW}"
+  fi
 
   check_stub_cargo_runners "${ADMIT_BIN}" "${RENDER_BIN}" "${OWNERS}"
   check_stub_falsifiers "${ADMIT_BIN}" "${RENDER_BIN}" "${OWNERS}"
