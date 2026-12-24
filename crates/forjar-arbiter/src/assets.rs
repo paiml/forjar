@@ -25,7 +25,7 @@ pub const HTML: &str = concat!(
     "<!doctype html><meta charset=\"utf-8\"><title>Board</title>",
     // The empty icon keeps the browser from asking for /favicon.ico, which the policy refuses.
     "<link rel=\"icon\" href=\"data:,\">",
-    "<canvas id=\"board\" width=\"900\" height=\"600\"></canvas>",
+    "<canvas id=\"board\" width=\"900\" height=\"1120\"></canvas>",
     "<script type=\"module\">",
     loader!(),
     "</script>"

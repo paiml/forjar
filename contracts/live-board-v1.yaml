@@ -81,6 +81,7 @@ equations:
       - "A cut text always ends in a mark"
       - "A board left open turns stale: no row before the feed has answered, and none stays fresh once the last good answer is over 15 s old or the feed is older than FEED_STALE_S"
       - "The title says demo data only while the feed has facts and every name begins demo-"
+      - "The page has a line for every fact the board can hold: the arbiter's, and two for each repository at the cap and for their sum; more are counted on the last line. The canvas comes from the program and the rows from the page, so both must be of one commit"
   page_text:
     formula: |
       text(view) = the drawn title line, then one line for each line drawn under it: header, facts and
@@ -412,6 +413,10 @@ falsification_tests:
     prediction: "only the first parents are main: a commit of a merged branch is not looked at"
     test: "crates/forjar-arbiter/tests/github_mains.rs::{a_commit_of_a_merged_branch_is_not_main,main_ends_where_the_first_parent_cannot_be_followed}"
     if_fails: "a green branch commit covers a red main"
+  - id: FALSIFY-LIVE-BOARD-063
+    prediction: "every fact the board can hold has a line on the page"
+    test: "crates/forjar-arbiter-web/tests/page.rs::the_page_has_a_line_for_every_fact_the_board_can_hold"
+    if_fails: "a red main is among the facts that are only counted"
   - id: FALSIFY-LIVE-BOARD-064
     prediction: "a green below a commit nobody judged is unclear, a red below one stays red"
     test: "crates/forjar-arbiter/tests/github_mains.rs::a_green_below_a_commit_nobody_judged_is_unclear"
@@ -421,4 +426,4 @@ qa_gate:
   id: F-LIVE-BOARD-001
   name: Live board feed v1, feed shape, age rule, reading, secret and routing refusals
   checks: [feed_shape, age_rule, not_measured_never_zero, no_secrets, read_only, demo_body, page_row, no_popup, arbiter_runners, arbiter_prs, github_merges, page_text, github_checks, github_mains]
-  pass_criteria: "FALSIFY-LIVE-BOARD-001 to 057, 060 to 062 and 064 pass; a renamed equation is a compile error."
+  pass_criteria: "FALSIFY-LIVE-BOARD-001 to 057 and 060 to 064 pass; a renamed equation is a compile error."
