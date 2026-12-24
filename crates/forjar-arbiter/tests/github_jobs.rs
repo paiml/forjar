@@ -111,7 +111,8 @@ fn a_missing_job_is_not_judged_and_is_told() {
     let done = |listed: &[Value]| said("completed", 1, listed);
     assert_eq!(done(&[job("a", OK)]), (Outcome::Unjudged, true));
     assert_eq!(done(&[job("a", SKIP)]), (Outcome::Unjudged, true));
-    assert_eq!(done(&[]), (Outcome::Unjudged, true));
+    // A run with no job at all, as one cancelled while it waited, says nothing of the names.
+    assert_eq!(done(&[]), (Outcome::Unjudged, false));
     assert_eq!(done(&[job("a", NO)]), (Outcome::Failed, true));
     assert_eq!(done(&both(OK, OK)), (Outcome::Passed, false));
     assert!(!said("in_progress", 1, &[job("a", OK)]).1);
