@@ -179,10 +179,11 @@ fb_scan_open_paths() {
   done <"$FB_PROCRAW"
 }
 
-# True when some live process sits inside $1. Unmeasured => in use (fail safe).
+# True when some live process sits inside $1. Unmeasured, or a list that is gone or
+# empty (a good scan is never empty) => in use (fail safe).
 fb_in_use() {
   [ "$FB_OPEN_OK" = "1" ] || return 0
-  [ -s "$FB_OPEN" ] || return 1
+  [ -s "$FB_OPEN" ] || return 0
   grep -qF -e "$1" "$FB_OPEN"
 }
 

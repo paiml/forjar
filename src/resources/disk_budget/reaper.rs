@@ -195,7 +195,9 @@ if [ "$FB_MET" != "1" ] && [ "$FB_UNREACH" != "1" ] && [ "$FB_HALT" != "1" ] && 
         fb_log "  REFUSE to remove: $cand"
         continue
       fi
-      rm -rf -- "$cand" || {{ fb_log "  FAILED to remove: $cand"; continue; }}
+      # A signal to the shell alone waits until this delete is logged and counted.
+      trap 'FB_SIG=130' INT; trap 'FB_SIG=143' TERM
+      rm -rf -- "$cand" || {{ fb_log "  FAILED to remove: $cand"; fb_signals; continue; }}
 {post}      fb_log "  reclaimed ${{sz:-0}} bytes: $cand"
       # The ledger is FREED bytes, so the append lives inside the delete
       # branch. It used to sit after the `fi`, so a preview accumulated bytes
@@ -203,6 +205,7 @@ if [ "$FB_MET" != "1" ] && [ "$FB_UNREACH" != "1" ] && [ "$FB_HALT" != "1" ] && 
       # `reclaimed_bytes` figure in the status file for deletions that never
       # happened. A dry run was indistinguishable from a reclaim.
       echo "${{sz:-0}}" >>"$FB_LEDGER"
+      fb_signals
     fi
   done < "$FB_CANDS"
 fi
@@ -265,11 +268,27 @@ FB_IDLE_TO=0
 FB_HALT=0
 FB_UNMEASURED=0
 FB_REACH=$(mktemp) || exit 1
-trap 'rm -f "$FB_REACH" "$FB_LEDGER" "$FB_WOULD" "$FB_CANDS" "$FB_OPEN" "$FB_PROCRAW" "$FB_MAPS" "$FB_MARKERS" "$FB_UNMLOG"' EXIT INT TERM
+trap 'rm -f "$FB_REACH" "$FB_LEDGER" "$FB_WOULD" "$FB_CANDS" "$FB_OPEN" "$FB_PROCRAW" "$FB_MAPS" "$FB_MARKERS" "$FB_UNMLOG"' EXIT
 
 # Tag carries no square brackets: bashrs parses `[...]` inside the string
 # as a test expression (SC1140) and rejects the script.
 fb_log() {{ echo "{tag}: $*"; }}
+# A signal ENDS the pass: no later rule, and no heartbeat unless it was being written. Going on is not safe, because
+# the cleanup removes the open-path list that shows which trees are in use.
+# fd 3 is the real stdout: the signal can arrive while a finder has it redirected.
+exec 3>&1
+fb_on_signal() {{
+  fb_log "signal received: pass stopped, NOT MEASURED, reclaimed $(awk '{{s+=$1}} END{{printf "%.0f", s}}' "$FB_LEDGER" 2>/dev/null || echo 0) bytes so far" >&3
+  exit "$1"
+}}
+# Stop at a signal from here on, and at once if one came during a delete.
+FB_SIG=""
+fb_signals() {{
+  trap 'fb_on_signal 130' INT
+  trap 'fb_on_signal 143' TERM
+  if [ -n "$FB_SIG" ]; then fb_on_signal "$FB_SIG"; fi
+}}
+fb_signals
 # FS-0992: without timeout(1) no walk can be bounded, so the pass stops before any
 # rule runs and deletes nothing.
 if ! command -v timeout >/dev/null 2>&1; then
