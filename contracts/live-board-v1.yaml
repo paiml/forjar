@@ -201,6 +201,17 @@ equations:
       - "A call that fails takes no other repository with it"
       - "A commit that cannot be compared reads ? behind, never 0"
 
+  full_rows:
+    formula: |
+      main.<name>.full = the words of full_read, measured when its round was sent, stale after 900 s, asked
+      every 300 s on a thread of its own; not measured without a workflow or with nothing judged.
+      main.full_red = the red ones, renewed only when every repository with a workflow reads red or green
+    domain: "what full_read gives, and the clock"
+    invariants:
+      - "A red full run shows beside a green state of main, and an old red stays counted"
+      - "A failed call keeps the old words, which grow stale"
+      - "A call under way outlives a board that is stopped by at most its deadline"
+
 
 falsification_tests:
   - id: FALSIFY-LIVE-BOARD-001
@@ -509,9 +520,29 @@ falsification_tests:
     prediction: "the branch is the one GitHub names, and a commit that cannot be compared is not 0 behind"
     test: "crates/forjar-arbiter/tests/github_reading.rs::{a_round_asks_the_branch_then_its_runs_then_how_far_behind,an_answer_that_is_not_one_reads_nothing}"
     if_fails: "a branch is guessed, or an old run reads as of the head"
+  - id: FALSIFY-LIVE-BOARD-077
+    prediction: "a red full run shows beside a green state of main and is counted"
+    test: "crates/forjar-arbiter/tests/github_full.rs::a_red_full_run_is_seen_under_a_green_state"
+    if_fails: "a red full run is hidden by a newer green commit"
+  - id: FALSIFY-LIVE-BOARD-078
+    prediction: "the red full runs are counted only when every named one reads red or green"
+    test: "crates/forjar-arbiter/tests/github_full.rs::{the_red_full_runs_are_counted_only_when_every_named_one_is_known,without_a_workflow_nothing_is_counted}"
+    if_fails: "a count of 0 stands for runs nobody read"
+  - id: FALSIFY-LIVE-BOARD-079
+    prediction: "the board asks for the full runs and serves them"
+    test: "crates/forjar-arbiter/tests/github_ask.rs::the_board_shows_a_red_full_run_beside_a_green_main"
+    if_fails: "the rows are built and never filled"
+  - id: FALSIFY-LIVE-BOARD-080
+    prediction: "a full-run call that hangs holds up no other row and ends after the board"
+    test: "crates/forjar-arbiter/tests/github_ask.rs::a_full_run_call_that_hangs_holds_up_nothing_and_ends_after_the_board"
+    if_fails: "one slow answer freezes the board, or a process stays when it stops"
+  - id: FALSIFY-LIVE-BOARD-081
+    prediction: "the page has a line for every fact the board can hold"
+    test: "crates/forjar-arbiter-web/tests/page.rs::{the_page_has_a_line_for_every_fact_the_board_can_hold,a_full_board_has_no_fact_left_over}"
+    if_fails: "a new row pushes another off the page"
 
 qa_gate:
   id: F-LIVE-BOARD-001
   name: Live board feed v1, feed shape, age rule, reading, secret and routing refusals
-  checks: [feed_shape, age_rule, not_measured_never_zero, no_secrets, read_only, demo_body, page_row, no_popup, arbiter_runners, arbiter_prs, github_merges, page_text, github_checks, github_mains, full_verdict, full_runs, full_read]
-  pass_criteria: "FALSIFY-LIVE-BOARD-001 to 076 pass; a renamed equation is a compile error."
+  checks: [feed_shape, age_rule, not_measured_never_zero, no_secrets, read_only, demo_body, page_row, no_popup, arbiter_runners, arbiter_prs, github_merges, page_text, github_checks, github_mains, full_verdict, full_runs, full_read, full_rows]
+  pass_criteria: "FALSIFY-LIVE-BOARD-001 to 081 pass; a renamed equation is a compile error."

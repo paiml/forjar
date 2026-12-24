@@ -18,7 +18,7 @@ pub const WIDTH: f32 = 900.0;
 /// smaller window scrolls.
 pub const HEIGHT: f32 = 80.0 + ROWS_THAT_FIT as f32 * (CELL_HEIGHT + COLUMN_GAP);
 /// Lines that fit under the title and header: enough for every fact the board can hold.
-pub const ROWS_THAT_FIT: usize = 40;
+pub const ROWS_THAT_FIT: usize = 57;
 /// The page's title.
 pub const TITLE: &str = "Board";
 /// The title while every fact shown is from the demo.
