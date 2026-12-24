@@ -161,6 +161,7 @@ equations:
       - "A red main is not hidden by a newer run, and a commit nobody judged is never green"
       - "A check's name cannot make the feed refuse itself: controls are replaced, a secret shape is withheld"
       - "Known limits: the time is the commit's, not the end of its run; a break inside a skipped commit is not seen"
+      - "The board asks once every 30 s, after the merges and never beside them: main.<name>.state and, renewed only when every main is read, main.red; max_age_s 120; what is not read keeps its old words and time"
 
 falsification_tests:
   - id: FALSIFY-LIVE-BOARD-001
@@ -393,9 +394,17 @@ falsification_tests:
     prediction: "one query asks every repository, names as variables, no private text"
     test: "crates/forjar-arbiter/tests/github_mains.rs::one_query_asks_every_repository_for_checks_and_nothing_private"
     if_fails: "a title or message is read, or a name is pasted into the query"
+  - id: FALSIFY-LIVE-BOARD-058
+    prediction: "a main not read keeps its words and time, and the number of red mains is not renewed from a part"
+    test: "crates/forjar-arbiter/tests/github_mains.rs::a_main_not_read_keeps_its_words_and_time_and_the_sum_waits"
+    if_fails: "an old answer looks new, or fewer red mains are counted than there are"
+  - id: FALSIFY-LIVE-BOARD-059
+    prediction: "the running board holds the state of each main beside the merges"
+    test: "crates/forjar-arbiter/tests/github_ask.rs::the_board_holds_the_mains_beside_the_merges"
+    if_fails: "the rule exists and the board never shows it"
 
 qa_gate:
   id: F-LIVE-BOARD-001
   name: Live board feed v1, feed shape, age rule, reading, secret and routing refusals
   checks: [feed_shape, age_rule, not_measured_never_zero, no_secrets, read_only, demo_body, page_row, no_popup, arbiter_runners, arbiter_prs, github_merges, page_text, github_checks, github_mains]
-  pass_criteria: "FALSIFY-LIVE-BOARD-001 to 057 pass; a renamed equation is a compile error."
+  pass_criteria: "FALSIFY-LIVE-BOARD-001 to 059 pass; a renamed equation is a compile error."

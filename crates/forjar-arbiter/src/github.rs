@@ -15,7 +15,7 @@ mod watch;
 pub use ask::{ask, MAX_ANSWER};
 pub use checks::{judge, Commit};
 pub use mains::{mains, mains_args, report_main, Main};
-pub use watch::{Held, Watch};
+pub use watch::{Held, HeldMains, Watch};
 
 const MAX_REPOS: usize = 16;
 const PAGE: usize = 50;
