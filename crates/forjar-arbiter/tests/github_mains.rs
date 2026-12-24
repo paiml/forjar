@@ -81,7 +81,13 @@ fn said(commits: Vec<Value>) -> Option<String> {
     let answer = json!({"data": {"r0": repository(commits)}});
     let main = mains(&answer.to_string(), 1, SENT).remove(0);
     main.map(|m| {
-        assert_eq!(m.red, m.said.starts_with("red"), "{}", m.said);
+        let colour = [
+            ("red", Some(true)),
+            ("green", Some(false)),
+            ("unclear", None),
+        ];
+        let told = colour.iter().find(|c| m.said.starts_with(c.0));
+        assert_eq!(told.map(|c| c.1), Some(m.red), "{}", m.said);
         m.said
     })
 }
@@ -127,7 +133,7 @@ fn a_check_that_judged_nothing_is_never_green() {
     for checks in in_doubt {
         assert_eq!(said(vec![commit(1, checks.clone())]), None, "{checks:?}");
         let got = said(vec![commit(1, checks.clone()), green(7)]);
-        let want = "green, newer unchecked, over 7m";
+        let want = "unclear: newest not judged, older green since over 7m";
         assert_eq!(got.as_deref(), Some(want), "{checks:?}");
     }
     let beside = vec![done("SKIPPED"), done("NEUTRAL"), done("SUCCESS")];
@@ -206,7 +212,7 @@ fn a_repository_that_cannot_be_read_does_not_take_the_others() {
         "errors": [{"type": "NOT_FOUND", "path": ["r1"]}]});
     let got = mains(&answer.to_string(), 2, SENT);
     let want = Main {
-        red: false,
+        red: Some(false),
         said: "green, over 1m".into(),
     };
     assert_eq!(got, [Some(want), None]);
@@ -295,5 +301,32 @@ fn an_unknown_sum_is_never_green() {
         let got = said(vec![newest, red(9)]);
         let want = "red, newer unchecked, over 9m: demo-job";
         assert_eq!(got.as_deref(), Some(want));
+    }
+}
+
+#[test]
+fn a_green_below_a_commit_nobody_judged_is_unclear() {
+    // Cut off at its time limit, as GitHub reports it.
+    let cut = |ago| commit(ago, vec![done("SUCCESS"), done("CANCELLED")]);
+    let cases = [
+        (
+            vec![cut(1), green(9)],
+            "unclear: newest not judged, older green since over 9m",
+        ),
+        (
+            vec![cut(1), green(9), red(125)],
+            "unclear: newest not judged, older green since 9m",
+        ),
+        (
+            vec![running(1), cut(3), green(125)],
+            "unclear, running: newest not judged, older green since over 2h 5m",
+        ),
+        (
+            vec![cut(1), red(9)],
+            "red, newer unchecked, over 9m: demo-job",
+        ),
+    ];
+    for (commits, want) in cases {
+        assert_eq!(said(commits).as_deref(), Some(want));
     }
 }
