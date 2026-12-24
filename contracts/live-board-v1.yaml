@@ -184,6 +184,17 @@ equations:
       - "Known limits: a commit with only cancelled or stale checks beside successes is not judged, so an older red stays and an older green reads unclear; a job ended by its time limit can be reported as cancelled"
       - "Known limits: a commit with a push run replaced or cancelled and nothing failed is not judged; above an older green the main reads unclear, above an older red it stays red with \"newer unchecked\", until a newer commit is judged"
       - "Known limits: a commit with one replaced and one waiting run reads running, so an older green stays green, running, until that run ends"
+  full_verdict:
+    formula: |
+      a run or job is Passed (completed, success), Failed (failure, timed_out, startup_failure,
+      action_required), Aside (skipped, neutral), Running (not completed) or else Unjudged. judged(runs),
+      newest first = the first Passed or Failed, with whether a newer one is Running or Unjudged (Rerun is both). worded =
+      red or green, "running", "newer unchecked" above a red, "unclear" for a green below an Unjudged, the
+      age of its end and the commits the head is ahead; "old:" when it ended over 26 h ago and the head is not 0 ahead
+    domain: "an untrusted answer and the clock"
+    invariants:
+      - "A run cut off at its time limit is reported as cancelled, so a cancelled run never leaves a main green"
+      - "A run still going hides nothing, and an old red stays red"
 
 falsification_tests:
   - id: FALSIFY-LIVE-BOARD-001
@@ -448,6 +459,26 @@ falsification_tests:
     prediction: "an unclear main is told with its own time and is not counted: the number of red mains is not renewed"
     test: "crates/forjar-arbiter/tests/github_mains.rs::an_unclear_main_is_told_but_not_counted"
     if_fails: "an unclear main is counted as not red"
+  - id: FALSIFY-LIVE-BOARD-066
+    prediction: "a cancelled run above a green one is unclear, above a red one red"
+    test: "crates/forjar-arbiter/tests/github_verdict.rs::a_cancelled_run_above_a_green_one_is_unclear_and_above_a_red_one_stays_red"
+    if_fails: "a full run cut off at its time limit leaves main green"
+  - id: FALSIFY-LIVE-BOARD-067
+    prediction: "a run still going does not hide the last finished one"
+    test: "crates/forjar-arbiter/tests/github_verdict.rs::a_run_still_going_does_not_hide_the_last_finished_one"
+    if_fails: "a red full run hides behind the next one"
+  - id: FALSIFY-LIVE-BOARD-068
+    prediction: "an old run says old, an old red stays red and an old green is not counted"
+    test: "crates/forjar-arbiter/tests/github_verdict.rs::an_old_run_says_old_and_an_old_red_stays_red"
+    if_fails: "a red full run disappears behind the word old, or an old green counts as today's"
+  - id: FALSIFY-LIVE-BOARD-069
+    prediction: "skipped runs are passed over, and with nothing judged nothing is said"
+    test: "crates/forjar-arbiter/tests/github_verdict.rs::skipped_runs_are_passed_over_and_nothing_judged_is_nothing"
+    if_fails: "a skipped run is taken for a full one"
+  - id: FALSIFY-LIVE-BOARD-070
+    prediction: "a character that is not seen is replaced in a name"
+    test: "crates/forjar-arbiter/tests/github_text.rs::characters_that_are_not_seen_are_replaced"
+    if_fails: "a check's name turns or hides the words of a row"
   - id: FALSIFY-LIVE-BOARD-102
     prediction: "green checks beside a push run that waits without a check are running"
     test: "crates/forjar-arbiter/tests/github_checks.rs::a_push_run_that_waits_without_a_check_is_running"
@@ -492,5 +523,5 @@ falsification_tests:
 qa_gate:
   id: F-LIVE-BOARD-001
   name: Live board feed v1, feed shape, age rule, reading, secret and routing refusals
-  checks: [feed_shape, age_rule, not_measured_never_zero, no_secrets, read_only, demo_body, page_row, no_popup, arbiter_runners, arbiter_prs, github_merges, page_text, github_checks, github_mains]
-  pass_criteria: "FALSIFY-LIVE-BOARD-001 to 065 and 102 to 111 pass; a renamed equation is a compile error."
+  checks: [feed_shape, age_rule, not_measured_never_zero, no_secrets, read_only, demo_body, page_row, no_popup, arbiter_runners, arbiter_prs, github_merges, page_text, github_checks, github_mains, full_verdict]
+  pass_criteria: "FALSIFY-LIVE-BOARD-001 to 070 and 102 to 111 pass; a renamed equation is a compile error."
