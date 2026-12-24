@@ -26,7 +26,7 @@ pub(super) fn script_for(root: &str, kind: ReclaimKind) -> String {
 /// forjar#1125: a sibling test thread can fork while this one still holds the
 /// write fd, so an immediate exec fails with ETXTBSY. Probe-exec until the
 /// kernel stops refusing (a successful exec proves no writer is left).
-fn settle_exec(p: &std::path::Path) {
+pub(super) fn settle_exec(p: &std::path::Path) {
     for _ in 0..500 {
         match Command::new(p).arg("--version").output() {
             Err(e) if e.raw_os_error() == Some(26) => {
@@ -58,7 +58,7 @@ pub(super) fn mk_target(root: &std::path::Path, name: &str) -> std::path::PathBu
 /// what they exercise is liveness and the timeout fail-safe, not reachability.
 /// Poll /proc until the child is really inside `dir` (cwd or exe): a fixed sleep raced
 /// the exec on a loaded box (intel runs at load 500+).
-fn wait_until_inside(child: &std::process::Child, dir: &std::path::Path) {
+pub(super) fn wait_until_inside(child: &std::process::Child, dir: &std::path::Path) {
     for _ in 0..200 {
         for l in ["cwd", "exe"] {
             if let Ok(t) = std::fs::read_link(format!("/proc/{}/{l}", child.id())) {
@@ -83,6 +83,23 @@ pub(super) fn run_env(
     path: &str,
     env: &[(&str, &str)],
 ) -> String {
+    let out = reaper_command(script, status, path)
+        .envs(env.iter().copied())
+        .output()
+        .expect("run reaper");
+    format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    )
+}
+
+/// The reaper in execute mode, with the 4 KiB `df` stub first on `path`.
+pub(super) fn reaper_command(
+    script: &std::path::Path,
+    status: &std::path::Path,
+    path: &str,
+) -> Command {
     let dfdir = script.parent().unwrap().join("dfstub");
     std::fs::create_dir_all(&dfdir).unwrap();
     let df = dfdir.join("df");
@@ -92,20 +109,12 @@ pub(super) fn run_env(
     )
     .unwrap();
     std::fs::set_permissions(&df, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let path = &format!("{}:{path}", dfdir.display());
-    let out = Command::new("sh")
-        .arg(script)
-        .env("PATH", path)
+    let mut cmd = Command::new("sh");
+    cmd.arg(script)
+        .env("PATH", format!("{}:{path}", dfdir.display()))
         .env("FORJAR_BUDGET_EXECUTE", "1")
-        .env("FORJAR_BUDGET_STATUS", status)
-        .envs(env.iter().copied())
-        .output()
-        .expect("run reaper");
-    format!(
-        "{}{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    )
+        .env("FORJAR_BUDGET_STATUS", status);
+    cmd
 }
 
 #[test]

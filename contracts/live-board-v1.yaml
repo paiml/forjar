@@ -135,6 +135,40 @@ equations:
       - "A repository whose fact name the feed would refuse as secret-shaped is not taken: exit 2, and its name is not printed whole"
       - "At the deadline TERM goes to the whole group, so a program that obeys TERM ends with its children; for one that ignores TERM only the answer is bounded (with GNU timeout its children end too)"
 
+  github_checks:
+    formula: |
+      judge(commit) from statusCheckRollup, the first that holds: Red if a check run concluded FAILURE,
+      TIMED_OUT, STARTUP_FAILURE or ACTION_REQUIRED, or a status is FAILURE or ERROR (running when also a
+      check is unfinished); Red also, naming "(failed check not read)", if the rollup's state is FAILURE
+      or ERROR and the list of checks is not whole; Running if a check run is not COMPLETED, a status is
+      PENDING or EXPECTED, or the rollup's state is; Green if the list of checks is whole, one is SUCCESS,
+      every other is SUCCESS, SKIPPED or NEUTRAL, and the rollup's state is SUCCESS; else Unknown
+    domain: "one commit of an untrusted answer"
+    invariants:
+      - "No commit is Green while a check is unfinished, unread or judged nothing, or unless the rollup says SUCCESS; a failure it counts past the checks read is Red"
+      - "Green says only what the checks of that commit say, not that all was tested; a check that never reported is seen only through the rollup's state"
+      - "A check's name cannot make the feed refuse itself: controls are replaced, a secret shape is withheld, 60 characters at most"
+
+  github_mains:
+    formula: |
+      mains(answer, n, sent) = per repository, from the newest 10 commits in the history of the default
+      branch: main is the newest of them and then, one after the other, the first parent of the last,
+      as long as it is among the 10 and can be read; no other commit is looked at. Of main, newest
+      first: the first that github_checks judges Red or Green gives the word; "running" is added for a
+      newer Running commit or an unfinished check of that one, "newer unchecked" for a newer Unknown one above
+      a Red. Above a Green a newer Unknown one makes the word "unclear", which is neither red nor green.
+      No Red and no Green: not measured. The time since is sent minus committedDate of the oldest commit
+      of the unbroken same word, Running and Unknown skipped, with "over" when no other word was seen
+      behind it. A red one names the first failed check, at most 60 characters, and counts the others.
+      An error spoils the repository its path starts with; one that names none spoils all
+    domain: "an untrusted answer and the clock"
+    invariants:
+      - "A red main is not hidden by a newer run, and a commit nobody judged is never green"
+      - "A commit of a merged branch neither hides a red main nor colours a green one"
+      - "The word says what the checks of the newest judged commit say, not that everything was tested"
+      - "Known limits: the time is the commit's, not the end of its run; a break inside a skipped commit is not seen"
+      - "Known limits: a commit with only cancelled or stale checks beside successes is not judged, so an older red stays and an older green reads unclear; a job ended by its time limit can be reported as cancelled, and a workflow that did not start gives no check at all"
+
 falsification_tests:
   - id: FALSIFY-LIVE-BOARD-001
     prediction: "a value exactly at its max age is fresh; one second more is stale"
@@ -322,9 +356,69 @@ falsification_tests:
     prediction: "in a real browser the canvas's text and the tab's title hold the names, values, state words and age forms of the feed, with the server up, gone and back, and for rows from a state folder; run by hand, the tests are ignored otherwise"
     test: "crates/forjar-arbiter-web/tests/browser.rs::{the_canvas_and_the_tab_say_what_the_feed_holds,real_rows_are_said_as_the_feed_holds_them}"
     if_fails: "the served page does not say what the feed holds"
+  - id: FALSIFY-LIVE-BOARD-047
+    prediction: "a failed check is red, also while other checks run"
+    test: "crates/forjar-arbiter/tests/github_checks.rs::{every_way_of_failing_is_red,a_failed_check_is_red_while_others_still_run}"
+    if_fails: "a failed main shows as running or green"
+  - id: FALSIFY-LIVE-BOARD-048
+    prediction: "a commit with an unfinished check and no failed one is running"
+    test: "crates/forjar-arbiter/tests/github_checks.rs::an_unfinished_check_is_running_never_green"
+    if_fails: "a main still being checked shows as green"
+  - id: FALSIFY-LIVE-BOARD-049
+    prediction: "a cancelled, stale or unknown conclusion, or no success at all, is unknown"
+    test: "crates/forjar-arbiter/tests/github_checks.rs::a_check_that_judged_nothing_is_never_green"
+    if_fails: "a commit nobody judged shows as green"
+  - id: FALSIFY-LIVE-BOARD-050
+    prediction: "skipped and neutral checks beside a success do not spoil it"
+    test: "crates/forjar-arbiter/tests/github_checks.rs::skipped_and_neutral_checks_count_neither_way"
+    if_fails: "a main with conditional jobs is never green"
+  - id: FALSIFY-LIVE-BOARD-051
+    prediction: "an open or failed rollup state, or a list not read whole, is not green"
+    test: "crates/forjar-arbiter/tests/github_checks.rs::the_sum_of_github_and_an_unread_page_are_doubts"
+    if_fails: "a failed or missing check beyond the list is taken for green"
+  - id: FALSIFY-LIVE-BOARD-052
+    prediction: "a red main with a newer run says red and running"
+    test: "crates/forjar-arbiter/tests/github_mains.rs::a_red_main_does_not_hide_behind_a_newer_run"
+    if_fails: "a red main hides behind pending"
+  - id: FALSIFY-LIVE-BOARD-053
+    prediction: "with no red and no green commit nothing is measured, and an unchecked newer commit is said"
+    test: "crates/forjar-arbiter/tests/github_mains.rs::{no_finished_commit_is_not_measured_never_green,a_check_that_judged_nothing_is_never_green}"
+    if_fails: "an unjudged main shows as green"
+  - id: FALSIFY-LIVE-BOARD-054
+    prediction: "the time since is that of the oldest commit of the same word, with over when it is a lower bound"
+    test: "crates/forjar-arbiter/tests/github_mains.rs::since_is_the_oldest_commit_of_the_same_colour"
+    if_fails: "the time red is shown too short as if it were known"
+  - id: FALSIFY-LIVE-BOARD-055
+    prediction: "a job name is cut, cleaned or withheld, and the feed still parses"
+    test: "crates/forjar-arbiter/tests/github_text.rs::{the_job_is_the_first_failed_one_and_the_rest_are_counted,a_job_name_the_feed_would_refuse_is_withheld}"
+    if_fails: "one job name empties the whole board"
+  - id: FALSIFY-LIVE-BOARD-056
+    prediction: "a repository that cannot be read does not take the others with it"
+    test: "crates/forjar-arbiter/tests/github_mains.rs::a_repository_that_cannot_be_read_does_not_take_the_others"
+    if_fails: "one private repository hides every main, or is shown green"
+  - id: FALSIFY-LIVE-BOARD-057
+    prediction: "one query asks every repository, names as variables, no private text"
+    test: "crates/forjar-arbiter/tests/github_mains.rs::one_query_asks_every_repository_for_checks_and_nothing_private"
+    if_fails: "a title or message is read, or a name is pasted into the query"
+  - id: FALSIFY-LIVE-BOARD-060
+    prediction: "a sum that says failure with the list of checks cut short is red"
+    test: "crates/forjar-arbiter/tests/github_checks.rs::a_failure_past_the_checks_read_is_red"
+    if_fails: "a red main with many checks shows the green of an older commit"
+  - id: FALSIFY-LIVE-BOARD-061
+    prediction: "only a sum that says success is green"
+    test: "crates/forjar-arbiter/tests/github_checks.rs::only_a_sum_that_says_success_is_green"
+    if_fails: "a commit GitHub did not call good shows as green"
+  - id: FALSIFY-LIVE-BOARD-062
+    prediction: "only the first parents are main: a commit of a merged branch is not looked at"
+    test: "crates/forjar-arbiter/tests/github_mains.rs::{a_commit_of_a_merged_branch_is_not_main,main_ends_where_the_first_parent_cannot_be_followed}"
+    if_fails: "a green branch commit covers a red main"
+  - id: FALSIFY-LIVE-BOARD-064
+    prediction: "a green below a commit nobody judged is unclear, a red below one stays red"
+    test: "crates/forjar-arbiter/tests/github_mains.rs::a_green_below_a_commit_nobody_judged_is_unclear"
+    if_fails: "a main broken by a run that was cut off reads green"
 
 qa_gate:
   id: F-LIVE-BOARD-001
   name: Live board feed v1, feed shape, age rule, reading, secret and routing refusals
-  checks: [feed_shape, age_rule, not_measured_never_zero, no_secrets, read_only, demo_body, page_row, no_popup, arbiter_runners, arbiter_prs, github_merges, page_text]
-  pass_criteria: "FALSIFY-LIVE-BOARD-001 to 046 pass; a renamed equation is a compile error."
+  checks: [feed_shape, age_rule, not_measured_never_zero, no_secrets, read_only, demo_body, page_row, no_popup, arbiter_runners, arbiter_prs, github_merges, page_text, github_checks, github_mains]
+  pass_criteria: "FALSIFY-LIVE-BOARD-001 to 057, 060 to 062 and 064 pass; a renamed equation is a compile error."

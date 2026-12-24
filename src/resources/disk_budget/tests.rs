@@ -355,6 +355,7 @@ fn every_emitted_script_passes_the_purifier() {
         ..r
     };
     assert!(validate_script(&apply_script(&absent)).is_ok());
+    assert!(validate_script(&check_script(&absent)).is_ok());
 }
 
 #[test]
@@ -448,6 +449,10 @@ fn systemctl_probes_emit_exactly_one_line_each() {
 
 #[cfg(unix)]
 mod exec_bounded;
+#[cfg(unix)]
+mod exec_check;
+#[cfg(unix)]
+mod exec_signal;
 #[cfg(unix)]
 mod exec_unmeasured;
 #[cfg(unix)]

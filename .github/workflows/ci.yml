@@ -194,8 +194,8 @@ jobs:
           persist-credentials: false
       # One `cargo test` over every integration target below (same job, same
       # default feature set, same --locked): one resolution/compile plan instead
-      # of one invocation per target. Targets run in this order and a failing target fails
-      # the step (cargo's default fail-fast, as the former per-step chain did).
+      # of one invocation per target. Cargo picks the order the targets run in, not this list;
+      # --no-fail-fast runs every one of them, and any failing target still fails the step.
       # Each guards what its own test file's header says (#292 orphaned sources,
       # #298 contract citations, #376/#377 undo, #386 hosted cache, #400/PMAT-554
       # quorum gates, #401 gitignored files, #614/#629/#683 nightly + cross,
@@ -203,7 +203,7 @@ jobs:
       # version coherence -- `--locked` is load-bearing for the latter).
       - name: Integration guards (examples, orphans, undo, quorum gates, nightly, version)
         run: |
-          cargo test --locked \
+          cargo test --locked --no-fail-fast \
           --test examples_validate \
           --test falsification_no_orphaned_source_files \
           --test falsification_722_cache_key_arch \

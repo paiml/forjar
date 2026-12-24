@@ -9,8 +9,14 @@ use serde_json::Value;
 use std::path::Path;
 
 mod ask;
+mod checks;
+mod mains;
+mod text;
 mod watch;
 pub use ask::{ask, MAX_ANSWER};
+pub use checks::{judge, Commit};
+pub use mains::{mains, mains_args, Main};
+pub use text::{duration, failing};
 pub use watch::{Held, Watch};
 
 const MAX_REPOS: usize = 16;
@@ -73,11 +79,16 @@ pub fn repos(specs: &[String]) -> Result<Vec<Repo>, String> {
 
 /// The arguments of the one query: the names go as variables, never into its text.
 pub fn args(repos: &[Repo]) -> Vec<String> {
+    query(repos, FIELDS)
+}
+
+/// One query that asks `fields` of each repository, the i-th as `r<i>`.
+fn query(repos: &[Repo], fields: &str) -> Vec<String> {
     let mut args = vec!["api".to_string(), "graphql".to_string()];
     let (mut head, mut body) = (Vec::new(), String::new());
     for (i, repo) in repos.iter().enumerate() {
         head.push(format!("$o{i}: String!, $n{i}: String!"));
-        body += &format!(" r{i}: repository(owner: $o{i}, name: $n{i}) {FIELDS}");
+        body += &format!(" r{i}: repository(owner: $o{i}, name: $n{i}) {fields}");
         for variable in [
             format!("o{i}={}", repo.owner),
             format!("n{i}={}", repo.name),
