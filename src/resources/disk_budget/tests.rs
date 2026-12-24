@@ -466,6 +466,8 @@ mod execution;
 #[cfg(unix)]
 mod inode_limit;
 #[cfg(unix)]
+mod inode_reach;
+#[cfg(unix)]
 mod inode_reclaim;
 mod reaper_cost;
 #[cfg(unix)]

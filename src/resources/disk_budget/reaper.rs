@@ -237,7 +237,7 @@ pub(super) fn script(budget: &DiskBudget, status_json: &str, log_tag: &str) -> S
     let crit = budget.critical_free_gb;
     let rules: String = budget.reclaim.iter().map(rule_block).collect();
     let reach: String = budget.reclaim.iter().map(reach_block).collect();
-    let [functions, start, exit] = inodes::shell(budget);
+    let [functions, start, guard, exit] = inodes::shell(budget);
     let inodes = super::inode_branches(budget, "FB_TIER=unmeasured", "FB_TIER=pressure");
 
     format!(
@@ -343,7 +343,7 @@ else
     FB_UNREACH=1
     fb_log "UNREACHABLE: target ${{FB_TARGET_USED}}% needs ${{FB_NEED_BYTES}} bytes freed, all eligible candidates hold ${{FB_REACH_BYTES}}; shortfall $((FB_NEED_BYTES - FB_REACH_BYTES)) bytes - deleting nothing"
   fi
-{rules}fi
+{guard}{rules}fi
 
 fb_read_df
 FB_RECLAIMED=$(awk '{{s+=$1}} END{{printf "%.0f", s}}' "$FB_LEDGER" 2>/dev/null || echo 0)

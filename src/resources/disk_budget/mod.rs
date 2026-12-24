@@ -47,6 +47,10 @@
 //! change every second and would make every machine permanently drifted — so
 //! `forjar drift` fails when a machine is over budget, when its reaper has gone
 //! stale, or when a triggered pass reclaimed nothing.
+//!
+//! Inodes: `budget_inode_high_watermark_pct` is the used share at which the tier is `pressure`.
+//! With `budget_inode_target_used_pct` the pass also frees inodes down to that share. It deletes
+//! nothing for inodes unless the eligible candidates are measured to hold enough of them.
 
 use crate::core::shell_escape::sh_squote;
 use crate::core::types::{validate_pct, DiskBudget, Resource};
@@ -165,8 +169,17 @@ fn read_inodes(budget: &DiskBudget, say: &str) -> String {
     let Some(n) = budget.inode_high_watermark_pct else {
         return String::new();
     };
+    // With an inode target the same call also reads the inode total; IUSED stays the percentage.
+    let (form, more, split) = match budget.inode_target_used_pct {
+        Some(_) => (
+            "%d %.0f",
+            ", $(i-3)",
+            "FB_ITOTAL=${IUSED#* }; IUSED=${IUSED% *}\n",
+        ),
+        None => ("%d", "", ""),
+    };
     format!(
-        "IUSED=$(df -P -i {} 2>/dev/null | awk 'NR==2{{for (i=5; i<=NF; i++) if ($i ~ /^[0-9]+%$/ && $(i-1) ~ /^[0-9]+$/ && $(i-2) ~ /^[0-9]+$/ && $(i-3) ~ /^[0-9]+$/) {{sub(/%/,\"\",$i); if (length($i) <= 3 && $i + 0 <= 100) printf \"%d\", $i; exit}}}}')\n\
+        "IUSED=$(df -P -i {} 2>/dev/null | awk 'NR==2{{for (i=5; i<=NF; i++) if ($i ~ /^[0-9]+%$/ && $(i-1) ~ /^[0-9]+$/ && $(i-2) ~ /^[0-9]+$/ && $(i-3) ~ /^[0-9]+$/) {{sub(/%/,\"\",$i); if (length($i) <= 3 && $i + 0 <= 100) printf \"{form}\", $i{more}; exit}}}}')\n{split}\
          {say} \"inodes_used_pct=$IUSED inode_limit_pct={n}\" >&2\n",
         sh_squote(&budget.path)
     )
