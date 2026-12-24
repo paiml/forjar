@@ -44,10 +44,17 @@ posted=$(gh api --method POST "repos/$REPO/statuses/$SHA" -f state="$st" -f cont
   -f "description=GATE-VERDICT: $verdict (PR #$PR_NUMBER)" -q .state 2>/dev/null) || posted=""
 if [ "$posted" != "$st" ]; then echo "GATE-VERDICT: status on $SHA not confirmed (wanted $st, got '$posted')"; exit 1; fi
 if [ "$verdict" = PASS ]; then exit 0; fi
-# INFRA: the first attempt of each failed or cancelled run is re-run once; a second INFRA stops after posting error on SHA
+# INFRA: on the newest commit the first attempt of each failed or cancelled run is re-run once; a second INFRA stops after posting error on SHA
 if [ "$verdict" = INFRA ]; then
   rerun=$(awk -F'\t' '$6 == 1 && ($5 == "failure" || $5 == "cancelled" || $5 == "timed_out") { print $2 }' "$T/runs.txt")
   if [ -n "$rerun" ]; then
+    # a replaced commit is never re-run: the old run would share the concurrency group of the
+    # new head and cancel it. Only the newest commit of an open pull request gets its one re-run
+    heads=$(gh api "repos/$REPO/commits/$SHA/pulls" -q '.[] | .state + " " + .head.sha' 2>/dev/null) || {
+      echo "GATE-VERDICT: the pull requests of $SHA could not be read; nothing re-run"; exit 1; }
+    if ! printf '%s\n' "$heads" | grep -Fqx "open $SHA"; then
+      echo "GATE-VERDICT: $SHA is not the newest commit of an open pull request; nothing re-run"; exit 0
+    fi
     for id in $rerun; do
       concl=$(awk -F'\t' -v id="$id" '$2 == id { print $5 }' "$T/runs.txt")
       # a cancelled run has no failed jobs for --failed to pick: re-run it whole
