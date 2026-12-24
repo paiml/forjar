@@ -92,6 +92,14 @@ pub struct DiskBudgetSpec {
     #[serde(rename = "budget_critical_free_gb", default)]
     pub critical_free_gb: Option<u64>,
 
+    /// Used-% of inodes from which `check` and `apply` fail (tier `pressure`). Unset: not read.
+    #[serde(
+        rename = "budget_inode_high_watermark_pct",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub inode_high_watermark_pct: Option<u8>,
+
     /// systemd `OnCalendar` cadence for the reaper (default "hourly").
     #[serde(rename = "budget_schedule", default)]
     pub schedule: Option<String>,
@@ -218,6 +226,8 @@ pub struct DiskBudget {
     pub target_free_pct: u8,
     /// Free-GiB below which the budget is CRITICAL.
     pub critical_free_gb: u64,
+    /// Used-% of inodes at or above which the tier is `pressure`. `None`: inodes are not read.
+    pub inode_high_watermark_pct: Option<u8>,
     /// systemd `OnCalendar` cadence for the reaper.
     pub schedule: String,
     /// Ordered reclaim rules.
@@ -262,6 +272,7 @@ impl DiskBudget {
             high_watermark_pct,
             target_free_pct,
             critical_free_gb,
+            inode_high_watermark_pct: None,
             schedule: schedule.to_string(),
             reclaim,
         })
@@ -310,7 +321,7 @@ impl DiskBudget {
     }
 }
 
-fn validate_pct(field: &str, v: u8) -> Result<(), String> {
+pub(crate) fn validate_pct(field: &str, v: u8) -> Result<(), String> {
     if v == 0 || v >= 100 {
         return Err(format!("disk_budget {field} must be in 1..=99, got {v}"));
     }

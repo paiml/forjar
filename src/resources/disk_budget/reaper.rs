@@ -233,6 +233,8 @@ pub(super) fn script(budget: &DiskBudget, status_json: &str, log_tag: &str) -> S
     let crit = budget.critical_free_gb;
     let rules: String = budget.reclaim.iter().map(rule_block).collect();
     let reach: String = budget.reclaim.iter().map(reach_block).collect();
+    let read_inodes = super::read_inodes(budget, "fb_log");
+    let inodes = super::inode_branches(budget, "FB_TIER=unmeasured", "FB_TIER=pressure");
 
     format!(
         r#"#!/bin/sh
@@ -344,10 +346,10 @@ FB_WOULD_BYTES=$(awk '{{s+=$1}} END{{printf "%.0f", s}}' "$FB_WOULD" 2>/dev/null
 FB_MET_FINAL=0
 if fb_met && [ "$FB_HALT" != "1" ] && [ "$FB_UNMEASURED" != "1" ]; then FB_MET_FINAL=1; fi
 
-if fb_bytes_unm || [ "$FB_HALT" = "1" ] || [ "$FB_UNMEASURED" = "1" ]; then FB_TIER=unmeasured
+{read_inodes}if fb_bytes_unm || [ "$FB_HALT" = "1" ] || [ "$FB_UNMEASURED" = "1" ]; then FB_TIER=unmeasured
 elif [ "$FB_FREE_GB" -lt "$FB_CRIT_GB" ]; then FB_TIER=critical
 elif [ "$FB_USED_PCT" -ge "$FB_HIGH" ]; then FB_TIER=pressure
-else FB_TIER=ok
+{inodes}else FB_TIER=ok
 fi
 
 # A triggered pass that reclaimed nothing is the inertness signature.

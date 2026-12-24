@@ -146,6 +146,7 @@ pub(crate) const RESOURCE_FIELDS: &[&str] = &[
     "budget_high_watermark_pct",
     "budget_target_free_pct",
     "budget_critical_free_gb",
+    "budget_inode_high_watermark_pct",
     "budget_schedule",
     "budget_reclaim",
     // FJ-037: backup_sync
