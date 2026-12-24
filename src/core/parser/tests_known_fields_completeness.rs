@@ -110,6 +110,7 @@ fn resource_fields_has_no_stale_entries() {
     // `entrypoint` (PMAT-989) is the same: skipped when empty, so a default
     // `Resource` does not show it and existing desired-state hashes are unchanged.
     const ALIASES: &[&str] = &[
+        "budget_inode_high_watermark_pct",
         "type",
         "moved_from",
         "max_age",

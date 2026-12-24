@@ -31,6 +31,7 @@ case "$FB_FIND_TIMEOUT" in
   ''|0*|*[!0-9]*|??????????*) FB_FIND_TIMEOUT=120 ;;
 esac
 FB_UNMEASURED=0
+FB_REASON=""
 FB_OPEN_OK=0
 fb_live_slugs=""
 
@@ -76,6 +77,22 @@ fb_bounded() {
 
 fb_timed_out() { [ "$1" = "124" ] || [ "$1" = "137" ]; }
 
+# Words for a walk that answered 124 or 137. A pass deadline that is over is named.
+fb_walk_end() {
+  FB_END="timed out"; FB_END_LOG="timed out after ${FB_FIND_TIMEOUT}s"
+  if fb_pass_over; then FB_END="pass deadline"; FB_END_LOG="not finished (pass deadline)"; fi
+}
+
+# The pass is not measured. The first reason is kept for the FAILED line.
+fb_unmeasure() {
+  FB_UNMEASURED=1
+  if [ -z "$FB_REASON" ]; then FB_REASON=$1; fi
+}
+# Finders run in a pipeline and leave a note in a file instead.
+fb_walk_note() {
+  if [ -s "$FB_UNMLOG" ]; then fb_unmeasure "walk NOT MEASURED ($(head -n 1 "$FB_UNMLOG"))"; fi
+}
+
 # A path is idle if no regular file under it was modified within N minutes.
 # This is a floor that protects in-flight builds, not the reclaim policy.
 # A walk that times out has not shown the path idle, so it is NOT idle.
@@ -84,16 +101,17 @@ fb_is_idle() {
   fb_hit=$(fb_bounded find "$1" -xdev -type f -mmin "-$2" -print -quit 2>/dev/null)
   fb_rc=$?
   if fb_timed_out "$fb_rc"; then
-    FB_UNMEASURED=1
+    fb_walk_end
+    fb_unmeasure "idle check NOT MEASURED ($FB_END)"
     FB_IDLE_TO=1
-    fb_log "  idle check timed out after ${FB_FIND_TIMEOUT}s, NOT MEASURED, keeping: $1"
+    fb_log "  idle check $FB_END_LOG, NOT MEASURED, keeping: $1"
     return 1
   fi
   # A find that failed for any other reason (unreadable dir) proves nothing
   # about idleness, so the path is kept, never removed. It is NOT MEASURED, the
   # same as a timeout: the flags stop the pass reporting it as UNREACHABLE.
   if [ "$fb_rc" -ne 0 ]; then
-    FB_UNMEASURED=1
+    fb_unmeasure "idle check NOT MEASURED (find failed)"
     FB_IDLE_TO=1
     fb_log "  idle check failed (rc $fb_rc), NOT MEASURED, keeping: $1"
     return 1
@@ -132,12 +150,13 @@ fb_scan_open_paths() {
   fb_bounded find /proc/*/cwd /proc/*/exe /proc/*/fd -maxdepth 1 -type l -printf '%p\t%l\n' >"$FB_PROCRAW" 2>/dev/null
   fb_rc=$?
   if fb_timed_out "$fb_rc"; then
-    FB_UNMEASURED=1
-    fb_log "  /proc scan timed out after ${FB_FIND_TIMEOUT}s: NOT MEASURED, nothing proven dead"
+    fb_walk_end
+    fb_unmeasure "open-path scan NOT MEASURED ($FB_END)"
+    fb_log "  /proc scan $FB_END_LOG: NOT MEASURED, nothing proven dead"
     return 0
   fi
   if [ ! -s "$FB_PROCRAW" ]; then
-    FB_UNMEASURED=1
+    fb_unmeasure "open-path scan NOT MEASURED (saw no processes)"
     fb_log "  /proc scan saw no processes: NOT MEASURED, nothing proven dead"
     return 0
   fi
@@ -150,19 +169,20 @@ fb_scan_open_paths() {
   fb_bounded sh -c 'cat /proc/[0-9]*/maps 2>/dev/null | awk "$1"' sh "$fb_mapawk" >"$FB_MAPS" 2>/dev/null
   fb_rc=$?
   if fb_timed_out "$fb_rc"; then
-    FB_UNMEASURED=1
-    fb_log "  /proc maps scan timed out after ${FB_FIND_TIMEOUT}s: NOT MEASURED, nothing proven dead"
+    fb_walk_end
+    fb_unmeasure "open-path scan NOT MEASURED (maps $FB_END)"
+    fb_log "  /proc maps scan $FB_END_LOG: NOT MEASURED, nothing proven dead"
     return 0
   fi
   # Every live process maps at least its own binary: an empty result is a failed scan.
   if [ ! -s "$FB_MAPS" ]; then
-    FB_UNMEASURED=1
+    fb_unmeasure "open-path scan NOT MEASURED (no maps)"
     fb_log "  /proc maps scan produced nothing: NOT MEASURED, nothing proven dead"
     return 0
   fi
   { awk -F '\t' '$2 ~ /^\// {print $2}' "$FB_PROCRAW"; cat "$FB_MAPS"; } | sort -u >"$FB_OPEN"
   if [ ! -s "$FB_OPEN" ]; then
-    FB_UNMEASURED=1
+    fb_unmeasure "open-path scan NOT MEASURED (list not written)"
     fb_log "  open-path list could not be written: NOT MEASURED, nothing proven dead"
     return 0
   fi
@@ -291,7 +311,8 @@ fb_find_cargo_target() {
     if fb_timed_out "$fb_rc"; then
       # Runs in the pipeline subshell and stdout is the candidate list, so the
       # note goes to a file the rule block reads back.
-      echo "find over $root timed out after ${FB_FIND_TIMEOUT}s" >>"$FB_UNMLOG"
+      fb_walk_end
+      echo "find over $root $FB_END_LOG" >>"$FB_UNMLOG"
       continue
     fi
     sed -e 's|/[^/]*$||' "$FB_MARKERS" | sort -u |

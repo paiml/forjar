@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `forjar find TERM...` scans one filesystem live and prints each entry that matches every term as soon as it is found: `kind:KIND`, `name:TEXT` or a bare word of the file name. `--root DIR` picks the folder and `--json` prints one object per line.
 - `forjar observe` reads this machine once and prints one JSON line per value: load, tasks, memory, swap, uptime, boot id and CPUs.
 - `forjar permission-deny` refuses a Claude Code permission request for the Bash tool, for sessions where nobody is there to answer. It can refuse or say nothing, never approve; `--log` records each refusal with the first word of the command, never its arguments.
+- `disk_budget` takes `budget_inode_high_watermark_pct`. At or above that share of used inodes, or when the filesystem gives no inode figure, `forjar check` fails, and so does a `forjar apply` that applies the budget, since it verifies with that check; `forjar drift` skips a resource whose apply failed. The status file of the reclaim pass reports the tier `pressure`, or `unmeasured` without a figure, and `forjar drift` reports the same for a resource whose apply passed. Too few free bytes stay `critical`, and bytes at or above the high watermark stay `pressure`. Without the field nothing changes.
 
 ### Fixed
 
@@ -20,6 +21,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The lockfile pin check now reads the versions the package itself depends on. A pinned version that only another crate pulls in no longer hides that the direct dependency has moved to a different one.
 - `forjar check` passed every `disk_budget`: one that is not installed, one over its high watermark, and one whose disk could not be read. All three fail now. With `state: absent` it fails while the reclaim script, its service or its timer is still there. The next `forjar apply` updates every present `disk_budget` once and runs one reclaim pass; an absent one only runs its removal again. (#2393)
 - The disk-budget reaper stops when it gets SIGTERM or SIGINT. Before, its cleanup removed the list of open files and the pass went on, so a directory that a running process was using could count as unused and be deleted. The pass now ends with exit code 143 or 130, and logs the reason. A signal that arrives before the heartbeat is written leaves no heartbeat. A stop of the whole process group also ends a running delete, which is then logged as failed.
+- `disk_budget`: when a reclaim pass ends NOT MEASURED, its FAILED line names why, for example `idle check NOT MEASURED (timed out)`. It always blamed `df` before. A rule that scans also logs how many entries it examined and removed.
+- The release job that builds the macOS binaries installs Rust with `--no-modify-path`, so it no longer edits the login profile of the account on a machine that is kept between runs.
 
 ## [1.35.1] - 2026-12-17
 

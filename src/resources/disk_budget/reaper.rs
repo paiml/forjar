@@ -92,6 +92,7 @@ const REACH_OPEN: &str = r#"
 if [ "$FB_OPEN_OK" = "1" ]; then
   "#;
 const REACH_SCAN: &str = r#" >"$FB_CANDS" 2>/dev/null || true
+  fb_walk_note
   while IFS= read -r cand; do
     [ -n "$cand" ] || continue
     fb_in_use "$cand" && continue
@@ -142,8 +143,10 @@ fn rule_block(rule: &ReclaimRule) -> String {
 if [ "$FB_MET" != "1" ] && [ "$FB_OPEN_OK" != "1" ]; then
   fb_log "rule {name}: open-path scan not measured - nothing proven dead, deleting nothing"
 fi
+FB_LATE=0
 if [ "$FB_MET" != "1" ] && fb_pass_over; then
-  FB_UNMEASURED=1
+  FB_LATE=1
+  fb_unmeasure "rule {name} NOT MEASURED (pass deadline)"
   fb_log "rule {name}: pass deadline reached before this rule was scanned: NOT MEASURED"
 fi
 if [ "$FB_MET" != "1" ] && [ "$FB_UNREACH" != "1" ] && [ "$FB_HALT" != "1" ] && [ "$FB_OPEN_OK" = "1" ]; then
@@ -151,19 +154,20 @@ if [ "$FB_MET" != "1" ] && [ "$FB_UNREACH" != "1" ] && [ "$FB_HALT" != "1" ] && 
   : >"$FB_CANDS"
   fb_pass_over || {finder} {args}{roots} >"$FB_CANDS" 2>/dev/null || true
   if [ -s "$FB_UNMLOG" ]; then
-    FB_UNMEASURED=1
+    fb_walk_note
     # FS-0992: a walk that did not finish offers NO candidates. Its partial list is
     # discarded, not deleted.
     : >"$FB_CANDS"
     fb_log "  NOT MEASURED, no candidates from the unfinished walk: $(tr '\n' ';' <"$FB_UNMLOG")"
     : >"$FB_UNMLOG"
   fi
+  FB_EXAMINED=0; FB_REMOVED=0; FB_FREED=0
   while IFS= read -r cand; do
     [ -n "$cand" ] || continue
     fb_read_df
     # FAIL CLOSED mid-pass: an unmeasured re-read stops BEFORE any rm; no later rule runs.
     if fb_bytes_unm; then
-      FB_UNMEASURED=1
+      fb_unmeasure "byte budget NOT MEASURED (df -k gave no integer percentage)"
       FB_HALT=1
       fb_log "  byte budget NOT MEASURED mid-pass: nothing further is deleted in {name}"
       break
@@ -173,7 +177,8 @@ if [ "$FB_MET" != "1" ] && [ "$FB_UNREACH" != "1" ] && [ "$FB_HALT" != "1" ] && 
       break
     fi
     # FS-0992: the pass deadline is checked before every candidate's rm.
-    fb_pass_over && {{ FB_UNMEASURED=1; fb_log "  pass deadline reached: NOT MEASURED, no further candidates in {name}"; break; }}
+    fb_pass_over && {{ fb_unmeasure "rule {name} NOT MEASURED (pass deadline)"; fb_log "  pass deadline reached: NOT MEASURED, no further candidates in {name}"; break; }}
+    FB_EXAMINED=$((FB_EXAMINED + 1))
     # forjar#667: ONE in-use check for every kind, before the idle check and the rm
     # (a finder that forgets its own copy used to delete a running build's dir).
     fb_in_use "$cand" && {{ fb_log "  keep (in use): $cand"; continue; }}
@@ -205,9 +210,11 @@ if [ "$FB_MET" != "1" ] && [ "$FB_UNREACH" != "1" ] && [ "$FB_HALT" != "1" ] && 
       # `reclaimed_bytes` figure in the status file for deletions that never
       # happened. A dry run was indistinguishable from a reclaim.
       echo "${{sz:-0}}" >>"$FB_LEDGER"
+      FB_REMOVED=$((FB_REMOVED + 1)); FB_FREED=$((FB_FREED + ${{sz:-0}}))
       fb_signals
     fi
   done < "$FB_CANDS"
+  [ "$FB_LATE" = "1" ] || fb_log "rule {name}: examined $FB_EXAMINED, removed $FB_REMOVED ($FB_FREED bytes)"
 fi
 "#,
         kind = rule.kind,
@@ -226,6 +233,8 @@ pub(super) fn script(budget: &DiskBudget, status_json: &str, log_tag: &str) -> S
     let crit = budget.critical_free_gb;
     let rules: String = budget.reclaim.iter().map(rule_block).collect();
     let reach: String = budget.reclaim.iter().map(reach_block).collect();
+    let read_inodes = super::read_inodes(budget, "fb_log");
+    let inodes = super::inode_branches(budget, "FB_TIER=unmeasured", "FB_TIER=pressure");
 
     format!(
         r#"#!/bin/sh
@@ -309,7 +318,7 @@ fb_log "start: {path_q} at ${{FB_USED_PCT}}% used, ${{FB_FREE_GB}}G free (trigge
 if fb_bytes_unm; then
   # FAIL CLOSED: never "under watermark" or "met"; no rule runs, the pass exits 1.
   FB_TRIGGERED=1
-  FB_UNMEASURED=1
+  fb_unmeasure "byte budget NOT MEASURED (df -k gave no integer percentage)"
   fb_log "byte budget NOT MEASURED: df -k gave Use%='${{FB_USED_PCT:-}}' free='${{FB_FREE_KB:-}}' total='${{FB_TOTAL_KB:-}}': no reclaim rule runs, nothing is deleted"
 elif [ "$FB_USED_PCT" -lt "$FB_HIGH" ]; then
   fb_log "under watermark - no reclaim needed"
@@ -337,10 +346,10 @@ FB_WOULD_BYTES=$(awk '{{s+=$1}} END{{printf "%.0f", s}}' "$FB_WOULD" 2>/dev/null
 FB_MET_FINAL=0
 if fb_met && [ "$FB_HALT" != "1" ] && [ "$FB_UNMEASURED" != "1" ]; then FB_MET_FINAL=1; fi
 
-if fb_bytes_unm || [ "$FB_HALT" = "1" ] || [ "$FB_UNMEASURED" = "1" ]; then FB_TIER=unmeasured
+{read_inodes}if fb_bytes_unm || [ "$FB_HALT" = "1" ] || [ "$FB_UNMEASURED" = "1" ]; then FB_TIER=unmeasured
 elif [ "$FB_FREE_GB" -lt "$FB_CRIT_GB" ]; then FB_TIER=critical
 elif [ "$FB_USED_PCT" -ge "$FB_HIGH" ]; then FB_TIER=pressure
-else FB_TIER=ok
+{inodes}else FB_TIER=ok
 fi
 
 # A triggered pass that reclaimed nothing is the inertness signature.
@@ -379,8 +388,9 @@ fb_log "complete: ${{FB_USED_PCT}}% used, ${{FB_FREE_GB}}G free, unmeasured=$FB_
 # would make `sh /usr/local/sbin/forjar-disk-budget-*.sh` exit 1 on every
 # healthy-but-over-watermark machine an operator inspected.
 if [ "$FB_DRY" != "1" ] && [ "$FB_MET_FINAL" != "1" ] && {{ [ "$FB_TRIGGERED" = "1" ] || fb_bytes_unm; }}; then
-  if fb_bytes_unm || [ "$FB_HALT" = "1" ] || [ "$FB_UNMEASURED" = "1" ]; then
-    fb_log "FAILED: byte budget NOT MEASURED (df -k gave no integer percentage), target ${{FB_TARGET_USED}}% not claimed met"
+  if fb_bytes_unm; then fb_unmeasure "byte budget NOT MEASURED (df -k gave no integer percentage)"; fi
+  if [ "$FB_UNMEASURED" = "1" ]; then
+    fb_log "FAILED: $FB_REASON, target ${{FB_TARGET_USED}}% not claimed met"
   else
     fb_log "FAILED: still ${{FB_USED_PCT}}% used after reclaim; budget target ${{FB_TARGET_USED}}% not met"
   fi
