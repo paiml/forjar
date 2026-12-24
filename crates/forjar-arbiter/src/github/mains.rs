@@ -1,21 +1,20 @@
 //! The state of each repository's main: green or red, since when, and the failing job. A newer
-//! run does not hide a red one. What is in doubt is not measured, never green.
+//! run does not hide a red one. What is in doubt is not measured, never green. The words say what
+//! the checks of the newest judged commit say, not that everything was tested.
 
-use super::{ask, judge, query, spoiled, Commit, Repo, DEADLINE_S};
+use super::{ask, duration, failing, judge, query, spoiled, Commit, Repo, DEADLINE_S};
 use crate::arbiter::unix_time;
-use crate::feed::secret_text;
 use crate::server::unix_now;
 use provable_contracts_macros::contract;
 use serde_json::Value;
 use std::path::Path;
 
-/// Of the newest 10 commits of the default branch, their time and their checks.
+/// Of the newest 10 commits in the history of the default branch, their name and first parent,
+/// their time and their checks.
 const FIELDS: &str = "{ defaultBranchRef { target { ... on Commit { history(first: 10) { \
-    nodes { committedDate statusCheckRollup { state contexts(first: 100) { \
-    pageInfo { hasNextPage } nodes { ... on CheckRun { name status conclusion } \
-    ... on StatusContext { context state } } } } } } } } }";
-/// The most characters of a job's name that are told.
-const JOB: usize = 60;
+    nodes { oid parents(first: 1) { nodes { oid } } committedDate statusCheckRollup { state \
+    contexts(first: 100) { pageInfo { hasNextPage } nodes { ... on CheckRun { name status \
+    conclusion } ... on StatusContext { context state } } } } } } } } }";
 
 /// What the board says of one main.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -40,40 +39,26 @@ fn since(commits: &[(Commit, Option<u64>)], red: bool) -> Option<(u64, bool)> {
     oldest.map(|at| (at, true))
 }
 
-fn duration(secs: u64) -> String {
-    let minutes = secs / 60;
-    match minutes {
-        0..=59 => format!("{minutes}m"),
-        60..=1439 => format!("{}h {}m", minutes / 60, minutes % 60),
-        _ => format!("{}d {}h", minutes / 1440, minutes % 1440 / 60),
+/// The commits of main itself, newest first: from the first of `nodes` along the first parents.
+/// The history also holds the commits of merged branches, which were never main. Where the next
+/// first parent is not among the nodes, or cannot be read, main ends.
+fn main_line(nodes: &[Value]) -> Vec<&Value> {
+    let mut line = Vec::new();
+    let mut next = nodes.first();
+    while let Some(node) = next.filter(|_| line.len() < nodes.len()) {
+        line.push(node);
+        let parent = node["parents"]["nodes"][0]["oid"].as_str();
+        next = parent.and_then(|oid| nodes.iter().find(|n| n["oid"] == oid));
     }
+    line
 }
 
-/// The first failed job and the count of the others. A name that the feed would refuse is
-/// withheld, so that the feed still parses.
-fn failing(jobs: &[String]) -> String {
-    let Some((first, rest)) = jobs.split_first() else {
-        return String::new();
-    };
-    let printed = |c: char| if c.is_control() { '\u{fffd}' } else { c };
-    let clean: String = first.chars().map(printed).take(JOB).collect();
-    // Replacing a character can complete an address, so both forms are looked at.
-    let name = if secret_text(first) || secret_text(&clean) {
-        "(name withheld)".to_string()
-    } else {
-        clean
-    };
-    match rest.len() {
-        0 => format!(": {name}"),
-        n => format!(": {name} +{n}"),
-    }
-}
-
-/// What is said of one repository, its commits newest first; `None` when none of them is red
-/// or green.
+/// What is said of one repository, its history newest first; `None` when no commit of main is
+/// red or green.
 fn main_of(nodes: &[Value], sent: u64) -> Option<Main> {
     let time = |node: &Value| node["committedDate"].as_str().and_then(unix_time);
-    let commits: Vec<(Commit, Option<u64>)> = nodes.iter().map(|n| (judge(n), time(n))).collect();
+    let judged = |node: &Value| (judge(node), time(node));
+    let commits: Vec<(Commit, Option<u64>)> = main_line(nodes).into_iter().map(judged).collect();
     let (mut running, mut unchecked) = (false, false);
     let first = commits.iter().position(|(commit, _)| {
         running |= matches!(commit, Commit::Running);
