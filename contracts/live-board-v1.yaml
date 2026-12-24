@@ -182,6 +182,16 @@ equations:
       - "A run cut off at its time limit is reported as cancelled, so a cancelled run never leaves a main green"
       - "A run still going hides nothing, and an old red stays red"
 
+  full_runs:
+    formula: |
+      last_run(repo, branch, ask), for a repository given as NAME=FILE[#JOB]: the newest 20 runs of FILE on
+      the branch, of which push, schedule and workflow_dispatch count; with JOB the job of that name in up
+      to 5 of them, to the first Passed or Failed, its own end taken. A failed call reads nothing
+    domain: "untrusted answers of GitHub"
+    invariants:
+      - "A run whose jobs cannot be read is not skipped, as it may be red"
+      - "A job that no run lists is said to be missing, and is never green"
+      - "Known limits: runs that another workflow started are not counted, a re-run of an older commit keeps its place, and only 20 runs are read"
 
 falsification_tests:
   - id: FALSIFY-LIVE-BOARD-001
@@ -466,9 +476,25 @@ falsification_tests:
     prediction: "a character that is not seen is replaced in a name"
     test: "crates/forjar-arbiter/tests/github_text.rs::characters_that_are_not_seen_are_replaced"
     if_fails: "a check's name turns or hides the words of a row"
+  - id: FALSIFY-LIVE-BOARD-071
+    prediction: "a repository may name a workflow file and a job, and nothing that could change an address"
+    test: "crates/forjar-arbiter/tests/github_runs.rs::a_repository_may_name_its_full_workflow_and_one_job"
+    if_fails: "a name on the command line reaches another address"
+  - id: FALSIFY-LIVE-BOARD-072
+    prediction: "only pushed, scheduled and dispatched runs of the branch GitHub names are counted"
+    test: "crates/forjar-arbiter/tests/github_runs.rs::only_pushed_scheduled_and_started_runs_of_the_default_branch_count"
+    if_fails: "a pull request's run words the main"
+  - id: FALSIFY-LIVE-BOARD-073
+    prediction: "with a job at most five runs are looked at, to the first judged one"
+    test: "crates/forjar-arbiter/tests/github_runs.rs::a_named_job_words_the_row_and_at_most_five_runs_are_looked_at"
+    if_fails: "the calls grow with the history, or an old result is taken for the newest"
+  - id: FALSIFY-LIVE-BOARD-074
+    prediction: "a job name that no run has is said to be missing"
+    test: "crates/forjar-arbiter/tests/github_runs.rs::a_job_name_that_no_run_has_is_said_to_be_missing"
+    if_fails: "a mistyped job name looks like a quiet repository, or green"
 
 qa_gate:
   id: F-LIVE-BOARD-001
   name: Live board feed v1, feed shape, age rule, reading, secret and routing refusals
-  checks: [feed_shape, age_rule, not_measured_never_zero, no_secrets, read_only, demo_body, page_row, no_popup, arbiter_runners, arbiter_prs, github_merges, page_text, github_checks, github_mains, full_verdict]
-  pass_criteria: "FALSIFY-LIVE-BOARD-001 to 070 pass; a renamed equation is a compile error."
+  checks: [feed_shape, age_rule, not_measured_never_zero, no_secrets, read_only, demo_body, page_row, no_popup, arbiter_runners, arbiter_prs, github_merges, page_text, github_checks, github_mains, full_verdict, full_runs]
+  pass_criteria: "FALSIFY-LIVE-BOARD-001 to 074 pass; a renamed equation is a compile error."
