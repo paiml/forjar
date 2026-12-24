@@ -155,7 +155,8 @@ equations:
       branch: main is the newest of them and then, one after the other, the first parent of the last,
       as long as it is among the 10 and can be read; no other commit is looked at. Of main, newest
       first: the first that github_checks judges Red or Green gives the word; "running" is added for a
-      newer Running commit or an unfinished check of that one, "newer unchecked" for a newer Unknown one.
+      newer Running commit or an unfinished check of that one, "newer unchecked" for a newer Unknown one above
+      a Red. Above a Green a newer Unknown one makes the word "unclear", which is neither red nor green.
       No Red and no Green: not measured. The time since is sent minus committedDate of the oldest commit
       of the unbroken same word, Running and Unknown skipped, with "over" when no other word was seen
       behind it. A red one names the first failed check, at most 60 characters, and counts the others.
@@ -166,7 +167,7 @@ equations:
       - "A commit of a merged branch neither hides a red main nor colours a green one"
       - "The word says what the checks of the newest judged commit say, not that everything was tested"
       - "Known limits: the time is the commit's, not the end of its run; a break inside a skipped commit is not seen"
-      - "Known limits: a commit with only cancelled or stale checks beside successes is not judged, and an older word shows with newer unchecked; a job ended by its time limit can be reported as cancelled, and a workflow that did not start gives no check at all"
+      - "Known limits: a commit with only cancelled or stale checks beside successes is not judged, so an older red stays and an older green reads unclear; a job ended by its time limit can be reported as cancelled, and a workflow that did not start gives no check at all"
 
 falsification_tests:
   - id: FALSIFY-LIVE-BOARD-001
@@ -411,9 +412,13 @@ falsification_tests:
     prediction: "only the first parents are main: a commit of a merged branch is not looked at"
     test: "crates/forjar-arbiter/tests/github_mains.rs::{a_commit_of_a_merged_branch_is_not_main,main_ends_where_the_first_parent_cannot_be_followed}"
     if_fails: "a green branch commit covers a red main"
+  - id: FALSIFY-LIVE-BOARD-064
+    prediction: "a green below a commit nobody judged is unclear, a red below one stays red"
+    test: "crates/forjar-arbiter/tests/github_mains.rs::a_green_below_a_commit_nobody_judged_is_unclear"
+    if_fails: "a main broken by a run that was cut off reads green"
 
 qa_gate:
   id: F-LIVE-BOARD-001
   name: Live board feed v1, feed shape, age rule, reading, secret and routing refusals
   checks: [feed_shape, age_rule, not_measured_never_zero, no_secrets, read_only, demo_body, page_row, no_popup, arbiter_runners, arbiter_prs, github_merges, page_text, github_checks, github_mains]
-  pass_criteria: "FALSIFY-LIVE-BOARD-001 to 057 and 060 to 062 pass; a renamed equation is a compile error."
+  pass_criteria: "FALSIFY-LIVE-BOARD-001 to 057, 060 to 062 and 064 pass; a renamed equation is a compile error."

@@ -1,6 +1,6 @@
 //! forjar-arbiter command line:
-//! `board (--demo | --arbiter-state DIR) [--port N] [--page DIR]`,
-//! `merges --repo OWNER/NAME` and `mains --repo OWNER/NAME`.
+//! `board (--demo | --arbiter-state DIR) [--port N] [--page DIR]` and
+//! `merges --repo OWNER/NAME`.
 //! `board --arbiter-state` takes `--repo OWNER/NAME`, up to 16 times.
 //! DIR of `--arbiter-state` is the folder that holds `runners.json` and `prs.json`.
 
@@ -25,10 +25,8 @@ use std::path::PathBuf;
 
 #[cfg(not(target_arch = "wasm32"))]
 fn run(args: &[String]) -> i32 {
-    if let Some((word @ ("merges" | "mains"), rest)) =
-        args.split_first().map(|(c, r)| (c.as_str(), r))
-    {
-        return one_repo(word, rest);
+    if let Some(("merges", rest)) = args.split_first().map(|(c, r)| (c.as_str(), r)) {
+        return merges(rest);
     }
     let (args, specs) = take_repos(args);
     // A final `--page DIR` is taken off; anywhere else it stays and is refused.
@@ -63,7 +61,7 @@ fn take_repos(args: &[String]) -> (Vec<String>, Vec<String>) {
 
 #[cfg(not(target_arch = "wasm32"))]
 fn usage(why: &str) -> i32 {
-    eprintln!("forjar-arbiter: {why}\nusage: forjar-arbiter board (--demo | --arbiter-state DIR) [--port N] [--page DIR] | (merges | mains) --repo OWNER/NAME\nDIR of --arbiter-state holds runners.json and prs.json");
+    eprintln!("forjar-arbiter: {why}\nusage: forjar-arbiter board (--demo | --arbiter-state DIR) [--port N] [--page DIR] | merges --repo OWNER/NAME\nDIR of --arbiter-state holds runners.json and prs.json");
     2
 }
 
@@ -94,18 +92,15 @@ fn serve(
     1
 }
 
-/// Prints one repository's merges of the last hour, or the state of its main, as `word`
-/// asks: 0 when measured, else 1.
+/// Prints the merges of the last hour of one repository: 0 when measured, else 1.
 #[cfg(not(target_arch = "wasm32"))]
-fn one_repo(word: &str, args: &[String]) -> i32 {
-    use forjar_arbiter::github::{report, report_main};
+fn merges(args: &[String]) -> i32 {
     let repo = match args {
         [flag, spec] if flag == "--repo" => forjar_arbiter::github::repo(spec),
-        _ => Err(format!("{word} needs exactly one --repo OWNER/NAME")),
+        _ => Err("merges needs exactly one --repo OWNER/NAME".to_string()),
     };
     match repo {
-        Ok(repo) if word == "mains" => report_main(&repo),
-        Ok(repo) => report(&repo),
+        Ok(repo) => forjar_arbiter::github::report(&repo),
         Err(msg) => usage(&msg),
     }
 }
