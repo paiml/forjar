@@ -73,7 +73,7 @@ fn counted(repo: &Repo, workflow: &Workflow, branch: &str, ask: Ask) -> Option<V
 }
 
 /// What one run says by its jobs. A skipped run has run none, and one that could not start has
-/// none to ask about.
+/// none to ask about. A cancelled one is asked: only an empty list shows that it ran nothing.
 fn seen(repo: &Repo, run: &Value, names: &[String], ask: Ask) -> Option<(Run, Named)> {
     let as_a_whole = |outcome| {
         let run = Run {
@@ -92,6 +92,10 @@ fn seen(repo: &Repo, run: &Value, names: &[String], ask: Ask) -> Option<(Run, Na
     let id = run["id"].as_u64()?;
     let path = format!("repos/{}/{}/actions/runs/{id}/jobs", repo.owner, repo.name);
     let answer = json(ask, &get(path, JOBS, &["per_page=100".to_string()]))?;
+    // Cancelled before any job began, as when a newer run takes its place: it ran nothing.
+    if run["conclusion"] == "cancelled" && answer["total"].as_u64() == Some(0) {
+        return as_a_whole(Outcome::Aside);
+    }
     let (run, mut named) = one_run(run, answer["jobs"].as_array()?, names);
     // A job past the ones read is not known to be missing.
     named.missing &= answer["total"].as_u64() <= Some(100);

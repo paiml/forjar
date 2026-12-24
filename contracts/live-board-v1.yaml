@@ -203,6 +203,7 @@ equations:
     domain: "untrusted answers of GitHub"
     invariants:
       - "A run whose jobs cannot be read is not skipped, as it may be red"
+      - "A cancelled run whose job list was read and holds no job ran nothing: it is Aside"
       - "Runs passed over as skipped use up no look, and with nothing judged nothing is green"
       - "A job that no run lists is said to be missing"
       - "Cost: 1 call for the runs, 2 under @clock, and 1 per run looked at, at most 20"
@@ -552,9 +553,13 @@ falsification_tests:
     prediction: "one red shard is red and one cancelled shard is not green"
     test: "crates/forjar-arbiter/tests/github_runs.rs::one_red_shard_is_red_and_one_cancelled_shard_is_not_green"
     if_fails: "a part of the shards stands for all"
+  - id: FALSIFY-LIVE-BOARD-096
+    prediction: "a cancelled run is passed over only when its job list was read and holds no job"
+    test: "crates/forjar-arbiter/tests/github_runs.rs::a_cancelled_run_that_ran_no_job_is_passed_over"
+    if_fails: "a run cut off at its time limit hides behind an older green one, or a replaced run keeps main unclear"
 
 qa_gate:
   id: F-LIVE-BOARD-001
   name: Live board feed v1, feed shape, age rule, reading, secret and routing refusals
   checks: [feed_shape, age_rule, not_measured_never_zero, no_secrets, read_only, demo_body, page_row, no_popup, arbiter_runners, arbiter_prs, github_merges, page_text, github_checks, github_mains, full_verdict, full_jobs, full_runs]
-  pass_criteria: "FALSIFY-LIVE-BOARD-001 to 070, 072 to 074 and 082 to 093 pass; a renamed equation is a compile error."
+  pass_criteria: "FALSIFY-LIVE-BOARD-001 to 070, 072 to 074 and 082 to 093 and 096 pass; a renamed equation is a compile error."
