@@ -184,7 +184,7 @@ equations:
 
   full_jobs:
     formula: |
-      NAME=FILE[@clock]#JOB[#JOB...], at least one job, each matched whole. one_run over the named jobs of
+      NAME=FILE[@clock]#JOB[#JOB...], at least one job, each matched whole, every job of a name counting. one_run over
       one run, in this order: any failed = Failed; else all succeeded = Passed; else, in an unfinished run
       with run_attempt over 1, Rerun; else any unfinished = Running; else all skipped or neutral = Aside;
       else Unjudged, also when a named job is missing
@@ -510,6 +510,10 @@ falsification_tests:
     prediction: "green only when every named job succeeded"
     test: "crates/forjar-arbiter/tests/github_jobs.rs::a_run_is_green_only_when_every_named_job_succeeded"
     if_fails: "a red or cancelled shard reads green"
+  - id: FALSIFY-LIVE-BOARD-098
+    prediction: "every listed job of a name counts, in any order, and no name at all is never green"
+    test: "crates/forjar-arbiter/tests/github_jobs.rs::{every_job_of_a_name_counts_whatever_the_order_of_the_list,a_run_of_no_named_job_is_never_green}"
+    if_fails: "a failed job hides behind another of its name"
   - id: FALSIFY-LIVE-BOARD-084
     prediction: "a failed job is red while others still run"
     test: "crates/forjar-arbiter/tests/github_jobs.rs::a_failed_job_is_red_at_once_and_an_unfinished_one_is_running"

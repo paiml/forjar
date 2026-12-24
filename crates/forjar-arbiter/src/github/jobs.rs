@@ -54,13 +54,13 @@ pub struct Named {
 /// What `run` says, by its `listed` jobs of the given `names`.
 #[contract("live-board-v1", equation = "full_jobs")]
 pub fn one_run(run: &Value, listed: &[Value], names: &[String]) -> (Run, Named) {
-    let found: Vec<&Value> = names
-        .iter()
-        .filter_map(|name| listed.iter().find(|job| job["name"] == name.as_str()))
-        .collect();
+    // Two jobs of a run may have one name: each of them counts.
+    let wanted = |job: &&Value| names.iter().any(|name| job["name"] == name.as_str());
+    let found: Vec<&Value> = listed.iter().filter(wanted).collect();
     let of: Vec<Outcome> = found.iter().map(|job| outcome(job)).collect();
     let done = outcome(run) != Outcome::Running;
-    let lacks = found.len() < names.len();
+    let is_listed = |name: &String| listed.iter().any(|job| job["name"] == name.as_str());
+    let lacks = !names.iter().all(is_listed);
     let going = of.contains(&Outcome::Running) || (lacks && !done);
     let again = !done && run["run_attempt"].as_u64().unwrap_or(1) > 1;
     let all = |want| !lacks && of.iter().all(|got| *got == want);
@@ -76,6 +76,12 @@ pub fn one_run(run: &Value, listed: &[Value], names: &[String]) -> (Run, Named) 
         Outcome::Aside
     } else {
         Outcome::Unjudged
+    };
+    // With no name there is nothing that could have succeeded.
+    let said = if names.is_empty() {
+        Outcome::Unjudged
+    } else {
+        said
     };
     let end = |job: &&Value| job["completed_at"].as_str().and_then(unix_time);
     let run = Run {

@@ -131,3 +131,35 @@ fn an_unfinished_run_being_run_again_is_not_judged() {
     assert_eq!(again(0, &both(OK, None)), Outcome::Running);
     assert_eq!(said("completed", 2, &both(OK, OK)).0, Outcome::Passed);
 }
+
+#[test]
+fn every_job_of_a_name_counts_whatever_the_order_of_the_list() {
+    let done = |listed: &[Value]| said("completed", 1, listed).0;
+    for (second, want) in [(NO, Outcome::Failed), (CUT, Outcome::Unjudged)] {
+        let pair = [job("a", OK), job("a", second), job("b", OK)];
+        assert_eq!(done(&pair), want, "{second:?}");
+        let turned = [job("a", second), job("a", OK), job("b", OK)];
+        assert_eq!(done(&turned), want, "{second:?} first");
+    }
+    for listed in [
+        [job("a", OK), job("a", None)],
+        [job("a", None), job("a", OK)],
+    ] {
+        let with_b = [listed[0].clone(), listed[1].clone(), job("b", OK)];
+        assert_eq!(said("in_progress", 1, &with_b).0, Outcome::Running);
+    }
+    let twice = [job("a", OK), job("a", OK), job("b", OK)];
+    assert_eq!(done(&twice), Outcome::Passed);
+}
+
+#[test]
+fn a_run_of_no_named_job_is_never_green() {
+    for status in ["completed", "in_progress"] {
+        let run = json!({"status": status, "conclusion": "success", "head_sha": "demo-sha"});
+        for listed in [vec![], vec![job("a", OK)], vec![job("a", SKIP)]] {
+            let (got, named) = one_run(&run, &listed, &[]);
+            assert_eq!(got.outcome, Outcome::Unjudged, "{status} {listed:?}");
+            assert!(!named.found && !named.missing);
+        }
+    }
+}
