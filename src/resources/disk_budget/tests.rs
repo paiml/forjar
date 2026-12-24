@@ -452,6 +452,8 @@ mod exec_bounded;
 #[cfg(unix)]
 mod exec_check;
 #[cfg(unix)]
+mod exec_signal;
+#[cfg(unix)]
 mod exec_unmeasured;
 #[cfg(unix)]
 mod exec_unmeasured_heartbeat;
