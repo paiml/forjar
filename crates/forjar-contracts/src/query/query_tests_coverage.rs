@@ -7,6 +7,13 @@
         ContractIndex::build_from_directory(&dir).unwrap()
     }
 
+    /// An index whose cross-project scan sees only a temporary parent folder.
+    fn xp_index() -> (tempfile::TempDir, ContractIndex) {
+        let (tmp, root) = super::cross_project::tests::fixture();
+        let index = ContractIndex::build_from_directory(&root.join("contracts")).unwrap();
+        (tmp, index)
+    }
+
     #[test]
     fn min_level_filter_restricts_results() {
         let index = test_index();
@@ -239,7 +246,7 @@
     #[test]
     #[cfg_attr(not(feature = "aprender-corpus"), ignore = "needs aprender's kernel corpus in contracts/ (softmax/rmsnorm); forjar ships an IaC corpus (#452)")]
     fn violations_enrichment() {
-        let index = test_index();
+        let (_tmp, index) = xp_index();
         let params = QueryParams {
             query: "clustering".to_string(),
             show_violations: true,
@@ -250,6 +257,7 @@
         // Violations require cross-project index which scans sibling projects
         // At least some contracts should show violations (unproven obligations)
         assert!(!output.results.is_empty());
+        assert!(output.results.iter().any(|r| !r.violations.is_empty()));
     }
 
     // THE GATE IS THE CORPUS, NOT THE NEIGHBOURS (#452).
@@ -271,7 +279,7 @@
     )]
     #[test]
     fn coverage_map_enrichment() {
-        let index = test_index();
+        let (_tmp, index) = xp_index();
         let params = QueryParams {
             query: "softmax".to_string(),
             show_coverage_map: true,
@@ -303,7 +311,7 @@
 
     #[test]
     fn project_filter_restricts_call_sites() {
-        let index = test_index();
+        let (_tmp, index) = xp_index();
         let params = QueryParams {
             query: "softmax".to_string(),
             show_call_sites: true,
@@ -313,6 +321,7 @@
         };
         let output = execute(&index, &params);
         // All call sites should be from aprender
+        assert!(output.results.iter().any(|r| !r.call_sites.is_empty()));
         for r in &output.results {
             for cs in &r.call_sites {
                 assert_eq!(cs.project, "aprender", "project filter should restrict to aprender");
@@ -322,15 +331,20 @@
 
     #[test]
     fn project_filter_restricts_violations() {
-        let index = test_index();
-        let params = QueryParams {
+        let (_tmp, index) = xp_index();
+        let params = |project: Option<&str>| QueryParams {
             query: "softmax".to_string(),
             show_violations: true,
-            project_filter: Some("nonexistent".to_string()),
+            project_filter: project.map(str::to_string),
             limit: 3,
             ..Default::default()
         };
-        let output = execute(&index, &params);
+        let all = execute(&index, &params(None));
+        assert!(
+            all.results.iter().any(|r| !r.violations.is_empty()),
+            "without the filter there is a violation"
+        );
+        let output = execute(&index, &params(Some("nonexistent")));
         // With a nonexistent project filter, no violations should appear
         for r in &output.results {
             assert!(r.violations.is_empty(), "nonexistent project should have no violations");
@@ -340,7 +354,7 @@
     #[test]
     #[cfg_attr(not(feature = "aprender-corpus"), ignore = "needs aprender's kernel corpus in contracts/ (softmax/rmsnorm); forjar ships an IaC corpus (#452)")]
     fn all_projects_triggers_xp_scan() {
-        let index = test_index();
+        let (_tmp, index) = xp_index();
         let params = QueryParams {
             query: "softmax".to_string(),
             all_projects: true,
@@ -350,7 +364,7 @@
         // all_projects should trigger the cross-project scan without
         // requiring show_call_sites/show_violations/show_coverage_map
         let output = execute(&index, &params);
-        assert!(!output.results.is_empty());
+        assert!(output.results.iter().any(|r| !r.call_sites.is_empty()));
     }
 
     #[test]

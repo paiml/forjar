@@ -461,6 +461,6 @@ fn scan_commit_refs(project: &ProjectEntry, refs: &mut HashMap<String, Vec<Commi
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     include!("cross_project_tests.rs");
 }
