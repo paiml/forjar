@@ -2,7 +2,7 @@
 //! never green. Every name is invented.
 
 use forjar_arbiter::feed::{parse, Fact, Feed, Reading, SCHEMA};
-use forjar_arbiter::github::{mains, mains_args, repos, Main};
+use forjar_arbiter::github::{mains, mains_args, repos, HeldMains, Main, Repo};
 use serde_json::{json, Value};
 
 /// When the query is sent: 2023-11-14T22:13:20Z.
@@ -208,4 +208,54 @@ fn one_query_asks_every_repository_for_checks_and_nothing_private() {
     for word in ["title", "author", "message", "body", "Url", "oid"] {
         assert!(!query.contains(word), "{word}");
     }
+}
+
+fn two() -> Vec<Repo> {
+    repos(&["demo-org/demo-a".into(), "demo-org/demo-b".into()]).expect("names")
+}
+
+/// The name, value and time of each fact.
+fn told(held: &HeldMains, now: u64) -> Vec<(String, Value, u64)> {
+    let facts = held.facts(&two(), now).into_iter();
+    facts
+        .map(|(name, f)| {
+            assert_eq!((f.source.as_str(), f.max_age_s), ("github", 120));
+            let value = match f.value {
+                Reading::Measured(v) => v,
+                Reading::NotMeasured => Value::Null,
+            };
+            (name, value, f.measured_at)
+        })
+        .collect()
+}
+
+fn main_is(red: bool, said: &str) -> Option<Main> {
+    let said = said.to_string();
+    Some(Main { red, said })
+}
+
+#[test]
+fn a_main_not_read_keeps_its_words_and_time_and_the_sum_waits() {
+    let [a, b, sum] = ["main.demo-a.state", "main.demo-b.state", "main.red"].map(String::from);
+    let mut held = HeldMains::new(2);
+    held.renew(&[main_is(true, "red, 1m: demo-job"), None], SENT);
+    let want = vec![
+        (a.clone(), json!("red, 1m: demo-job"), SENT),
+        (b.clone(), Value::Null, SENT + 5),
+        // One red is known, the other main not: a sum would be too low.
+        (sum.clone(), Value::Null, SENT + 5),
+    ];
+    assert_eq!(told(&held, SENT + 5), want);
+    let both = [
+        main_is(true, "red, 2m: demo-job"),
+        main_is(false, "green, 3m"),
+    ];
+    held.renew(&both, SENT + 30);
+    held.renew(&[None, main_is(true, "red, 0m: demo-job")], SENT + 60);
+    let want = vec![
+        (a, json!("red, 2m: demo-job"), SENT + 30),
+        (b, json!("red, 0m: demo-job"), SENT + 60),
+        (sum, json!(1), SENT + 30),
+    ];
+    assert_eq!(told(&held, SENT + 61), want);
 }
