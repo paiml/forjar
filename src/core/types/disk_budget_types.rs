@@ -100,6 +100,14 @@ pub struct DiskBudgetSpec {
     )]
     pub inode_high_watermark_pct: Option<u8>,
 
+    /// Used-% of inodes the reclaim pass must reach. Unset: the pass does not act on inodes.
+    #[serde(
+        rename = "budget_inode_target_used_pct",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub inode_target_used_pct: Option<u8>,
+
     /// systemd `OnCalendar` cadence for the reaper (default "hourly").
     #[serde(rename = "budget_schedule", default)]
     pub schedule: Option<String>,
@@ -228,6 +236,8 @@ pub struct DiskBudget {
     pub critical_free_gb: u64,
     /// Used-% of inodes at or above which the tier is `pressure`. `None`: inodes are not read.
     pub inode_high_watermark_pct: Option<u8>,
+    /// Used-% of inodes a pass must reach. `None`: the pass does not act on inodes.
+    pub inode_target_used_pct: Option<u8>,
     /// systemd `OnCalendar` cadence for the reaper.
     pub schedule: String,
     /// Ordered reclaim rules.
@@ -273,6 +283,7 @@ impl DiskBudget {
             target_free_pct,
             critical_free_gb,
             inode_high_watermark_pct: None,
+            inode_target_used_pct: None,
             schedule: schedule.to_string(),
             reclaim,
         })
