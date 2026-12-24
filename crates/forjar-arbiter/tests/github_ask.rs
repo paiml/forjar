@@ -83,10 +83,19 @@ fn a_program_that_ignores_term_gives_no_answer_within_the_bound() {
 fn a_child_that_keeps_the_pipe_open_ends_the_reading_at_the_bound() {
     // The program ends well at once; its child holds standard output for 9 s more.
     let dir = folder("held");
+    let held = dir.join("held");
+    let script = format!("echo demo; sleep 9 & echo $! > '{}'", held.display());
     let start = Instant::now();
-    assert_eq!(run(&dir, "echo demo; sleep 9 &", 1), None);
+    assert_eq!(run(&dir, &script, 1), None);
     let took = start.elapsed();
     assert!(took < Duration::from_secs(8), "{took:?}");
+    end_left(&held);
+}
+
+/// Ends the one process whose number `file` holds, so that a test leaves none behind.
+fn end_left(file: &Path) {
+    let pid = fs::read_to_string(file).expect("the process number");
+    let _ = Command::new("kill").arg(pid.trim()).status();
 }
 
 /// Runs the built command with `dir` first on PATH.
@@ -202,7 +211,7 @@ fn a_hanging_gh_does_not_hold_up_a_request_for_the_feed() {
     let dir = folder("hanging");
     fake_gh(&dir, "");
     let asked = dir.join("asked");
-    let script = format!("#!/bin/sh\n: > '{}'\nexec sleep 8\n", asked.display());
+    let script = format!("#!/bin/sh\necho $$ > '{}'\nexec sleep 8\n", asked.display());
     fs::write(dir.join("gh"), script).expect("write");
     let (_board, authority) = board(&dir);
     let start = Instant::now();
@@ -215,6 +224,8 @@ fn a_hanging_gh_does_not_hold_up_a_request_for_the_feed() {
     assert_eq!(merged(&authority), Reading::NotMeasured);
     let took = start.elapsed();
     assert!(took < Duration::from_secs(2), "{took:?}");
+    // Killing the board does not end its gh.
+    end_left(&asked);
 }
 
 #[test]
