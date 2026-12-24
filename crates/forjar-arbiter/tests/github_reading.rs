@@ -135,3 +135,16 @@ fn what_is_wrong_with_the_job_names_is_said_in_the_row() {
     let got = row("demo-org/demo-a=full.yml#all tests#doctests");
     assert_eq!(got, said("not measured: job missing in 1 runs"));
 }
+
+#[test]
+fn runs_that_were_read_and_judged_nothing_are_not_an_unread_repository() {
+    let hub = Hub::default();
+    let skipped = json!({"runs": [run(1, "push", "completed", json!("skipped"))]});
+    let got = full_runs(&named(&[ONE]), SENT, &|args| {
+        let runs = args.iter().any(|a| a.contains("/workflows/"));
+        hub.ask(args)
+            .map(|answer| if runs { skipped.to_string() } else { answer })
+    });
+    assert_eq!(got, [FullRead::Nothing]);
+    assert_eq!(hub.calls_with("compare"), 0, "no run is judged");
+}
