@@ -1,0 +1,211 @@
+//! The state of each main: green or red, since when and the failing job. What is in doubt is
+//! never green. Every name is invented.
+
+use forjar_arbiter::feed::{parse, Fact, Feed, Reading, SCHEMA};
+use forjar_arbiter::github::{mains, mains_args, repos, Main};
+use serde_json::{json, Value};
+
+/// When the query is sent: 2023-11-14T22:13:20Z.
+const SENT: u64 = 1_700_000_000;
+
+fn run(name: &str, status: &str, conclusion: Value) -> Value {
+    json!({"name": name, "status": status, "conclusion": conclusion})
+}
+
+fn done(conclusion: &str) -> Value {
+    run("demo-job", "COMPLETED", json!(conclusion))
+}
+
+fn open() -> Value {
+    run("demo-slow", "IN_PROGRESS", Value::Null)
+}
+
+/// A commit made `ago` minutes before the query, with these checks.
+fn commit(ago: u64, checks: Vec<Value>) -> Value {
+    let at = SENT - ago * 60;
+    // All times here are within the day of SENT.
+    let day = at % 86_400;
+    let at = format!(
+        "2023-11-14T{:02}:{:02}:{:02}Z",
+        day / 3600,
+        day % 3600 / 60,
+        day % 60
+    );
+    let contexts = json!({"pageInfo": {"hasNextPage": false}, "nodes": checks});
+    json!({"committedDate": at, "statusCheckRollup": {"contexts": contexts}})
+}
+
+fn green(ago: u64) -> Value {
+    commit(ago, vec![done("SUCCESS")])
+}
+
+fn red(ago: u64) -> Value {
+    commit(ago, vec![done("SUCCESS"), done("FAILURE")])
+}
+
+fn running(ago: u64) -> Value {
+    commit(ago, vec![done("SUCCESS"), open()])
+}
+
+fn repository(commits: Vec<Value>) -> Value {
+    json!({"defaultBranchRef": {"target": {"history": {"nodes": commits}}}})
+}
+
+/// What is said of one repository with these commits, newest first.
+fn said(commits: Vec<Value>) -> Option<String> {
+    let answer = json!({"data": {"r0": repository(commits)}});
+    let main = mains(&answer.to_string(), 1, SENT).remove(0);
+    main.map(|m| {
+        assert_eq!(m.red, m.said.starts_with("red"), "{}", m.said);
+        m.said
+    })
+}
+
+#[test]
+fn a_red_main_does_not_hide_behind_a_newer_run() {
+    let got = said(vec![running(1), red(5), green(65)]);
+    assert_eq!(got.as_deref(), Some("red, running, 5m: demo-job"));
+    let got = said(vec![running(1), green(125)]);
+    assert_eq!(got.as_deref(), Some("green, running, over 2h 5m"));
+}
+
+#[test]
+fn a_failed_check_is_red_while_others_still_run() {
+    let commits = vec![commit(3, vec![open(), done("FAILURE")]), green(9)];
+    assert_eq!(said(commits).as_deref(), Some("red, running, 3m: demo-job"));
+}
+
+#[test]
+fn no_finished_commit_is_not_measured_never_green() {
+    let queued = run("demo-job", "QUEUED", Value::Null);
+    let pending = json!({"context": "demo-status", "state": "PENDING"});
+    let bare = json!({"committedDate": "2023-11-14T22:00:00Z", "statusCheckRollup": null});
+    let commits = vec![
+        running(1),
+        commit(2, vec![queued]),
+        commit(3, vec![pending]),
+        bare,
+    ];
+    assert_eq!(said(commits), None);
+    assert_eq!(said(vec![]), None);
+}
+
+#[test]
+fn a_check_that_judged_nothing_is_never_green() {
+    let in_doubt = [
+        vec![done("SUCCESS"), done("CANCELLED")],
+        vec![done("SUCCESS"), done("STALE")],
+        vec![done("SUCCESS"), done("A_NEW_WORD")],
+        vec![done("SKIPPED"), done("NEUTRAL")],
+        vec![],
+    ];
+    for checks in in_doubt {
+        assert_eq!(said(vec![commit(1, checks.clone())]), None, "{checks:?}");
+        let got = said(vec![commit(1, checks.clone()), green(7)]);
+        let want = "green, newer unchecked, over 7m";
+        assert_eq!(got.as_deref(), Some(want), "{checks:?}");
+    }
+    let beside = vec![done("SKIPPED"), done("NEUTRAL"), done("SUCCESS")];
+    assert_eq!(
+        said(vec![commit(4, beside)]).as_deref(),
+        Some("green, over 4m")
+    );
+}
+
+#[test]
+fn since_is_the_oldest_commit_of_the_same_colour() {
+    let commits = vec![
+        red(10),
+        running(20),
+        red(30),
+        commit(40, vec![]),
+        red(50),
+        green(60),
+    ];
+    assert_eq!(said(commits).as_deref(), Some("red, 50m: demo-job"));
+    // 25 hours before the query is on the day before.
+    let mut old = red(0);
+    old["committedDate"] = json!("2023-11-13T21:13:20Z");
+    let all_red = vec![red(10), old];
+    assert_eq!(said(all_red).as_deref(), Some("red, over 1d 1h: demo-job"));
+    let mut unreadable = green(9);
+    unreadable["committedDate"] = json!("soon");
+    assert_eq!(said(vec![unreadable]), None);
+}
+
+#[test]
+fn the_job_is_the_first_failed_one_and_the_rest_are_counted() {
+    let fails = |name: &str| run(name, "COMPLETED", json!("FAILURE"));
+    let commits = vec![commit(
+        1,
+        vec![fails("demo-a"), done("SUCCESS"), fails("demo-b")],
+    )];
+    assert_eq!(said(commits).as_deref(), Some("red, over 1m: demo-a +1"));
+    let long = "d".repeat(200);
+    let got = said(vec![commit(1, vec![fails(&long)])]).expect("red");
+    assert_eq!(got, format!("red, over 1m: {}", "d".repeat(60)));
+}
+
+/// The feed that holds what is said of a failed job of this name.
+fn feed_of(job: &str) -> (String, Result<Feed, forjar_arbiter::feed::FeedError>) {
+    let fails = run(job, "COMPLETED", json!("FAILURE"));
+    let got = said(vec![commit(1, vec![fails])]).expect("red");
+    let fact = Fact {
+        value: Reading::Measured(json!(got)),
+        measured_at: SENT,
+        source: "github".into(),
+        max_age_s: 120,
+    };
+    let feed = Feed {
+        schema: SCHEMA.into(),
+        generated_at: SENT,
+        facts: [("main.demo-a.state".to_string(), fact)].into(),
+    };
+    (got, parse(&serde_json::to_string(&feed).expect("to text")))
+}
+
+#[test]
+fn a_job_name_the_feed_would_refuse_is_withheld() {
+    // The second is no address until its control character is replaced.
+    for job in ["deploy for demo@example.com", "demo@example\u{1}.com"] {
+        let (got, feed) = feed_of(job);
+        assert_eq!(got, "red, over 1m: (name withheld)");
+        assert!(feed.is_ok(), "{feed:?}");
+    }
+    assert_eq!(feed_of("demo\tjob").0, "red, over 1m: demo\u{fffd}job");
+}
+
+#[test]
+fn a_repository_that_cannot_be_read_does_not_take_the_others() {
+    let answer = json!({"data": {"r0": repository(vec![green(1)]), "r1": null},
+        "errors": [{"type": "NOT_FOUND", "path": ["r1"]}]});
+    let got = mains(&answer.to_string(), 2, SENT);
+    let want = Main {
+        red: false,
+        said: "green, over 1m".into(),
+    };
+    assert_eq!(got, [Some(want), None]);
+    for text in ["", "{ half", r#"{"data": null}"#, r#"{"errors": [{}]}"#] {
+        assert_eq!(mains(text, 2, SENT), [None, None], "{text}");
+    }
+}
+
+#[test]
+fn one_query_asks_every_repository_for_checks_and_nothing_private() {
+    let two = repos(&["demo-org/demo-a".into(), "demo-org/demo-b".into()]).expect("names");
+    let args = mains_args(&two);
+    assert_eq!(args[..2], ["api", "graphql"]);
+    let query = args.last().expect("a query");
+    assert!(!query.contains("demo"), "{query}");
+    for part in [
+        "r0: repository",
+        "r1: repository",
+        "history(first: 10)",
+        "contexts(first: 100)",
+    ] {
+        assert!(query.contains(part), "{part}: {query}");
+    }
+    for word in ["title", "author", "message", "body", "Url", "oid"] {
+        assert!(!query.contains(word), "{word}");
+    }
+}

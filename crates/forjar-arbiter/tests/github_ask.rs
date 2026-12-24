@@ -254,3 +254,23 @@ fn a_timeout_that_does_not_end_is_killed_at_the_bound() {
     let left = Path::new("/proc").join(pid.trim()).exists();
     assert!(!left, "timeout was left behind");
 }
+
+#[test]
+fn the_command_prints_what_is_said_of_a_main() {
+    let dir = folder("main-command");
+    let checks = r#"{"pageInfo":{"hasNextPage":false},"nodes":[{"name":"demo-job","status":"COMPLETED","conclusion":"SUCCESS"}]}"#;
+    let commit = format!(
+        r#"{{"committedDate":"$(date -u +%FT%TZ)","statusCheckRollup":{{"contexts":{checks}}}}}"#
+    );
+    let history = format!(r#"{{"history":{{"nodes":[{commit}]}}}}"#);
+    let answer = format!(r#"{{"data":{{"r0":{{"defaultBranchRef":{{"target":{history}}}}}}}}}"#);
+    fake_gh(&dir, &answer);
+    let ask = ["mains", "--repo", "demo-org/demo-a"];
+    let (code, out, _) = command(&dir, &ask);
+    let want = "demo-org/demo-a green, over 0m\n";
+    assert_eq!((code, out.as_str()), (Some(0), want));
+    fake_gh(&dir, r#"{"data":{"r0":null}}"#);
+    let (code, out, _) = command(&dir, &ask);
+    let want = "demo-org/demo-a not measured\n";
+    assert_eq!((code, out.as_str()), (Some(1), want));
+}
