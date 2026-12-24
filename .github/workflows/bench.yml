@@ -15,7 +15,8 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: bench-${{ github.event.pull_request.number || github.sha }}
+  # One place per run: a hand start on a tagged commit must not cut the tag run.
+  group: bench-${{ github.run_id }}
   cancel-in-progress: true
 
 env:

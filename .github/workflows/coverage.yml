@@ -65,7 +65,8 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: coverage-${{ github.event.pull_request.number || github.sha }}
+  # One place per run: a hand start on a tagged commit must not cut the tag run.
+  group: coverage-${{ github.run_id }}
   cancel-in-progress: true
 
 jobs:
