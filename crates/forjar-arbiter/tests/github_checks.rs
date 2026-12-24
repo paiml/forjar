@@ -23,7 +23,7 @@ fn commit(sum: Value, checks: Vec<Value>) -> Value {
 }
 
 fn said(checks: Vec<Value>) -> Commit {
-    judge(&commit(Value::Null, checks))
+    judge(&commit(json!("SUCCESS"), checks))
 }
 
 fn red(jobs: &[&str], running: bool) -> Commit {
@@ -92,11 +92,42 @@ fn the_sum_of_github_and_an_unread_page_are_doubts() {
     assert_eq!(with("ERROR"), Commit::Unknown);
     // A required check that has not reported leaves GitHub's own sum open.
     assert_eq!(with("EXPECTED"), Commit::Running);
-    let mut more = commit(Value::Null, vec![done("SUCCESS")]);
+    assert_eq!(with("PENDING"), Commit::Running);
+    let mut more = commit(json!("SUCCESS"), vec![done("SUCCESS")]);
     more["statusCheckRollup"]["contexts"]["pageInfo"]["hasNextPage"] = json!(true);
     assert_eq!(judge(&more), Commit::Unknown);
     more["statusCheckRollup"]["contexts"]["nodes"] = json!([done("FAILURE")]);
     assert_eq!(judge(&more), red(&["demo-job"], false));
+}
+
+#[test]
+fn only_a_sum_that_says_success_is_green() {
+    for sum in [Value::Null, json!("A_NEW_WORD"), json!(1)] {
+        let got = judge(&commit(sum.clone(), vec![done("SUCCESS")]));
+        assert_eq!(got, Commit::Unknown, "{sum}");
+    }
+}
+
+/// More checks than are read, all that were read green, and GitHub's sum `sum`.
+fn cut_short(sum: &str, checks: Vec<Value>) -> Value {
+    let mut commit = commit(json!(sum), checks);
+    commit["statusCheckRollup"]["contexts"]["pageInfo"]["hasNextPage"] = json!(true);
+    commit
+}
+
+#[test]
+fn a_failure_past_the_checks_read_is_red() {
+    let unread = "(failed check not read)";
+    for sum in ["FAILURE", "ERROR"] {
+        let got = judge(&cut_short(sum, vec![done("SUCCESS")]));
+        assert_eq!(got, red(&[unread], false), "{sum}");
+        let got = judge(&cut_short(sum, vec![done("SUCCESS"), open()]));
+        assert_eq!(got, red(&[unread], true), "{sum}");
+    }
+    // A page whose end is not said is not whole.
+    let mut silent = cut_short("FAILURE", vec![done("SUCCESS")]);
+    silent["statusCheckRollup"]["contexts"]["pageInfo"] = Value::Null;
+    assert_eq!(judge(&silent), red(&[unread], false));
 }
 
 #[test]
