@@ -34,7 +34,7 @@ pub enum Commit {
 
 impl Commit {
     /// Red or green; `None` for a commit that says neither.
-    pub(super) fn red(&self) -> Option<bool> {
+    pub fn red(&self) -> Option<bool> {
         match self {
             Self::Red { .. } => Some(true),
             Self::Green => Some(false),
