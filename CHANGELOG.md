@@ -20,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The lockfile pin check now reads the versions the package itself depends on. A pinned version that only another crate pulls in no longer hides that the direct dependency has moved to a different one.
 - `forjar check` passed every `disk_budget`: one that is not installed, one over its high watermark, and one whose disk could not be read. All three fail now. With `state: absent` it fails while the reclaim script, its service or its timer is still there. The next `forjar apply` updates every present `disk_budget` once and runs one reclaim pass; an absent one only runs its removal again. (#2393)
 - The disk-budget reaper stops when it gets SIGTERM or SIGINT. Before, its cleanup removed the list of open files and the pass went on, so a directory that a running process was using could count as unused and be deleted. The pass now ends with exit code 143 or 130, and logs the reason. A signal that arrives before the heartbeat is written leaves no heartbeat. A stop of the whole process group also ends a running delete, which is then logged as failed.
+- The release job that builds the macOS binaries installs Rust with `--no-modify-path`, so it no longer edits the login profile of the account on a machine that is kept between runs.
 
 ## [1.35.1] - 2026-12-17
 

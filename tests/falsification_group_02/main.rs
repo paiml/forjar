@@ -1,5 +1,5 @@
-//! Consolidated integration test harness (group 02: 48 standalone falsification modules).
-//! Reduces Cargo integration test binary link count by 47 with exact test parity.
+//! Consolidated integration test harness (group 02: 49 standalone falsification modules).
+//! Reduces Cargo integration test binary link count by 48 with exact test parity.
 
 mod falsification_390_a_failed_task_shows_its_stdout;
 mod falsification_390ab_parallel_wave_parity;
@@ -45,6 +45,7 @@ mod falsification_recipe_resources_are_validated;
 mod falsification_refresh_writes_a_stale_file;
 mod falsification_release_audit_worklist;
 mod falsification_release_has_no_homebrew;
+mod falsification_rustup_installs_leave_the_profile;
 mod falsification_store_profile_sandbox_far_b;
 mod falsification_store_root;
 mod falsification_task_verifies_completion;
