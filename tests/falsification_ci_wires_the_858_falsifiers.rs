@@ -211,7 +211,7 @@ fn run_targets(run: &str) -> Vec<String> {
     let mut out = Vec::new();
     for (_, t) in &cmds {
         let w: Vec<&str> = t.iter().map(String::as_str).collect();
-        if is_cargo_test(&w) {
+        if is_cargo_test(&w) && !w.contains(&"--no-run") {
             let args = w.windows(2).filter(|p| p[0] == "--test");
             out.extend(args.map(|p| p[1].to_string()));
         }
@@ -305,6 +305,60 @@ fn every_required_target_exists_on_disk() {
         let p = format!("{}/tests/{t}.rs", env!("CARGO_MANIFEST_DIR"));
         assert!(std::path::Path::new(&p).exists(), "{p} is missing");
     }
+}
+
+/// Test programs that `ci.yml` does not run, each with the reason. It lists programs, not modules:
+/// `falsification_image_exec` (in `falsification_group_10`, feature `container-test`) and
+/// `gpu_container_transport` (in `misc_consolidated_01`, feature `gpu-container-test`) are empty there too.
+const NOT_RUN: [(&str, &str); 1] = [(
+    "container_transport",
+    "compiles to zero tests without the feature `container-test`, which needs docker",
+)];
+
+/// The test programs cargo finds by itself: `tests/NAME.rs` and `tests/NAME/main.rs`.
+fn test_programs() -> BTreeSet<String> {
+    let dir = format!("{}/tests", env!("CARGO_MANIFEST_DIR"));
+    let entries = std::fs::read_dir(&dir).unwrap_or_else(|e| panic!("read {dir}: {e}"));
+    let name = |p: std::path::PathBuf| {
+        let is_program = p.extension().is_some_and(|x| x == "rs") || p.join("main.rs").is_file();
+        is_program.then(|| p.file_stem().unwrap().to_string_lossy().into_owned())
+    };
+    entries.filter_map(|e| name(e.unwrap().path())).collect()
+}
+
+/// Programs that no job runs and `NOT_RUN` does not explain, and stale rows of `NOT_RUN`.
+fn unaccounted(text: &str) -> Vec<String> {
+    let (all, have) = (test_programs(), wired(text));
+    let excused = |t: &str| NOT_RUN.iter().any(|(name, _)| *name == t);
+    let lost = all.iter().filter(|t| !have.contains(*t) && !excused(t));
+    let rows = NOT_RUN.iter().map(|(name, _)| name.to_string());
+    let stale = rows.filter(|t| !all.contains(t) || have.contains(t));
+    lost.cloned().chain(stale).collect()
+}
+
+#[test]
+fn every_test_program_runs_in_ci_or_says_why_not() {
+    assert!(
+        test_programs().len() > 80,
+        "the walk found too few programs"
+    );
+    assert_eq!(
+        unaccounted(&ci_yml()),
+        Vec::<String>::new(),
+        "no job runs these"
+    );
+}
+
+#[test]
+fn a_test_program_that_no_job_runs_is_named() {
+    for t in ["falsification_group_02", "observe_cli"] {
+        assert_eq!(unaccounted(&drop_target(&ci_yml(), t)), [t]);
+    }
+    let excused = one_step("cargo test --test container_transport");
+    assert!(unaccounted(&excused).contains(&"container_transport".to_string()));
+    // A program that is only compiled does not run.
+    let compiled = one_step("cargo test --no-run --test observe_cli");
+    assert!(unaccounted(&compiled).contains(&"observe_cli".to_string()));
 }
 
 fn one_step(run_block: &str) -> String {
