@@ -64,6 +64,10 @@ fn a_check_that_judged_nothing_is_never_green() {
         vec![done("SUCCESS"), done("CANCELLED")],
         vec![done("SUCCESS"), done("STALE")],
         vec![done("SUCCESS"), done("A_NEW_WORD")],
+        vec![
+            done("SUCCESS"),
+            json!({"context": "demo-status", "state": "A_NEW_WORD"}),
+        ],
         vec![done("SKIPPED"), done("NEUTRAL")],
         vec![],
     ];
@@ -93,4 +97,12 @@ fn the_sum_of_github_and_an_unread_page_are_doubts() {
     assert_eq!(judge(&more), Commit::Unknown);
     more["statusCheckRollup"]["contexts"]["nodes"] = json!([done("FAILURE")]);
     assert_eq!(judge(&more), red(&["demo-job"], false));
+}
+
+#[test]
+fn only_red_and_green_give_a_colour() {
+    assert_eq!(red(&["demo-job"], true).red(), Some(true));
+    assert_eq!(Commit::Green.red(), Some(false));
+    assert_eq!(Commit::Running.red(), None);
+    assert_eq!(Commit::Unknown.red(), None);
 }
