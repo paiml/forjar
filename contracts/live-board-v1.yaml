@@ -434,7 +434,7 @@ falsification_tests:
     if_fails: "a green branch commit covers a red main"
   - id: FALSIFY-LIVE-BOARD-063
     prediction: "every fact the board can hold has a line on the page"
-    test: "crates/forjar-arbiter-web/tests/page.rs::the_page_has_a_line_for_every_fact_the_board_can_hold"
+    test: "crates/forjar-arbiter-web/tests/page.rs::{the_page_has_a_line_for_every_fact_the_board_can_hold,a_full_board_has_no_fact_left_over}"
     if_fails: "a red main is among the facts that are only counted"
 
 qa_gate:

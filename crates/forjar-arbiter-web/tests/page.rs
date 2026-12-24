@@ -4,7 +4,7 @@ use aprender_present_lib::browser::{Frame, Mounted};
 use aprender_present_lib::{Color, DrawCommand, Rect};
 use forjar_arbiter::arbiter::{facts, prs_facts};
 use forjar_arbiter::feed::{demo_feed, Fact, Feed, Reading, FEED_STALE_S, SCHEMA};
-use forjar_arbiter::github::MAX_REPOS;
+use forjar_arbiter::github::{repos, Held, HeldMains, MAX_REPOS};
 use forjar_arbiter_web::live::{Board, View};
 use forjar_arbiter_web::model::{rows, Row};
 use forjar_arbiter_web::page::{
@@ -362,4 +362,21 @@ fn a_percent_and_an_at_sign_are_wider_than_the_widest_letter() {
 fn the_page_has_a_line_for_every_fact_the_board_can_hold() {
     let arbiter = facts("", 0).len() + prs_facts("", 0).len();
     assert_eq!(ROWS_THAT_FIT, arbiter + 2 * (MAX_REPOS + 1));
+}
+
+/// The same, counted from what the board builds with as many repositories as it takes.
+#[test]
+fn a_full_board_has_no_fact_left_over() {
+    let names: Vec<String> = (0..MAX_REPOS)
+        .map(|i| format!("demo-org/demo-{i}"))
+        .collect();
+    let most = repos(&names).expect("names");
+    let held = [
+        facts("", 0),
+        prs_facts("", 0),
+        Held::new(MAX_REPOS).facts(&most, 0),
+        HeldMains::new(MAX_REPOS).facts(&most, 0),
+    ];
+    let count: usize = held.iter().map(std::collections::BTreeMap::len).sum();
+    assert_eq!(count, ROWS_THAT_FIT);
 }
