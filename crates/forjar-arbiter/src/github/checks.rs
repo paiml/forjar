@@ -3,6 +3,9 @@
 use provable_contracts_macros::contract;
 use serde_json::Value;
 
+/// The job named for a failure that GitHub counted and that is past the checks read.
+const UNREAD: &str = "(failed check not read)";
+
 /// What one check says.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Check {
@@ -92,12 +95,20 @@ pub fn judge(node: &Value) -> Commit {
     if !jobs.is_empty() {
         return Commit::Red { jobs, running };
     }
+    let whole = rollup["contexts"]["pageInfo"]["hasNextPage"] == false;
+    // GitHub counted a failure and the list is cut short, so the failed check is past it: red,
+    // whatever still runs. With the whole list read and no failed check in it, such a sum comes
+    // from a cancelled or stale run, which judged nothing.
+    if !whole && ["FAILURE", "ERROR"].contains(&sum) {
+        let jobs = vec![UNREAD.to_string()];
+        return Commit::Red { jobs, running };
+    }
     if running {
         return Commit::Running;
     }
-    let whole = rollup["contexts"]["pageInfo"]["hasNextPage"] == false;
     let passed = checks.contains(&Check::Passed) && !checks.contains(&Check::Unknown);
-    if whole && passed && !["FAILURE", "ERROR"].contains(&sum) {
+    // Only a sum that says so is green: a missing or unknown word is not.
+    if whole && passed && sum == "SUCCESS" {
         Commit::Green
     } else {
         Commit::Unknown
