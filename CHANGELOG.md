@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `forjar find TERM...` scans one filesystem live and prints each entry that matches every term as soon as it is found: `kind:KIND`, `name:TEXT` or a bare word of the file name. `--root DIR` picks the folder and `--json` prints one object per line.
 - `forjar observe` reads this machine once and prints one JSON line per value: load, tasks, memory, swap, uptime, boot id and CPUs.
 - `forjar permission-deny` refuses a Claude Code permission request for the Bash tool, for sessions where nobody is there to answer. It can refuse or say nothing, never approve; `--log` records each refusal with the first word of the command, never its arguments.
+- `disk_budget` takes `budget_inode_high_watermark_pct`. At or above that share of used inodes, or when the filesystem gives no inode figure, `forjar check` fails, and so does a `forjar apply` that applies the budget, since it verifies with that check; `forjar drift` skips a resource whose apply failed. The status file of the reclaim pass reports the tier `pressure`, or `unmeasured` without a figure, and `forjar drift` reports the same for a resource whose apply passed. Too few free bytes stay `critical`, and bytes at or above the high watermark stay `pressure`. Without the field nothing changes.
 
 ### Fixed
 

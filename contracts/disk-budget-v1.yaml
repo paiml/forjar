@@ -166,10 +166,11 @@ equations:
     formula: |
       healthy(fs) ⟺ used%(fs) < high_watermark
     domain: "fs ∈ declared budgets"
-    codomain: "{present, over-budget} × {ok, pressure, critical}"
+    codomain: "{present, over-budget} × {ok, pressure, critical, unmeasured}"
     invariants:
       - "Between target and trigger lies the hysteresis band, where a healthy machine spends most of its life"
       - "Judging health against the TARGET reports a permanently over-budget fleet, and a permanently-red signal is one everyone learns to ignore"
+      - "With an inode limit, after `critical` and byte `pressure`, the tier is `unmeasured` when the filesystem gives no inode figure and `pressure` when inodes_used% ≥ that limit"
       - "check_script and state_query_script MUST use the same boundary as the reaper's own tier logic, or drift and the status file contradict each other"
 
 proof_obligations:

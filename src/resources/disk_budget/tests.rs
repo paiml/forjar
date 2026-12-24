@@ -301,6 +301,7 @@ fn every_emitted_script_passes_the_purifier() {
     use crate::core::purifier::validate_script;
 
     let mut r = res();
+    r.budget.inode_high_watermark_pct = Some(90);
     r.budget.reclaim = vec![
         ReclaimRule {
             name: "scratchpads".into(),
@@ -461,6 +462,8 @@ mod exec_unmeasured;
 mod exec_unmeasured_heartbeat;
 #[cfg(unix)]
 mod execution;
+#[cfg(unix)]
+mod inode_limit;
 mod reaper_cost;
 #[cfg(unix)]
 mod state_unmeasured;
