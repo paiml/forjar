@@ -47,7 +47,7 @@ pub(super) fn workflow(text: &str) -> Result<Workflow, String> {
 pub struct Named {
     /// Whether it has any of them.
     pub found: bool,
-    /// Whether it is finished and lacks one.
+    /// Whether it is finished, has jobs and lacks a named one.
     pub missing: bool,
 }
 
@@ -85,7 +85,7 @@ pub fn one_run(run: &Value, listed: &[Value], names: &[String]) -> (Run, Named) 
     };
     let named = Named {
         found: !found.is_empty(),
-        missing: lacks && done,
+        missing: lacks && done && !listed.is_empty(),
     };
     (run, named)
 }
