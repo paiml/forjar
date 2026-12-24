@@ -155,3 +155,30 @@ fn rule_5_the_gate_and_the_dogfood_half_that_a_hosted_runner_can_run() {
     let p: PathBuf = Path::new(env!("CARGO_MANIFEST_DIR")).join("scripts/dogfood/tagged.sh");
     assert!(p.is_file(), "the gate the workflow runs exists");
 }
+
+#[test]
+fn rule_6_a_red_gate_hides_no_later_gate() {
+    let after_build = "${{ !cancelled() && steps.build.outcome == 'success' }}";
+    let build = step_running("cargo build");
+    assert_eq!(build["id"].as_str(), Some("build"));
+    assert_eq!(build["if"].as_str(), Some("${{ !cancelled() }}"));
+    let clone = step_running("git clone");
+    assert_eq!(clone["if"].as_str(), Some("${{ !cancelled() }}"));
+    for script in ["scripts/dogfood/surface.sh", "scripts/dogfood/docs.sh"] {
+        let gate = step_running(script);
+        assert_eq!(gate["if"].as_str(), Some(after_build), "{script}");
+    }
+}
+
+#[test]
+fn rule_7_tee_hides_no_gate_exit_code() {
+    let mut piped = 0;
+    for step in steps() {
+        let Some(run) = step["run"].as_str().filter(|r| r.contains("| tee ")) else {
+            continue;
+        };
+        assert!(run.starts_with("set -o pipefail\n"), "{run}");
+        piped += 1;
+    }
+    assert_eq!(piped, 3, "gates T, C and D each keep a log");
+}
