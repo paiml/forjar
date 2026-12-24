@@ -193,6 +193,7 @@ equations:
       - "The end of a run is never taken for its jobs: a green run with skipped jobs is no full run"
       - "Green only when every named job succeeded in the same run"
       - "A run without run_attempt is taken for the first attempt"
+      - "A run with no job at all is not judged, and lacks no name"
 
   full_runs:
     formula: |
