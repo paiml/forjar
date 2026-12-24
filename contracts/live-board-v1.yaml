@@ -147,6 +147,21 @@ equations:
       - "No commit is Green while a check is unfinished, unread or judged nothing"
       - "Known limit: a check that never reported is seen only through the rollup's state"
 
+  github_mains:
+    formula: |
+      mains(answer, n, sent) = per repository, from the newest 10 commits of the default branch, newest
+      first: the first that github_checks judges Red or Green gives the word; "running" is added for a
+      newer Running commit or an unfinished check of that one, "newer unchecked" for a newer Unknown one.
+      No Red and no Green: not measured. The time since is sent minus committedDate of the oldest commit
+      of the unbroken same word, Running and Unknown skipped, with "over" when no other word was seen
+      behind it. A red one names the first failed check, at most 60 characters, and counts the others.
+      An error spoils the repository its path starts with; one that names none spoils all
+    domain: "an untrusted answer and the clock"
+    invariants:
+      - "A red main is not hidden by a newer run, and a commit nobody judged is never green"
+      - "A check's name cannot make the feed refuse itself: controls are replaced, a secret shape is withheld"
+      - "Known limits: the time is the commit's, not the end of its run; a break inside a skipped commit is not seen"
+
 falsification_tests:
   - id: FALSIFY-LIVE-BOARD-001
     prediction: "a value exactly at its max age is fresh; one second more is stale"
@@ -354,9 +369,33 @@ falsification_tests:
     prediction: "an open or failed rollup state, or a list not read whole, is not green"
     test: "crates/forjar-arbiter/tests/github_checks.rs::the_sum_of_github_and_an_unread_page_are_doubts"
     if_fails: "a failed or missing check beyond the list is taken for green"
+  - id: FALSIFY-LIVE-BOARD-052
+    prediction: "a red main with a newer run says red and running"
+    test: "crates/forjar-arbiter/tests/github_mains.rs::a_red_main_does_not_hide_behind_a_newer_run"
+    if_fails: "a red main hides behind pending"
+  - id: FALSIFY-LIVE-BOARD-053
+    prediction: "with no red and no green commit nothing is measured, and an unchecked newer commit is said"
+    test: "crates/forjar-arbiter/tests/github_mains.rs::{no_finished_commit_is_not_measured_never_green,a_check_that_judged_nothing_is_never_green}"
+    if_fails: "an unjudged main shows as green"
+  - id: FALSIFY-LIVE-BOARD-054
+    prediction: "the time since is that of the oldest commit of the same word, with over when it is a lower bound"
+    test: "crates/forjar-arbiter/tests/github_mains.rs::since_is_the_oldest_commit_of_the_same_colour"
+    if_fails: "the time red is shown too short as if it were known"
+  - id: FALSIFY-LIVE-BOARD-055
+    prediction: "a job name is cut, cleaned or withheld, and the feed still parses"
+    test: "crates/forjar-arbiter/tests/github_mains.rs::{the_job_is_the_first_failed_one_and_the_rest_are_counted,a_job_name_the_feed_would_refuse_is_withheld}"
+    if_fails: "one job name empties the whole board"
+  - id: FALSIFY-LIVE-BOARD-056
+    prediction: "a repository that cannot be read does not take the others with it"
+    test: "crates/forjar-arbiter/tests/github_mains.rs::a_repository_that_cannot_be_read_does_not_take_the_others"
+    if_fails: "one private repository hides every main, or is shown green"
+  - id: FALSIFY-LIVE-BOARD-057
+    prediction: "one query asks every repository, names as variables, no private text"
+    test: "crates/forjar-arbiter/tests/github_mains.rs::one_query_asks_every_repository_for_checks_and_nothing_private"
+    if_fails: "a title or message is read, or a name is pasted into the query"
 
 qa_gate:
   id: F-LIVE-BOARD-001
   name: Live board feed v1, feed shape, age rule, reading, secret and routing refusals
-  checks: [feed_shape, age_rule, not_measured_never_zero, no_secrets, read_only, demo_body, page_row, no_popup, arbiter_runners, arbiter_prs, github_merges, page_text, github_checks]
-  pass_criteria: "FALSIFY-LIVE-BOARD-001 to 051 pass; a renamed equation is a compile error."
+  checks: [feed_shape, age_rule, not_measured_never_zero, no_secrets, read_only, demo_body, page_row, no_popup, arbiter_runners, arbiter_prs, github_merges, page_text, github_checks, github_mains]
+  pass_criteria: "FALSIFY-LIVE-BOARD-001 to 057 pass; a renamed equation is a compile error."
