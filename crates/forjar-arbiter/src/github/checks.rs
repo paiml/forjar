@@ -1,10 +1,15 @@
 //! What the checks of one commit say. What is in doubt is never green.
 
+use crate::arbiter::unix_time;
 use provable_contracts_macros::contract;
 use serde_json::Value;
 
 /// The job named for a failure that GitHub counted and that is past the checks read.
 const UNREAD: &str = "(failed check not read)";
+/// The job named for a push run that failed and has no check, as when its file is broken.
+const NO_CHECK: &str = "(failed run without a check)";
+/// How long a cut list of suites must go on past its first one to still count.
+const SPAN_S: u64 = 600;
 
 /// What one check says.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -78,7 +83,78 @@ fn job(node: &Value) -> &str {
     name.unwrap_or("(unnamed)")
 }
 
-/// What the checks of one commit of an answer say. A failure is red at once.
+/// One suite of the commit: only the runs that a push started say something of it.
+fn pushed(suite: &Value) -> Check {
+    let run = &suite["workflowRun"];
+    match run["event"].as_str() {
+        Some("push") => check(suite),
+        Some(_) => Check::Aside,
+        // A suite of another app has no run, and stays queued for ever.
+        None if suite.get("workflowRun").is_some_and(Value::is_null) => Check::Aside,
+        None => Check::Unknown,
+    }
+}
+
+/// Whether a cut list still holds the runs of the push that made the commit: its suites are in
+/// the order of time and go on for [`SPAN_S`] past the first.
+fn spans(nodes: &[Value]) -> bool {
+    let made = |suite: &Value| suite["createdAt"].as_str().and_then(unix_time);
+    let Some(times) = nodes.iter().map(made).collect::<Option<Vec<u64>>>() else {
+        return false;
+    };
+    let long = |(first, last): (&u64, &u64)| *last >= first + SPAN_S;
+    times.is_sorted() && times.first().zip(times.last()).is_some_and(long)
+}
+
+/// The push runs of a commit, and whether the list of its suites counts as whole. A run that
+/// waits, was replaced or could not start has no check, so only its suite shows it.
+fn push_runs(node: &Value) -> (Vec<Check>, bool) {
+    let suites = &node["checkSuites"];
+    let Some(nodes) = suites["nodes"].as_array() else {
+        return (Vec::new(), false);
+    };
+    // Scheduled runs add suites to a quiet main, long after those of its push.
+    let more = &suites["pageInfo"]["hasNextPage"];
+    let whole = *more == false || (*more == true && spans(nodes));
+    (nodes.iter().map(pushed).collect(), whole)
+}
+
+/// The names a red commit is told by, none for one that is not red: the failed checks; else a
+/// failure that GitHub counted past the checks read (`cut`); else a run that failed.
+fn failures(nodes: &[Value], checks: &[Check], cut: bool, runs: &[Check]) -> Vec<String> {
+    let failed = nodes.iter().zip(checks).filter(|c| *c.1 == Check::Failed);
+    let jobs: Vec<String> = failed.map(|c| job(c.0).to_string()).collect();
+    if !jobs.is_empty() {
+        jobs
+    } else if cut {
+        vec![UNREAD.to_string()]
+    } else if runs.contains(&Check::Failed) {
+        vec![NO_CHECK.to_string()]
+    } else {
+        jobs
+    }
+}
+
+/// Whether a check, a push run or GitHub's own sum is still open. The sum stays open while a
+/// required check has not reported.
+fn going(checks: &[Check], runs: &[Check], sum: &str) -> bool {
+    checks.contains(&Check::Unfinished)
+        || runs.contains(&Check::Unfinished)
+        || ["PENDING", "EXPECTED"].contains(&sum)
+}
+
+/// Green or unknown, of a commit that is neither red nor running. `whole`: both lists are.
+fn settled(checks: &[Check], runs: &[Check], whole: bool, sum: &str) -> Commit {
+    let passed = checks.contains(&Check::Passed) && !checks.contains(&Check::Unknown);
+    // Only a sum that says so is green: a missing or unknown word is not.
+    if whole && passed && !runs.contains(&Check::Unknown) && sum == "SUCCESS" {
+        Commit::Green
+    } else {
+        Commit::Unknown
+    }
+}
+
+/// What the checks of one commit of an answer say, and its push runs. A failure is red at once.
 #[contract("live-board-v1", equation = "github_checks")]
 pub fn judge(node: &Value) -> Commit {
     let rollup = &node["statusCheckRollup"];
@@ -86,29 +162,19 @@ pub fn judge(node: &Value) -> Commit {
         return Commit::Unknown;
     };
     let checks: Vec<Check> = nodes.iter().map(check).collect();
-    let failed = nodes.iter().zip(&checks).filter(|c| *c.1 == Check::Failed);
-    let jobs: Vec<String> = failed.map(|c| job(c.0).to_string()).collect();
-    // GitHub's own sum stays open while a required check has not reported.
+    let (runs, listed) = push_runs(node);
     let sum = rollup["state"].as_str().unwrap_or("");
-    let running = checks.contains(&Check::Unfinished) || ["PENDING", "EXPECTED"].contains(&sum);
-    if !jobs.is_empty() {
-        return Commit::Red { jobs, running };
-    }
+    let running = going(&checks, &runs, sum);
     let whole = rollup["contexts"]["pageInfo"]["hasNextPage"] == false;
     // A counted failure in a cut list is past the cut: red. In a whole list without one it is
     // from a cancelled or stale run, which judged nothing.
-    if !whole && ["FAILURE", "ERROR"].contains(&sum) {
-        let jobs = vec![UNREAD.to_string()];
+    let cut = !whole && ["FAILURE", "ERROR"].contains(&sum);
+    let jobs = failures(nodes, &checks, cut, &runs);
+    if !jobs.is_empty() {
         return Commit::Red { jobs, running };
     }
     if running {
         return Commit::Running;
     }
-    let passed = checks.contains(&Check::Passed) && !checks.contains(&Check::Unknown);
-    // Only a sum that says so is green: a missing or unknown word is not.
-    if whole && passed && sum == "SUCCESS" {
-        Commit::Green
-    } else {
-        Commit::Unknown
-    }
+    settled(&checks, &runs, whole && listed, sum)
 }
