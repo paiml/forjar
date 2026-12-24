@@ -135,6 +135,18 @@ equations:
       - "A repository whose fact name the feed would refuse as secret-shaped is not taken: exit 2, and its name is not printed whole"
       - "At the deadline TERM goes to the whole group, so a program that obeys TERM ends with its children; for one that ignores TERM only the answer is bounded (with GNU timeout its children end too)"
 
+  github_checks:
+    formula: |
+      judge(commit) from statusCheckRollup, the first that holds: Red if a check run concluded FAILURE,
+      TIMED_OUT, STARTUP_FAILURE or ACTION_REQUIRED, or a status is FAILURE or ERROR (running when also a
+      check is unfinished); Running if a check run is not COMPLETED, a status is PENDING or EXPECTED, or
+      the rollup's state is; Green if the list of checks is whole, one is SUCCESS, every other is SUCCESS,
+      SKIPPED or NEUTRAL, and the rollup's state is not FAILURE or ERROR; else Unknown
+    domain: "one commit of an untrusted answer"
+    invariants:
+      - "No commit is Green while a check is unfinished, unread or judged nothing"
+      - "Known limit: a check that never reported is seen only through the rollup's state"
+
 falsification_tests:
   - id: FALSIFY-LIVE-BOARD-001
     prediction: "a value exactly at its max age is fresh; one second more is stale"
@@ -322,9 +334,29 @@ falsification_tests:
     prediction: "in a real browser the canvas's text and the tab's title hold the names, values, state words and age forms of the feed, with the server up, gone and back, and for rows from a state folder; run by hand, the tests are ignored otherwise"
     test: "crates/forjar-arbiter-web/tests/browser.rs::{the_canvas_and_the_tab_say_what_the_feed_holds,real_rows_are_said_as_the_feed_holds_them}"
     if_fails: "the served page does not say what the feed holds"
+  - id: FALSIFY-LIVE-BOARD-047
+    prediction: "a failed check is red, also while other checks run"
+    test: "crates/forjar-arbiter/tests/github_checks.rs::{every_way_of_failing_is_red,a_failed_check_is_red_while_others_still_run}"
+    if_fails: "a failed main shows as running or green"
+  - id: FALSIFY-LIVE-BOARD-048
+    prediction: "a commit with an unfinished check and no failed one is running"
+    test: "crates/forjar-arbiter/tests/github_checks.rs::an_unfinished_check_is_running_never_green"
+    if_fails: "a main still being checked shows as green"
+  - id: FALSIFY-LIVE-BOARD-049
+    prediction: "a cancelled, stale or unknown conclusion, or no success at all, is unknown"
+    test: "crates/forjar-arbiter/tests/github_checks.rs::a_check_that_judged_nothing_is_never_green"
+    if_fails: "a commit nobody judged shows as green"
+  - id: FALSIFY-LIVE-BOARD-050
+    prediction: "skipped and neutral checks beside a success do not spoil it"
+    test: "crates/forjar-arbiter/tests/github_checks.rs::skipped_and_neutral_checks_count_neither_way"
+    if_fails: "a main with conditional jobs is never green"
+  - id: FALSIFY-LIVE-BOARD-051
+    prediction: "an open or failed rollup state, or a list not read whole, is not green"
+    test: "crates/forjar-arbiter/tests/github_checks.rs::the_sum_of_github_and_an_unread_page_are_doubts"
+    if_fails: "a failed or missing check beyond the list is taken for green"
 
 qa_gate:
   id: F-LIVE-BOARD-001
   name: Live board feed v1, feed shape, age rule, reading, secret and routing refusals
-  checks: [feed_shape, age_rule, not_measured_never_zero, no_secrets, read_only, demo_body, page_row, no_popup, arbiter_runners, arbiter_prs, github_merges, page_text]
-  pass_criteria: "FALSIFY-LIVE-BOARD-001 to 046 pass; a renamed equation is a compile error."
+  checks: [feed_shape, age_rule, not_measured_never_zero, no_secrets, read_only, demo_body, page_row, no_popup, arbiter_runners, arbiter_prs, github_merges, page_text, github_checks]
+  pass_criteria: "FALSIFY-LIVE-BOARD-001 to 051 pass; a renamed equation is a compile error."

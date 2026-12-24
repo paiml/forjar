@@ -9,8 +9,10 @@ use serde_json::Value;
 use std::path::Path;
 
 mod ask;
+mod checks;
 mod watch;
 pub use ask::{ask, MAX_ANSWER};
+pub use checks::{judge, Commit};
 pub use watch::{Held, Watch};
 
 const MAX_REPOS: usize = 16;
