@@ -162,6 +162,7 @@ equations:
       - "Green says only what the checks and runs of that commit say, not that all was tested; a check that never reported is seen only through the rollup's state"
       - "A check's name cannot make the feed refuse itself: controls are replaced, a secret shape is withheld, 60 characters at most"
       - "A replaced run is not red by the job that sums up its stopped jobs; a failure that ended before the first stop, or in the same second, stays red, as does one whose time or suite cannot be read"
+      - "Known limits: with more than 100 checks and the rollup FAILURE, a replaced run whose failures that are read are all no verdict still reads red, as \"(failed check not read)\""
       - "Known limits: a job that failed of the stop itself but ended in its first second reads red; a cancelled run of another event than push keeps its failures; the named jobs of a full run (full_jobs) are not judged by this rule"
       - "Known limits: the runs of a tag or of another branch pushed at a commit of main are push runs too; a commit with no rollup is Unknown even when a run of it failed"
       - "Known limits: up to 264 suites were seen on a commit, as scheduled runs add to a quiet main; 100 are read. A push run that starts on the same commit after the first 100 suites, as of a tag, a later push or after an outage, is not seen"
