@@ -131,9 +131,10 @@ fn cancelled(node: &Value) -> Vec<u64> {
         .collect()
 }
 
-/// `checks` without the failures of a cancelled push run that ended after its first cancelled
-/// check: a job that sums up stopped jobs fails then, and judged nothing. Where a suite or a
-/// time is missing, the failure stays.
+/// `checks` without the failures of a cancelled push run that ended after its last cancelled
+/// check: a job that sums up stopped jobs fails then, and judged nothing. One check can be cut off
+/// early while the run goes on, so a failure between two is real. Where a suite or a time is
+/// missing, the failure stays.
 fn unreplaced(node: &Value, nodes: &[Value], checks: Vec<Check>) -> Vec<Check> {
     let runs = cancelled(node);
     let suite = |c: &Value| c["checkSuite"]["databaseId"].as_u64();
@@ -141,7 +142,9 @@ fn unreplaced(node: &Value, nodes: &[Value], checks: Vec<Check>) -> Vec<Check> {
     let stopped = |id: u64| {
         let of_run = nodes.iter().filter(|c| suite(c) == Some(id));
         let cancelled = of_run.filter(|c| c["conclusion"] == "CANCELLED");
-        cancelled.filter_map(ended).min()
+        // One without a time may be the last one, and then there is none.
+        let ends = cancelled.map(ended).collect::<Option<Vec<u64>>>()?;
+        ends.into_iter().max()
     };
     let late = |c: &Value| {
         let stop = suite(c).filter(|id| runs.contains(id)).and_then(stopped);
@@ -190,7 +193,7 @@ fn settled(checks: &[Check], runs: &[Check], whole: bool, sum: &str) -> Commit {
 }
 
 /// What the checks of one commit of an answer say, and its push runs. A failure is red at once,
-/// unless it came after its cancelled push run had begun to stop.
+/// unless it came after every cancelled check of its cancelled push run.
 #[contract("live-board-v1", equation = "github_checks")]
 pub fn judge(node: &Value) -> Commit {
     let rollup = &node["statusCheckRollup"];

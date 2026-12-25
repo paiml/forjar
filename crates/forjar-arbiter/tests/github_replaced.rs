@@ -94,12 +94,22 @@ fn a_failure_in_the_second_of_the_stop_stays_red() {
 }
 
 #[test]
-fn the_first_stopped_check_counts_not_a_later_one() {
+fn the_last_stopped_check_counts_not_an_earlier_one() {
+    // One check was stopped late: what ended before it, or with it, is not excused.
+    let got = said(|c| c[0]["completedAt"] = json!(LATER));
+    assert_eq!(got, red(&BOTH));
+}
+
+#[test]
+fn a_failure_between_two_stopped_checks_stays_red() {
+    // One check is cut off early and the run goes on: a later failure is real.
     let got = said(|c| {
-        c[0]["completedAt"] = json!(LATER);
-        c[5]["completedAt"] = json!(AFTER);
+        c.truncate(1);
+        c[0]["completedAt"] = json!(BEFORE);
+        c.push(check("demo-build", "FAILURE", AFTER, RUN));
+        c.push(check("demo-test", "CANCELLED", LATER, RUN));
     });
-    assert_eq!(got, Commit::Unknown);
+    assert_eq!(got, red(&["demo-build"]));
 }
 
 #[test]
@@ -111,6 +121,9 @@ fn a_missing_time_leaves_the_failure_red() {
             .iter_mut()
             .for_each(|s| s["completedAt"] = Value::Null)
     });
+    assert_eq!(got, red(&BOTH));
+    // One stopped check without a time may be the last one.
+    let got = said(|c| c[0]["completedAt"] = Value::Null);
     assert_eq!(got, red(&BOTH));
 }
 

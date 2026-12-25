@@ -154,16 +154,17 @@ equations:
       or NEUTRAL, so is every completed run, and the rollup's state is SUCCESS; else Unknown.
       A check run that failed by one of those four words is no verdict, and is read as cancelled, if
       its suite (checkSuite.databaseId) is that of a push run that concluded CANCELLED and its
-      completedAt is later than the earliest completedAt of a CANCELLED check run of that suite
+      completedAt is later than that of every CANCELLED check run of that suite, of which there is at
+      least one and each has a completedAt
     domain: "one commit of an untrusted answer"
     invariants:
       - "No commit is Green while a check or a push run is unfinished, unread or judged nothing, or unless the rollup says SUCCESS; a failure it counts past the checks read is Red"
       - "A push run that waits, was replaced or could not start has no check and is still never Green; a run alone never makes Green"
       - "Green says only what the checks and runs of that commit say, not that all was tested; a check that never reported is seen only through the rollup's state"
       - "A check's name cannot make the feed refuse itself: controls are replaced, a secret shape is withheld, 60 characters at most"
-      - "A replaced run is not red by the job that sums up its stopped jobs; a failure that ended before the first stop, or in the same second, stays red, as does one whose time or suite cannot be read"
+      - "A replaced run is not red by the job that sums up its stopped jobs; a failure that ended before the last cancelled check, or in the same second, stays red, as does one where a time or the suite cannot be read"
       - "Known limits: with more than 100 checks and the rollup FAILURE, a replaced run whose failures that are read are all no verdict still reads red, as \"(failed check not read)\""
-      - "Known limits: a job that failed of the stop itself but ended in its first second reads red; a cancelled run of another event than push keeps its failures; the named jobs of a full run (full_jobs) are not judged by this rule"
+      - "Known limits: a true failure that ended after the last cancelled check of a cancelled run is not seen; a job that sums up and ends while the stop still goes on reads red; a cancelled run of another event than push keeps its failures; the named jobs of a full run (full_jobs) are not judged by this rule"
       - "Known limits: the runs of a tag or of another branch pushed at a commit of main are push runs too; a commit with no rollup is Unknown even when a run of it failed"
       - "Known limits: up to 264 suites were seen on a commit, as scheduled runs add to a quiet main; 100 are read. A push run that starts on the same commit after the first 100 suites, as of a tag, a later push or after an outage, is not seen"
 
@@ -691,7 +692,7 @@ falsification_tests:
     test: "crates/forjar-arbiter/tests/github_checks.rs::{a_cut_list_of_suites_counts_when_it_spans_ten_minutes,a_cut_list_of_suites_that_may_have_lost_a_run_is_never_green}"
     if_fails: "a quiet green main reads unclear for good, or a run that was not read is taken for one that passed"
   - id: FALSIFY-LIVE-BOARD-112
-    prediction: "a failure that ended after the first stopped check of its cancelled push run is no verdict"
+    prediction: "a failure that ended after the last stopped check of its cancelled push run is no verdict"
     test: "crates/forjar-arbiter/tests/github_replaced.rs::a_failure_after_the_stop_of_a_replaced_run_is_no_verdict"
     if_fails: "a main reads red because a newer push replaced a run"
   - id: FALSIFY-LIVE-BOARD-113
@@ -699,9 +700,9 @@ falsification_tests:
     test: "crates/forjar-arbiter/tests/github_replaced.rs::{a_failure_before_the_stop_stays_red_and_is_the_only_one_named,a_failure_in_the_second_of_the_stop_stays_red}"
     if_fails: "a real failure is hidden by a later push"
   - id: FALSIFY-LIVE-BOARD-114
-    prediction: "the earliest stopped check of the run marks the stop"
-    test: "crates/forjar-arbiter/tests/github_replaced.rs::the_first_stopped_check_counts_not_a_later_one"
-    if_fails: "a slow job's end moves the stop and a replaced run reads red"
+    prediction: "the last stopped check of the run marks the stop: a failure between two is real"
+    test: "crates/forjar-arbiter/tests/github_replaced.rs::{the_last_stopped_check_counts_not_an_earlier_one,a_failure_between_two_stopped_checks_stays_red}"
+    if_fails: "one check cut off early hides every failure after it"
   - id: FALSIFY-LIVE-BOARD-115
     prediction: "without its time or its suite a failure stays red"
     test: "crates/forjar-arbiter/tests/github_replaced.rs::{a_missing_time_leaves_the_failure_red,a_failure_without_its_suite_stays_red}"
