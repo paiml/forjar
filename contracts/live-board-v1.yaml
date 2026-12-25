@@ -196,6 +196,19 @@ equations:
       - "A run cut off at its time limit is reported as cancelled, so a cancelled run never leaves a main green"
       - "A run still going hides nothing, and an old red stays red"
 
+  full_jobs:
+    formula: |
+      NAME=FILE[@clock]#JOB[#JOB...], at least one job, each matched whole, every job of a name counting. one_run over
+      one run, in this order: any failed = Failed; else all succeeded = Passed; else, in an unfinished run
+      with run_attempt over 1, Rerun; else any unfinished = Running; else all skipped or neutral = Aside;
+      else Unjudged, also when a named job is missing
+    domain: "an untrusted list of jobs"
+    invariants:
+      - "The end of a run is never taken for its jobs: a green run with skipped jobs is no full run"
+      - "Green only when every named job succeeded in the same run"
+      - "A run without run_attempt is taken for the first attempt"
+      - "A run with no job at all is not judged, and lacks no name"
+
 falsification_tests:
   - id: FALSIFY-LIVE-BOARD-001
     prediction: "a value exactly at its max age is fresh; one second more is stale"
@@ -261,7 +274,6 @@ falsification_tests:
     prediction: "a time shift that leaves the u64 range is refused"
     test: crates/forjar-arbiter/tests/serve.rs::shift_is_identity_at_fixed_now_and_checked
     if_fails: "an overflowing clock wraps a timestamp into the past"
-
   - id: FALSIFY-LIVE-BOARD-017
     prediction: "an unmeasured value reads as words, never 0 or empty, and its row is grey"
     test: crates/forjar-arbiter-web/tests/model.rs::not_measured_shows_words_never_zero_or_nothing
@@ -479,6 +491,42 @@ falsification_tests:
     prediction: "a character that is not seen is replaced in a name"
     test: "crates/forjar-arbiter/tests/github_text.rs::characters_that_are_not_seen_are_replaced"
     if_fails: "a check's name turns or hides the words of a row"
+  - id: FALSIFY-LIVE-BOARD-082
+    prediction: "a workflow without a job is refused at the start"
+    test: "crates/forjar-arbiter/tests/github_jobs.rs::a_repository_names_its_workflow_and_at_least_one_job"
+    if_fails: "the end of a run alone is taken for a full run"
+  - id: FALSIFY-LIVE-BOARD-083
+    prediction: "green only when every named job succeeded"
+    test: "crates/forjar-arbiter/tests/github_jobs.rs::a_run_is_green_only_when_every_named_job_succeeded"
+    if_fails: "a red or cancelled shard reads green"
+  - id: FALSIFY-LIVE-BOARD-084
+    prediction: "a failed job is red while others still run"
+    test: "crates/forjar-arbiter/tests/github_jobs.rs::a_failed_job_is_red_at_once_and_an_unfinished_one_is_running"
+    if_fails: "a red full run waits for its slowest job"
+  - id: FALSIFY-LIVE-BOARD-085
+    prediction: "a missing job is not judged and is told"
+    test: "crates/forjar-arbiter/tests/github_jobs.rs::a_missing_job_is_not_judged_and_is_told"
+    if_fails: "a renamed job leaves main green"
+  - id: FALSIFY-LIVE-BOARD-086
+    prediction: "an unfinished run that is run again is not judged"
+    test: "crates/forjar-arbiter/tests/github_jobs.rs::an_unfinished_run_being_run_again_is_not_judged"
+    if_fails: "a run again hides what it said before"
+  - id: FALSIFY-LIVE-BOARD-087
+    prediction: "a run being run again is unclear over a green one"
+    test: "crates/forjar-arbiter/tests/github_verdict.rs::a_run_being_run_again_is_unclear_over_a_green_one_and_red_over_a_red_one"
+    if_fails: "an older green comes back"
+  - id: FALSIFY-LIVE-BOARD-088
+    prediction: "a result of the head of main is not old"
+    test: "crates/forjar-arbiter/tests/github_verdict.rs::a_result_of_the_head_of_main_is_not_old"
+    if_fails: "a quiet repository reads old"
+  - id: FALSIFY-LIVE-BOARD-089
+    prediction: "a missing job is said near the start of the row"
+    test: "crates/forjar-arbiter/tests/github_verdict.rs::a_missing_job_is_said_near_the_start_of_the_row"
+    if_fails: "the row is cut before it says so"
+  - id: FALSIFY-LIVE-BOARD-098
+    prediction: "every listed job of a name counts, in any order, and no name at all is never green"
+    test: "crates/forjar-arbiter/tests/github_jobs.rs::{every_job_of_a_name_counts_whatever_the_order_of_the_list,a_run_of_no_named_job_is_never_green}"
+    if_fails: "a failed job hides behind another of its name"
   - id: FALSIFY-LIVE-BOARD-102
     prediction: "green checks beside a push run that waits without a check are running"
     test: "crates/forjar-arbiter/tests/github_checks.rs::a_push_run_that_waits_without_a_check_is_running"
@@ -523,5 +571,5 @@ falsification_tests:
 qa_gate:
   id: F-LIVE-BOARD-001
   name: Live board feed v1, feed shape, age rule, reading, secret and routing refusals
-  checks: [feed_shape, age_rule, not_measured_never_zero, no_secrets, read_only, demo_body, page_row, no_popup, arbiter_runners, arbiter_prs, github_merges, page_text, github_checks, github_mains, full_verdict]
-  pass_criteria: "FALSIFY-LIVE-BOARD-001 to 070 and 102 to 111 pass; a renamed equation is a compile error."
+  checks: [feed_shape, age_rule, not_measured_never_zero, no_secrets, read_only, demo_body, page_row, no_popup, arbiter_runners, arbiter_prs, github_merges, page_text, github_checks, github_mains, full_verdict, full_jobs]
+  pass_criteria: "FALSIFY-LIVE-BOARD-001 to 070, 082 to 089, 098 and 102 to 111 pass; a renamed equation is a compile error."
