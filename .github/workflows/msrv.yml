@@ -25,7 +25,8 @@ jobs:
     # branch: this job died that way the first time PMAT-547 moved it off a
     # GitHub-hosted runner, where it had a private ~/.cargo by construction.
     env:
-      CARGO_HOME: ${{ github.workspace }}/../cargo-home-${{ github.job }}
+      # No ".." in this path: actions/cache (below) refuses one when it saves.
+      CARGO_HOME: ${{ github.workspace }}-cargo-home-${{ github.job }}
       # forjar#566 -- THE MSRV IS SELECTED PER JOB, NEVER WRITTEN INTO THE
       # WORKSPACE. This step used to run `rustup override set 1.89.0`, which
       # records a DIRECTORY OVERRIDE for the runner's workspace path and never
@@ -59,8 +60,9 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
           path: |
-            ~/.cargo/registry
-            ~/.cargo/git
+            ${{ env.CARGO_HOME }}/registry/index
+            ${{ env.CARGO_HOME }}/registry/cache
+            ${{ env.CARGO_HOME }}/git/db
             target
           key: msrv-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/Cargo.lock') }}
 
