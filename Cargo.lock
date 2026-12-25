@@ -1126,7 +1126,7 @@ checksum = "00b0228411908ca8685dba7fc2cdd70ec9990a6e753e89b6ac91a84c40fbaf4b"
 
 [[package]]
 name = "forjar"
-version = "1.35.1"
+version = "1.36.0"
 dependencies = [
  "age",
  "async-trait",
@@ -1184,7 +1184,7 @@ dependencies = [
 
 [[package]]
 name = "forjar-contracts"
-version = "0.31.3"
+version = "0.31.4"
 dependencies = [
  "criterion 0.5.1",
  "forjar-contracts-macros",
@@ -1199,7 +1199,7 @@ dependencies = [
 
 [[package]]
 name = "forjar-contracts-macros"
-version = "0.31.2"
+version = "0.31.3"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -1209,7 +1209,7 @@ dependencies = [
 
 [[package]]
 name = "forjar-local"
-version = "1.35.1"
+version = "1.36.0"
 
 [[package]]
 name = "form_urlencoded"
