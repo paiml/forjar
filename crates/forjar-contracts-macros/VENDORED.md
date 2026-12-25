@@ -4,7 +4,7 @@ A copy of `aprender-contracts-macros` 0.31.2 from the crates.io registry cache
 (paiml/aprender), the proc-macro crate behind `#[contract]`.
 
 - **Upstream crate**: `aprender-contracts-macros` (crates.io library name: `provable_contracts_macros`)
-- **Version**: 0.31.2
+- **Version**: 0.31.2 (published here as 0.31.3, with the two later upstream checks listed below)
 - **Package name here**: `forjar-contracts-macros`; `[lib] name` is unchanged so no `use` line in forjar moves.
 
 ## Deviations from the registry copy
