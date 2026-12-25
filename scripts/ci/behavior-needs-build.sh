@@ -4,9 +4,10 @@
 # Prints `build=true` or `build=false`, for $GITHUB_OUTPUT.
 #
 # The job runs `forjar test` over tests/**/*.spec.yaml. With no such file it
-# runs nothing, and its release build (about 12 minutes) fed nothing. On a push,
-# proofs.yml `ledger-replay` runs the same `cargo build --release` for the same
-# commit, so the compile is still checked there.
+# runs nothing, and its release build (about 12 minutes) fed nothing. The newest
+# commit of main is still compiled in release by the other workflows (proofs.yml
+# `ledger-replay`, ci.yml `dogfood-surface`). A commit whose waiting runs are
+# replaced by a newer merge is not compiled on its own any more.
 #
 # false ONLY for a push with no spec. A spec file, a manual run, an unknown or
 # empty event all build.

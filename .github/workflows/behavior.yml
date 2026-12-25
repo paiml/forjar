@@ -46,8 +46,10 @@ jobs:
         run: rustc --version
 
       # With no spec file the run step below runs nothing, so the release build
-      # would feed nothing. proofs.yml `ledger-replay` compiles the same commit
-      # with the same command on the same push.
+      # would feed nothing. The newest commit of main is still compiled in release
+      # by the other workflows (proofs.yml `ledger-replay`, ci.yml
+      # `dogfood-surface`). A commit whose waiting runs are replaced by a newer
+      # merge is not compiled on its own any more.
       - name: Is there a spec to run?
         id: specs
         run: |
