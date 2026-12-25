@@ -9,6 +9,7 @@ on:
       - "tests/**/*.spec.yaml"
       - ".cargo/config.toml"
       - ".github/workflows/behavior.yml"
+      - "scripts/ci/behavior-needs-build.sh"
   workflow_dispatch:
 
 concurrency:
@@ -44,9 +45,22 @@ jobs:
       - name: Show toolchain
         run: rustc --version
 
+      # With no spec file the run step below runs nothing, so the release build
+      # would feed nothing. The newest commit of main is still compiled in release
+      # by the other workflows (proofs.yml `ledger-replay`, ci.yml
+      # `dogfood-surface`). A commit whose waiting runs are replaced by a newer
+      # merge is not compiled on its own any more.
+      - name: Is there a spec to run?
+        id: specs
+        run: |
+          bash scripts/ci/behavior-needs-build.sh --self-test
+          bash scripts/ci/behavior-needs-build.sh "$GITHUB_EVENT_NAME" | tee -a "$GITHUB_OUTPUT"
+
       - uses: Swatinem/rust-cache@v2
+        if: steps.specs.outputs.build != 'false'
 
       - name: Build forjar
+        if: steps.specs.outputs.build != 'false'
         run: cargo build --release
 
       - name: Run behavior specs
