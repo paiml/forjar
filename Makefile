@@ -39,11 +39,11 @@ dp1-dp5-release-guard:
 raid-reap-test:
 	@bash scripts/raid-reap/test-reap.sh
 
-# paiml/infra#775: no self-hosted job may cache the SHARED $CARGO_HOME. Four of
-# this repo's five self-hosted workflows already set a job-private CARGO_HOME;
-# this keeps the fifth from regressing and the four from being undone. The
-# --selftest runs FIRST, because the scan passes trivially once every workflow
-# is compliant and a lint nobody has seen fail is evidence of nothing.
+# paiml/infra#775: no self-hosted job may cache the SHARED $CARGO_HOME, with
+# rust-cache or with an actions/cache path (a restore writes to the literal
+# path, whatever CARGO_HOME the job set). The --selftest runs FIRST, because
+# the scan passes trivially once every workflow is compliant and a lint nobody
+# has seen fail is evidence of nothing.
 rust-cache-guard:
 	@bash scripts/lint-rust-cache-guard.sh --selftest
 	@bash scripts/lint-rust-cache-guard.sh
