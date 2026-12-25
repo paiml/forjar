@@ -67,19 +67,26 @@ impl Held {
     }
 }
 
+/// A count of red ones: the number, the time of its round, and whether every one was read.
+pub(super) type Reds = Option<(u64, u64, bool)>;
+
+/// The value of a count: the number, or `at least N` when a part of its round was unknown.
+pub(super) fn red_value(held: Reds) -> Option<Value> {
+    held.map(|(n, _, exact)| match exact {
+        true => Value::from(n),
+        false => Value::from(format!("at least {n}")),
+    })
+}
+
 /// The red ones after a round. All known: their sum. Some unknown: at least as many are red as
 /// were read red, so that number can only raise the held one, and renews none as high.
-pub(super) fn red_count(
-    held: Option<(u64, u64)>,
-    reds: &[Option<u64>],
-    sent: u64,
-) -> Option<(u64, u64)> {
+pub(super) fn red_count(held: Reds, reds: &[Option<u64>], sent: u64) -> Reds {
     if let Some(sum) = reds.iter().copied().sum::<Option<u64>>() {
-        return Some((sum, sent));
+        return Some((sum, sent, true));
     }
     let read: u64 = reds.iter().flatten().sum();
     match read > held.map_or(0, |h| h.0) {
-        true => Some((read, sent)),
+        true => Some((read, sent, false)),
         false => held,
     }
 }
@@ -89,7 +96,7 @@ pub(super) fn red_count(
 #[derive(Debug, Clone)]
 pub struct HeldMains {
     each: Vec<Option<(Main, u64)>>,
-    red: Option<(u64, u64)>,
+    red: Reds,
 }
 
 impl HeldMains {
@@ -120,7 +127,7 @@ impl HeldMains {
             let name = format!("main.{}.state", repo.name);
             fact(name, said, held.as_ref().map_or(now, |h| h.1))
         });
-        let red = self.red.map(|h| Value::from(h.0));
+        let red = red_value(self.red);
         let red = fact("main.red".to_string(), red, self.red.map_or(now, |h| h.1));
         each.chain([red]).collect()
     }

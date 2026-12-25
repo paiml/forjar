@@ -322,7 +322,7 @@ fn a_main_not_read_keeps_its_words_and_time_and_the_sum_waits() {
         (a.clone(), json!("red, 1m: demo-job"), SENT),
         (b.clone(), Value::Null, SENT + 5),
         // One red is known, the other main not: at least one is red.
-        (sum.clone(), json!(1), SENT),
+        (sum.clone(), json!("at least 1"), SENT),
     ];
     assert_eq!(told(&held, SENT + 5), want);
     let both = [
