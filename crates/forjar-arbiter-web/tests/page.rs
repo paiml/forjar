@@ -8,8 +8,8 @@ use forjar_arbiter::github::{repos, HeldAll, Main, MAX_REPOS};
 use forjar_arbiter_web::live::{Board, View};
 use forjar_arbiter_web::model::{rows, Row};
 use forjar_arbiter_web::page::{
-    clip, page, text_width, CELL_HEIGHT, COLUMNS, COLUMN_GAP, DEMO_TITLE, GREY_GROUND, GREY_INK,
-    HEIGHT, INK, PAD, ROWS_THAT_FIT, TITLE, WIDTH,
+    clip, clip_name, page, text_width, CELL_HEIGHT, COLUMNS, COLUMN_GAP, DEMO_TITLE, GREY_GROUND,
+    GREY_INK, HEIGHT, INK, PAD, ROWS_THAT_FIT, TITLE, WIDTH,
 };
 use serde_json::json;
 
@@ -186,7 +186,7 @@ fn a_tree_built_after_the_feed_stopped_draws_every_row_grey() {
 fn the_next_cell_ground_covers_what_a_cell_overflows() {
     let feed = feed_of(1, &"W".repeat(80), &"W".repeat(80));
     let texts = drawn(&feed, 100);
-    let shown = clip(&rows(&feed, 100)[0].name, COLUMNS[0].1 - 2.0 * PAD);
+    let shown = clip_name(&rows(&feed, 100)[0].name, COLUMNS[0].1 - 2.0 * PAD);
     let at = texts
         .iter()
         .position(|t| t.text == shown)
@@ -273,6 +273,36 @@ fn a_cut_text_fits_with_its_mark() {
     for text in ["abcdefgh", "ééééé"] {
         let start: String = text.chars().take(3).chain(['…']).collect();
         assert_eq!(clip(text, text_width(&start) + 0.1), start);
+    }
+}
+
+#[test]
+fn a_cut_name_keeps_its_last_part() {
+    // Two facts of one repository differ only there: cut at the end, they read the same.
+    let room = COLUMNS[0].1 - 2.0 * PAD;
+    let mut feed = feed_of(1, "demo-", "v");
+    let fact = feed.facts.values().next().expect("a fact").clone();
+    let names = [".state", ".full"].map(|end| format!("main.demo-{}{end}", "long-name-".repeat(5)));
+    feed.facts = names.clone().map(|name| (name, fact.clone())).into();
+    let texts = drawn(&feed, 100);
+    for (name, end) in names.iter().zip(["….state", "….full"]) {
+        let shown = clip_name(name, room);
+        assert!(
+            shown.starts_with("main.demo-long") && shown.ends_with(end),
+            "{shown}"
+        );
+        assert!(text_width(&shown) <= room + 0.01, "{shown}");
+        assert!(texts.iter().any(|t| t.text == shown), "not drawn: {shown}");
+    }
+}
+
+#[test]
+fn a_name_that_fits_or_has_no_short_last_part_is_cut_as_any_text() {
+    let room = COLUMNS[0].1 - 2.0 * PAD;
+    assert_eq!(clip_name("main.demo-a.state", room), "main.demo-a.state");
+    assert_eq!(clip_name("", room), "(empty)");
+    for name in ["W".repeat(80), format!("main.{}", "W".repeat(80))] {
+        assert_eq!(clip_name(&name, room), clip(&name, room));
     }
 }
 
