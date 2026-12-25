@@ -55,16 +55,22 @@ fn ended(job: &Value) -> Option<u64> {
     job["completed_at"].as_str().and_then(unix_time)
 }
 
-/// When a cancelled `run` was first stopped: the earliest end of a cancelled job of it, named or
-/// not. `None` for a run that is not cancelled.
+/// The jobs of a run that are asked for, in one page.
+const JOBS_READ: usize = 100;
+
+/// The latest end of a cancelled job of a cancelled `run`, named or not. `None` for a run that is
+/// not cancelled, where a cancelled job has no time, and where [`JOBS_READ`] jobs are listed, as a
+/// later one may be unread.
 fn stopped(run: &Value, listed: &[Value]) -> Option<u64> {
     let cancelled = listed.iter().filter(|job| job["conclusion"] == "cancelled");
-    let first = cancelled.filter_map(ended).min();
-    first.filter(|_| run["conclusion"] == "cancelled")
+    let ends = cancelled.map(ended).collect::<Option<Vec<u64>>>()?;
+    let whole = listed.len() < JOBS_READ && run["conclusion"] == "cancelled";
+    ends.into_iter().max().filter(|_| whole)
 }
 
-/// What `job` says. A failure that ended after its run was first stopped is no verdict, as of a
-/// job that sums up stopped ones; where a time is missing, the failure stays.
+/// What `job` says. A failure that ended after every cancelled job of its run is no verdict, as of
+/// a job that sums up stopped ones. One job can be cut off early while the run goes on, so a failure
+/// between two is real; where a time is missing, the failure stays.
 fn of_job(job: &Value, stop: Option<u64>) -> Outcome {
     let late = stop.zip(ended(job)).is_some_and(|(stop, end)| end > stop);
     match outcome(job) {
