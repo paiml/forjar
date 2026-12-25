@@ -30,7 +30,8 @@ jobs:
     # macOS legs of this matrix get a private registry too; the mac is one
     # persistent host, so its own ~/.cargo is shared with other work.
     env:
-      CARGO_HOME: ${{ github.workspace }}/../cargo-home-${{ github.job }}
+      # No ".." in this path: actions/cache (below) refuses one when it saves.
+      CARGO_HOME: ${{ github.workspace }}-cargo-home-${{ github.job }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
 
@@ -89,8 +90,9 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
           path: |
-            ~/.cargo/registry
-            ~/.cargo/git
+            ${{ env.CARGO_HOME }}/registry/index
+            ${{ env.CARGO_HOME }}/registry/cache
+            ${{ env.CARGO_HOME }}/git/db
             target
           key: lint-${{ runner.os }}-${{ runner.arch }}-${{ matrix.features }}-${{ hashFiles('**/Cargo.lock') }}
 
@@ -108,6 +110,7 @@ jobs:
 
       # paiml/infra#775: no self-hosted job may cache the SHARED $CARGO_HOME.
       # Its save step deletes registry/src for every other job on the box.
+      # Nor may an actions/cache path name ~/.cargo: a restore rewrites it.
       # selftest first — the scan passes trivially once every workflow complies.
       - name: No shared $CARGO_HOME cache
         run: make rust-cache-guard
