@@ -9,6 +9,7 @@ on:
       - "tests/**/*.spec.yaml"
       - ".cargo/config.toml"
       - ".github/workflows/behavior.yml"
+      - "scripts/ci/behavior-needs-build.sh"
   workflow_dispatch:
 
 concurrency:
@@ -44,9 +45,20 @@ jobs:
       - name: Show toolchain
         run: rustc --version
 
+      # With no spec file the run step below runs nothing, so the release build
+      # would feed nothing. proofs.yml `ledger-replay` compiles the same commit
+      # with the same command on the same push.
+      - name: Is there a spec to run?
+        id: specs
+        run: |
+          bash scripts/ci/behavior-needs-build.sh --self-test
+          bash scripts/ci/behavior-needs-build.sh "$GITHUB_EVENT_NAME" | tee -a "$GITHUB_OUTPUT"
+
       - uses: Swatinem/rust-cache@v2
+        if: steps.specs.outputs.build != 'false'
 
       - name: Build forjar
+        if: steps.specs.outputs.build != 'false'
         run: cargo build --release
 
       - name: Run behavior specs
