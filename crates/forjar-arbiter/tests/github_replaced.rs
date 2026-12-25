@@ -15,10 +15,10 @@ const LATER: &str = "2023-11-14T21:34:43Z";
 /// The suite of the replaced run.
 const RUN: u64 = 7;
 
-/// A finished check of the suite `of`.
+/// A finished check of the suite `of`, that began in the second it ended.
 fn check(name: &str, conclusion: &str, at: &str, of: u64) -> Value {
     json!({"name": name, "status": "COMPLETED", "conclusion": conclusion,
-        "completedAt": at, "checkSuite": {"databaseId": of}})
+        "startedAt": at, "completedAt": at, "checkSuite": {"databaseId": of}})
 }
 
 /// The suite `id` of a run that `event` started, ended with `conclusion`.
@@ -94,6 +94,32 @@ fn a_failure_in_the_second_of_the_stop_stays_red() {
 }
 
 #[test]
+fn a_failure_of_a_check_that_began_before_the_stop_stays_red() {
+    // One check ran into its own time limit, which GitHub also calls cancelled. Another was
+    // already running, went on and failed: it sums up nothing.
+    let got = said(|c| {
+        c.truncate(1);
+        c.push(check("demo-test", "FAILURE", LATER, RUN));
+        c[1]["startedAt"] = json!(BEFORE);
+    });
+    assert_eq!(got, red(&["demo-test"]));
+}
+
+#[test]
+fn a_check_that_began_in_the_second_of_the_stop_is_no_verdict() {
+    let got = said(|c| c[5]["startedAt"] = json!(STOP));
+    assert_eq!(got, Commit::Unknown);
+}
+
+#[test]
+fn a_cut_list_of_checks_takes_no_failure_back() {
+    // A later stopped check may be past the checks that were read.
+    let mut cut = commit(stopped(), vec![replaced_run()]);
+    cut["statusCheckRollup"]["contexts"]["pageInfo"]["hasNextPage"] = json!(true);
+    assert_eq!(judge(&cut), red(&BOTH));
+}
+
+#[test]
 fn the_last_stopped_check_counts_not_an_earlier_one() {
     // One check was stopped late: what ended before it, or with it, is not excused.
     let got = said(|c| c[0]["completedAt"] = json!(LATER));
@@ -114,8 +140,10 @@ fn a_failure_between_two_stopped_checks_stays_red() {
 
 #[test]
 fn a_missing_time_leaves_the_failure_red() {
-    let got = said(|c| c[5]["completedAt"] = Value::Null);
-    assert_eq!(got, red(&["demo / gate"]));
+    for time in ["startedAt", "completedAt"] {
+        let got = said(|c| c[5][time] = Value::Null);
+        assert_eq!(got, red(&["demo / gate"]), "{time}");
+    }
     let got = said(|c| {
         c[..5]
             .iter_mut()
@@ -196,12 +224,12 @@ fn a_replaced_run_leaves_an_older_green_unclear_and_an_older_red_red() {
 }
 
 #[test]
-fn the_query_asks_when_each_check_ended_and_whose_it_is() {
+fn the_query_asks_when_each_check_ran_and_whose_it_is() {
     let one = repos(&["demo-org/demo-a".into()]).expect("names");
     let args = mains_args(&one);
     let query = args.last().expect("a query");
     for part in [
-        "... on CheckRun { name status conclusion completedAt checkSuite { databaseId } }",
+        "... on CheckRun { name status conclusion startedAt completedAt checkSuite { databaseId } }",
         "nodes { databaseId createdAt status conclusion workflowRun { event } }",
     ] {
         assert!(query.contains(part), "{part}: {query}");
