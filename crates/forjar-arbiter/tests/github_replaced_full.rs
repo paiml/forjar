@@ -66,10 +66,32 @@ fn a_named_failure_in_the_second_of_the_stop_stays_red() {
 }
 
 #[test]
-fn the_first_cancelled_job_counts_not_a_later_one() {
+fn the_last_cancelled_job_counts_not_an_earlier_one() {
+    // One job was stopped late: what ended before it is not excused.
     let mut listed = summed(AFTER);
     listed.insert(0, job("demo-slow", "cancelled", LATER));
+    assert_eq!(gate(&listed), Outcome::Failed);
+}
+
+#[test]
+fn a_named_failure_between_two_cancelled_jobs_stays_red() {
+    // One job is cut off early and the run goes on: a later failure is real.
+    let listed = vec![
+        job("demo-early", "cancelled", BEFORE),
+        job("demo-gate", "failure", AFTER),
+        job("demo-slow", "cancelled", LATER),
+    ];
+    assert_eq!(gate(&listed), Outcome::Failed);
+}
+
+#[test]
+fn a_list_of_a_hundred_jobs_keeps_its_failure() {
+    // A later cancelled job may be past the jobs that are read.
+    let mut listed = summed(AFTER);
+    listed.resize(99, job("demo-other", "success", BEFORE));
     assert_eq!(gate(&listed), Outcome::Unjudged);
+    listed.push(job("demo-other", "success", BEFORE));
+    assert_eq!(gate(&listed), Outcome::Failed);
 }
 
 #[test]
@@ -79,6 +101,11 @@ fn a_named_failure_stays_red_where_a_time_is_missing() {
     assert_eq!(gate(&listed), Outcome::Failed);
     let mut listed = summed(AFTER);
     listed[0]["completed_at"] = Value::Null;
+    assert_eq!(gate(&listed), Outcome::Failed);
+    // One cancelled job without a time may be the last one.
+    let mut listed = summed(AFTER);
+    listed.push(job("demo-slow", "cancelled", STOP));
+    listed[2]["completed_at"] = Value::Null;
     assert_eq!(gate(&listed), Outcome::Failed);
 }
 
