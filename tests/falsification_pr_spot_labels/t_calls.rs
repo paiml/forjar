@@ -10,7 +10,7 @@ pub(crate) fn call_file(on: &str, uses: &str, extra: &str) -> String {
 pub(crate) const EXT_BAD: &str =
     "someone/else/.github/workflows/w.yml@0123456789012345678901234567890123456789";
 pub(crate) const EXT_OK_CI: &str =
-    "paiml/.github/.github/workflows/sovereign-ci.yml@8adbee1d793df71a31867eb875829b55e04a7c02";
+    "paiml/.github/.github/workflows/sovereign-ci.yml@5d2716be477d8fe82e7d22fce44618f312995dbf";
 pub(crate) const EXT_OK_GATE: &str =
     "paiml/.github/.github/workflows/pr-gate.yml@fbee3788a0ed92d09974ac21ea9bc97d373af6f0";
 
@@ -52,7 +52,7 @@ fn r6_external_call_not_on_allowlist_fails_on_every_trigger() {
         ),
         (
             "other-file",
-            "paiml/.github/.github/workflows/evil.yml@8adbee1d793df71a31867eb875829b55e04a7c02",
+            "paiml/.github/.github/workflows/evil.yml@5d2716be477d8fe82e7d22fce44618f312995dbf",
         ),
     ] {
         r5_red(
@@ -70,8 +70,7 @@ pub(crate) fn with_file(name: &str, file: &str, content: &str) -> PathBuf {
     d
 }
 
-pub(crate) const BENCH: &str =
-    "paiml/.github/.github/workflows/sovereign-ci.yml@fbee3788a0ed92d09974ac21ea9bc97d373af6f0";
+pub(crate) const BENCH: &str = EXT_OK_CI;
 pub(crate) const CI_RUNS_ON: &str = "      runs_on: '[\"self-hosted\",\"clean-room\",\"X64\"]'\n";
 
 /// RED-first: each plant is the allowed call with ONE scoping dimension changed.

@@ -146,13 +146,12 @@ const ARCH_NEUTRAL_JOBS: [(&str, &str); 3] = [
     ("msrv.yml", "msrv"),
 ];
 
-/// The commit of paiml/.github that every delegated reusable workflow is pinned
-/// to (forjar#970).
-const REUSABLE_WORKFLOW_SHA: &str = "fbee3788a0ed92d09974ac21ea9bc97d373af6f0";
+/// The commit of paiml/.github that `sovereign-ci.yml` is pinned to in `ci.yml`
+/// and `nightly-bench.yml`.
+const SOVEREIGN_CI_SHA: &str = "5d2716be477d8fe82e7d22fce44618f312995dbf";
 
-/// The commit `ci.yml` pins: one commit newer, whose `gate` roll-up job runs on
-/// the light gate seat. Every other delegated call stays on the commit above.
-const CI_WORKFLOW_SHA: &str = "8adbee1d793df71a31867eb875829b55e04a7c02";
+/// The commit `pr-gate.yml` pins (forjar#970).
+const PR_GATE_SHA: &str = "fbee3788a0ed92d09974ac21ea9bc97d373af6f0";
 
 /// Jobs on the `gate-light` pool (forjar#1005): the cheap classify/gate/authorize
 /// jobs. They run no cargo and build no artifact, so they name no architecture
@@ -360,15 +359,15 @@ fn the_jobs_that_delegate_their_runner_are_exactly_these() {
     }
     delegated.sort();
 
-    // forjar#970 pinned every reusable-workflow call to one commit of
+    // forjar#970 pinned every reusable-workflow call to an exact commit of
     // paiml/.github; `@main` would let another repository change what runs here.
-    let sha = REUSABLE_WORKFLOW_SHA;
+    let (sov, gate) = (SOVEREIGN_CI_SHA, PR_GATE_SHA);
     let expected = vec![
-        format!("ci.yml:ci -> paiml/.github/.github/workflows/sovereign-ci.yml@{CI_WORKFLOW_SHA}"),
+        format!("ci.yml:ci -> paiml/.github/.github/workflows/sovereign-ci.yml@{sov}"),
         format!(
-            "nightly-bench.yml:bench -> paiml/.github/.github/workflows/sovereign-ci.yml@{sha}"
+            "nightly-bench.yml:bench -> paiml/.github/.github/workflows/sovereign-ci.yml@{sov}"
         ),
-        format!("pr-gate.yml:authorize -> paiml/.github/.github/workflows/pr-gate.yml@{sha}"),
+        format!("pr-gate.yml:authorize -> paiml/.github/.github/workflows/pr-gate.yml@{gate}"),
     ];
     assert_eq!(
         delegated, expected,

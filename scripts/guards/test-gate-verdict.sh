@@ -270,6 +270,8 @@ ALL_OK="authorize=success
 no-pull-request-target=success"
 DEF_FAIL="authorize=success
 no-pull-request-target=failure"
+# the answer to "which pull requests hold this commit": state and newest commit, one per line
+export STUB_PULLS="open deadbeef"
 post_case post-unmeasured-posts-error-exit-0 UNMEASURED "" "" "" "" "" 0 error
 post_case post-pass-posts-success-exit-0 DECIDE "$ALL_OK" "" "src/lib.rs" "CI	success	1
 PR Gate	success	1" "CI	1	1	completed	success	1
@@ -312,6 +314,32 @@ post_case post-decide-status-not-confirmed-exit-1 DECIDE "$ALL_OK" "" "src/lib.r
 PR Gate	success	1" "CI	1	1	completed	success	1
 PR Gate	2	2	completed	success	1" 1 success 0
 unset STUB_STATUS_FAIL
+
+# a replaced commit is never re-run: its run would cancel the run of the new head in the same concurrency group
+C_FAIL="CI	cancelled	1
+PR Gate	success	1"
+C_RUNS="CI	1	1	completed	cancelled	1
+PR Gate	2	2	completed	success	1"
+C_RES="authorize=cancelled
+no-pull-request-target=success"
+post_case post-cancelled-newest-commit-rerun-once DECIDE "$C_RES" "" "src/lib.rs" "$C_FAIL" "$C_RUNS" 0 error 1
+export STUB_PULLS="open cafebabe"
+post_case post-cancelled-replaced-commit-not-rerun DECIDE "$C_RES" "" "src/lib.rs" "$C_FAIL" "$C_RUNS" 0 error 0
+# the stub answers any question, so the question itself is pinned: this commit, state and newest commit
+n=$((n + 1))
+if grep -Fq 'repos/paiml/forjar/commits/deadbeef/pulls -q .[] | .state + " " + .head.sha' "$c/gh.log"; then
+  printf 'PASS  post-asks-for-the-newest-commit-of-the-requests\n'
+else
+  red=$((red + 1)); printf 'FAIL  post-asks-for-the-newest-commit-of-the-requests: %s\n' "$(grep pulls "$c/gh.log")"
+fi
+export STUB_PULLS="closed deadbeef"
+post_case post-cancelled-closed-request-not-rerun DECIDE "$C_RES" "" "src/lib.rs" "$C_FAIL" "$C_RUNS" 0 error 0
+export STUB_PULLS="open cafebabe
+open deadbeef"
+post_case post-cancelled-newest-of-one-of-two-rerun-once DECIDE "$C_RES" "" "src/lib.rs" "$C_FAIL" "$C_RUNS" 0 error 1
+export STUB_PULLS_FAIL=1
+post_case post-cancelled-head-unreadable-exit-1 DECIDE "$C_RES" "" "src/lib.rs" "$C_FAIL" "$C_RUNS" 1 error 0
+unset STUB_PULLS STUB_PULLS_FAIL
 
 # strict verdict enum: an empty or unknown verdict from gate-verdict.sh exits 1 and posts nothing
 # mutation: `*) ... exit 1` -> `exit 0` (or restoring ${verdict:-INFRA}) must fail these cases
