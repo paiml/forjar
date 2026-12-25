@@ -1,7 +1,8 @@
 //! forjar-arbiter command line:
 //! `board (--demo | --arbiter-state DIR) [--port N] [--page DIR]`,
 //! `merges --repo OWNER/NAME` and `mains --repo OWNER/NAME`.
-//! `board --arbiter-state` takes `--repo OWNER/NAME`, up to 16 times.
+//! `board --arbiter-state` takes `--repo OWNER/NAME[=FILE[@clock]#JOB[#JOB...]]`,
+//! up to 16 times.
 //! DIR of `--arbiter-state` is the folder that holds `runners.json` and `prs.json`.
 
 #[cfg(target_arch = "wasm32")]
@@ -63,7 +64,7 @@ fn take_repos(args: &[String]) -> (Vec<String>, Vec<String>) {
 
 #[cfg(not(target_arch = "wasm32"))]
 fn usage(why: &str) -> i32 {
-    eprintln!("forjar-arbiter: {why}\nusage: forjar-arbiter board (--demo | --arbiter-state DIR) [--port N] [--page DIR] | (merges | mains) --repo OWNER/NAME\nDIR of --arbiter-state holds runners.json and prs.json");
+    eprintln!("forjar-arbiter: {why}\nusage: forjar-arbiter board (--demo | --arbiter-state DIR) [--port N] [--page DIR] | (merges | mains) --repo OWNER/NAME\nboard --repo takes OWNER/NAME[=FILE[@clock]#JOB[#JOB...]], the full-run workflow and its jobs\nDIR of --arbiter-state holds runners.json and prs.json");
     2
 }
 

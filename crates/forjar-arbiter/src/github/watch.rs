@@ -1,7 +1,8 @@
 //! What the board holds of GitHub: asked by one thread of its own, so that a request for the
 //! feed never waits, and no second query starts before the first has ended.
 
-use super::{args, ask, counts, fact_name, mains, mains_args, Main, Repo, DEADLINE_S};
+use super::DEADLINE_S;
+use super::{args, ask, counts, fact_name, full_runs, mains, mains_args, HeldAll, Main, Repo};
 use crate::feed::{reading_of, Fact};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -12,9 +13,11 @@ use std::time::{Duration, Instant};
 
 const EVERY: Duration = Duration::from_secs(30);
 const MAX_AGE_S: u64 = 120;
+/// The full runs are asked about less often: they change a few times a day.
+const FULL_EVERY: Duration = Duration::from_secs(300);
 
 /// A fact read from GitHub.
-fn fact(name: String, value: Option<Value>, measured_at: u64) -> (String, Fact) {
+pub(super) fn fact(name: String, value: Option<Value>, measured_at: u64) -> (String, Fact) {
     let fact = Fact {
         value: reading_of(value),
         measured_at,
@@ -64,6 +67,23 @@ impl Held {
     }
 }
 
+/// The red ones after a round. All known: their sum. Some unknown: at least as many are red as
+/// were read red, so that number can only raise the held one, and renews none as high.
+pub(super) fn red_count(
+    held: Option<(u64, u64)>,
+    reds: &[Option<u64>],
+    sent: u64,
+) -> Option<(u64, u64)> {
+    if let Some(sum) = reds.iter().copied().sum::<Option<u64>>() {
+        return Some((sum, sent));
+    }
+    let read: u64 = reds.iter().flatten().sum();
+    match read > held.map_or(0, |h| h.0) {
+        true => Some((read, sent)),
+        false => held,
+    }
+}
+
 /// The last words for each main and the number of red ones, each with the time its query was
 /// sent.
 #[derive(Debug, Clone)]
@@ -81,8 +101,7 @@ impl HeldMains {
         }
     }
 
-    /// Takes one query's answer; what it does not give stays as it was, and grows old. The
-    /// number of red mains is renewed only when every main reads red or green.
+    /// Takes one query's answer; what it does not give stays as it was, and grows old.
     pub fn renew(&mut self, mains: &[Option<Main>], sent: u64) {
         for (held, main) in self.each.iter_mut().zip(mains) {
             if let Some(main) = main {
@@ -90,8 +109,8 @@ impl HeldMains {
             }
         }
         let red = |main: &Option<Main>| main.as_ref().and_then(|m| m.red).map(u64::from);
-        let sum: Option<u64> = mains.iter().map(red).sum();
-        self.red = sum.map(|n| (n, sent)).or(self.red);
+        let reds: Vec<Option<u64>> = mains.iter().map(red).collect();
+        self.red = red_count(self.red, &reds, sent);
     }
 
     /// One fact per main and the number of red ones, at `now`.
@@ -111,19 +130,23 @@ impl HeldMains {
 #[derive(Debug, Clone)]
 pub struct Watch {
     repos: Arc<Vec<Repo>>,
-    held: Arc<Mutex<(Held, HeldMains)>>,
+    held: Arc<Mutex<HeldAll>>,
 }
 
 impl Watch {
-    /// Starts asking every 30 s; without a repository nothing is run.
+    /// Starts asking every 30 s, and every 300 s about full runs on a thread of its own;
+    /// without a repository nothing is run.
     pub fn start(repos: Vec<Repo>, clock: fn() -> Option<u64>) -> Self {
-        let held = (Held::new(repos.len()), HeldMains::new(repos.len()));
-        let held = Arc::new(Mutex::new(held));
+        let held = Arc::new(Mutex::new(HeldAll::new(repos.len())));
         let repos = Arc::new(repos);
         let watch = Self { repos, held };
         if !watch.repos.is_empty() {
             let asking = watch.clone();
             thread::spawn(move || asking.run(clock));
+        }
+        if watch.repos.iter().any(|repo| repo.workflow().is_some()) {
+            let asking = watch.clone();
+            thread::spawn(move || asking.run_full(clock));
         }
         watch
     }
@@ -142,17 +165,29 @@ impl Watch {
             // Two queries, one after the other: a failed one does not take the other.
             if let Some((sent, answer)) = asked(&merges) {
                 let counts = counts(&answer, n, sent);
-                self.lock().0.renew(&counts, sent);
+                self.lock().merges.renew(&counts, sent);
             }
             if let Some((sent, answer)) = asked(&states) {
                 let mains = mains(&answer, n, sent);
-                self.lock().1.renew(&mains, sent);
+                self.lock().mains.renew(&mains, sent);
             }
             thread::sleep(next.saturating_duration_since(Instant::now()));
         }
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, (Held, HeldMains)> {
+    fn run_full(&self, clock: fn() -> Option<u64>) {
+        let asked = |args: &[String]| ask(Path::new("gh"), args, DEADLINE_S);
+        loop {
+            let next = Instant::now() + FULL_EVERY;
+            if let Some(sent) = clock() {
+                let reads = full_runs(&self.repos, sent, &asked);
+                self.lock().full.renew(&self.repos, &reads, sent);
+            }
+            thread::sleep(next.saturating_duration_since(Instant::now()));
+        }
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, HeldAll> {
         self.held.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -161,9 +196,6 @@ impl Watch {
         if self.repos.is_empty() {
             return BTreeMap::new();
         }
-        let held = self.lock();
-        let mut facts = held.0.facts(&self.repos, now);
-        facts.extend(held.1.facts(&self.repos, now));
-        facts
+        self.lock().facts(&self.repos, now)
     }
 }

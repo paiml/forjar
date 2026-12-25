@@ -10,6 +10,7 @@ use std::path::Path;
 
 mod ask;
 mod checks;
+mod full;
 mod jobs;
 mod mains;
 mod reading;
@@ -19,6 +20,7 @@ mod verdict;
 mod watch;
 pub use ask::{ask, MAX_ANSWER};
 pub use checks::{judge, Commit};
+pub use full::{HeldAll, HeldFull};
 pub use jobs::{one_run, Named, Workflow};
 pub use mains::{mains, mains_args, report_main, Main};
 pub use reading::{full_runs, FullRead};
