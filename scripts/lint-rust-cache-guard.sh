@@ -1,6 +1,13 @@
 #!/usr/bin/env bash
 # No self-hosted job may use `Swatinem/rust-cache` (or a wrapper of it) on the
-# fleet's SHARED $CARGO_HOME.
+# fleet's SHARED $CARGO_HOME, and no `actions/cache` step of a self-hosted job
+# may name a shared ~/.cargo, or a CARGO_HOME the job did not make private.
+#
+# WHY actions/cache IS HERE TOO
+#
+# Its RESTORE writes to the literal `path:`. A private CARGO_HOME does not move
+# `~/.cargo/registry`: the job gets nothing from such a restore, and it rewrites
+# crate sources under every other build on the machine.
 #
 # WHY THE RULE CHANGED (paiml/infra#775, 2026-09-19)
 #
@@ -33,9 +40,9 @@
 # paiml-implement's t12 install leg runs in a fresh $HOME and deliberately hands
 # its legs the real shared CARGO_HOME, so it is fully exposed.
 #
-# On a persistent runner ~/.cargo persists between jobs by itself, so the
-# RESTORE is a no-op and the SAVE is the entire effect. The remedy is to delete
-# the step.
+# On a persistent runner the shared ~/.cargo persists between jobs by itself, so
+# a job gains nothing by caching it. The remedy for rust-cache on the shared
+# CARGO_HOME is to delete the step.
 #
 # WHY THIS REPO IN PARTICULAR
 #
@@ -82,6 +89,8 @@ usage() { printf 'usage: lint-rust-cache-guard.sh [--selftest]\n'; }
 # classify_jobs reads one comment-stripped workflow and prints, per job:
 #   JOB <name> <selfhosted 0|1>
 #   USE <line> <exonerated 0|1>      one per cache-action step in that job
+#   HOME <line>                      an actions/cache path naming a shared ~/.cargo
+#   OWN <line>                       one naming CARGO_HOME with no private one set
 # A job is self-hosted unless its runs-on names ONLY a hosted image
 # (ubuntu-/macos-/windows-): an expression or a label list this cannot classify
 # counts as self-hosted, because the cost of a false negative is the fleet.
@@ -181,7 +190,7 @@ classify_jobs() { # stdin: workflow text (comments stripped quote-aware inside a
     function qdone(s, q) { if (q == "\"") { while (s ~ /\\./) sub(/\\./, "", s); return (s ~ /"/) }; gsub(/\047\047/, "", s); return (s ~ /\047/) }
     # flow_use(s): 1 if an inline {uses: X} or [uses: X] item (outside quoted
     # string values) is a cache action or cannot be resolved.
-    function flow_use(s,   n, idx, c, prev, q, rest, val) {
+    function flow_use(s, re,   n, idx, c, prev, q, rest, val) {
         n = length(s); q = ""; prev = ""
         for (idx = 1; idx <= n; idx++) {
             c = substr(s, idx, 1)
@@ -204,7 +213,7 @@ classify_jobs() { # stdin: workflow text (comments stripped quote-aware inside a
                         gsub(/^[ \t]+/, "", val)
                         val = unanchor(val)
                         gsub(/^[ \t"\047]+|[ \t"\047]+$/, "", val)
-                        if (val == "" || val ~ /^[|>*]/ || tolower(val) ~ ("^(" actions_lc ")")) return 1
+                        if (val == "" || val ~ /^[|>*]/ || tolower(val) ~ re) return 1
                     }
                 }
             }
@@ -212,18 +221,35 @@ classify_jobs() { # stdin: workflow text (comments stripped quote-aware inside a
         }
         return 0
     }
-    function end_step() { if (s_uses) printf "USE %d %d\n", s_uses, (wf_priv || j_priv || s_priv); s_uses = 0; s_priv = 0; in_senv = 0; senv_ind = -1; skcol = -1 }
+    # check_path(s): one line of an actions/cache `path:` input. s_home: it names
+    # a shared ~/.cargo. s_own: it names the CARGO_HOME of the job. A `!` line
+    # excludes, so it restores nothing.
+    function check_path(s) {
+        gsub(/\/+/, "/", s)
+        while (s ~ /\/\.\//) gsub(/\/\.\//, "/", s)
+        if (s ~ /^[ \t]*["\047]?!/) return
+        if (s ~ /(^|[ \t"\047:{[,])(~|\$\{?HOME\}?|\$\{\{[ \t]*[Ee][Nn][Vv][ \t]*\.[ \t]*[Hh][Oo][Mm][Ee][ \t]*\}\}|\$\{\{[ \t]*[Ee][Nn][Vv][ \t]*\[[ \t]*["\047][Hh][Oo][Mm][Ee]["\047][ \t]*\][ \t]*\}\}|\/root|\/home\/[^\/]+|\/Users\/[^\/]+)\/\.cargo($|[\/ \t"\047,}\]])/) s_home = NR
+        if (toupper(s) ~ /(ENV[ \t]*(\.[ \t]*|\[[ \t]*["\047])|\$\{?)CARGO_HOME/) s_own = NR
+    }
+    function end_step() {
+        if (s_uses) printf "USE %d %d\n", s_uses, (wf_priv || j_priv || s_priv)
+        if (s_cache && s_home) printf "HOME %d\n", s_home
+        if (s_cache && s_own && !(wf_priv || j_priv || s_priv)) printf "OWN %d\n", s_own
+        s_uses = 0; s_cache = 0; s_home = 0; s_own = 0; s_priv = 0; in_senv = 0; senv_ind = -1; skcol = -1; in_with = 0; path_col = -1
+    }
     function end_job() { end_step(); if (job != "") printf "JOB %s %d\n", job, (ro_seen ? !ro_hosted : 1); job = ""; j_priv = 0; pind = -1; ro_seen = 0; ro_hosted = 1; ro_items = ""; in_jenv = 0; in_steps = 0; in_ro = 0; stepdash = -1; flow_depth = 0; steps_flow = 0 }
-    BEGIN { actions_lc = tolower(ACTIONS); jobs_ind = -1; pind = -1; senv_ind = -1; skcol = -1; bs_ind = -1; qopen = 0; flow_depth = 0; steps_flow = 0 }
+    BEGIN { actions_re = "^(" tolower(ACTIONS) ")"; cache_re = "^actions\\/cache(\\/(restore|save))?@"; jobs_ind = -1; pind = -1; senv_ind = -1; skcol = -1; bs_ind = -1; path_col = -1; qopen = 0; flow_depth = 0; steps_flow = 0 }
     {
         line = $0
         sub(/\r$/, "", line)   # CRLF workflows: a trailing CR must not hide a key
         # A quoted scalar left open across lines owns every line until it closes,
         # whatever their indent (and `#` inside it is content, not a comment).
-        if (qopen) { if (qdone(line, qch)) qopen = 0; next }
+        if (qopen) { if (path_col >= 0) check_path(line); if (qdone(line, qch)) qopen = 0; next }
         line = strip_comment(line)
         if (line ~ /^[ \t]*$/) next
         i = ind(line); k = key(line)
+        # Every line deeper than `path:` is part of its value (block or plain).
+        if (path_col >= 0) { if (i > path_col) { check_path(line); next }; path_col = -1 }
         # A block scalar (key: |  or  key: >) owns every deeper line: its text is
         # content, never keys, so a CARGO_HOME: inside NOTE: | exonerates nothing.
         if (bs_ind >= 0) { if (i > bs_ind) next; bs_ind = -1 }
@@ -263,7 +289,9 @@ classify_jobs() { # stdin: workflow text (comments stripped quote-aware inside a
             if (k ~ /^steps:/) {
                 in_steps = 1; stepdash = -1; steps_flow = 0
                 if (v ~ /^[{[]/) {
-                    if (flow_use(v)) printf "USE %d %d\n", NR, (wf_priv || j_priv)
+                    if (flow_use(v, actions_re)) printf "USE %d %d\n", NR, (wf_priv || j_priv)
+                    if (flow_use(v, cache_re)) s_cache = 1
+                    if (v ~ /path["\047]?[ \t]*:/) check_path(v)
                     steps_flow = flow_delta(v); if (steps_flow < 0) steps_flow = 0
                 }
                 next
@@ -300,7 +328,8 @@ classify_jobs() { # stdin: workflow text (comments stripped quote-aware inside a
             in_flow_step = (was_sflow || (isdash(line) && i == stepdash && k ~ /^[{[]/) || (skcol < 0 && !isdash(line) && k ~ /^[{[]/))
             flow_emitted = 0
             if (in_flow_step) {
-                if (flow_use(k)) { printf "USE %d %d\n", NR, (wf_priv || j_priv); flow_emitted = 1 }
+                if (flow_use(k, actions_re)) { printf "USE %d %d\n", NR, (wf_priv || j_priv); flow_emitted = 1 }
+                if (flow_use(k, cache_re)) s_cache = 1
                 steps_flow += flow_delta(k)
                 if (steps_flow < 0) steps_flow = 0
             }
@@ -312,11 +341,17 @@ classify_jobs() { # stdin: workflow text (comments stripped quote-aware inside a
                 gsub(/^[ \t"\047]+|[ \t"\047]+$/, "", uval)
                 # An unresolvable value (empty = multiline plain, a block scalar
                 # indicator, or an alias) cannot be proven hosted: it is a use.
-                if (uval == "" || uval ~ /^[|>*]/ || tolower(uval) ~ ("^(" actions_lc ")")) {
+                if (uval == "" || uval ~ /^[|>*]/ || tolower(uval) ~ actions_re) {
                     if (in_flow_step && s_uses) end_step()
                     s_uses = NR
                 }
+                if (tolower(uval) ~ cache_re) s_cache = 1
             }
+            # The `path:` under the `with:` of this step, block or flow.
+            if (k ~ /^with:/ && ((isdash(line) && i == stepdash) || (!isdash(line) && i == skcol))) { in_with = 1; with_ind = skcol }
+            else if (in_with && i <= with_ind) in_with = 0
+            if (in_with && i > with_ind && k ~ /^path[ \t]*:/) { path_col = i; pv = k; sub(/^path[ \t]*:/, "", pv); check_path(pv) }
+            else if ((was_flow || k ~ /^[{[]/ || v ~ /^[{[]/) && k ~ /path["\047]?[ \t]*:/) check_path(k)
             # A step own env: is either the dash line (dash env, whose keys sit
             # at skcol) or a non-dash key at the step column (skcol). A deeper
             # env: or a nested dash item under with: exonerates nothing.
@@ -330,7 +365,7 @@ classify_jobs() { # stdin: workflow text (comments stripped quote-aware inside a
 
 scan() { # $1 = directory holding .github/workflows
     local root="$1" wf out kind a b
-    local scanned=0 selfhosted=0 uses=0 failed=0
+    local scanned=0 selfhosted=0 uses=0 paths=0 failed=0
     for wf in "$root"/.github/workflows/*.yml "$root"/.github/workflows/*.yaml; do
         [ -e "$wf" ] || [ -L "$wf" ] || continue
         [ -d "$wf" ] && continue
@@ -344,10 +379,12 @@ scan() { # $1 = directory holding .github/workflows
             return 1
         fi
         # USE lines precede their job's JOB line; hold them until the verdict on the job.
-        local pending=""
+        local pending="" homes="" owns=""
         while read -r kind a b; do
             case "$kind" in
                 USE) pending="$pending $a:$b" ;;
+                HOME) homes="$homes $a" ;;
+                OWN) owns="$owns $a" ;;
                 JOB)
                     if [ "$b" = 1 ]; then
                         selfhosted=$((selfhosted + 1))
@@ -361,8 +398,20 @@ scan() { # $1 = directory holding .github/workflows
                             printf '       cache-bin: "false" does NOT prevent this; it skips cleanBin only.\n'
                             printf '       Remedy: delete the step, or give the job a private CARGO_HOME.\n'
                         done
+                        for u in $homes; do
+                            paths=$((paths + 1)); failed=1
+                            printf 'ERROR: %s:%s (job `%s`) has an actions/cache path on a self-hosted job that names a shared ~/.cargo.\n' "$wf" "$u" "$a"
+                            printf '       A restore rewrites crate sources under every other build on the machine,\n'
+                            printf '       whatever CARGO_HOME this job set.\n'
+                            printf '       Remedy: cache ${{ env.CARGO_HOME }}/... with a private CARGO_HOME.\n'
+                        done
+                        for u in $owns; do
+                            paths=$((paths + 1)); failed=1
+                            printf 'ERROR: %s:%s (job `%s`) has an actions/cache path on a self-hosted job that names CARGO_HOME,\n' "$wf" "$u" "$a"
+                            printf '       but no private CARGO_HOME is set, so it is the shared one.\n'
+                        done
                     fi
-                    pending="" ;;
+                    pending=""; homes=""; owns="" ;;
             esac
         done <<<"$out"
     done
@@ -381,8 +430,8 @@ scan() { # $1 = directory holding .github/workflows
         return 1
     fi
     if [ "$failed" -ne 0 ]; then
-        printf 'lint-rust-cache-guard: FAIL (%d use(s) in %d self-hosted job(s) across %d workflow(s))\n' \
-            "$uses" "$selfhosted" "$scanned" >&2
+        printf 'lint-rust-cache-guard: FAIL (%d use(s), %d bad actions/cache path(s) in %d self-hosted job(s) across %d workflow(s))\n' \
+            "$uses" "$paths" "$selfhosted" "$scanned" >&2
         return 1
     fi
     printf 'lint-rust-cache-guard: OK (%d $CARGO_HOME cache use(s) in %d self-hosted job(s) across %d workflow(s))\n' \
@@ -474,7 +523,7 @@ YML
         # A fail case must be a real per-job ERROR, not a NO-GO (a classifier that
         # finds no self-hosted job also exits non-zero, which masked broken cases).
         local got=fail out; out=$(scan "$tmp/c/$1" 2>&1) && got=pass
-        if [ "$got" = fail ]; then case "$out" in *'cache action on a self-hosted job'*) ;; *) got=no-error ;; esac; fi
+        if [ "$got" = fail ]; then case "$out" in *'cache action on a self-hosted job'*|*'cache path on a self-hosted job'*) ;; *) got=no-error ;; esac; fi
         if [ "$got" = "$2" ]; then printf '  ok   %s -> %s\n' "$1" "$2"; else printf '  FAIL %s -> %s, wanted %s\n' "$1" "$got" "$2"; rc=1; fi
     }
     case_scan 'two-self-hosted-jobs-only-one-private' fail <<'YML'
@@ -1352,6 +1401,102 @@ jobs:
       JSON: '{"uses": ""}'
     steps:
       - run: echo '{uses: ""}'
+YML
+    # actions/cache RESTORES into the literal path it names, whatever
+    # CARGO_HOME the job set.
+    case_scan 'cache-of-home-cargo-beside-a-private-cargo-home' fail <<'YML'
+on: [push]
+jobs:
+  t:
+    runs-on: [self-hosted, clean-room]
+    env:
+      CARGO_HOME: /srv/cargo
+    steps:
+      - uses: actions/cache@v6
+        with:
+          path: |
+            target
+            ~/.cargo/registry
+          key: k
+YML
+    case_scan 'cache-restore-of-dollar-home-cargo' fail <<'YML'
+on: [push]
+jobs:
+  t:
+    runs-on: [self-hosted, clean-room]
+    steps:
+      - uses: actions/cache/restore@v6
+        with:
+          path: $HOME/.cargo/git
+          key: k
+YML
+    case_scan 'cache-save-of-a-named-home-cargo-with-first' fail <<'YML'
+on: [push]
+jobs:
+  t:
+    runs-on: [self-hosted, clean-room]
+    steps:
+      - with:
+          key: k
+          path:
+            /home/*/.cargo
+        uses: "actions/cache/save@v6"
+YML
+    case_scan 'flow-step-cache-of-home-cargo' fail <<'YML'
+on: [push]
+jobs:
+  t:
+    runs-on: [self-hosted, clean-room]
+    steps:
+      - { uses: actions/cache@v6, with: { path: ~/.cargo/registry, key: k } }
+YML
+    case_scan 'cache-of-cargo-home-that-is-not-private' fail <<'YML'
+on: [push]
+jobs:
+  t:
+    runs-on: [self-hosted, clean-room]
+    steps:
+      - uses: actions/cache@v6
+        with:
+          path: ${{ env.CARGO_HOME }}/registry
+          key: k
+YML
+    case_scan 'cache-of-the-private-cargo-home' pass <<'YML'
+on: [push]
+jobs:
+  t:
+    runs-on: [self-hosted, clean-room]
+    env:
+      CARGO_HOME: ${{ github.workspace }}-cargo-home
+    steps:
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ${{ env.CARGO_HOME }}/registry
+            !~/.cargo/registry/src
+          key: k
+YML
+    case_scan 'home-cargo-path-outside-a-self-hosted-cache-step' pass <<'YML'
+on: [push]
+jobs:
+  hosted:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/cache@v6
+        with:
+          path: ~/.cargo/registry
+          key: k
+  fleet:
+    runs-on: [self-hosted, clean-room]
+    steps:
+      - uses: actions/upload-artifact@v4
+        with:
+          path: ~/.cargo/registry
+      - uses: actions/cache@v6
+        with:
+          path: target
+          key: ~/.cargo/k
+      - run: ls ~/.cargo
 YML
     mkdir -p "$tmp/unreadable/.github/workflows"
     cp "$tmp/good/.github/workflows/ci.yml" "$tmp/unreadable/.github/workflows/good.yml"
