@@ -95,7 +95,10 @@ struct Written {
 }
 
 fn written(texts: [&str; 4], ink: Color, ground: Color, weight: FontWeight) -> Written {
-    let cells = std::array::from_fn(|i| clip(texts[i], COLUMNS[i].1 - 2.0 * PAD));
+    let cells = std::array::from_fn(|i| {
+        let cut = if i == 0 { clip_name } else { clip };
+        cut(texts[i], COLUMNS[i].1 - 2.0 * PAD)
+    });
     Written {
         cells,
         ink,
@@ -220,4 +223,16 @@ pub fn clip(text: &str, room: f32) -> String {
     };
     let head: String = text.chars().take_while(fits).collect();
     format!("{head}…")
+}
+
+/// As [`clip`], but a name that is cut keeps what follows its last dot, where that leaves room:
+/// the facts of one repository differ only there.
+pub fn clip_name(name: &str, room: f32) -> String {
+    let whole = clip(name, f32::INFINITY);
+    let (start, end) = whole.split_at(whole.rfind('.').unwrap_or(whole.len()));
+    let left = room - text_width(end);
+    if text_width(&whole) <= room || left < text_width("…") {
+        return clip(&whole, room);
+    }
+    clip(start, left) + end
 }
