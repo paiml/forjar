@@ -54,8 +54,14 @@ runs:
         # built on, so a PR is never billed for another PR's changes; for a
         # push, `event.before` is the tip the push moved from, so five commits
         # pushed at once are all seen.
+        FLOOR=false
         if [ -n "${PR_BASE:-}" ]; then
           BASE=$(git rev-parse 'HEAD^1' 2>/dev/null || echo "$PR_BASE")
+        elif [ "${GITHUB_EVENT_NAME:-}" = push ] && [ "${GITHUB_REF:-}" = refs/heads/main ]; then
+          # A waiting main run gives way to a newer one, so this push's own range
+          # can miss commits no run has judged. No base: everything runs.
+          BASE=""
+          FLOOR=true
         else
           BASE="${PUSH_BEFORE:-}"
         fi
@@ -90,5 +96,5 @@ runs:
         # test can drive it with fabricated file lists —
         # tests/falsification_pr_lane_runs_what_the_change_can_break.rs does,
         # in both directions — rather than a YAML `if:` no test can reach.
-        printf '%s\n' "$changed" | bash scripts/ci/changed-class.sh >> "$GITHUB_OUTPUT"
+        printf '%s\n' "$changed" | bash scripts/ci/changed-class.sh | sed "s/^roadmaps=false$/roadmaps=$FLOOR/" >> "$GITHUB_OUTPUT"
         echo "class:"; tail -5 "$GITHUB_OUTPUT"

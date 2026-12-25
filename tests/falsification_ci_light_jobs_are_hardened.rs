@@ -304,7 +304,7 @@ fn the_light_jobs_are_hardened() {
 #[test]
 fn the_pinned_literals_say_what_this_pr_relies_on() {
     let lines: Vec<&str> = GUARDS_RUN.lines().collect();
-    assert_eq!(lines[0], "cargo test --locked \\");
+    assert_eq!(lines[0], "cargo test --locked --no-fail-fast \\");
     assert!(
         lines.contains(&format!("--test {TARGET}").as_str()),
         "target line missing"
@@ -335,7 +335,7 @@ fn mutants() -> Vec<Mutant> {
     let guards = format!("      - name: {GUARD_NAME}\n");
     let host = "          --test permission_deny_cli";
     let last = format!("{host} \\\n          --test {TARGET}");
-    let first = "          cargo test --locked \\\n";
+    let first = "          cargo test --locked --no-fail-fast \\\n";
     let gate_step = "      - name: Check required jobs\n";
     let lock_if = "          if [ \"${{ needs.lockfile.result }}\" != \"success\" ]; then";
     let ci_ok = "          ok \"ci\" \"${{ needs.ci.result }}\" || exit 1";
@@ -379,12 +379,13 @@ fn mutants() -> Vec<Mutant> {
         m("target in a full-line comment", ci, &last, format!("{host}\n          # --test {TARGET}"), false, g,),
         m("target renamed (prefix match)", ci, &format!("--test {TARGET}"), format!("--test {TARGET}_noop"), false, g,),
         m("target passed to echo, not cargo", ci, &last, format!("{host}\n          echo --test {TARGET}"), false, g,),
-        m("cargo test --no-run", ci, first, "          cargo test --locked --no-run \\\n".into(), false, g,),
+        m("--no-fail-fast dropped", ci, first, "          cargo test --locked \\\n".into(), false, g,),
+        m("cargo test --no-run", ci, first, "          cargo test --locked --no-fail-fast --no-run \\\n".into(), false, g,),
         m("target masked by || true", ci, &last, format!("{host} \\\n          --test {TARGET} || true"), false, g,),
         m("newline after ||", ci, &last, format!("{host} \\\n          --test {TARGET} ||\n          true"), false, g,),
-        m("backslash-quote trick", ci, first, "          cargo test --locked \\\n          --test \"x\\\" \\\n".into(), false, g,),
-        m("true || prefix", ci, first, "          true || cargo test --locked \\\n".into(), false, g,),
-        m("if false wrap", ci, first, "          if false; then cargo test --locked \\\n".into(), false, g,),
+        m("backslash-quote trick", ci, first, "          cargo test --locked --no-fail-fast \\\n          --test \"x\\\" \\\n".into(), false, g,),
+        m("true || prefix", ci, first, "          true || cargo test --locked --no-fail-fast \\\n".into(), false, g,),
+        m("if false wrap", ci, first, "          if false; then cargo test --locked --no-fail-fast \\\n".into(), false, g,),
         m("set +e in the guard step", ci, first, format!("          set +e\n{first}"), false, g,),
         m("lockfile result only in a comment", ci, lock_if, "          if true; then # [ \"${{ needs.lockfile.result }}\" != \"success\" ]".into(), false, s,),
         m("ci result only in a comment", ci, ci_ok, "          true # ok ci".into(), false, s,),

@@ -15,10 +15,11 @@ on:
       - "src/cli/commands/**"
       - ".github/workflows/docs.yml"
 
-# A new push to a PR cancels that PR's older docs run; push-to-main runs have a
-# unique group and are never cancelled.
+# A new push to a PR cancels that PR's older docs run; a started push-to-main
+# run is never cancelled.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.head_ref || github.run_id }}
+  # Push to main: one run runs, one waits, a newer merge replaces the waiting one.
+  group: ${{ github.workflow }}-${{ github.head_ref || (github.event_name == 'push' && github.ref == 'refs/heads/main' && github.run_attempt == 1 && 'push:main') || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:

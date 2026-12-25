@@ -10,11 +10,12 @@ use serde_json::Value;
 use std::path::Path;
 
 /// Of the newest 10 commits in the history of the default branch, their name and first parent,
-/// their time and their checks.
+/// their time, their checks and their workflow runs.
 const FIELDS: &str = "{ defaultBranchRef { target { ... on Commit { history(first: 10) { \
     nodes { oid parents(first: 1) { nodes { oid } } committedDate statusCheckRollup { state \
     contexts(first: 100) { pageInfo { hasNextPage } nodes { ... on CheckRun { name status \
-    conclusion } ... on StatusContext { context state } } } } } } } } }";
+    conclusion } ... on StatusContext { context state } } } } checkSuites(first: 100) { pageInfo \
+    { hasNextPage } nodes { createdAt status conclusion workflowRun { event } } } } } } } } }";
 
 /// What the board says of one main.
 #[derive(Debug, Clone, PartialEq, Eq)]
