@@ -210,12 +210,13 @@ equations:
       with run_attempt over 1, Rerun; else any unfinished = Running; else all skipped or neutral = Aside;
       else Unjudged, also when a named job is missing.
       In a run that concluded cancelled, a named job that failed is Unjudged in place of Failed if its
-      completed_at is later than that of every cancelled job of that run, named or not, of which there is
-      at least one and each has a completed_at, and if fewer than 100 jobs are listed
+      started_at is not before, and its completed_at later than, the completed_at of every cancelled job
+      of that run, named or not, of which there is at least one and each has a completed_at, and if fewer
+      than 100 jobs are listed
     domain: "an untrusted list of jobs"
     invariants:
-      - "A replaced full run is not red by the job that sums up its stopped jobs; a failure that ended before the last cancelled job, or in the same second, stays red, as does one where a time cannot be read, and every failure of a run that is not cancelled or lists 100 jobs or more"
-      - "Known limits: a true failure that ended after the last cancelled job of a cancelled run is not seen. A job that sums up and ends while the stop still goes on reads red. A cancelled run whose named jobs all succeeded stays Passed"
+      - "A replaced full run is not red by the job that sums up its stopped jobs; a failure that ended before the last cancelled job, or in the same second, stays red, as does one of a job that began before that one ended, one where a time cannot be read, and every failure of a run that is not cancelled or lists 100 jobs or more"
+      - "Known limits: a true failure of a job that began and ended after the last cancelled job of a cancelled run is not seen, also where that one was cancelled by its own time limit. A job that sums up and ends while the stop still goes on reads red. A cancelled run whose named jobs all succeeded stays Passed"
       - "The end of a run is never taken for its jobs: a green run with skipped jobs is no full run"
       - "Green only when every named job succeeded in the same run"
       - "A run without run_attempt is taken for the first attempt"
@@ -721,12 +722,12 @@ falsification_tests:
     test: "crates/forjar-arbiter/tests/github_replaced.rs::the_query_asks_when_each_check_ended_and_whose_it_is"
     if_fails: "no failure is ever placed, and every replaced run reads red"
   - id: FALSIFY-LIVE-BOARD-119
-    prediction: "a named job that failed after the last cancelled job of its cancelled run is no verdict"
-    test: "crates/forjar-arbiter/tests/github_replaced_full.rs::a_named_failure_after_the_stop_of_a_cancelled_run_is_no_verdict"
+    prediction: "a named job that began and failed after the last cancelled job of its cancelled run is no verdict"
+    test: "crates/forjar-arbiter/tests/github_replaced_full.rs::{a_named_failure_after_the_stop_of_a_cancelled_run_is_no_verdict,a_named_job_that_began_in_the_second_of_the_stop_is_no_verdict}"
     if_fails: "a full run reads red because another run took its place"
   - id: FALSIFY-LIVE-BOARD-120
-    prediction: "a named failure that ended before the stop, or in the same second, stays red"
-    test: "crates/forjar-arbiter/tests/github_replaced_full.rs::{a_named_failure_before_the_stop_stays_red,a_named_failure_in_the_second_of_the_stop_stays_red}"
+    prediction: "a named failure that ended before the stop, or in the same second, or of a job that began before it, stays red"
+    test: "crates/forjar-arbiter/tests/github_replaced_full.rs::{a_named_failure_of_a_job_that_began_before_the_stop_stays_red,a_named_failure_before_the_stop_stays_red,a_named_failure_in_the_second_of_the_stop_stays_red}"
     if_fails: "a real failure is hidden by a later cancel"
   - id: FALSIFY-LIVE-BOARD-121
     prediction: "the last cancelled job of the run, named or not, marks the stop: a failure between two is real"

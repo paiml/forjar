@@ -9,8 +9,8 @@ use std::cmp::Reverse;
 
 const RUNS: &str = "{runs: [.workflow_runs[] | \
     {id, event, status, conclusion, run_attempt, head_sha, updated_at}]}";
-const JOBS: &str =
-    "{total: .total_count, jobs: [.jobs[] | {name, status, conclusion, completed_at}]}";
+const JOBS: &str = "{total: .total_count, jobs: [.jobs[] | \
+    {name, status, conclusion, started_at, completed_at}]}";
 /// The events whose runs are of the branch itself; under `@clock` all but the first.
 const COUNTED: [&str; 3] = ["push", "schedule", "workflow_dispatch"];
 /// The most runs of one repository.

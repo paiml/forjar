@@ -51,8 +51,12 @@ pub struct Named {
     pub missing: bool,
 }
 
+fn time(job: &Value, key: &str) -> Option<u64> {
+    job[key].as_str().and_then(unix_time)
+}
+
 fn ended(job: &Value) -> Option<u64> {
-    job["completed_at"].as_str().and_then(unix_time)
+    time(job, "completed_at")
 }
 
 /// The jobs of a run that are asked for, in one page.
@@ -68,11 +72,15 @@ fn stopped(run: &Value, listed: &[Value]) -> Option<u64> {
     ends.into_iter().max().filter(|_| whole)
 }
 
-/// What `job` says. A failure that ended after every cancelled job of its run is no verdict, as of
-/// a job that sums up stopped ones. One job can be cut off early while the run goes on, so a failure
-/// between two is real; where a time is missing, the failure stays.
+/// What `job` says. A failure that began and ended after every cancelled job of its run is no
+/// verdict, as of a job that sums up stopped ones. One job can be cut off early, as by its own time
+/// limit, while the run goes on: a failure between two, or of a job that was already running, is
+/// real; where a time is missing, the failure stays.
 fn of_job(job: &Value, stop: Option<u64>) -> Outcome {
-    let late = stop.zip(ended(job)).is_some_and(|(stop, end)| end > stop);
+    let ran = time(job, "started_at").zip(ended(job));
+    let late = stop
+        .zip(ran)
+        .is_some_and(|(stop, (start, end))| start >= stop && end > stop);
     match outcome(job) {
         Outcome::Failed if late => Outcome::Unjudged,
         said => said,
