@@ -13,8 +13,10 @@ const LATER: &str = "2023-11-14T21:13:38Z";
 /// 2023-11-14T22:13:20Z.
 const NOW: u64 = 1_700_000_000;
 
+/// A finished job, that began in the second it ended.
 fn job(name: &str, conclusion: &str, at: &str) -> Value {
-    json!({"name": name, "status": "completed", "conclusion": conclusion, "completed_at": at})
+    json!({"name": name, "status": "completed", "conclusion": conclusion, "started_at": at,
+        "completed_at": at})
 }
 
 /// The job that sums up, ended at `at`, and one stopped job that no one named.
@@ -66,6 +68,22 @@ fn a_named_failure_in_the_second_of_the_stop_stays_red() {
 }
 
 #[test]
+fn a_named_failure_of_a_job_that_began_before_the_stop_stays_red() {
+    // One job ran into its own time limit, which GitHub also calls cancelled. The named one was
+    // already running, went on and failed: it sums up nothing.
+    let mut listed = summed(LATER);
+    listed[1]["started_at"] = json!(BEFORE);
+    assert_eq!(gate(&listed), Outcome::Failed);
+}
+
+#[test]
+fn a_named_job_that_began_in_the_second_of_the_stop_is_no_verdict() {
+    let mut listed = summed(AFTER);
+    listed[1]["started_at"] = json!(STOP);
+    assert_eq!(gate(&listed), Outcome::Unjudged);
+}
+
+#[test]
 fn the_last_cancelled_job_counts_not_an_earlier_one() {
     // One job was stopped late: what ended before it is not excused.
     let mut listed = summed(AFTER);
@@ -96,9 +114,11 @@ fn a_list_of_a_hundred_jobs_keeps_its_failure() {
 
 #[test]
 fn a_named_failure_stays_red_where_a_time_is_missing() {
-    let mut listed = summed(AFTER);
-    listed[1]["completed_at"] = Value::Null;
-    assert_eq!(gate(&listed), Outcome::Failed);
+    for time in ["started_at", "completed_at"] {
+        let mut listed = summed(AFTER);
+        listed[1][time] = Value::Null;
+        assert_eq!(gate(&listed), Outcome::Failed, "{time}");
+    }
     let mut listed = summed(AFTER);
     listed[0]["completed_at"] = Value::Null;
     assert_eq!(gate(&listed), Outcome::Failed);
@@ -146,6 +166,8 @@ fn over(older: &'static str) -> Option<Found> {
         if args[3].contains("/workflows/") {
             return Some(runs.clone());
         }
+        let fields = "{name, status, conclusion, started_at, completed_at}";
+        assert!(args.iter().any(|a| a.contains(fields)), "{args:?}");
         let listed = if args[3].contains("/runs/9/") {
             summed(AFTER)
         } else {
