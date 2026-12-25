@@ -20,6 +20,13 @@ fn open() -> Value {
     run("demo-slow", "IN_PROGRESS", Value::Null)
 }
 
+/// The list of the suites of these push runs, each with its status and conclusion.
+fn runs_of(runs: Vec<(&str, Value)>) -> Value {
+    let suite = |(status, conclusion): (&str, Value)| json!({"status": status, "conclusion": conclusion, "workflowRun": {"event": "push"}});
+    let nodes: Vec<Value> = runs.into_iter().map(suite).collect();
+    json!({"pageInfo": {"hasNextPage": false}, "nodes": nodes})
+}
+
 /// A commit made `ago` minutes before the query, with these checks.
 fn commit(ago: u64, checks: Vec<Value>) -> Value {
     let at = SENT - ago * 60;
@@ -33,7 +40,9 @@ fn commit(ago: u64, checks: Vec<Value>) -> Value {
     );
     let sum = sum_of(&checks);
     let contexts = json!({"pageInfo": {"hasNextPage": false}, "nodes": checks});
-    json!({"committedDate": at, "statusCheckRollup": {"state": sum, "contexts": contexts}})
+    let runs = runs_of(vec![("COMPLETED", json!("SUCCESS"))]);
+    let rollup = json!({"state": sum, "contexts": contexts});
+    json!({"committedDate": at, "statusCheckRollup": rollup, "checkSuites": runs})
 }
 
 /// The sum GitHub would give over these checks, as far as these tests need it.
@@ -234,12 +243,30 @@ fn one_query_asks_every_repository_for_checks_and_nothing_private() {
         "history(first: 10)",
         "contexts(first: 100)",
         "oid parents(first: 1) { nodes { oid } }",
+        "checkSuites(first: 100) { pageInfo { hasNextPage } \
+         nodes { createdAt status conclusion workflowRun { event } } }",
     ] {
         assert!(query.contains(part), "{part}: {query}");
     }
     for word in ["title", "author", "message", "body", "Url"] {
         assert!(!query.contains(word), "{word}");
     }
+}
+
+/// GitHub refuses a query with a bracket left open, and then no main is ever measured.
+#[test]
+fn the_query_closes_every_bracket_it_opens() {
+    let args = mains_args(&two());
+    let mut open = Vec::new();
+    for c in args.last().expect("a query").chars() {
+        match c {
+            '{' => open.push('}'),
+            '(' => open.push(')'),
+            '}' | ')' => assert_eq!(open.pop(), Some(c)),
+            _ => {}
+        }
+    }
+    assert!(open.is_empty(), "left open: {open:?}");
 }
 
 fn two() -> Vec<Repo> {
@@ -399,4 +426,19 @@ fn a_green_below_a_commit_nobody_judged_is_unclear() {
     for (commits, want) in cases {
         assert_eq!(said(commits).as_deref(), Some(want));
     }
+}
+
+#[test]
+fn a_run_that_waits_or_was_replaced_does_not_hide_an_older_red() {
+    // Its own checks are green: the run that waits or was replaced has none.
+    let with = |status, conclusion| {
+        let mut newest = green(1);
+        newest["checkSuites"] = runs_of(vec![(status, conclusion)]);
+        said(vec![newest, red(9)])
+    };
+    let got = with("PENDING", Value::Null);
+    assert_eq!(got.as_deref(), Some("red, running, over 9m: demo-job"));
+    let got = with("COMPLETED", json!("CANCELLED"));
+    let want = "red, newer unchecked, over 9m: demo-job";
+    assert_eq!(got.as_deref(), Some(want));
 }

@@ -274,12 +274,15 @@ fn a_timeout_that_does_not_end_is_killed_at_the_bound() {
     assert!(!left, "timeout was left behind");
 }
 
+/// A whole list with one green push run.
+const SUITES: &str = r#"{"pageInfo":{"hasNextPage":false},"nodes":[{"status":"COMPLETED","conclusion":"SUCCESS","workflowRun":{"event":"push"}}]}"#;
+
 #[test]
 fn the_command_prints_what_is_said_of_a_main() {
     let dir = folder("main-command");
     let checks = r#"{"pageInfo":{"hasNextPage":false},"nodes":[{"name":"demo-job","status":"COMPLETED","conclusion":"SUCCESS"}]}"#;
     let commit = format!(
-        r#"{{"committedDate":"$(date -u +%FT%TZ)","statusCheckRollup":{{"state":"SUCCESS","contexts":{checks}}}}}"#
+        r#"{{"committedDate":"$(date -u +%FT%TZ)","statusCheckRollup":{{"state":"SUCCESS","contexts":{checks}}},"checkSuites":{SUITES}}}"#
     );
     let history = format!(r#"{{"history":{{"nodes":[{commit}]}}}}"#);
     let answer = format!(r#"{{"data":{{"r0":{{"defaultBranchRef":{{"target":{history}}}}}}}}}"#);
@@ -300,7 +303,7 @@ fn the_board_holds_the_mains_beside_the_merges() {
     // One answer that serves both queries.
     let checks = r#"{"pageInfo":{"hasNextPage":false},"nodes":[{"name":"demo-job","status":"COMPLETED","conclusion":"FAILURE"}]}"#;
     let commit = format!(
-        r#"{{"committedDate":"$(date -u +%FT%TZ)","statusCheckRollup":{{"state":"FAILURE","contexts":{checks}}}}}"#
+        r#"{{"committedDate":"$(date -u +%FT%TZ)","statusCheckRollup":{{"state":"FAILURE","contexts":{checks}}},"checkSuites":{SUITES}}}"#
     );
     let history = format!(r#"{{"history":{{"nodes":[{commit}]}}}}"#);
     let repo =
@@ -328,7 +331,7 @@ fn full_gh(dir: &Path, branch: &str) {
     let now = "$(date -u +%FT%TZ)";
     let checks = r#"{"pageInfo":{"hasNextPage":false},"nodes":[{"name":"demo-job","status":"COMPLETED","conclusion":"SUCCESS"}]}"#;
     let commit = format!(
-        r#"{{"committedDate":"{now}","statusCheckRollup":{{"state":"SUCCESS","contexts":{checks}}}}}"#
+        r#"{{"committedDate":"{now}","statusCheckRollup":{{"state":"SUCCESS","contexts":{checks}}},"checkSuites":{SUITES}}}"#
     );
     let main = format!(
         r#"{{"data":{{"r0":{{"defaultBranchRef":{{"target":{{"history":{{"nodes":[{commit}]}}}}}},"pullRequests":{{"nodes":[]}}}}}}}}"#

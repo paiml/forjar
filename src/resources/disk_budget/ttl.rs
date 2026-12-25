@@ -94,13 +94,13 @@ fb_find_ttl_tree() {
       fb_in_use "$d" && continue
       fb_hit=$(fb_bounded find "$d" -xdev \( -type f \( -name '*.mp4' -o -name '*.mov' -o -name '*.wav' -o -name '*.mp3' -o -name '*.srt' -o -name '*.vtt' -o -name '*.apr' -o -name '*.gguf' -o -name '*.safetensors' -o -name '*.onnx' \) -o -type d \( -name receipts -o -name evidence \) \) -print -quit 2>/dev/null)
       fb_rc=$?
-      if fb_timed_out "$fb_rc"; then echo "ttl scan of $d timed out" >>"$FB_UNMLOG"; continue; fi
+      if fb_timed_out "$fb_rc"; then fb_walk_end; echo "ttl scan of $d $FB_END_LOG" >>"$FB_UNMLOG"; continue; fi
       [ -z "$fb_hit" ] || continue
       # A failed find with no hit (unreadable subdir) has not shown the entry is old.
       if [ "$fb_rc" -ne 0 ]; then echo "ttl scan of $d failed: NOT MEASURED" >>"$FB_UNMLOG"; continue; fi
       fb_hit=$(fb_bounded find "$d" -xdev -mmin "-$fb_ttl_min" -print -quit 2>/dev/null)
       fb_rc=$?
-      if fb_timed_out "$fb_rc"; then echo "ttl age of $d timed out" >>"$FB_UNMLOG"; continue; fi
+      if fb_timed_out "$fb_rc"; then fb_walk_end; echo "ttl age of $d $FB_END_LOG" >>"$FB_UNMLOG"; continue; fi
       [ -z "$fb_hit" ] || continue
       if [ "$fb_rc" -ne 0 ]; then echo "ttl age of $d failed: NOT MEASURED" >>"$FB_UNMLOG"; continue; fi
       fb_stamp "$d"
