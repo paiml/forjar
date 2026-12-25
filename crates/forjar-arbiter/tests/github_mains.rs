@@ -244,7 +244,7 @@ fn one_query_asks_every_repository_for_checks_and_nothing_private() {
         "contexts(first: 100)",
         "oid parents(first: 1) { nodes { oid } }",
         "checkSuites(first: 100) { pageInfo { hasNextPage } \
-         nodes { createdAt status conclusion workflowRun { event } } }",
+         nodes { databaseId createdAt status conclusion workflowRun { event } } }",
     ] {
         assert!(query.contains(part), "{part}: {query}");
     }

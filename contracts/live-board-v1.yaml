@@ -151,13 +151,18 @@ equations:
       running when also a check or a run is unfinished); Running if a check run or a run is not
       COMPLETED, a status is PENDING or EXPECTED, or the rollup's state is; Green if the list of
       checks is whole and that of suites counts as whole, one check is SUCCESS, every other is SUCCESS, SKIPPED
-      or NEUTRAL, so is every completed run, and the rollup's state is SUCCESS; else Unknown
+      or NEUTRAL, so is every completed run, and the rollup's state is SUCCESS; else Unknown.
+      A check run that failed by one of those four words is no verdict, and is read as cancelled, if
+      its suite (checkSuite.databaseId) is that of a push run that concluded CANCELLED and its
+      completedAt is later than the earliest completedAt of a CANCELLED check run of that suite
     domain: "one commit of an untrusted answer"
     invariants:
       - "No commit is Green while a check or a push run is unfinished, unread or judged nothing, or unless the rollup says SUCCESS; a failure it counts past the checks read is Red"
       - "A push run that waits, was replaced or could not start has no check and is still never Green; a run alone never makes Green"
       - "Green says only what the checks and runs of that commit say, not that all was tested; a check that never reported is seen only through the rollup's state"
       - "A check's name cannot make the feed refuse itself: controls are replaced, a secret shape is withheld, 60 characters at most"
+      - "A replaced run is not red by the job that sums up its stopped jobs; a failure that ended before the first stop, or in the same second, stays red, as does one whose time or suite cannot be read"
+      - "Known limits: a job that failed of the stop itself but ended in its first second reads red; a cancelled run of another event than push keeps its failures; the named jobs of a full run (full_jobs) are not judged by this rule"
       - "Known limits: the runs of a tag or of another branch pushed at a commit of main are push runs too; a commit with no rollup is Unknown even when a run of it failed"
       - "Known limits: up to 264 suites were seen on a commit, as scheduled runs add to a quiet main; 100 are read. A push run that starts on the same commit after the first 100 suites, as of a tag, a later push or after an outage, is not seen"
 
@@ -680,9 +685,37 @@ falsification_tests:
     prediction: "a cut list of suites counts only if it is in order of time and goes on 600 s past its first"
     test: "crates/forjar-arbiter/tests/github_checks.rs::{a_cut_list_of_suites_counts_when_it_spans_ten_minutes,a_cut_list_of_suites_that_may_have_lost_a_run_is_never_green}"
     if_fails: "a quiet green main reads unclear for good, or a run that was not read is taken for one that passed"
+  - id: FALSIFY-LIVE-BOARD-112
+    prediction: "a failure that ended after the first stopped check of its cancelled push run is no verdict"
+    test: "crates/forjar-arbiter/tests/github_replaced.rs::a_failure_after_the_stop_of_a_replaced_run_is_no_verdict"
+    if_fails: "a main reads red because a newer push replaced a run"
+  - id: FALSIFY-LIVE-BOARD-113
+    prediction: "a failure that ended before the stop, or in the same second, stays red"
+    test: "crates/forjar-arbiter/tests/github_replaced.rs::{a_failure_before_the_stop_stays_red_and_is_the_only_one_named,a_failure_in_the_second_of_the_stop_stays_red}"
+    if_fails: "a real failure is hidden by a later push"
+  - id: FALSIFY-LIVE-BOARD-114
+    prediction: "the earliest stopped check of the run marks the stop"
+    test: "crates/forjar-arbiter/tests/github_replaced.rs::the_first_stopped_check_counts_not_a_later_one"
+    if_fails: "a slow job's end moves the stop and a replaced run reads red"
+  - id: FALSIFY-LIVE-BOARD-115
+    prediction: "without its time or its suite a failure stays red"
+    test: "crates/forjar-arbiter/tests/github_replaced.rs::{a_missing_time_leaves_the_failure_red,a_failure_without_its_suite_stays_red}"
+    if_fails: "a failure that cannot be placed is taken back"
+  - id: FALSIFY-LIVE-BOARD-116
+    prediction: "only a stopped check of the same suite, of a push run that concluded CANCELLED, takes a failure back"
+    test: "crates/forjar-arbiter/tests/github_replaced.rs::{only_a_stopped_check_of_the_same_suite_counts,only_a_cancelled_push_run_is_excused}"
+    if_fails: "a run that failed reads as replaced"
+  - id: FALSIFY-LIVE-BOARD-117
+    prediction: "a replaced run leaves an older green unclear and an older red red"
+    test: "crates/forjar-arbiter/tests/github_replaced.rs::a_replaced_run_leaves_an_older_green_unclear_and_an_older_red_red"
+    if_fails: "a replaced run turns a main red or green"
+  - id: FALSIFY-LIVE-BOARD-118
+    prediction: "the query for the mains asks when each check ended and which suite it is of"
+    test: "crates/forjar-arbiter/tests/github_replaced.rs::the_query_asks_when_each_check_ended_and_whose_it_is"
+    if_fails: "no failure is ever placed, and every replaced run reads red"
 
 qa_gate:
   id: F-LIVE-BOARD-001
   name: Live board feed v1, feed shape, age rule, reading, secret and routing refusals
   checks: [feed_shape, age_rule, not_measured_never_zero, no_secrets, read_only, demo_body, page_row, no_popup, arbiter_runners, arbiter_prs, github_merges, page_text, github_checks, github_mains, full_verdict, full_jobs, full_runs, full_read, full_rows]
-  pass_criteria: "FALSIFY-LIVE-BOARD-001 to 070, 072 to 094, 096 to 098 and 100 to 111 pass; a renamed equation is a compile error."
+  pass_criteria: "FALSIFY-LIVE-BOARD-001 to 070, 072 to 094, 096 to 098 and 100 to 118 pass; a renamed equation is a compile error."

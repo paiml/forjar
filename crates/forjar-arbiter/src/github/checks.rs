@@ -119,6 +119,41 @@ fn push_runs(node: &Value) -> (Vec<Check>, bool) {
     (nodes.iter().map(pushed).collect(), whole)
 }
 
+/// The push runs that were cancelled, by the number of their suite.
+fn cancelled(node: &Value) -> Vec<u64> {
+    let suites = node["checkSuites"]["nodes"]
+        .as_array()
+        .into_iter()
+        .flatten();
+    suites
+        .filter(|s| s["workflowRun"]["event"] == "push" && s["conclusion"] == "CANCELLED")
+        .filter_map(|s| s["databaseId"].as_u64())
+        .collect()
+}
+
+/// `checks` without the failures of a cancelled push run that ended after its first cancelled
+/// check: a job that sums up stopped jobs fails then, and judged nothing. Where a suite or a
+/// time is missing, the failure stays.
+fn unreplaced(node: &Value, nodes: &[Value], checks: Vec<Check>) -> Vec<Check> {
+    let runs = cancelled(node);
+    let suite = |c: &Value| c["checkSuite"]["databaseId"].as_u64();
+    let ended = |c: &Value| c["completedAt"].as_str().and_then(unix_time);
+    let stopped = |id: u64| {
+        let of_run = nodes.iter().filter(|c| suite(c) == Some(id));
+        let cancelled = of_run.filter(|c| c["conclusion"] == "CANCELLED");
+        cancelled.filter_map(ended).min()
+    };
+    let late = |c: &Value| {
+        let stop = suite(c).filter(|id| runs.contains(id)).and_then(stopped);
+        stop.zip(ended(c)).is_some_and(|(stop, end)| end > stop)
+    };
+    let judged = |(node, got)| match got {
+        Check::Failed if late(node) => Check::Unknown,
+        _ => got,
+    };
+    nodes.iter().zip(checks).map(judged).collect()
+}
+
 /// The names a red commit is told by, none for one that is not red: the failed checks; else a
 /// failure that GitHub counted past the checks read (`cut`); else a run that failed.
 fn failures(nodes: &[Value], checks: &[Check], cut: bool, runs: &[Check]) -> Vec<String> {
@@ -154,14 +189,15 @@ fn settled(checks: &[Check], runs: &[Check], whole: bool, sum: &str) -> Commit {
     }
 }
 
-/// What the checks of one commit of an answer say, and its push runs. A failure is red at once.
+/// What the checks of one commit of an answer say, and its push runs. A failure is red at once,
+/// unless it came after its cancelled push run had begun to stop.
 #[contract("live-board-v1", equation = "github_checks")]
 pub fn judge(node: &Value) -> Commit {
     let rollup = &node["statusCheckRollup"];
     let Some(nodes) = rollup["contexts"]["nodes"].as_array() else {
         return Commit::Unknown;
     };
-    let checks: Vec<Check> = nodes.iter().map(check).collect();
+    let checks = unreplaced(node, nodes, nodes.iter().map(check).collect());
     let (runs, listed) = push_runs(node);
     let sum = rollup["state"].as_str().unwrap_or("");
     let running = going(&checks, &runs, sum);

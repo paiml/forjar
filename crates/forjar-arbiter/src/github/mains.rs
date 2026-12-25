@@ -14,8 +14,9 @@ use std::path::Path;
 const FIELDS: &str = "{ defaultBranchRef { target { ... on Commit { history(first: 10) { \
     nodes { oid parents(first: 1) { nodes { oid } } committedDate statusCheckRollup { state \
     contexts(first: 100) { pageInfo { hasNextPage } nodes { ... on CheckRun { name status \
-    conclusion } ... on StatusContext { context state } } } } checkSuites(first: 100) { pageInfo \
-    { hasNextPage } nodes { createdAt status conclusion workflowRun { event } } } } } } } } }";
+    conclusion completedAt checkSuite { databaseId } } ... on StatusContext { context state } } } \
+    } checkSuites(first: 100) { pageInfo { hasNextPage } nodes { databaseId createdAt status \
+    conclusion workflowRun { event } } } } } } } } }";
 
 /// What the board says of one main.
 #[derive(Debug, Clone, PartialEq, Eq)]
