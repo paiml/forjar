@@ -30,14 +30,19 @@ use std::process::Command;
 
 const BIN: &str = env!("CARGO_BIN_EXE_forjar");
 
+/// The order in which the fixtures create their twelve directories: sorted
+/// neither forwards nor backwards. Reverse order is not enough, because some
+/// kernels list tmpfs newest first, which turns it into sorted order.
+const MIXED_ORDER: [usize; 12] = [5, 0, 7, 2, 9, 4, 11, 6, 1, 8, 3, 10];
+
 /// Twelve machines, one event each, ALL stamped the same second, with the
-/// directories created in REVERSE name order.
+/// directories created in a mixed order (see `MIXED_ORDER`).
 ///
 /// `tripwire::eventlog::now_iso8601` stamps whole seconds, so a fleet applying
 /// one config produces exactly this: a tied group. Returns the state dir.
 fn tied_fleet(dir: &Path) -> PathBuf {
     let state = dir.join("state");
-    for i in (0..12).rev() {
+    for i in MIXED_ORDER {
         let md = state.join(format!("m{i:02}"));
         std::fs::create_dir_all(&md).unwrap();
         std::fs::write(
@@ -79,10 +84,10 @@ fn read_dir_order(dir: &Path) -> Vec<String> {
 }
 
 /// These tests can only falsify while the filesystem does NOT already list the
-/// fixture in sorted order. On ext4 that order is a hash of the name and on
-/// tmpfs it is creation order (which the fixtures reverse), so neither is
-/// sorted — but it is the premise the tests rest on, so it is checked rather
-/// than assumed.
+/// fixture in sorted order. On ext4 that order is a hash of the name. On tmpfs
+/// it follows creation, oldest or newest first depending on the kernel, and
+/// `MIXED_ORDER` is sorted in neither direction. The tests rest on this, so it
+/// is checked rather than assumed.
 fn assert_the_fixture_can_falsify(dir: &Path, sorted: &[String]) {
     let raw = read_dir_order(dir);
     assert_ne!(
@@ -258,10 +263,10 @@ fn the_cli_audit_leaf_and_the_audit_verb_print_the_same_events() {
 
 // ── workspace ───────────────────────────────────────────────────────
 
-/// Twelve workspaces created in reverse name order, one of them selected.
+/// Twelve workspaces created in a mixed order, one of them selected.
 fn workspace_project(dir: &Path) -> PathBuf {
     bare_config(dir, "ws");
-    for i in (0..12).rev() {
+    for i in MIXED_ORDER {
         std::fs::create_dir_all(dir.join("state").join(format!("ws{i:02}"))).unwrap();
     }
     std::fs::create_dir_all(dir.join(".forjar")).unwrap();

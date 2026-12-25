@@ -5,10 +5,11 @@
 #   2) cargo fmt --all --manifest-path <path> -- --check
 #   3) bashrs lint on .gates/*.sh
 #   4) admit-static.sh (fail-closed exit 2 if missing/unreadable)
-#   5) gate-render.sh --check (fail-closed exit 2 if missing/unreadable)
+#   5) gate-render.sh renders the manifest to /dev/null, as no rendered workflow
+#      is committed (fail-closed exit 2 if the renderer is missing/unreadable)
 # Exit contract (GATE-FLOW-001 section 4):
 #   0    all checks passed
-#   1    lint, format, bashrs, admission, or render drift defect
+#   1    lint, format, bashrs, admission, or render defect
 #   2    setup or environment fault (missing tool or unreadable input)
 
 set -euo pipefail
@@ -127,13 +128,13 @@ run_lint() {
     return 2
   fi
 
-  # 5) render drift check (fail closed if missing/unreadable)
+  # 5) the manifest must render (fail closed if the renderer is missing/unreadable)
   if [[ ! -r "${render_p}" ]]; then
     printf 'lint: setup error: gate-render.sh missing or unreadable: %s\n' "${render_p}" >&2
     return 2
   fi
   rc=0
-  if bash "${render_p}" --manifest .gates/gates.yaml --out-must .github/workflows/must-pass.yml --check; then
+  if bash "${render_p}" --manifest .gates/gates.yaml --out-must /dev/null; then
     rc=0
   else
     rc=$?

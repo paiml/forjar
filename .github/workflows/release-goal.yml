@@ -49,7 +49,8 @@ jobs:
     env:
       CARGO_HOME: ${{ github.workspace }}/../cargo-home-${{ github.job }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - id: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           fetch-depth: 0
           fetch-tags: true
@@ -62,17 +63,29 @@ jobs:
           set -o pipefail
           bash scripts/dogfood/tagged.sh 2>&1 | tee gate-t.log
 
+      # A red gate T must not hide gates C and D: each gate runs and prints its
+      # own verdict, and any failed step still fails the run. After a failed checkout
+      # nothing is built or cloned, so no gate judges an old copy.
       - name: Build the artifact the surface gate measures
+        id: build
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
         run: cargo build --release --locked
 
       - name: Gate C — surface from the built artifact
-        run: bash scripts/dogfood/surface.sh 2>&1 | tee gate-c.log
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          set -o pipefail
+          bash scripts/dogfood/surface.sh 2>&1 | tee gate-c.log
 
       - name: Cookbook — clone paiml/forjar-cookbook (public) beside the workspace for gate D
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
         run: git clone --quiet --depth 1 --branch master https://github.com/paiml/forjar-cookbook "$RUNNER_TEMP/forjar-cookbook"
 
       - name: Gate D — documented invocations run against fixtures
-        run: bash scripts/dogfood/docs.sh 2>&1 | tee gate-d.log
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          set -o pipefail
+          bash scripts/dogfood/docs.sh 2>&1 | tee gate-d.log
         env:
           COOKBOOK: ${{ runner.temp }}/forjar-cookbook
 
