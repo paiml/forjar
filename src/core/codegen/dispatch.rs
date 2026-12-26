@@ -23,7 +23,7 @@
 //! asked a different question than the apply answered (#349). It is resolved
 //! once now, in `in_declared_privilege_context`, for all three.
 
-use super::dispatch_guarded::{is_guarded, GUARDED_APPLY_REFUSAL};
+use super::dispatch_guarded::{apply_script_mode, ApplyMode};
 use crate::core::error::ForjarError;
 use crate::core::types::{Resource, ResourceType};
 use crate::resources;
@@ -31,13 +31,13 @@ use provable_contracts_macros::contract;
 
 /// The three generators a resource type routes to.
 #[derive(Clone, Copy)]
-struct ScriptHandlers {
+pub(crate) struct ScriptHandlers {
     /// Read current state.
-    check: fn(&Resource) -> String,
+    pub(crate) check: fn(&Resource) -> String,
     /// Converge to desired state.
-    apply: fn(&Resource) -> String,
+    pub(crate) apply: fn(&Resource) -> String,
     /// Query observable state for hashing.
-    state_query: fn(&Resource) -> String,
+    pub(crate) state_query: fn(&Resource) -> String,
 }
 
 /// Row for a resource type whose module exposes all three generators.
@@ -53,14 +53,14 @@ macro_rules! from_module {
 
 /// Returned for a type with no codegen — the same message all three entry
 /// points returned before.
-const NOT_DISPATCHABLE: &str = "codegen not implemented for recipe (expand first)";
+pub(crate) const NOT_DISPATCHABLE: &str = "codegen not implemented for recipe (expand first)";
 
 /// Route a resource type to its generators, or `None` when it has no codegen.
 ///
 /// The groups exist only to keep each `match` readable; every variant is named
 /// in exactly one of them, so adding a `ResourceType` still fails to compile
 /// until it is routed.
-fn handlers(resource_type: &ResourceType) -> Option<ScriptHandlers> {
+pub(crate) fn handlers(resource_type: &ResourceType) -> Option<ScriptHandlers> {
     match resource_type {
         ResourceType::Package
         | ResourceType::File
@@ -278,64 +278,7 @@ pub fn check_script(resource: &Resource) -> Result<String, String> {
 /// heredoc so all commands run with elevated privileges.
 #[contract("codegen-dispatch-v1", equation = "apply_script")]
 pub fn apply_script(resource: &Resource) -> Result<String, String> {
-    // Contract: codegen-dispatch-v1.yaml precondition (pv codegen)
-    contract_pre_apply_script!(resource);
-    if let Some(msg) =
-        crate::core::types::neutral_types::not_implemented_until(&resource.resource_type)
-    {
-        return Err(msg);
-    }
-
-    // A `{{secrets.*}}` that survives template resolution is a
-    // credential-shaped PLACEHOLDER, not a credential. `resolve_or_fallback`
-    // hands the unresolved resource back by design, so without this the literal
-    // string is spliced into the generated script and written to the machine —
-    // demonstrated with a file resource whose `content` became
-    // `API_KEY={{secrets.some-token}}` on disk, behind only a stderr warning.
-    //
-    // `backup_sync` has guarded its own token since FJ-037; this generalises
-    // that to every resource type, at the one place every apply script is born.
-    // Failing HERE fails this resource only, leaving `policy.failure` to decide
-    // the run — an unrelated unresolvable secret must not block a whole machine.
-    if crate::core::resolver::has_unresolved_secret(resource) {
-        return Err(format!(
-            "resource carries an unresolved secret template — the secrets provider \
-             did not supply it, and applying would write the placeholder as if it \
-             were the credential (type: {})",
-            resource.resource_type
-        ));
-    }
-
-    // FJ-2722 (PMAT-199): `state: absent` must never RUN the thing.
-    //
-    // `destroy` converges every resource to `state: absent`. For a task, build
-    // or wasm_bundle these handlers ignore `state` entirely, so `forjar destroy`
-    // executed the task's command — running a build, a training job or a deploy
-    // as its way of "removing" it, then reporting `- <id> (task)` as a success.
-    // These types describe an ACTION, and an action has no absent form; the
-    // artifacts they produce are removed by whatever file resource declares
-    // them.
-    if resource.state.as_deref() == Some("absent")
-        && matches!(
-            resource.resource_type,
-            ResourceType::Task | ResourceType::Build | ResourceType::WasmBundle
-        )
-    {
-        return Ok(format!(
-            "echo 'forjar: {} resources have no absent form — nothing to remove'",
-            resource.resource_type
-        ));
-    }
-
-    // FJ-CODEBUILD-001 section 4.3: a guarded type is written only by the guard,
-    // so no apply script is produced for it here, in any mode.
-    if is_guarded(&resource.resource_type) {
-        return Err(ForjarError::other(GUARDED_APPLY_REFUSAL).into_untyped());
-    }
-
-    let row = handlers(&resource.resource_type).ok_or_else(|| NOT_DISPATCHABLE.to_string())?;
-    let script = (row.apply)(resource);
-    Ok(in_declared_privilege_context(resource, script))
+    apply_script_mode(resource, ApplyMode::Unguarded).map_err(ForjarError::into_untyped)
 }
 
 /// #685: the apply script of `resource` for LINTING, never for running.
