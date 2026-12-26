@@ -192,3 +192,109 @@ fn rule_7_tee_hides_no_gate_exit_code() {
     }
     assert_eq!(piped, 3, "gates T, C and D each keep a log");
 }
+
+#[test]
+fn rule_8_verdict_extractors_do_not_sigpipe_under_pipefail() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let red_run = steps()
+        .into_iter()
+        .find(|s| s["if"].as_str() == Some("failure()"))
+        .expect("a step that runs on failure")["run"]
+        .as_str()
+        .expect("red run")
+        .to_owned();
+    let green_run = steps()
+        .into_iter()
+        .find(|s| s["if"].as_str() == Some("success()"))
+        .expect("a step that runs on success")["run"]
+        .as_str()
+        .expect("green run")
+        .to_owned();
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let bin_dir = dir.path().join("bin");
+    std::fs::create_dir_all(&bin_dir).expect("mkdir bin");
+    let gh_stub = bin_dir.join("gh");
+    std::fs::write(
+        &gh_stub,
+        "#!/usr/bin/env bash\nif [ \"${1:-} ${2:-}\" = \"issue list\" ]; then\n  echo 1696\nelse\n  printf '%s\\n' \"$*\" >> \"$GH_LOG\"\nfi\n",
+    )
+    .expect("write gh stub");
+    std::fs::set_permissions(&gh_stub, std::fs::Permissions::from_mode(0o755))
+        .expect("chmod gh stub");
+
+    let gh_log = dir.path().join("gh.log");
+    let orig_path = std::env::var("PATH").unwrap_or_default();
+    let test_path = format!("{}:{orig_path}", bin_dir.display());
+    let run_step = |script: &str| {
+        std::fs::write(&gh_log, "").expect("truncate gh.log");
+        let out = std::process::Command::new("bash")
+            .args(["-e", "-c", script])
+            .current_dir(dir.path())
+            .env("PATH", &test_path)
+            .env("GH_LOG", &gh_log)
+            .env("GH_TOKEN", "stub")
+            .env("GITHUB_REPOSITORY", "example/repo")
+            .env("GITHUB_SHA", "deadbeef")
+            .env("RUN_URL", "https://example.invalid/runs/1")
+            .output()
+            .expect("run workflow step");
+        let recorded = std::fs::read_to_string(&gh_log).expect("read gh.log");
+        (out, recorded)
+    };
+
+    // Subtest A: failure() with >200 KB gate-t.log (overflows pipe buffer if cat | awk).
+    let mut big_fail = String::from("GATE T FAIL v1.34.2: sample failure\n");
+    for i in 0..3000 {
+        big_fail.push_str(&format!(
+            "padding line {i:04}: bytes to overflow the OS pipe buffer if cat were piped\n"
+        ));
+    }
+    std::fs::write(dir.path().join("gate-t.log"), &big_fail).expect("write gate-t.log");
+    let (out, recorded) = run_step(&red_run);
+    assert!(
+        out.status.success(),
+        "red_run failed on >200 KB log: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(recorded.contains("issue comment 1696"), "{recorded}");
+    assert!(
+        recorded.contains("GATE T FAIL v1.34.2: sample failure"),
+        "{recorded}"
+    );
+
+    // Subtest B: failure() with zero log files falls back cleanly under set -u.
+    std::fs::remove_file(dir.path().join("gate-t.log")).expect("rm gate-t.log");
+    let (out, recorded) = run_step(&red_run);
+    assert!(
+        out.status.success(),
+        "red_run failed with 0 logs: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        recorded.contains("a step failed before any gate printed its verdict"),
+        "{recorded}"
+    );
+
+    // Subtest C: success() with >200 KB of matching GATE T PASS lines (overflows grep | head -1).
+    let mut big_pass = String::from("GATE T PASS v1.36.0: first verdict\n");
+    for i in 0..3000 {
+        big_pass.push_str(&format!(
+            "GATE T PASS padding {i:04}: matching line to overflow pipe buffer if grep were piped\n"
+        ));
+    }
+    std::fs::write(dir.path().join("gate-t.log"), &big_pass).expect("write pass gate-t.log");
+    let (out, recorded) = run_step(&green_run);
+    assert!(
+        out.status.success(),
+        "green_run failed on >200 KB matching log: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(recorded.contains("issue close 1696"), "{recorded}");
+    assert!(
+        recorded.contains("green again at deadbeef: GATE T PASS v1.36.0: first verdict"),
+        "{recorded}"
+    );
+    assert!(!recorded.contains("padding"), "{recorded}");
+}
