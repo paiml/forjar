@@ -31,6 +31,7 @@ for hook in "$src"/*; do
     # is a traversal attempt, not a hook.
     case "$name" in
         */*|*..*|"") echo "✗ refusing hook name '$name'"; exit 1 ;;
+        *.sh) continue ;;
     esac
 
     target="$dst/$name"

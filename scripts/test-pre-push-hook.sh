@@ -4,7 +4,7 @@
 # stub `cargo` and a stub quorum gate in a scratch tree.
 set -u
 here=$(cd "$(dirname "$0")" && pwd) || exit 2
-hook="$here/pre-push"
+hook="$here/hooks/pre-push"
 T=$(mktemp -d) || exit 2
 trap 'rm -rf -- "${T:?}"' EXIT
 mkdir -p "$T/bin" "$T/repo/scripts"
