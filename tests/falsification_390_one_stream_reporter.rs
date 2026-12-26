@@ -31,12 +31,17 @@ use std::path::Path;
 ///                   written. Both persist bytes; neither renders a message.
 ///   resource_ops  — `record_success` hashes the state query's stdout
 ///   helpers       — content hashing and `parse_signature`: data, not messages
+///   machine_wave_record — `retained_aws_pair` compares stdout lines with
+///                   `CREATE_MARKER` to decide what the lock keeps (#2180):
+///                   a yes/no question, no text rendered. The operator's
+///                   message on that path still comes from `failure_text`
 fn budget() -> BTreeMap<&'static str, usize> {
     BTreeMap::from([
         ("failure_text.rs", 3),
         ("run_capture.rs", 4),
         ("resource_ops.rs", 1),
         ("helpers.rs", 2),
+        ("machine_wave_record.rs", 1),
     ])
 }
 
