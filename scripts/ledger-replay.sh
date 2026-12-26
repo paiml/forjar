@@ -24,10 +24,78 @@
 #      itself could not run
 set -uo pipefail
 
+emit_ledger_rows() {
+    local ledger="$1"
+    jq -er '
+      (if type != "object" then error("ledger must be an object") else . end) |
+      (if has("confirmed") then .confirmed else [] end) |
+      (if type != "array" then error("confirmed must be an array") else . end) | .[] |
+      (if type != "object" then error("confirmed entry must be an object") else . end) |
+      ((.id // "?") | tostring) as $id |
+      ((.severity // "?") | tostring) as $sev |
+      (if ($id == "" or $sev == "" or ($id | test("[\t\r\n]")) or ($sev | test("[\t\r\n]"))) then error("invalid id or severity") else . end) |
+      ((.replay | type == "string") and ((.replay | gsub("^[[:space:]]+|[[:space:]]+$"; "")) | length > 0)) as $has |
+      (if $has then (.replay | sub("(\r\n|\n|\r)\\z"; "") | gsub("\r\n|\r|\n"; " ")) else "" end) as $script |
+      "\($id)\t\($sev)\t\(if $has then "yes" else "no" end)\t\($script)"
+    ' -- "$ledger"
+}
+
+run_self_test() {
+    local self="${BASH_SOURCE[0]}"
+    (
+        td="$(mktemp -d)" || exit 1
+        trap 'rm -rf "${td:?}"' EXIT
+        trap 'exit 130' INT
+        trap 'exit 143' TERM
+        cat >"$td/fake-forjar" <<'STUB'
+#!/bin/sh
+echo "forjar 0.0.0-selftest"
+STUB
+        chmod +x "$td/fake-forjar"
+
+        for name in bad empty null-confirmed null-entry bad-id fail; do
+            case "$name" in
+                bad)            printf '{bad json' >"$td/$name.json" ;;
+                empty)          printf '{"confirmed":[]}\n' >"$td/$name.json" ;;
+                null-confirmed) printf '{"confirmed":null}\n' >"$td/$name.json" ;;
+                null-entry)     printf '{"confirmed":[null]}\n' >"$td/$name.json" ;;
+                bad-id)         printf '{"confirmed":[{"id":"a\\tb","severity":"low","replay":"exit 0"}]}\n' >"$td/$name.json" ;;
+                fail)           printf '{"confirmed":[{"id":"d-fail","severity":"high","replay":"exit 1"}]}\n' >"$td/$name.json" ;;
+            esac
+            if ONLY="" FORJAR="$td/fake-forjar" LEDGER="$td/$name.json" bash "$self" >/dev/null 2>&1; then
+                echo "SELF-TEST FAIL: $name fixture should fail" >&2
+                exit 1
+            fi
+        done
+
+        cat >"$td/ok.json" <<'JSON'
+{"confirmed":[{"id":"d-ok","severity":"low","replay":"v=$(printf '%s' 'a\\b');\r\n\r\n[ \"$v\" = 'a\\b' ];\r\nexit 0\r\n"}]}
+JSON
+        got_row="$(emit_ledger_rows "$td/ok.json")" || exit 1
+        want_row="$(printf 'd-ok\tlow\tyes\t%s' 'v=$(printf '\''%s'\'' '\''a\b'\'');  [ "$v" = '\''a\b'\'' ]; exit 0')"
+        if [ "$got_row" != "$want_row" ]; then
+            echo "SELF-TEST FAIL: CRLF/blank-line row mismatch" >&2
+            exit 1
+        fi
+        if ! ONLY="" FORJAR="$td/fake-forjar" LEDGER="$td/ok.json" bash "$self" >/dev/null 2>&1; then
+            echo "SELF-TEST FAIL: fixed CRLF/blank-line backslash replay should pass" >&2
+            exit 1
+        fi
+        echo "ledger-replay.sh --self-test: PASS (8/8)"
+    )
+}
+
+if [ "${1:-}" = "--self-test" ]; then
+    command -v jq >/dev/null 2>&1 || { echo "FAIL: jq is required"; exit 1; }
+    run_self_test
+    exit $?
+fi
+
 LEDGER="${LEDGER:-docs/cli-defects.json}"
 FORJAR="${FORJAR:-$(command -v forjar || true)}"
 ONLY="${ONLY:-}"    # optional: replay a single id
 
+command -v jq >/dev/null 2>&1 || { echo "FAIL: jq is required to read $LEDGER"; exit 1; }
 [ -f "$LEDGER" ] || { echo "FAIL: no ledger at $LEDGER — unmeasured is not passing"; exit 1; }
 [ -n "$FORJAR" ] && [ -x "$FORJAR" ] || {
     echo "FAIL: no forjar binary (set \$FORJAR). An absent subject is a NO-GO, not a skip."
@@ -38,8 +106,10 @@ echo "ledger-replay against $("$FORJAR" --version)"
 echo "ledger: $LEDGER"
 echo
 
-WORK="$(mktemp -d)"
-trap 'rm -rf "$WORK"' EXIT
+WORK="$(mktemp -d)" || exit 1
+trap 'rm -rf "${WORK:?}"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 # Hand each replay script a clean sandbox and the binary under test. Scripts
 # MUST confine themselves to $SANDBOX: the ledger's own rules are file/command
@@ -60,6 +130,11 @@ run_one() {
 total=0; replayable=0; fixed=0; still=0; errored=0
 declare -a STILL_LIST=() ERR_LIST=()
 
+emit_ledger_rows "$LEDGER" >"$WORK/rows.tsv" || {
+    echo "FAIL: could not parse ledger $LEDGER — unmeasured is not passing"
+    exit 1
+}
+
 while IFS=$'\t' read -r id sev has script; do
     total=$((total+1))
     [ -n "$ONLY" ] && [ "$ONLY" != "$id" ] && continue
@@ -79,19 +154,7 @@ while IFS=$'\t' read -r id sev has script; do
         *)   still=$((still+1)); STILL_LIST+=("$id")
              printf '  STILL  %-58s %s (rc=%s)\n' "$id" "$sev" "$rc" ;;
     esac
-done < <(python3 - "$LEDGER" <<'PY'
-import json, sys
-led = json.load(open(sys.argv[1]))
-for e in led.get("confirmed", []):
-    r = e.get("replay")
-    has = "yes" if isinstance(r, str) and r.strip() else "no"
-    # tabs and newlines would break the read loop; the script travels base64-free
-    # by being joined onto one line, so replay scripts must be `;`-separated or
-    # use explicit newline escapes.
-    script = " ".join((r or "").splitlines()) if has == "yes" else ""
-    print(f'{e.get("id","?")}\t{e.get("severity","?")}\t{has}\t{script}')
-PY
-)
+done < "$WORK/rows.tsv"
 
 echo
 echo "replayed $replayable of $total confirmed entries: $fixed fixed, $still still reproducing, $errored errored"
