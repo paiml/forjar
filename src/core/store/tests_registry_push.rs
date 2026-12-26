@@ -328,9 +328,12 @@ fn large_blob_uses_chunked() {
 
 #[test]
 fn unreachable_registry_is_a_typed_error() {
-    // Port 1 on loopback refuses the connection: no HTTP response at all.
-    let err: ForjarError = check_blob_exists("127.0.0.1:1", "app", "sha256:abc").unwrap_err();
+    // Bind and drop an ephemeral loopback listener so the port deterministically
+    // refuses connections without relying on host port 1.
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind ephemeral port");
+    let addr = listener.local_addr().expect("local addr").to_string();
+    drop(listener);
+    let err: ForjarError = check_blob_exists(&addr, "app", "sha256:abc").unwrap_err();
     assert!(err.message().starts_with("registry unreachable"));
-    // Class is unchanged from the prose fallback (exit 1), by design of this slice.
     assert_eq!(err.class(), ErrorClass::Other);
 }
