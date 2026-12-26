@@ -5,6 +5,7 @@ mod dispatch;
 pub(crate) mod dispatch_guarded;
 
 pub use dispatch::*;
+pub use dispatch_guarded::{apply_script_mode, ApplyMode};
 
 #[cfg(test)]
 mod test_fixtures;

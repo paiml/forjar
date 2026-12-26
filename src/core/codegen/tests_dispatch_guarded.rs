@@ -63,3 +63,40 @@ fn apply_script_refuses_a_guarded_type_declared_absent_with_the_guard_reason() {
         }
     }
 }
+
+#[test]
+fn apply_script_inner_table_and_pending_consistency() {
+    use super::dispatch::{handlers, in_declared_privilege_context, NOT_DISPATCHABLE};
+    use super::dispatch_guarded::{
+        apply_script_inner, apply_script_mode, guarded_apply, pending_guarded_modes, ApplyMode,
+    };
+    let stub = |r: &Resource, m: ApplyMode| -> Option<String> {
+        if r.resource_type == ResourceType::IamRole && m != ApplyMode::Unguarded {
+            return Some(format!("stub:{m:?}"));
+        }
+        handlers(&r.resource_type).map(|h| (h.apply)(r))
+    };
+    let iam = resource_of(ResourceType::IamRole);
+    let u = apply_script_inner(&iam, ApplyMode::Unguarded, stub).unwrap_err();
+    assert_eq!(u.into_untyped(), GUARDED_APPLY_REFUSAL);
+    let c = apply_script_inner(&iam, ApplyMode::Create, stub).unwrap();
+    assert_eq!(c, "stub:Create");
+    let mut sec = resource_of(ResourceType::IamRole);
+    sec.name = Some("{{secrets.role}}".into());
+    let s = apply_script_inner(&sec, ApplyMode::Create, stub).unwrap_err();
+    assert!(s.into_untyped().contains("unresolved secret"));
+    let f = resource_of(ResourceType::File);
+    let exp = in_declared_privilege_context(&f, (handlers(&ResourceType::File).unwrap().apply)(&f));
+    for m in [ApplyMode::Unguarded, ApplyMode::Create, ApplyMode::Update] {
+        assert_eq!(apply_script_mode(&f, m).unwrap(), exp);
+    }
+    let r = apply_script_mode(&resource_of(ResourceType::Recipe), ApplyMode::Unguarded);
+    assert_eq!(r.unwrap_err().into_untyped(), NOT_DISPATCHABLE);
+    let pending = pending_guarded_modes();
+    for t in ResourceType::ALL.iter().filter(|t| is_guarded(t)) {
+        for m in [ApplyMode::Create, ApplyMode::Update] {
+            let pair = (t.clone(), m);
+            assert_eq!(pending.contains(&pair), guarded_apply(t, m).is_none());
+        }
+    }
+}
