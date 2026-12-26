@@ -169,10 +169,9 @@ pub(crate) fn cmd_explain(file: &Path, resource_id: &str, json: bool) -> Result<
             Some(WITHHELD_SCRIPT.to_string()),
         )
     } else {
-        (
-            codegen::apply_script(&resolved).ok(),
-            codegen::check_script(&resolved).ok(),
-        )
+        let [(_, create), _] =
+            codegen::apply_scripts_for_read(&resolved, &config.resources, codegen::ReadMask::Plain);
+        (create.into_script(), codegen::check_script(&resolved).ok())
     };
 
     if json {

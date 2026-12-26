@@ -67,7 +67,9 @@ fn analyze_resource(
     let rtype = resource.resource_type.to_string();
 
     let has_check = codegen::check_script(&resolved).is_ok();
-    let has_apply = codegen::apply_script(&resolved).is_ok();
+    let [(_, create), _] =
+        codegen::apply_scripts_for_read(&resolved, &config.resources, codegen::ReadMask::Plain);
+    let has_apply = matches!(create, codegen::ReadScript::Script(_));
     let has_hash = resource.resource_type != types::ResourceType::Task
         && resource.resource_type != types::ResourceType::Recipe;
 

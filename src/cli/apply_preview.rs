@@ -61,9 +61,17 @@ pub(super) fn preview_block(
         &config.machines,
         &config.secrets,
     );
-    match codegen::apply_script(&resolved) {
-        Ok(script) => format!("{header}\n{script}"),
-        Err(e) => format!("{header}\n# (no script could be generated: {e})"),
+    let [(_, create), _] =
+        codegen::apply_scripts_for_read(&resolved, &config.resources, codegen::ReadMask::Plain);
+    match create {
+        codegen::ReadScript::Script(script) => format!("{header}\n{script}"),
+        codegen::ReadScript::Skipped => format!("{header}\n# (no script: skipped)"),
+        codegen::ReadScript::Failed(e) => {
+            format!(
+                "{header}\n# (no script could be generated: {})",
+                e.into_message()
+            )
+        }
     }
 }
 

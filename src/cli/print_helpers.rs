@@ -379,7 +379,9 @@ pub(crate) fn export_scripts(
             count += 1;
         }
 
-        if let Ok(script) = codegen::apply_script(&resolved) {
+        let [(_, create), _] =
+            codegen::apply_scripts_for_read(&resolved, &config.resources, codegen::ReadMask::Plain);
+        if let Some(script) = create.into_script() {
             let path = dir.join(format!("{safe_id}.apply.sh"));
             std::fs::write(&path, format!("{header}{script}"))
                 .map_err(|e| format!("write {}: {}", path.display(), e))?;
