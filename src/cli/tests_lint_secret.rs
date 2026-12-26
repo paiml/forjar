@@ -60,3 +60,55 @@ fn secret_bearing_task_with_clean_apply_script_stays_clean() {
         "{warnings:?}"
     );
 }
+
+#[test]
+fn guarded_iam_role_skipped_apply_produces_no_lint_gate_or_prove_failures() {
+    use crate::cli::prove::{
+        nondeterministic_phases, prove_codegen_completeness, prove_idempotency_structure,
+    };
+    use crate::core::types::{ForjarConfig, Resource, ResourceType};
+
+    let mut cfg = ForjarConfig::default();
+    let iam = Resource {
+        resource_type: ResourceType::IamRole,
+        ..Default::default()
+    };
+    cfg.resources.insert("role".into(), iam.clone());
+    let warnings = lint_scripts(&cfg);
+    assert!(
+        !warnings.iter().any(|w| w.contains("role/apply")),
+        "{warnings:?}"
+    );
+    let scripts = crate::core::quality_gate::checks::generate_scripts(&cfg);
+    assert!(!scripts.iter().any(|s| s.kind == "apply"));
+    let comp = prove_codegen_completeness(&cfg, None);
+    assert!(!comp.detail.contains("apply_script:"), "{}", comp.detail);
+    let idem = prove_idempotency_structure(&cfg, None);
+    assert!(
+        idem.passed && idem.detail.contains("0/0"),
+        "{}",
+        idem.detail
+    );
+    assert_eq!(
+        nondeterministic_phases(&iam, &cfg.resources),
+        (false, vec![])
+    );
+
+    let file = Resource {
+        resource_type: ResourceType::File,
+        path: Some("/tmp/f.txt".into()),
+        content: Some("hi".into()),
+        ..Default::default()
+    };
+    cfg.resources.insert("f".into(), file.clone());
+    let idem2 = prove_idempotency_structure(&cfg, None);
+    assert!(
+        idem2.passed && idem2.detail.contains("1/1"),
+        "{}",
+        idem2.detail
+    );
+    assert_eq!(
+        nondeterministic_phases(&file, &cfg.resources),
+        (true, vec![])
+    );
+}

@@ -28,18 +28,30 @@ pub struct GeneratedScript {
 pub fn generate_scripts(config: &ForjarConfig) -> Vec<GeneratedScript> {
     let mut out = Vec::new();
     for (id, resource) in &config.resources {
-        for (kind, result) in [
-            ("check", codegen::check_script(resource)),
-            ("apply", codegen::apply_script_for_lint(resource)),
-            ("state_query", codegen::state_query_script(resource)),
-        ] {
-            if let Ok(text) = result {
+        if let Ok(text) = codegen::check_script(resource) {
+            out.push(GeneratedScript {
+                resource_id: id.clone(),
+                kind: "check",
+                text,
+            });
+        }
+        for (_, rs) in
+            codegen::apply_scripts_for_read(resource, &config.resources, codegen::ReadMask::Masked)
+        {
+            if let Some(text) = rs.into_script() {
                 out.push(GeneratedScript {
                     resource_id: id.clone(),
-                    kind,
+                    kind: "apply",
                     text,
                 });
             }
+        }
+        if let Ok(text) = codegen::state_query_script(resource) {
+            out.push(GeneratedScript {
+                resource_id: id.clone(),
+                kind: "state_query",
+                text,
+            });
         }
     }
     out

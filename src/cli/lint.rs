@@ -322,26 +322,28 @@ fn lint_scripts(config: &types::ForjarConfig) -> Vec<String> {
 }
 
 fn lint_scripts_inner(config: &types::ForjarConfig, include_errors: bool) -> Vec<String> {
+    use codegen::{ReadMask, ReadScript};
     let mut warnings = Vec::new();
     let mut tally = ScriptLintTally::default();
     for (id, resource) in &config.resources {
-        for (kind, result) in [
-            ("check", codegen::check_script(resource)),
-            ("apply", codegen::apply_script_for_lint(resource)),
-            ("state_query", codegen::state_query_script(resource)),
-        ] {
-            match result {
-                Ok(s) => {
-                    lint_generated_script(id, kind, &s, include_errors, &mut warnings, &mut tally)
+        if let Ok(s) = codegen::check_script(resource) {
+            lint_generated_script(id, "check", &s, include_errors, &mut warnings, &mut tally);
+        }
+        for (_, rs) in
+            codegen::apply_scripts_for_read(resource, &config.resources, ReadMask::Masked)
+        {
+            if let ReadScript::Script(s) = rs {
+                lint_generated_script(id, "apply", &s, include_errors, &mut warnings, &mut tally);
+            } else if let ReadScript::Failed(e) = rs {
+                if resolver::has_unresolved_secret(resource) {
+                    let msg = e.into_message();
+                    warnings.push(format!("bashrs: {id}/apply not linted: {msg}"));
                 }
-                // #685: a secret-bearing apply script that could not be
-                // generated is not a clean one. Say so; the skip used to be
-                // silent. Refusals on a resource with no secret stay quiet.
-                Err(e) if kind == "apply" && resolver::has_unresolved_secret(resource) => {
-                    warnings.push(format!("bashrs: {id}/{kind} not linted: {e}"));
-                }
-                Err(_) => {}
             }
+        }
+        if let Ok(s) = codegen::state_query_script(resource) {
+            let k = "state_query";
+            lint_generated_script(id, k, &s, include_errors, &mut warnings, &mut tally);
         }
     }
     if tally.errors > 0 || tally.warnings > 0 {

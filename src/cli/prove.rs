@@ -67,10 +67,10 @@ pub(crate) fn cmd_prove(
     }
 }
 
-struct ProofResult {
+pub(super) struct ProofResult {
     name: String,
-    passed: bool,
-    detail: String,
+    pub(super) passed: bool,
+    pub(super) detail: String,
 }
 
 fn collect_proofs(
@@ -131,7 +131,7 @@ fn machine_matches(resource: &types::Resource, filter: &str) -> bool {
     resource.machine.iter().any(|m| m == filter)
 }
 
-fn prove_codegen_completeness(
+pub(super) fn prove_codegen_completeness(
     config: &types::ForjarConfig,
     machine_filter: Option<&str>,
 ) -> ProofResult {
@@ -150,8 +150,12 @@ fn prove_codegen_completeness(
         if let Err(e) = codegen::check_script(resource) {
             failures.push(format!("{id}: check_script: {e}"));
         }
-        if let Err(e) = codegen::apply_script(resource) {
-            failures.push(format!("{id}: apply_script: {e}"));
+        for (_, rs) in
+            codegen::apply_scripts_for_read(resource, &config.resources, codegen::ReadMask::Plain)
+        {
+            if let codegen::ReadScript::Failed(e) = rs {
+                failures.push(format!("{id}: apply_script: {}", e.into_message()));
+            }
         }
         if let Err(e) = codegen::state_query_script(resource) {
             failures.push(format!("{id}: state_query: {e}"));
@@ -286,17 +290,19 @@ type CodegenPhase = (&'static str, fn(&types::Resource) -> Result<String, String
 /// All three, not just `state_query`: `check` and `apply` are hashed into
 /// desired state too, so nondeterminism in either produces the same
 /// phantom-drift failure. Sampling one of the three was arbitrary.
-const CODEGEN_PHASES: [CodegenPhase; 3] = [
+const CODEGEN_PHASES: [CodegenPhase; 2] = [
     ("state_query", codegen::state_query_script),
     ("check", codegen::check_script),
-    ("apply", codegen::apply_script),
 ];
 
 /// Emit each phase twice and report the phases whose text differed.
 ///
 /// `emitted` is false when no phase produced a script at all, which is how the
 /// caller distinguishes "checked and clean" from "nothing to check".
-fn nondeterministic_phases(resource: &types::Resource) -> (bool, Vec<&'static str>) {
+pub(super) fn nondeterministic_phases(
+    resource: &types::Resource,
+    resources: &indexmap::IndexMap<String, types::Resource>,
+) -> (bool, Vec<&'static str>) {
     let mut emitted = false;
     let mut differing = Vec::new();
     for (phase, emit) in CODEGEN_PHASES {
@@ -306,6 +312,25 @@ fn nondeterministic_phases(resource: &types::Resource) -> (bool, Vec<&'static st
         emitted = true;
         if first != second {
             differing.push(phase);
+        }
+    }
+    let a1 = codegen::apply_scripts_for_read(resource, resources, codegen::ReadMask::Plain);
+    let a2 = codegen::apply_scripts_for_read(resource, resources, codegen::ReadMask::Plain);
+    for ((_, r1), (_, r2)) in a1.into_iter().zip(a2) {
+        match (r1, r2) {
+            (codegen::ReadScript::Script(s1), codegen::ReadScript::Script(s2)) => {
+                emitted = true;
+                if s1 != s2 && !differing.contains(&"apply") {
+                    differing.push("apply");
+                }
+            }
+            (codegen::ReadScript::Script(_), _) | (_, codegen::ReadScript::Script(_)) => {
+                emitted = true;
+                if !differing.contains(&"apply") {
+                    differing.push("apply");
+                }
+            }
+            _ => {}
         }
     }
     (emitted, differing)
@@ -341,7 +366,7 @@ fn prove_codegen_determinism(
             continue;
         }
 
-        let (emitted, differing) = nondeterministic_phases(resource);
+        let (emitted, differing) = nondeterministic_phases(resource, &config.resources);
         if emitted {
             tested += 1;
         }
@@ -366,7 +391,7 @@ fn prove_codegen_determinism(
     }
 }
 
-fn prove_idempotency_structure(
+pub(super) fn prove_idempotency_structure(
     config: &types::ForjarConfig,
     machine_filter: Option<&str>,
 ) -> ProofResult {
@@ -383,10 +408,14 @@ fn prove_idempotency_structure(
             continue;
         }
 
-        if let Ok(script) = codegen::apply_script(resource) {
-            tested += 1;
-            if script.contains("set -euo pipefail") {
-                pipefail_count += 1;
+        for (_, rs) in
+            codegen::apply_scripts_for_read(resource, &config.resources, codegen::ReadMask::Plain)
+        {
+            if let Some(script) = rs.into_script() {
+                tested += 1;
+                if script.contains("set -euo pipefail") {
+                    pipefail_count += 1;
+                }
             }
         }
     }
