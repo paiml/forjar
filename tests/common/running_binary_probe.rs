@@ -12,6 +12,80 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::OnceLock;
+
+/// Compile a tiny standalone native executable once per test process.
+///
+/// Unlike `/bin/sh` (which is `bash 5.x` on some hosts and trips the `1.0.0`
+/// downgrade guard), this native ELF/Mach-O binary deterministically prints
+/// `toolx 0.1.0` on `--version` and otherwise blocks on stdin until killed so
+/// the kernel holds its inode busy (`ETXTBSY`).
+pub fn build_live_fixture() -> &'static Path {
+    static BIN: OnceLock<PathBuf> = OnceLock::new();
+    BIN.get_or_init(|| {
+        let dir = option_env!("CARGO_TARGET_TMPDIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(std::env::temp_dir);
+        fs::create_dir_all(&dir).expect("create fixture build dir");
+        let out = dir.join("forjar-etxtbsy-live-fixture-v1");
+        if out.is_file() {
+            return out;
+        }
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let tag = format!("{}-{nanos}", std::process::id());
+        let src = dir.join(format!(".live_fixture_{tag}.rs"));
+        let tmp_out = dir.join(format!(".live_fixture_{tag}.tmp"));
+        fs::write(
+            &src,
+            "fn main() {\n\
+                 if std::env::args().nth(1).as_deref() == Some(\"--version\") {\n\
+                     println!(\"toolx 0.1.0\");\n\
+                     return;\n\
+                 }\n\
+                 let _ = std::io::copy(&mut std::io::stdin(), &mut std::io::sink());\n\
+             }\n",
+        )
+        .expect("write live fixture source");
+        let rustc = std::env::var("RUSTC")
+            .ok()
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "rustc".to_string());
+        let output = Command::new(&rustc)
+            .args([
+                "--edition=2021",
+                "--crate-name",
+                "live_fixture",
+                "-C",
+                "strip=symbols",
+                "-o",
+            ])
+            .arg(&tmp_out)
+            .arg(&src)
+            .output()
+            .unwrap_or_else(|e| panic!("spawn {rustc}: {e}"));
+        let _ = fs::remove_file(&src);
+        if !output.status.success() {
+            let _ = fs::remove_file(&tmp_out);
+            panic!(
+                "{rustc} failed to compile live fixture ({}): {}",
+                output.status,
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
+        if fs::rename(&tmp_out, &out).is_err() {
+            let _ = fs::remove_file(&tmp_out);
+        }
+        assert!(
+            out.is_file(),
+            "compiled live fixture missing: {}",
+            out.display()
+        );
+        out
+    })
+    .as_path()
+}
 
 /// A child process holding its own executable open, killed on drop.
 ///
@@ -44,14 +118,16 @@ pub fn sandbox(name: &str) -> PathBuf {
 /// poll until the process has been alive long enough to have exec'd. Without
 /// that wait the test races its own fixture and can measure a `cp` that
 /// happened *before* the exec, which would pass for the wrong reason.
-pub fn hold_running(src: &str, dest: &Path) -> RunningBinary {
+pub fn hold_running(src: impl AsRef<Path>, dest: &Path) -> RunningBinary {
+    let src = src.as_ref();
     if let Some(parent) = dest.parent() {
         fs::create_dir_all(parent).expect("parent dir");
     }
     // Remove first: `dest` may itself be a running binary from a prior step,
     // and this helper must not be the thing that takes ETXTBSY.
     let _ = fs::remove_file(dest);
-    fs::copy(src, dest).unwrap_or_else(|e| panic!("copy {src} -> {}: {e}", dest.display()));
+    fs::copy(src, dest)
+        .unwrap_or_else(|e| panic!("copy {} -> {}: {e}", src.display(), dest.display()));
     fs::set_permissions(dest, fs::Permissions::from_mode(0o755)).expect("chmod 755");
 
     let guard = RunningBinary {
@@ -61,19 +137,15 @@ pub fn hold_running(src: &str, dest: &Path) -> RunningBinary {
     let mut guard = guard;
     assert!(
         guard.child.try_wait().expect("poll fixture").is_none(),
-        "fixture exited at once: {src} did not stay running as {}",
+        "fixture exited at once: {} did not stay running as {}",
+        src.display(),
         dest.display()
     );
     guard
 }
 
-/// The fixture is `sh -c 'read x'` with a piped stdin that stays open: a
-/// standalone binary that blocks without spinning and prints no version.
-/// `/bin/sleep` is not usable: on a host where it is a multi-call binary (uutils
-/// coreutils) a copy under another name exits at once ("unknown program"), so
-/// the file is never busy.
-///
-/// Start the fixture, retrying the kernel's own ETXTBSY race.
+/// Start the fixture (blocks on piped stdin until killed), retrying the
+/// kernel's own ETXTBSY race.
 ///
 /// This is a HARNESS artifact, not the defect: a Rust test binary runs its
 /// tests on threads of one process, so a sibling thread's `fs::copy` write
@@ -85,7 +157,6 @@ fn spawn_retrying_etxtbsy(dest: &Path) -> Child {
     let mut last = String::new();
     for _ in 0..200 {
         match Command::new(dest)
-            .args(["-c", "read x"])
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
