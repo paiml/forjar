@@ -7,6 +7,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.37.0] - 2026-12-27
+
+Minor release after v1.36.0. `forjar validate` and `forjar lint` now fail on a script that `forjar apply` would refuse, so a config that passed them before can fail now.
+
+### Added
+
+**The library can generate an apply script for one mode, create or update.** `forjar::core::codegen` has two new functions, `apply_script_mode` and `apply_scripts_for_read`, and the types `ApplyMode`, `ReadMask` and `ReadScript`. They prepare for `iam_role` (#2180). No resource type has a separate create or update script yet, and every `iam_role` config is still refused. `ExecOutput::printed_line` tells whether a command printed a given line (#2466).
+
+### Changed
+
+**`forjar validate` and `forjar lint` fail on a script that `forjar apply` would refuse (#2457).** Before, `validate` said OK and `lint` gave a warning, and the apply then failed. Both now exit with code 3 and name the resource and the rule, for example SEC008 for `curl ... | sh`. To fix that one, download to a file and then run it.
+
+- The check reads every resource, also one whose `when` is false on its machine and which `apply` would skip.
+- The word `eval` as an argument of another program, as in `tool eval --model x`, is reported as SEC001. `apply` already refused it.
+- `forjar verb call validate` does not make this check yet.
+
+**In the `forjar` library, `DriftArgs.file` is now `Option<PathBuf>` (#2459).** It was `PathBuf`. Code that builds or reads `forjar::cli::commands::DriftArgs` no longer compiles until it handles `None`, which means that no `-f` was given.
+
+### Fixed
+
+**`forjar drift -f FILE` fails when FILE does not exist (#2459).** Before, it left out the config without a word, compared the machine with the saved state alone and could exit 0. Without `-f`, `drift` still reads `./forjar.yaml` if it is there and uses the saved state alone if it is not.
+
+**A service that is not declared `running` is no longer started by `restart_on` (#2458).** `systemctl reload-or-restart` starts a unit that is stopped. A service with `state: stopped`, `disabled` or `enabled` and a `restart_on` list got that command at the end of its apply script. Now only `state: running` does.
+
+**`forjar plan --machine NAME --out FILE` writes only that machine's resources in `execution_order` (#2456).** Before, the list in the plan file also named resources of the other machines. The changes in the file were already limited to the machine.
+
+`forjar-contracts` 0.31.4 and `forjar-contracts-macros` 0.31.3 are unchanged. CI, release workflow and test changes are not listed.
+
 ## [1.36.0] - 2026-12-26
 
 Minor release after v1.35.1. It adds three subcommands, `find`, `observe` and `permission-deny`, and `forjar check` now fails on a `disk_budget` that is not met.
