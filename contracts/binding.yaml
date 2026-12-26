@@ -180,6 +180,14 @@ bindings:
     notes: "Dispatches to resource-specific apply handlers"
 
   - contract: codegen-dispatch-v1.yaml
+    equation: apply_script_mode
+    module_path: "forjar::core::codegen::apply_script_mode"
+    function: apply_script_mode
+    signature: "fn apply_script_mode(resource: &Resource, mode: ApplyMode) -> Result<String, ForjarError>"
+    status: implemented
+    notes: "FJ-CODEBUILD-001 §4.3; mode-aware apply dispatch for guarded types"
+
+  - contract: codegen-dispatch-v1.yaml
     equation: state_query_script
     module_path: "forjar::core::codegen::state_query_script"
     function: state_query_script

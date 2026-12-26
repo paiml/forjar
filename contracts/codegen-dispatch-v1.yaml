@@ -1,5 +1,5 @@
 metadata:
-  version: "1.0.0"
+  version: "1.1.0"
   created: "2026-02-24"
   author: "PAIML Engineering"
   description: "Codegen dispatch completeness — every Phase 1 resource type handled"
@@ -25,6 +25,15 @@ equations:
       - "Returns Err for non-Phase-1 types"
       - "Output is non-empty shell script"
 
+  apply_script_mode:
+    formula: "apply_script_mode(r, m) = guarded_apply(r.type, m) for guarded types, apply_script(r) otherwise"
+    domain: "r ∈ Resource, m ∈ ApplyMode"
+    codomain: "Result<String, ForjarError>"
+    invariants:
+      - "Returns Err for guarded types under ApplyMode::Unguarded"
+      - "Returns Ok for all Phase 1 types regardless of mode"
+      - "Output is non-empty shell script"
+
   state_query_script:
     formula: "state_query_script(r) = dispatch(r.type) where dispatch covers {Package, File, Service, Mount}"
     domain: "r ∈ Resource where r.type ∈ {Package, File, Service, Mount}"
@@ -40,8 +49,8 @@ proof_obligations:
     applies_to: all
 
   - type: symmetry
-    property: "Dispatch is symmetric across three functions"
-    formal: "∀ t: check_script(r{type=t}).is_ok() ⟺ apply_script(r{type=t}).is_ok() ⟺ state_query_script(r{type=t}).is_ok()"
+    property: "Dispatch is symmetric across three functions (guarded types use Create-mode or pending/observe-only term)"
+    formal: "∀ t: (check_script(r{type=t}).is_ok() ⟺ state_query_script(r{type=t}).is_ok()) ∧ (¬is_guarded(t) ⇒ (check_script(r{type=t}).is_ok() ⟺ apply_script(r{type=t}).is_ok())) ∧ (is_guarded(t) ⇒ (check_script(r{type=t}).is_ok() ⟺ (apply_script_mode(r{type=t}, Create).is_ok() ∨ (check_script(r{type=t}).is_ok() ∧ ((t, Create) ∈ pending_guarded_modes ∨ is_observe_only(r{type=t}))))))"
     applies_to: all
 
 enforcement:
@@ -67,6 +76,12 @@ falsification_tests:
     test: "iterate over all ResourceType variants, verify symmetry"
     if_fails: "Asymmetric dispatch — one function handles type that others don't"
 
+  - id: FALSIFY-CD-003
+    rule: "Guarded Symmetry"
+    prediction: "For every guarded type, check_script and state_query_script agree with the Create-mode / pending-table apply term"
+    test: "src/core/codegen/tests_dispatch.rs::falsify_cd_002_guarded_symmetry"
+    if_fails: "Guarded type has check/state_query without a Create generator or pending_guarded_modes entry"
+
 kani_harnesses:
   - id: KANI-CD-001
     obligation: "All Phase 1 types dispatched"
@@ -80,7 +95,7 @@ kani_harnesses:
     strategy: exhaustive
     solver: cadical
     bound: 4
-    description: "For each type, verify check/apply/state_query agree on Ok/Err"
+    description: "For each type, verify check/state_query agree with apply_script (or Create-mode / pending-table / observe-only term for guarded types)"
 
 qa_gate:
   id: F-CD-001
@@ -89,7 +104,7 @@ qa_gate:
   checks:
     - "completeness"
     - "symmetry"
-  pass_criteria: "All 2 falsification tests pass"
+  pass_criteria: "All 3 falsification tests pass"
   falsification: "Remove Mount arm from apply_script"
 
 lean_proofs:

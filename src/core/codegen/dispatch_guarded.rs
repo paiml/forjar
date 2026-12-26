@@ -10,6 +10,7 @@
 use super::dispatch::{handlers, in_declared_privilege_context, NOT_DISPATCHABLE};
 use crate::core::error::ForjarError;
 use crate::core::types::{Resource, ResourceType};
+use provable_contracts_macros::contract;
 
 /// Line emitted by guarded create-mode scripts once object creation succeeds (FJ-CODEBUILD-001 §4.4).
 pub(crate) const CREATE_MARKER: &str = "forjar-created: yes";
@@ -79,6 +80,7 @@ pub(crate) fn apply_script_inner(
 }
 
 /// Mode-aware apply script generation (FJ-CODEBUILD-001 §4.3).
+#[contract("codegen-dispatch-v1", equation = "apply_script_mode")]
 pub fn apply_script_mode(resource: &Resource, mode: ApplyMode) -> Result<String, ForjarError> {
     apply_script_inner(resource, mode, |r, m| {
         if is_guarded(&r.resource_type) {
