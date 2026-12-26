@@ -229,22 +229,13 @@ fn audit_ids() -> Vec<String> {
 fn every_ignore_line_is_counted_in_both_files() {
     assert_eq!(
         deny_ids().len(),
-        24,
-        "deny.toml ignore lines: 8 older + unsafe-libyaml + the 14 of PMAT-840 + chrono + curve25519-dalek"
+        19,
+        "deny.toml ignore lines: bincode + proc-macro-error2 + unsafe-libyaml + 14 of PMAT-840 + chrono + curve25519-dalek"
     );
     assert_eq!(
-        audit_ids().len(),
-        25,
-        "audit.toml ignore lines: the deny.toml set plus the legacy RUSTSEC-2026-0097"
-    );
-    let extra: Vec<String> = audit_ids()
-        .into_iter()
-        .filter(|i| !deny_ids().contains(i))
-        .collect();
-    assert_eq!(
-        extra,
-        ["RUSTSEC-2026-0097"],
-        "audit.toml may differ from deny.toml only by the legacy -0097"
+        audit_ids(),
+        deny_ids(),
+        "audit.toml and deny.toml must carry the exact same ignore set"
     );
 }
 
@@ -255,4 +246,101 @@ fn the_basic_toml_ignore_cites_its_upstream_advisory() {
         r.contains("https://rustsec.org/advisories/RUSTSEC-2026-0374.html"),
         "no upstream URL: {r}"
     );
+}
+
+fn ignore_crate_of(id: &str) -> Option<&'static str> {
+    match id {
+        "RUSTSEC-2025-0141" => Some("bincode"),
+        "RUSTSEC-2026-0173" => Some("proc-macro-error2"),
+        "RUSTSEC-2024-0449" => Some("unsafe-libyaml"),
+        "RUSTSEC-2026-0374" => Some("basic-toml"),
+        "RUSTSEC-2026-0543" => Some("chrono"),
+        "RUSTSEC-2026-0620" => Some("curve25519-dalek"),
+        s if s.starts_with("RUSTSEC-2026-039") || s.starts_with("RUSTSEC-2026-040") => Some("zstd"),
+        _ => None,
+    }
+}
+
+fn review_by_date(reason: &str) -> Option<&str> {
+    let d = reason.split("review by ").nth(1)?.get(..10)?;
+    let b = d.as_bytes();
+    (b[4] == b'-'
+        && b[7] == b'-'
+        && b.iter()
+            .enumerate()
+            .all(|(i, c)| i == 4 || i == 7 || c.is_ascii_digit()))
+    .then_some(d)
+}
+
+fn today_utc_iso() -> String {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("clock")
+        .as_secs();
+    let z = (secs / 86_400) as i64 + 719_468;
+    let (era, doe) = (z.div_euclid(146_097), z.rem_euclid(146_097));
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let (d, m) = (
+        doy - (153 * mp + 2) / 5 + 1,
+        if mp < 10 { mp + 3 } else { mp - 9 },
+    );
+    format!("{:04}-{m:02}-{d:02}", yoe + era * 400 + i64::from(m <= 2))
+}
+
+fn validate_all_ignores(lock: &str, rows: &[(String, String)], today: &str) -> Result<(), String> {
+    for (id, reason) in rows {
+        let krate = ignore_crate_of(id).ok_or_else(|| format!("{id}: unmapped"))?;
+        if !lock.contains(&format!("name = \"{krate}\"\n")) {
+            return Err(format!("{id}: `{krate}` absent from Cargo.lock"));
+        }
+        if !reason.contains("removed when")
+            || !reason
+                .as_bytes()
+                .windows(2)
+                .any(|w| w[0] == b'#' && w[1].is_ascii_digit())
+        {
+            return Err(format!("{id}: missing removal condition or issue link"));
+        }
+        let by = review_by_date(reason).ok_or_else(|| format!("{id}: missing review-by date"))?;
+        if by < today {
+            return Err(format!("{id}: review-by {by} < {today}"));
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn every_deny_ignore_has_locked_crate_metadata_and_future_review_date() {
+    let rows: Vec<_> = deny_ids()
+        .into_iter()
+        .map(|id| {
+            let d = deny_reason(&id).expect("deny reason");
+            assert_eq!(
+                Some(d.as_str()),
+                audit_reason(&id).as_deref(),
+                "{id}: mismatch"
+            );
+            (id, d)
+        })
+        .collect();
+    validate_all_ignores(&read("Cargo.lock"), &rows, &today_utc_iso())
+        .unwrap_or_else(|e| panic!("{e}"));
+}
+
+#[test]
+fn validator_rejects_past_review_date_and_absent_crate() {
+    let (lock, today) = (read("Cargo.lock"), today_utc_iso());
+    let reason = deny_reason("RUSTSEC-2025-0141").expect("bincode ignore");
+    let expired = reason.replace("review by 2027-03-26", "review by 2020-01-01");
+    assert_ne!(expired, reason);
+    let e1 =
+        validate_all_ignores(&lock, &[("RUSTSEC-2025-0141".into(), expired)], &today).unwrap_err();
+    assert!(e1.contains("2020-01-01"), "{e1}");
+    let stripped = lock.replace("name = \"bincode\"\n", "name = \"removed-crate\"\n");
+    assert_ne!(stripped, lock);
+    let e2 = validate_all_ignores(&stripped, &[("RUSTSEC-2025-0141".into(), reason)], &today)
+        .unwrap_err();
+    assert!(e2.contains("bincode"), "{e2}");
 }
