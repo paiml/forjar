@@ -87,21 +87,45 @@ pub fn cmd_image_iso(
 }
 
 /// Verify xorriso is installed and on PATH.
-pub(crate) fn ensure_xorriso() -> Result<(), ForjarError> {
-    let has_xorriso = std::process::Command::new("which")
-        .arg("xorriso")
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status()
-        .is_ok_and(|s| s.success());
+pub(crate) fn ensure_xorriso_in_path(path_env: &std::ffi::OsStr) -> Result<(), ForjarError> {
+    let found = std::env::split_paths(path_env).any(|dir| {
+        if dir.as_os_str().is_empty() {
+            return false;
+        }
+        let candidate = dir.join("xorriso");
+        let Ok(meta) = std::fs::metadata(&candidate) else {
+            return false;
+        };
+        if !meta.is_file() {
+            return false;
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            meta.permissions().mode() & 0o111 != 0
+        }
+        #[cfg(not(unix))]
+        {
+            true
+        }
+    });
 
-    if has_xorriso {
+    if found {
         Ok(())
     } else {
-        Err(ForjarError::from_untyped(
+        Err(ForjarError::other(
             "xorriso not found — install with: sudo apt install xorriso",
         ))
     }
+}
+
+pub(crate) fn ensure_xorriso() -> Result<(), ForjarError> {
+    let Some(path) = std::env::var_os("PATH") else {
+        return Err(ForjarError::other(
+            "xorriso not found — install with: sudo apt install xorriso",
+        ));
+    };
+    ensure_xorriso_in_path(&path)
 }
 
 /// Directory inside `work_dir` populated by `extract_iso` and packed by `repack_iso`.
@@ -129,17 +153,17 @@ pub(crate) fn stage_iso_payload(
     let iso_dir = packed_iso_dir(work);
     let nocloud = iso_dir.join("nocloud");
     std::fs::create_dir_all(&nocloud)
-        .map_err(|e| ForjarError::from_untyped(format!("create nocloud dir: {e}")))?;
+        .map_err(|e| ForjarError::other(format!("create nocloud dir: {e}")))?;
     std::fs::write(nocloud.join("user-data"), user_data)
-        .map_err(|e| ForjarError::from_untyped(format!("write user-data: {e}")))?;
+        .map_err(|e| ForjarError::other(format!("write user-data: {e}")))?;
     std::fs::write(nocloud.join("meta-data"), "")
-        .map_err(|e| ForjarError::from_untyped(format!("write meta-data: {e}")))?;
+        .map_err(|e| ForjarError::other(format!("write meta-data: {e}")))?;
     embed_forjar_binary(work)?;
     let iso_cfg = iso_dir.join("forjar");
     std::fs::create_dir_all(&iso_cfg)
-        .map_err(|e| ForjarError::from_untyped(format!("create forjar dir: {e}")))?;
+        .map_err(|e| ForjarError::other(format!("create forjar dir: {e}")))?;
     std::fs::copy(file, iso_cfg.join("forjar.yaml"))
-        .map_err(|e| ForjarError::from_untyped(format!("copy config: {e}")))?;
+        .map_err(|e| ForjarError::other(format!("copy config: {e}")))?;
     patch_staged_grub_cfg(&iso_dir)?;
     Ok(())
 }
@@ -172,18 +196,18 @@ fn patch_staged_grub_cfg(iso_dir: &Path) -> Result<(), ForjarError> {
         return Ok(());
     }
     let raw = std::fs::read_to_string(&path)
-        .map_err(|e| ForjarError::from_untyped(format!("read grub.cfg: {e}")))?;
+        .map_err(|e| ForjarError::other(format!("read grub.cfg: {e}")))?;
     let mut perms = std::fs::metadata(&path)
-        .map_err(|e| ForjarError::from_untyped(format!("stat grub.cfg: {e}")))?
+        .map_err(|e| ForjarError::other(format!("stat grub.cfg: {e}")))?
         .permissions();
     if perms.readonly() {
         #[allow(clippy::permissions_set_readonly_false)]
         perms.set_readonly(false);
         std::fs::set_permissions(&path, perms)
-            .map_err(|e| ForjarError::from_untyped(format!("chmod grub.cfg: {e}")))?;
+            .map_err(|e| ForjarError::other(format!("chmod grub.cfg: {e}")))?;
     }
     std::fs::write(&path, patch_grub_cfg(&raw))
-        .map_err(|e| ForjarError::from_untyped(format!("write grub.cfg: {e}")))
+        .map_err(|e| ForjarError::other(format!("write grub.cfg: {e}")))
 }
 
 /// Print the ISO generation summary (JSON or human-readable).
@@ -379,14 +403,14 @@ pub(crate) fn extract_iso(base_iso: &Path, work_dir: &Path) -> Result<(), Forjar
     // forjar#1758: xorriso 1.5.6 treats a missing or non-ISO -indev as blank
     // media and exits 0, so its exit status alone proves nothing.
     if !base_iso.exists() {
-        return Err(ForjarError::from_untyped(format!(
+        return Err(ForjarError::other(format!(
             "base ISO not found: {}",
             base_iso.display()
         )));
     }
     let extract_dir = packed_iso_dir(work_dir);
     std::fs::create_dir_all(&extract_dir)
-        .map_err(|e| ForjarError::from_untyped(format!("create iso dir: {e}")))?;
+        .map_err(|e| ForjarError::other(format!("create iso dir: {e}")))?;
 
     let (b, d) = (
         base_iso.display().to_string(),
@@ -397,10 +421,10 @@ pub(crate) fn extract_iso(base_iso: &Path, work_dir: &Path) -> Result<(), Forjar
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::piped())
         .status()
-        .map_err(|e| ForjarError::from_untyped(format!("run xorriso extract: {e}")))?;
+        .map_err(|e| ForjarError::other(format!("run xorriso extract: {e}")))?;
 
     if !status.success() {
-        return Err(ForjarError::from_untyped("xorriso extraction failed"));
+        return Err(ForjarError::other("xorriso extraction failed"));
     }
     ensure_extracted(&extract_dir)
 }
@@ -408,9 +432,9 @@ pub(crate) fn extract_iso(base_iso: &Path, work_dir: &Path) -> Result<(), Forjar
 /// Fail when an extraction left nothing behind (forjar#1758).
 pub(crate) fn ensure_extracted(extract_dir: &Path) -> Result<(), ForjarError> {
     let mut entries = std::fs::read_dir(extract_dir)
-        .map_err(|e| ForjarError::from_untyped(format!("read iso dir: {e}")))?;
+        .map_err(|e| ForjarError::other(format!("read iso dir: {e}")))?;
     if entries.next().is_none() {
-        return Err(ForjarError::from_untyped(
+        return Err(ForjarError::other(
             "xorriso extraction failed: no files extracted (is the base image an ISO?)",
         ));
     }
@@ -421,10 +445,10 @@ pub(crate) fn ensure_extracted(extract_dir: &Path) -> Result<(), ForjarError> {
 pub(crate) fn embed_forjar_binary(work_dir: &Path) -> Result<(), ForjarError> {
     let bin_dir = packed_iso_dir(work_dir).join("forjar").join("bin");
     std::fs::create_dir_all(&bin_dir)
-        .map_err(|e| ForjarError::from_untyped(format!("create bin dir: {e}")))?;
+        .map_err(|e| ForjarError::other(format!("create bin dir: {e}")))?;
     if let Ok(exe) = std::env::current_exe() {
         std::fs::copy(&exe, bin_dir.join("forjar"))
-            .map_err(|e| ForjarError::from_untyped(format!("copy forjar binary: {e}")))?;
+            .map_err(|e| ForjarError::other(format!("copy forjar binary: {e}")))?;
     }
     Ok(())
 }

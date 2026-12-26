@@ -465,13 +465,33 @@ mod tests {
 
     #[test]
     fn test_ensure_xorriso_error_is_typed_when_missing() {
-        // Either xorriso is installed (Ok) or the typed message is exact.
-        if let Err(err) = ensure_xorriso() {
-            assert_eq!(err.class(), crate::core::error::ErrorClass::Other);
-            assert_eq!(
-                err.message(),
-                "xorriso not found — install with: sudo apt install xorriso"
-            );
+        let err = ensure_xorriso_in_path(std::ffi::OsStr::new("")).unwrap_err();
+        assert_eq!(err.class(), crate::core::error::ErrorClass::Other);
+        assert_eq!(
+            err.message(),
+            "xorriso not found — install with: sudo apt install xorriso"
+        );
+
+        let dir_only = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir_only.path().join("xorriso")).unwrap();
+        assert!(ensure_xorriso_in_path(dir_only.path().as_os_str()).is_err());
+
+        let dir = tempfile::tempdir().unwrap();
+        let fake = dir.path().join("xorriso");
+        std::fs::write(&fake, "#!/bin/sh\nexit 0\n").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o644)).unwrap();
+            assert!(ensure_xorriso_in_path(dir.path().as_os_str()).is_err());
+            std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
         }
+        let joined = std::env::join_paths([
+            std::path::Path::new(""),
+            dir_only.path(),
+            dir.path(),
+        ])
+        .unwrap();
+        assert!(ensure_xorriso_in_path(&joined).is_ok());
     }
 }
