@@ -137,6 +137,14 @@ pub(crate) fn apply_selection_filter(
 pub(crate) fn apply_machine_filter(plan: &mut ExecutionPlan, machine_filter: Option<&str>) {
     let Some(m) = machine_filter else { return };
     plan.changes.retain(|c| c.machine == m);
+    plan.unprobed.retain(|u| u.machine == m);
+    let keep: std::collections::HashSet<&str> = plan
+        .changes
+        .iter()
+        .map(|c| c.resource_id.as_str())
+        .chain(plan.unprobed.iter().map(|u| u.resource_id.as_str()))
+        .collect();
+    plan.execution_order.retain(|r| keep.contains(r.as_str()));
     recount(plan);
 }
 
@@ -239,8 +247,76 @@ mod tests {
     #[test]
     fn unknown_machine_empties_the_plan_and_zeroes_every_counter() {
         let mut p = mixed_plan();
+        p.execution_order = vec!["a".into(), "b".into(), "e".into()];
+        p.unprobed = vec![crate::core::types::UnprobedResource {
+            resource_id: "u1".into(),
+            machine: "local".into(),
+            reason: "unreachable".into(),
+        }];
         apply_machine_filter(&mut p, Some("ghost"));
         assert!(p.changes.is_empty());
+        assert!(p.execution_order.is_empty());
+        assert!(p.unprobed.is_empty());
         assert_eq!(counts(&p), (0, 0, 0, 0));
+    }
+
+    #[test]
+    fn keeps_only_matching_machine_in_execution_order_and_unprobed() {
+        let mut p = mixed_plan();
+        p.execution_order = vec!["e".into(), "b".into(), "a".into(), "d".into(), "c".into()];
+        p.unprobed = vec![
+            crate::core::types::UnprobedResource {
+                resource_id: "u-local".into(),
+                machine: "local".into(),
+                reason: "offline".into(),
+            },
+            crate::core::types::UnprobedResource {
+                resource_id: "u-other".into(),
+                machine: "other".into(),
+                reason: "offline".into(),
+            },
+        ];
+        apply_machine_filter(&mut p, None);
+        assert_eq!(p.execution_order, ["e", "b", "a", "d", "c"]);
+        assert_eq!(p.unprobed.len(), 2);
+
+        apply_machine_filter(&mut p, Some("local"));
+        assert_eq!(p.execution_order, ["b", "a", "d", "c"]);
+        assert_eq!(p.unprobed.len(), 1);
+        assert_eq!(p.unprobed[0].resource_id, "u-local");
+    }
+
+    #[test]
+    fn retains_shared_multi_machine_and_unprobed_only_resources_in_order() {
+        let mut p = plan_of(vec![
+            change("shared", "local", PlanAction::Create),
+            change("shared", "other", PlanAction::Update),
+            change("only-other", "other", PlanAction::Create),
+        ]);
+        p.unprobed = vec![
+            crate::core::types::UnprobedResource {
+                resource_id: "unprobed-local".into(),
+                machine: "local".into(),
+                reason: "offline".into(),
+            },
+            crate::core::types::UnprobedResource {
+                resource_id: "unprobed-other".into(),
+                machine: "other".into(),
+                reason: "offline".into(),
+            },
+        ];
+        p.execution_order = vec![
+            "only-other".into(),
+            "shared".into(),
+            "unprobed-other".into(),
+            "unprobed-local".into(),
+        ];
+
+        apply_machine_filter(&mut p, Some("local"));
+        assert_eq!(ids(&p), ["shared"]);
+        assert_eq!(p.execution_order, ["shared", "unprobed-local"]);
+        assert_eq!(p.unprobed.len(), 1);
+        assert_eq!(p.unprobed[0].resource_id, "unprobed-local");
+        assert_eq!(counts(&p), (1, 0, 0, 0));
     }
 }
