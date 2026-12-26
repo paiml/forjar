@@ -365,15 +365,22 @@ fn test_fj132_apply_running_enabled_explicit() {
 
 #[test]
 fn test_fj132_restart_on_stopped_service() {
-    // restart_on should still emit reload-or-restart even when state=stopped
-    let mut r = make_service_resource("worker", "stopped");
-    r.restart_on = vec!["config".to_string()];
-    let script = apply_script(&r);
-    assert!(
-        script.contains("systemctl reload-or-restart 'worker'"),
-        "restart_on should trigger even for stopped services"
-    );
-    assert!(script.contains("systemctl stop"));
+    // #900: non-running states must never get `reload-or-restart` (starts an inactive unit).
+    for state in ["stopped", "disabled", "enabled", "absent"] {
+        let mut r = make_service_resource("worker", state);
+        r.restart_on = vec!["config".to_string()];
+        let script = apply_script(&r);
+        if state == "stopped" {
+            assert!(script.contains("systemctl stop") && !script.contains("systemctl start"));
+        }
+        assert!(!script.contains("reload-or-restart") && !script.contains("systemctl restart"));
+        crate::core::purifier::validate_script(&script).expect("non-running script passes I8");
+    }
+    let mut running = make_service_resource("worker", "running");
+    running.restart_on = vec!["config".to_string()];
+    let run_script = apply_script(&running);
+    assert!(run_script.contains("systemctl reload-or-restart 'worker'"));
+    crate::core::purifier::validate_script(&run_script).expect("running script passes I8");
 }
 
 // ── FJ-036: Additional service tests ─────────────────────────────
