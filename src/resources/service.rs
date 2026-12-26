@@ -175,8 +175,9 @@ pub fn apply_script(resource: &Resource) -> String {
         ));
     }
 
-    // Reload if needed (after config changes)
-    if !resource.restart_on.is_empty() {
+    // Reload if needed (after config changes), only when declared running:
+    // `systemctl reload-or-restart` starts an inactive unit (forjar#900).
+    if !resource.restart_on.is_empty() && wants_active(state) == Some(true) {
         lines.push(format!("systemctl reload-or-restart {n}"));
     }
 
