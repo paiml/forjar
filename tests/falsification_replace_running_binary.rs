@@ -48,18 +48,15 @@ use std::process::{Child, Command};
 mod running_binary_probe;
 use running_binary_probe::{build_live_fixture, curl_stub, hold_running, sandbox, RunningBinary};
 
-/// A host-independent native executable compiled once per test process.
-/// Prints `toolx 0.1.0` on `--version` (below the `1.0.0` pin) and blocks on
-/// stdin until killed so the kernel holds its inode busy (`ETXTBSY`).
+/// Host-independent native executable compiled once per test process:
+/// prints `toolx 0.1.0` on `--version` and blocks on stdin to hold `ETXTBSY`.
 fn live_bin() -> &'static Path {
     static VERIFIED: std::sync::Once = std::sync::Once::new();
     let bin = build_live_fixture();
     VERIFIED.call_once(|| {
-        assert_ne!(
-            fs::read(bin).expect("read live_bin"),
-            fs::read(NEW_BIN).expect("read NEW_BIN"),
-            "live_bin and NEW_BIN must be distinct executables"
-        );
+        let a = fs::read(bin).expect("read live_bin");
+        let b = fs::read(NEW_BIN).expect("read NEW_BIN");
+        assert_ne!(a, b, "live_bin and NEW_BIN must be distinct executables");
     });
     bin
 }
@@ -67,8 +64,7 @@ fn live_bin() -> &'static Path {
 fn sh_quote(p: &Path) -> String {
     format!("'{}'", p.display().to_string().replace('\'', "'\\''"))
 }
-/// A DIFFERENT real executable, so "did the replacement land" is answerable by
-/// comparing bytes rather than by trusting an exit code.
+/// Distinct real executable so byte comparison proves replacement landed.
 const NEW_BIN: &str = "/bin/cat";
 
 fn run_bash(script: &str, envs: &[(&str, &str)]) -> std::process::Output {
@@ -84,9 +80,7 @@ fn size_of(p: &Path) -> u64 {
     fs::metadata(p).map(|m| m.len()).unwrap_or(0)
 }
 
-/// The installed file must actually be runnable. Placement and mode are one
-/// step now, so a regression that lands the bytes without the mode bit would
-/// otherwise pass every size assertion here.
+/// Assert the installed file has an execute bit set.
 fn assert_executable(p: &Path, ctx: &str) {
     use std::os::unix::fs::PermissionsExt;
     let mode = fs::metadata(p)
