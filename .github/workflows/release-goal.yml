@@ -96,8 +96,18 @@ jobs:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -euo pipefail
-          # awk exits 0 whether or not a verdict line exists; "none" is an answer here, not a failure to forgive
-          verdict="$(for f in gate-t.log gate-c.log gate-d.log; do if [ -f "$f" ]; then cat "$f"; fi; done | awk '/^GATE [A-Z] FAIL/ { print; exit }')"
+          # awk exits 0 whether or not a verdict line exists; "none" is an answer here, not a failure to forgive.
+          # Pass existing log files directly to awk so early exit cannot SIGPIPE an upstream cat under pipefail.
+          logs=()
+          for f in gate-t.log gate-c.log gate-d.log; do
+            if [ -f "$f" ]; then
+              logs+=("$f")
+            fi
+          done
+          verdict=""
+          if [ "${#logs[@]}" -gt 0 ]; then
+            verdict="$(awk '/^GATE [A-Z] FAIL/ { print; exit }' "${logs[@]}")"
+          fi
           if [ -z "$verdict" ]; then
             verdict="a step failed before any gate printed its verdict — see the run"
           fi
@@ -115,6 +125,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          for n in $(gh issue list --repo "$GITHUB_REPOSITORY" --label release-goal --state open --json number --jq '.[].number'); do
-            gh issue close "$n" --repo "$GITHUB_REPOSITORY" --comment "green again at $GITHUB_SHA: $(grep -E '^GATE T PASS' gate-t.log | head -1)"
-          done
+          open_issues="$(gh issue list --repo "$GITHUB_REPOSITORY" --label release-goal --state open --json number --jq '.[].number')"
+          if [ -n "$open_issues" ]; then
+            pass_line="$(awk '/^GATE T PASS/ { print; exit }' gate-t.log)"
+            test -n "$pass_line"
+            for n in $open_issues; do
+              gh issue close "$n" --repo "$GITHUB_REPOSITORY" --comment "green again at $GITHUB_SHA: ${pass_line}"
+            done
+          fi
