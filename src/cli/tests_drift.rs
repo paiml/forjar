@@ -24,7 +24,7 @@ mod tests {
         let state = dir.path().join("state");
         std::fs::create_dir_all(&state).unwrap();
         cmd_drift(
-            Path::new("nonexistent.yaml"),
+            None,
             &state,
             None,
             false,
@@ -86,7 +86,7 @@ mod tests {
 
         // No drift expected
         cmd_drift(
-            Path::new("nonexistent.yaml"),
+            None,
             &state,
             None,
             false,
@@ -146,7 +146,7 @@ mod tests {
 
         // Tripwire mode should error on drift
         let result = cmd_drift(
-            Path::new("nonexistent.yaml"),
+            None,
             &state,
             None,
             true,
@@ -171,7 +171,7 @@ mod tests {
         std::fs::create_dir_all(state.join("beta")).unwrap();
 
         cmd_drift(
-            Path::new("nonexistent.yaml"),
+            None,
             &state,
             Some("alpha"),
             false,
@@ -192,10 +192,12 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let state = dir.path().join("state");
         std::fs::create_dir_all(&state).unwrap();
+        let cfg = dir.path().join("forjar.yaml");
+        std::fs::write(&cfg, "version: '1.0'\nname: t\nmachines:\n  m: { hostname: m, addr: 127.0.0.1 }\nresources: {}\n").unwrap();
         dispatch(
             Commands::Drift(DriftArgs {
                 offline: false,
-                file: dir.path().join("forjar.yaml"),
+                file: Some(cfg),
                 machine: None,
                 state_dir: state,
                 tripwire: false,
@@ -261,7 +263,7 @@ mod tests {
         // test used to assert `Ok(())` here, which was the fail-open default
         // measured on the fleet as `Drift detected: 2 resource(s)` / rc=0.
         let verdict = cmd_drift(
-            Path::new("nonexistent.yaml"),
+            None,
             &state,
             None,
             false,
@@ -325,7 +327,7 @@ mod tests {
         // JSON drift output should not panic, and the verdict is the same
         // reject the text renderer returns (PMAT-562).
         let verdict = cmd_drift(
-            Path::new("nonexistent.yaml"),
+            None,
             &state,
             None,
             false,
@@ -395,5 +397,75 @@ mod tests {
             resolved_cmd,
             "test is vacuous unless raw and resolved actually differ"
         );
+    }
+
+    #[test]
+    fn test_900_drift_explicit_missing_config_fails_empty_and_populated_state() {
+        use clap::Parser;
+        #[derive(clap::Parser)]
+        struct DriftOnlyCli {
+            #[command(flatten)]
+            args: DriftArgs,
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let state = dir.path().join("state");
+        std::fs::create_dir_all(&state).unwrap();
+        let missing = dir.path().join("no-such-forjar.yaml");
+
+        // Case 1 (#900): explicit missing -f with empty state dir (normal & --dry-run) must error.
+        for dry_run in [false, true] {
+            let err = cmd_drift(
+                Some(&missing), &state, None, false, None, false, dry_run, false, false, None, false, false,
+            )
+            .unwrap_err();
+            assert!(err.contains("no-such-forjar.yaml"), "{err}");
+        }
+
+        // Case 2 (#900): explicit missing -f with a lock in state dir must error.
+        let target = dir.path().join("tracked.txt");
+        std::fs::write(&target, "hello").unwrap();
+        let hash = crate::tripwire::hasher::hash_file(&target).unwrap();
+        let mut lock = crate::core::state::new_lock("web", "web");
+        lock.resources.insert(
+            "f1".to_string(),
+            types::ResourceLock {
+                resource_type: types::ResourceType::File,
+                status: types::ResourceStatus::Converged,
+                applied_at: None,
+                duration_seconds: None,
+                hash: hash.clone(),
+                details: HashMap::from([
+                    ("path".to_string(), serde_yaml_ng::Value::String(target.display().to_string())),
+                    ("content_hash".to_string(), serde_yaml_ng::Value::String(hash)),
+                ]),
+                observed: None,
+            },
+        );
+        crate::core::state::save_lock(&state, &lock).unwrap();
+        let err = cmd_drift(
+            Some(&missing), &state, None, false, None, false, false, false, false, None, false, false,
+        )
+        .unwrap_err();
+        assert!(err.contains("no-such-forjar.yaml"), "{err}");
+
+        // --auto-remediate without a config refuses instead of reading CWD ./forjar.yaml.
+        std::fs::write(&target, "drifted").unwrap();
+        let rem_err = cmd_drift(
+            None, &state, None, false, None, true, false, false, false, None, false, false,
+        )
+        .unwrap_err();
+        assert!(rem_err.contains("--auto-remediate requires a config file"), "{rem_err}");
+
+        // dispatch helper: omitted -f loads <cwd>/forjar.yaml iff present; explicit -f always wins.
+        assert_eq!(crate::cli::dispatch::resolve_drift_config_path(None, dir.path()), None);
+        let cwd_default = dir.path().join("forjar.yaml");
+        std::fs::write(&cwd_default, "version: '1.0'\nname: d\nmachines: {}\nresources: {}\n").unwrap();
+        assert_eq!(crate::cli::dispatch::resolve_drift_config_path(None, dir.path()), Some(cwd_default));
+        assert_eq!(crate::cli::dispatch::resolve_drift_config_path(Some(&missing), dir.path()), Some(missing.clone()));
+
+        // CLI parse: explicit -f gives Some(path); omitted -f gives None.
+        let cli_with = DriftOnlyCli::try_parse_from(["drift", "-f", "/no/such.yaml"]).unwrap();
+        assert_eq!(cli_with.args.file.as_deref(), Some(Path::new("/no/such.yaml")));
+        assert!(DriftOnlyCli::try_parse_from(["drift"]).unwrap().args.file.is_none());
     }
 }

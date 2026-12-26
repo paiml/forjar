@@ -13,9 +13,9 @@ pub struct InitArgs {
 /// CLI arguments for the `drift` command.
 #[derive(clap::Args, Debug)]
 pub struct DriftArgs {
-    /// Path to forjar.yaml
-    #[arg(short, long, default_value = "forjar.yaml")]
-    pub file: PathBuf,
+    /// Path to forjar.yaml (defaults to ./forjar.yaml if present)
+    #[arg(short, long)]
+    pub file: Option<PathBuf>,
 
     /// Target specific machine
     #[arg(short, long)]

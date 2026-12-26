@@ -196,15 +196,16 @@ pub(crate) fn run_drift_remediation(
     Ok(())
 }
 
-/// Load config if the config file exists.
+/// Load config for `drift`: `Some(p)` requires the file to exist (forjar#900);
+/// `None` runs state-only drift with no config.
 pub(super) fn load_drift_config(
-    config_path: &Path,
+    config_path: Option<&Path>,
     env_file: Option<&Path>,
 ) -> Result<Option<types::ForjarConfig>, String> {
-    if !config_path.exists() {
+    let Some(path) = config_path else {
         return Ok(None);
-    }
-    let mut cfg = parse_and_validate(config_path)?;
+    };
+    let mut cfg = parse_and_validate(path)?;
     crate::core::parser::refuse_unrun_gates(&cfg).map_err(ForjarError::into_message)?;
     if let Some(path) = env_file {
         load_env_params(&mut cfg, path)?;
@@ -324,7 +325,7 @@ fn scan_sequential(
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn cmd_drift(
-    config_path: &Path,
+    config_path: Option<&Path>,
     state_dir: &Path,
     machine_filter: Option<&str>,
     // PMAT-562 (forjar#562, paiml/infra#605): accepted and ignored. The verdict
@@ -361,7 +362,7 @@ pub(crate) fn cmd_drift(
 /// the latest upstream release. The census names every pin it did not compare.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn cmd_drift_offline(
-    config_path: &Path,
+    config_path: Option<&Path>,
     state_dir: &Path,
     machine_filter: Option<&str>,
     // PMAT-562 (forjar#562, paiml/infra#605): accepted and ignored. The verdict

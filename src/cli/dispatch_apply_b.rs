@@ -208,7 +208,7 @@ fn apply_pre_checks(args: &ApplyArgs) -> Result<(), String> {
     if args.abort_on_drift {
         let sd = resolve_state_dir(&args.state_dir, args.workspace.as_deref());
         let drift_result = cmd_drift(
-            &args.file,
+            Some(&args.file),
             &sd,
             args.machine.as_deref(),
             true,
