@@ -3,9 +3,11 @@
 
 mod dispatch;
 pub(crate) mod dispatch_guarded;
+mod dispatch_read;
 
 pub use dispatch::*;
 pub use dispatch_guarded::{apply_script_mode, ApplyMode};
+pub use dispatch_read::{apply_scripts_for_read, ReadMask, ReadScript};
 
 #[cfg(test)]
 mod test_fixtures;
@@ -19,6 +21,8 @@ mod tests_coverage;
 mod tests_dispatch;
 #[cfg(test)]
 mod tests_dispatch_guarded;
+#[cfg(test)]
+mod tests_dispatch_read;
 #[cfg(test)]
 mod tests_phase_script_text;
 #[cfg(test)]
