@@ -46,13 +46,25 @@ use std::process::{Child, Command};
 
 #[path = "common/running_binary_probe.rs"]
 mod running_binary_probe;
-use running_binary_probe::{curl_stub, hold_running, sandbox, RunningBinary};
+use running_binary_probe::{build_live_fixture, curl_stub, hold_running, sandbox, RunningBinary};
 
-/// A real executable we can copy, run, and later overwrite. Any ELF/Mach-O
-/// will do; `sh` is standalone (not a multi-call binary), blocks on `read`, and prints no version.
-const LIVE_BIN: &str = "/bin/sh";
-/// A DIFFERENT real executable, so "did the replacement land" is answerable by
-/// comparing bytes rather than by trusting an exit code.
+/// Host-independent native executable compiled once per test process:
+/// prints `toolx 0.1.0` on `--version` and blocks on stdin to hold `ETXTBSY`.
+fn live_bin() -> &'static Path {
+    static VERIFIED: std::sync::Once = std::sync::Once::new();
+    let bin = build_live_fixture();
+    VERIFIED.call_once(|| {
+        let a = fs::read(bin).expect("read live_bin");
+        let b = fs::read(NEW_BIN).expect("read NEW_BIN");
+        assert_ne!(a, b, "live_bin and NEW_BIN must be distinct executables");
+    });
+    bin
+}
+
+fn sh_quote(p: &Path) -> String {
+    format!("'{}'", p.display().to_string().replace('\'', "'\\''"))
+}
+/// Distinct real executable so byte comparison proves replacement landed.
 const NEW_BIN: &str = "/bin/cat";
 
 fn run_bash(script: &str, envs: &[(&str, &str)]) -> std::process::Output {
@@ -68,9 +80,7 @@ fn size_of(p: &Path) -> u64 {
     fs::metadata(p).map(|m| m.len()).unwrap_or(0)
 }
 
-/// The installed file must actually be runnable. Placement and mode are one
-/// step now, so a regression that lands the bytes without the mode bit would
-/// otherwise pass every size assertion here.
+/// Assert the installed file has an execute bit set.
 fn assert_executable(p: &Path, ctx: &str) {
     use std::os::unix::fs::PermissionsExt;
     let mode = fs::metadata(p)
@@ -145,7 +155,7 @@ fn cargo_provider_replaces_a_running_binary() {
     .expect("cache crates.toml");
 
     let dest = bin.join("toolx");
-    let _live = hold_running(LIVE_BIN, &dest);
+    let _live = hold_running(live_bin(), &dest);
 
     let mut path_val = std::env::var("PATH").unwrap_or_default();
     if let Some(cargo_bin) = std::env::var_os("CARGO") {
@@ -220,7 +230,7 @@ fn github_release_replaces_a_running_binary() {
     fs::create_dir_all(&install_dir).expect("install dir");
 
     let dest = install_dir.join("toolx");
-    let _live = hold_running(LIVE_BIN, &dest);
+    let _live = hold_running(live_bin(), &dest);
 
     let out = run_github_release(&dir, &install_dir);
 
@@ -354,7 +364,7 @@ fn generated_installer_replaces_a_running_binary() {
     fs::create_dir_all(&prefix).expect("prefix");
 
     let dest = prefix.join("toolx");
-    let _live = hold_running(LIVE_BIN, &dest);
+    let _live = hold_running(live_bin(), &dest);
 
     let out = run_installer(&dir, &prefix);
 
@@ -380,7 +390,7 @@ fn the_probe_can_fail() {
     let dir = sandbox("probe-discriminates");
     fs::create_dir_all(&dir).expect("sandbox");
     let dest = dir.join("toolx");
-    let live: RunningBinary = hold_running(LIVE_BIN, &dest);
+    let live: RunningBinary = hold_running(live_bin(), &dest);
 
     let out = run_bash(
         &format!("cp {} {}", NEW_BIN, dest.display()),
@@ -442,15 +452,16 @@ fn replacement_is_atomic_with_no_absent_window() {
     let bin = dir.join("bin");
     fs::create_dir_all(&bin).expect("bin");
     let dest = bin.join("toolx");
-    fs::copy(LIVE_BIN, &dest).expect("seed");
+    let src = live_bin();
+    fs::copy(src, &dest).expect("seed");
 
     let reps = 400;
     let (install_absent, install_seen) = window_observed(
         &dest,
         &format!(
             "i=0; while [ $i -lt {reps} ]; do install -m 755 {src} {dst}; i=$((i+1)); done",
-            src = LIVE_BIN,
-            dst = dest.display()
+            src = sh_quote(src),
+            dst = sh_quote(&dest)
         ),
     );
 
@@ -459,8 +470,8 @@ fn replacement_is_atomic_with_no_absent_window() {
         &dest,
         &format!(
             "{helper}\ni=0; while [ $i -lt {reps} ]; do _fj_install_bin {src} {dst}; i=$((i+1)); done",
-            src = LIVE_BIN,
-            dst = dest.display()
+            src = sh_quote(src),
+            dst = sh_quote(&dest)
         ),
     );
 
