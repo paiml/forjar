@@ -24,12 +24,12 @@ pub(super) type WaveResult = (usize, f64, Result<transport::ExecOutput, String>,
 
 /// One attempt at a prepared resource: what came back, the script that ran, and
 /// whether re-running it is safe.
-struct Attempt {
-    output: Result<transport::ExecOutput, String>,
-    script: String,
+pub(super) struct Attempt {
+    pub(super) output: Result<transport::ExecOutput, String>,
+    pub(super) script: String,
     /// #165: a pre_apply GATE failure is never retried — re-running that hook
     /// would re-execute its side effects. Same rule as `ResourceOutcome::Failed`.
-    retryable: bool,
+    pub(super) retryable: bool,
 }
 
 pub(super) fn execute_wave_io(
@@ -118,7 +118,11 @@ fn should_retry(cfg: &ApplyConfig, attempt: &Attempt, done: u32) -> bool {
 }
 
 /// pre_apply gate, then the resource's own script.
-fn attempt_prepared(cfg: &ApplyConfig, prep: &PreparedResource, machine: &Machine) -> Attempt {
+pub(super) fn attempt_prepared(
+    cfg: &ApplyConfig,
+    prep: &PreparedResource,
+    machine: &Machine,
+) -> Attempt {
     if let Some(ref pre_hook) = prep.resolved.pre_apply {
         if let Some(err) = super::output_verify::run_pre_apply_hook(
             machine,
@@ -137,10 +141,14 @@ fn attempt_prepared(cfg: &ApplyConfig, prep: &PreparedResource, machine: &Machin
         }
     }
     let (output, script) = exec_prepared(cfg, prep, machine);
+    // FJ-CODEBUILD-001 §4.3/§4.4(d): guarded create and unguarded attempts are
+    // never retried; guarded update and non-guarded attempts stay retryable.
+    let retryable = !codegen::dispatch_guarded::is_guarded(&prep.resolved.resource_type)
+        || prep.apply_mode == codegen::ApplyMode::Update;
     Attempt {
         output,
         script,
-        retryable: true,
+        retryable,
     }
 }
 
@@ -161,9 +169,9 @@ fn exec_prepared(
             String::new(),
         );
     }
-    let script = match codegen::apply_script(&prep.resolved) {
+    let script = match codegen::apply_script_mode(&prep.resolved, prep.apply_mode) {
         Ok(script) => script,
-        Err(e) => return (Err(e), String::new()),
+        Err(e) => return (Err(e.into_message()), String::new()),
     };
     // FJ-1397: Debug trace mode — print generated script, as the width-1 path does.
     if cfg.trace {

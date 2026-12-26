@@ -57,6 +57,8 @@ mod tests_filters;
 #[cfg(test)]
 mod tests_filters_b;
 #[cfg(test)]
+mod tests_guarded_mode;
+#[cfg(test)]
 mod tests_hooks;
 #[cfg(test)]
 mod tests_hooks_b;

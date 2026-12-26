@@ -142,6 +142,8 @@ pub(crate) struct PreparedResource {
     pub(crate) resource_id: String,
     pub(crate) resolved: Resource,
     pub(crate) use_copia: bool,
+    /// FJ-CODEBUILD-001 §4.3: write mode chosen by the overwrite guard.
+    pub(crate) apply_mode: codegen::ApplyMode,
 }
 
 /// FJ-257: Execute a wave of more than one resource, in parallel.
@@ -306,6 +308,7 @@ fn prepare_wave_resources(
             resource_id: change.resource_id.clone(),
             resolved,
             use_copia,
+            apply_mode: codegen::ApplyMode::Unguarded,
         });
     }
 

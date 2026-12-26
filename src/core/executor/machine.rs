@@ -3,6 +3,7 @@
 use super::*;
 
 /// Counters for tracking apply outcomes within a machine.
+#[derive(Default)]
 pub(crate) struct MachineCounters {
     pub converged: u32,
     pub unchanged: u32,
