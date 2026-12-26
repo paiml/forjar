@@ -41,7 +41,7 @@ fn run(version: &str) -> Result<(), String> {
     let state = tmp.path().join("empty-state");
     std::fs::create_dir_all(&state).unwrap();
     cmd_drift_offline(
-        &cfg, &state, None, false, None, false, false, false, false, None, false, true, true,
+        Some(&cfg), &state, None, false, None, false, false, false, false, None, false, true, true,
     )
 }
 
@@ -73,7 +73,7 @@ fn f852_state_dir_with_another_stacks_lock_is_not_lockless() {
     )
     .unwrap();
     cmd_drift_offline(
-        &cfg, &state, None, false, None, false, false, false, false, None, false, true, true,
+        Some(&cfg), &state, None, false, None, false, false, false, false, None, false, true, true,
     )
     .expect("a never-applied machine beside another stack's locks is not a drift failure");
 }

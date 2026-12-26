@@ -53,5 +53,5 @@ fn apply_refuses_a_gate() {
 
 #[test]
 fn drift_refuses_a_gate() {
-    refused(load_drift_config(&gate_config().1, None));
+    refused(load_drift_config(Some(&gate_config().1), None));
 }

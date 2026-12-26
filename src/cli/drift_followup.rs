@@ -9,7 +9,7 @@ use std::path::Path;
 
 /// What a drift run does once it has found drift: alert, (maybe) remediate, notify.
 pub(super) struct DriftFollowUp<'a> {
-    pub(super) config_path: &'a Path,
+    pub(super) config_path: Option<&'a Path>,
     pub(super) state_dir: &'a Path,
     pub(super) machine_filter: Option<&'a str>,
     pub(super) alert_cmd: Option<&'a str>,
@@ -39,8 +39,11 @@ impl DriftFollowUp<'_> {
             ));
         }
         if self.auto_remediate {
+            let config_path = self
+                .config_path
+                .ok_or_else(|| "--auto-remediate requires a config file (-f)".to_string())?;
             run_drift_remediation(
-                self.config_path,
+                config_path,
                 self.state_dir,
                 self.machine_filter,
                 total_drift,
@@ -118,7 +121,7 @@ mod typed_tests {
     /// reaches only the version-pin branch and nothing that touches a host.
     fn follow_up(auto_remediate: bool) -> DriftFollowUp<'static> {
         DriftFollowUp {
-            config_path: Path::new("/srv/media/forjar.yaml"),
+            config_path: Some(Path::new("/srv/media/forjar.yaml")),
             state_dir: Path::new("/srv/media/state"),
             machine_filter: None,
             alert_cmd: None,

@@ -176,7 +176,7 @@ resources:
         // alert_cmd touches a file when drift detected
         let alert_cmd = format!("touch {}", alert_marker.display());
         let verdict = cmd_drift(
-            Path::new("nonexistent.yaml"),
+            None,
             &state,
             None,
             false,
@@ -211,7 +211,7 @@ resources:
 
         // Empty state dir — no drift
         cmd_drift(
-            Path::new("nonexistent.yaml"),
+            None,
             &state,
             None,
             false,
@@ -312,7 +312,7 @@ resources:
         // Drift with auto-remediate should detect and fix. PMAT-562: a
         // remediated finding was still a finding, so the run is a reject.
         let verdict = cmd_drift(
-            &config, &state, None, false, None, true, // auto_remediate
+            Some(&config), &state, None, false, None, true, // auto_remediate
             false, false, false, None, // no env_file
             false, // all_stacks
             false,
@@ -375,7 +375,7 @@ resources:
 
         // Dry-run should succeed without connecting to any machine
         cmd_drift(
-            Path::new("nonexistent.yaml"),
+            None,
             &state,
             None,
             false,

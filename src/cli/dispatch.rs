@@ -128,8 +128,9 @@ pub fn dispatch(cmd: Commands, verbose: u8, no_color: bool) -> Result<(), String
             offline,
         }) => {
             let sd = resolve_state_dir(&state_dir, workspace.as_deref());
+            let cfg_path = resolve_drift_config_path(file.as_deref(), std::path::Path::new("."));
             cmd_drift_offline(
-                &file,
+                cfg_path.as_deref(),
                 &sd,
                 machine.as_deref(),
                 tripwire,
@@ -195,4 +196,16 @@ pub fn dispatch(cmd: Commands, verbose: u8, no_color: bool) -> Result<(), String
         // All remaining commands
         cmd => dispatch_misc_cmd(cmd, verbose),
     }
+}
+
+/// Resolve `drift -f`: explicit path always wins; omitted `-f` loads
+/// `<cwd>/forjar.yaml` only if present (forjar#900).
+pub(super) fn resolve_drift_config_path(
+    explicit: Option<&std::path::Path>,
+    cwd: &std::path::Path,
+) -> Option<std::path::PathBuf> {
+    explicit.map(std::path::Path::to_path_buf).or_else(|| {
+        let default = cwd.join("forjar.yaml");
+        default.exists().then_some(default)
+    })
 }

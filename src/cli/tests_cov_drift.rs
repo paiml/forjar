@@ -110,7 +110,7 @@ fn drift_dry_run_mode() {
     let d = setup_state_dir();
     let config = write_temp_config("version: '1.0'\nname: t\nmachines:\n  web1:\n    hostname: web1\n    addr: 127.0.0.1\nresources: {}\n");
     let r = super::drift::cmd_drift(
-        config.path(), d.path(), None,
+        Some(config.path()), d.path(), None,
         false, None, false, true, false, false, None,
         false,
         false,
@@ -123,7 +123,7 @@ fn drift_dry_run_json() {
     let d = setup_state_dir();
     let config = write_temp_config("version: '1.0'\nname: t\nmachines:\n  web1:\n    hostname: web1\n    addr: 127.0.0.1\nresources: {}\n");
     let r = super::drift::cmd_drift(
-        config.path(), d.path(), None,
+        Some(config.path()), d.path(), None,
         false, None, false, true, true, false, None,
         false,
         false,
@@ -135,7 +135,7 @@ fn drift_dry_run_json() {
 fn drift_no_config_dry_run() {
     let d = setup_state_dir();
     let r = super::drift::cmd_drift(
-        std::path::Path::new("/nonexistent/forjar.yaml"), d.path(), None,
+        None, d.path(), None,
         false, None, false, true, false, false, None,
         false,
         false,
@@ -147,7 +147,7 @@ fn drift_no_config_dry_run() {
 fn drift_no_config_no_state() {
     let d = tempfile::tempdir().unwrap();
     let r = super::drift::cmd_drift(
-        std::path::Path::new("/nonexistent/forjar.yaml"), d.path(), None,
+        None, d.path(), None,
         false, None, false, false, false, false, None,
         false,
         false,
@@ -159,7 +159,7 @@ fn drift_no_config_no_state() {
 fn drift_tripwire_mode_no_drift() {
     let d = tempfile::tempdir().unwrap();
     let r = super::drift::cmd_drift(
-        std::path::Path::new("/nonexistent/forjar.yaml"), d.path(), None,
+        None, d.path(), None,
         true, None, false, false, false, false, None,
         false,
         false,
@@ -171,7 +171,7 @@ fn drift_tripwire_mode_no_drift() {
 fn drift_with_state_no_transport() {
     let d = setup_state_dir();
     let r = super::drift::cmd_drift(
-        std::path::Path::new("/nonexistent/forjar.yaml"), d.path(), None,
+        None, d.path(), None,
         false, None, false, false, false, false, None,
         false,
         false,
@@ -183,7 +183,7 @@ fn drift_with_state_no_transport() {
 fn drift_with_state_json() {
     let d = setup_state_dir();
     let r = super::drift::cmd_drift(
-        std::path::Path::new("/nonexistent/forjar.yaml"), d.path(), None,
+        None, d.path(), None,
         false, None, false, false, true, false, None,
         false,
         false,
@@ -195,7 +195,7 @@ fn drift_with_state_json() {
 fn drift_with_machine_filter() {
     let d = setup_state_dir();
     let r = super::drift::cmd_drift(
-        std::path::Path::new("/nonexistent/forjar.yaml"), d.path(), Some("web1"),
+        None, d.path(), Some("web1"),
         false, None, false, false, false, false, None,
         false,
         false,

@@ -101,7 +101,7 @@ fn real_drift_counts_the_real_root_at_1_percent() {
     std::fs::create_dir_all(&state).unwrap();
     let run = |t| {
         super::super::drift::cmd_drift(
-            &write(d.path(), t),
+            Some(&write(d.path(), t)),
             &state,
             None,
             false,
