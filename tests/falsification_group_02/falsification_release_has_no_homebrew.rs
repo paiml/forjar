@@ -132,8 +132,10 @@ fn dist_artifacts_generates_no_homebrew_formula() {
     let block: Vec<&str> = code_lines(block_text).collect();
     let dist_at = block
         .iter()
-        .position(|l| l.contains("-- dist"))
-        .expect("dist-artifacts runs `cargo run --release -- dist`");
+        .position(|l| {
+            l.contains("forjar\" dist") || l.contains("forjar dist") || l.contains("-- dist")
+        })
+        .expect("dist-artifacts runs `forjar dist`");
     let mut cmd = String::new();
     for l in &block[dist_at..] {
         cmd.push_str(l.trim().trim_end_matches('\\'));
@@ -167,5 +169,29 @@ fn forjars_own_dist_config_declares_no_homebrew_tap() {
     assert!(
         dist.homebrew.is_none(),
         "PMAT-1014: dist-forjar.yaml still declares a homebrew tap for forjar itself"
+    );
+}
+
+#[test]
+fn dist_artifacts_reuses_verified_release_binary() {
+    let text = read(".github/workflows/release.yml");
+    let block: String = code_lines(job_block(&text, "dist-artifacts"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        block.contains("x86_64-unknown-linux-musl.tar.gz"),
+        "dist-artifacts must fetch the prebuilt static Linux release tarball"
+    );
+    assert!(
+        block.contains("sha256sum -c -"),
+        "dist-artifacts must verify the release tarball against SHA256SUMS"
+    );
+    assert!(
+        block.contains("tar -xzf"),
+        "dist-artifacts must extract forjar from the verified tarball"
+    );
+    assert!(
+        !block.contains("cargo run --release"),
+        "dist-artifacts must not cold-compile via `cargo run --release`"
     );
 }
