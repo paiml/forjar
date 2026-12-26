@@ -142,6 +142,54 @@ pub fn lint_script(script: &str) -> LintResult {
     lint_shell(script)
 }
 
+/// Validate every generated script in `config` against `transport::validate_i8`
+/// (forjar#626). Expects `config` already expanded by `parser::parse_and_validate`.
+pub fn validate_config_scripts_i8(config: &crate::core::types::ForjarConfig) -> Vec<String> {
+    use crate::core::{codegen, resolver, types::SecretsConfig};
+    let mut params = config.params.clone();
+    for (k, ds) in &config.data {
+        let v = ds
+            .default
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .unwrap_or("FORJAR_DATA_PLACEHOLDER");
+        params.insert(
+            format!("__data__{k}"),
+            serde_yaml_ng::Value::String(v.into()),
+        );
+    }
+    let redacted = SecretsConfig {
+        provider: Some(resolver::EXPORT_REDACTED_SECRET_PROVIDER.into()),
+        ..Default::default()
+    };
+    let mut errors = Vec::new();
+    for (id, res) in &config.resources {
+        let mut r = resolver::resolve_resource_templates_with_secrets(
+            res,
+            &params,
+            &config.machines,
+            &redacted,
+        )
+        .unwrap_or_else(|_| res.clone());
+        if resolver::has_unresolved_secret(&r) {
+            r = resolver::with_secret_placeholders(&r).unwrap_or(r);
+        }
+        // Guarded/non-shell types intentionally return Err; only generated scripts enter I8.
+        for (kind, s) in [
+            ("check", codegen::check_script(&r)),
+            ("apply", codegen::apply_script_for_lint(&r)),
+            ("state_query", codegen::state_query_script(&r)),
+        ] {
+            if let Ok(script) = s {
+                if let Err((e, _)) = crate::transport::validate_i8(&script) {
+                    errors.push(format!("{id}/{kind}: {e}"));
+                }
+            }
+        }
+    }
+    errors
+}
+
 /// Count lint errors (severity == Error) in a script.
 pub fn lint_error_count(script: &str) -> usize {
     let result = lint_shell(script);

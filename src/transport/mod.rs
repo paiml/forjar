@@ -106,9 +106,14 @@ impl ExecOutput {
 /// "transport error"; see [`crate::core::error`]. The class is declared here,
 /// at the producer, and lowered onto this still-`String` boundary by
 /// [`ForjarError::into_untyped`].
-fn validate_before_exec(script: &str) -> Result<(), String> {
+/// Single I8 gate shared by transport execution and preflight checks (#626).
+pub(crate) fn validate_i8(script: &str) -> Result<(), (String, String)> {
     let sanitised = strip_data_payloads(script);
-    crate::core::purifier::validate_script(&sanitised).map_err(|e| {
+    crate::core::purifier::validate_script(&sanitised).map_err(|e| (e, sanitised))
+}
+
+fn validate_before_exec(script: &str) -> Result<(), String> {
+    validate_i8(script).map_err(|(e, sanitised)| {
         ForjarError::validation(format!(
             "{I8_VALIDATION_MARKER}: {e}\n\n{}",
             numbered_for_diagnosis(&sanitised)

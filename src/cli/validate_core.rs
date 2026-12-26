@@ -177,9 +177,25 @@ fn report_validation(
     strict: bool,
     json: bool,
     errors: &[String],
+    has_i8_errors: bool,
 ) -> Result<(), String> {
     let valid = errors.is_empty();
-    let failure = || format!("strict validation failed: {} error(s)", errors.len());
+    let failure = || {
+        let msg = if strict {
+            format!("strict validation failed: {} error(s)", errors.len())
+        } else {
+            format!("validation failed: {} error(s)", errors.len())
+        };
+        if has_i8_errors {
+            crate::core::error::ForjarError::validation(format!(
+                "{}: {msg}",
+                crate::core::error::I8_VALIDATION_MARKER
+            ))
+            .into_untyped()
+        } else {
+            msg
+        }
+    };
 
     if json {
         let output = serde_json::json!({
@@ -230,12 +246,15 @@ pub(crate) fn cmd_validate(
         return print_expanded_config(&config);
     }
 
-    let errors = if strict {
+    let mut errors = if strict {
         run_strict_checks(&config)
     } else {
         Vec::new()
     };
-    report_validation(&config, strict, json, &errors)
+    let i8_errors = crate::core::purifier::validate_config_scripts_i8(&config);
+    let has_i8_errors = !i8_errors.is_empty();
+    errors.extend(i8_errors);
+    report_validation(&config, strict, json, &errors, has_i8_errors)
 }
 
 // ── FJ-391: validate --exhaustive ──

@@ -295,34 +295,33 @@ fn lint_generated_script(
     id: &str,
     kind: &str,
     script: &str,
+    include_errors: bool,
     warnings: &mut Vec<String>,
     tally: &mut ScriptLintTally,
 ) {
     use bashrs::linter::Severity;
-
     let heredoc_lines = heredoc_line_set(script);
     for d in &crate::core::purifier::lint_script(script).diagnostics {
-        // SC1xxx rules have false positives on generated scripts (e.g. grep
-        // char classes parsed as test expressions); purifier::validate_script
-        // already filters these. Anything inside a heredoc is file data, not
-        // shell, so it is not the generator's to answer for either.
         if d.code.starts_with("SC1") || heredoc_lines.contains(&d.span.start_line) {
             continue;
         }
         match d.severity {
-            Severity::Error => {
+            Severity::Error if include_errors => {
                 tally.errors += 1;
-                warnings.push(format!(
-                    "bashrs: {}/{} [{}] {}",
-                    id, kind, d.code, d.message
-                ));
+                warnings.push(format!("bashrs: {id}/{kind} [{}] {}", d.code, d.message));
             }
+            Severity::Error => {}
             _ => tally.warnings += 1,
         }
     }
 }
 
+#[cfg(test)]
 fn lint_scripts(config: &types::ForjarConfig) -> Vec<String> {
+    lint_scripts_inner(config, true)
+}
+
+fn lint_scripts_inner(config: &types::ForjarConfig, include_errors: bool) -> Vec<String> {
     let mut warnings = Vec::new();
     let mut tally = ScriptLintTally::default();
     for (id, resource) in &config.resources {
@@ -332,8 +331,8 @@ fn lint_scripts(config: &types::ForjarConfig) -> Vec<String> {
             ("state_query", codegen::state_query_script(resource)),
         ] {
             match result {
-                Ok(script) => {
-                    lint_generated_script(id, kind, &script, &mut warnings, &mut tally);
+                Ok(s) => {
+                    lint_generated_script(id, kind, &s, include_errors, &mut warnings, &mut tally)
                 }
                 // #685: a secret-bearing apply script that could not be
                 // generated is not a clean one. Say so; the skip used to be
@@ -420,24 +419,27 @@ pub(crate) fn cmd_lint_with_writer(
     // bashrs, which is a different question from the quality gate's report —
     // the merge of the two branches dropped this call once, and the only
     // symptom was a dead-code warning.
-    warnings.extend(lint_scripts(&config));
+    warnings.extend(lint_scripts_inner(&config, false));
     warnings.extend(report.render());
+    let mut i8_errors = crate::core::purifier::validate_config_scripts_i8(&config);
 
     if json {
         let report = serde_json::json!({
             "warnings": warnings.len(),
+            "errors": i8_errors.len(),
             "findings": warnings,
+            "i8_errors": i8_errors,
         });
         let output =
             serde_json::to_string_pretty(&report).map_err(|e| format!("JSON error: {e}"))?;
         out.result(&output);
-    } else if warnings.is_empty() {
+    } else if warnings.is_empty() && i8_errors.is_empty() {
         out.success("No lint warnings found.");
     } else {
         for w in &warnings {
             out.warning(w);
         }
-        if fix {
+        if fix && !warnings.is_empty() {
             let fixes = lint_auto_fix(file)?;
             for f in &fixes.applied {
                 out.success(&format!("fixed: {f}"));
@@ -451,13 +453,38 @@ pub(crate) fn cmd_lint_with_writer(
                      untouched line are unchanged",
                     file.display()
                 ));
+                i8_errors =
+                    crate::core::purifier::validate_config_scripts_i8(&parse_and_validate(file)?);
             }
         }
-        out.result(&format!("\nLint: {} warning(s)", warnings.len()));
+        emit_lint_i8_summary(warnings.len(), &i8_errors, out);
     }
     out.flush();
+    i8_lint_result(&i8_errors)
+}
 
-    Ok(())
+fn emit_lint_i8_summary(w: usize, errs: &[String], out: &mut dyn super::output::OutputWriter) {
+    for e in errs {
+        out.error(e);
+    }
+    let msg = if errs.is_empty() {
+        format!("\nLint: {w} warning(s)")
+    } else {
+        format!("\nLint: {} error(s), {w} warning(s)", errs.len())
+    };
+    out.result(&msg);
+}
+
+fn i8_lint_result(errs: &[String]) -> Result<(), String> {
+    if errs.is_empty() {
+        return Ok(());
+    }
+    let m = format!(
+        "{}: {} script(s) failed I8 bashrs validation",
+        crate::core::error::I8_VALIDATION_MARKER,
+        errs.len()
+    );
+    Err(crate::core::error::ForjarError::validation(m).into_untyped())
 }
 
 #[cfg(test)]
