@@ -583,6 +583,22 @@ jobs:
             --clobber \
             --dir /tmp
           test -s /tmp/SHA256SUMS
+          # Reuse the static Linux binary already built by `build-binaries` and
+          # uploaded by `checksums` instead of recompiling `forjar` from scratch.
+          ver="${RELEASE_TAG#v}"
+          tarball="forjar-${ver}-x86_64-unknown-linux-musl.tar.gz"
+          rm -rf "$RUNNER_TEMP/dist-bin"
+          mkdir -p "$RUNNER_TEMP/dist-bin"
+          gh release download "$RELEASE_TAG" \
+            --repo "${{ github.repository }}" \
+            --pattern "$tarball" \
+            --clobber \
+            --dir "$RUNNER_TEMP/dist-bin"
+          expected="$(awk -v f="$tarball" '$2 == f { print $1; exit }' /tmp/SHA256SUMS)"
+          test -n "$expected"
+          printf '%s  %s\n' "$expected" "$RUNNER_TEMP/dist-bin/$tarball" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/dist-bin/$tarball" -C "$RUNNER_TEMP/dist-bin" forjar
+          test -x "$RUNNER_TEMP/dist-bin/forjar"
 
       - name: Generate distribution artifacts
         run: |
@@ -596,7 +612,7 @@ jobs:
           # clear it, so a file from the previous release would be uploaded as
           # this release's artifact, which is the v1.18.0 laundering shape.
           rm -rf /tmp/dist-output
-          cargo run --release -- dist \
+          "$RUNNER_TEMP/dist-bin/forjar" dist \
             -f dist-forjar.yaml \
             --installer --binstall --nix --github-action --deb --rpm \
             --version "$RELEASE_TAG" \
