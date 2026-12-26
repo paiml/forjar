@@ -378,9 +378,14 @@ fn falsify_cd_001_002_every_resource_type_dispatches() {
             resource_type: rt.clone(),
             ..Default::default()
         };
+        let apply_refuses = if dispatch_guarded::is_guarded(&rt) {
+            apply_script_mode(&r, ApplyMode::Create).is_err()
+        } else {
+            apply_script(&r).is_err()
+        };
         let refuses = [
             check_script(&r).is_err(),
-            apply_script(&r).is_err(),
+            apply_refuses,
             state_query_script(&r).is_err(),
         ];
         let listed = EXCEPTIONS.contains(&rt);
@@ -396,4 +401,47 @@ fn falsify_cd_001_002_every_resource_type_dispatches() {
         stale.is_empty() && missing.is_empty(),
         "stale exceptions: {stale:#?}\nunlisted refusals: {missing:#?}"
     );
+}
+
+fn guarded_symmetry_holds(
+    check_ok: bool,
+    query_ok: bool,
+    create_ok: bool,
+    in_pending: bool,
+) -> bool {
+    let apply_term = create_ok || (check_ok && in_pending);
+    check_ok == query_ok && !(create_ok && in_pending) && check_ok == apply_term
+}
+
+/// FALSIFY-CD-003 (FJ-CODEBUILD-001 §4.3): guarded-type symmetry over `ResourceType::ALL`.
+#[test]
+fn falsify_cd_002_guarded_symmetry() {
+    let pending = dispatch_guarded::pending_guarded_modes();
+    let mut checked = 0usize;
+    for rt in ResourceType::ALL {
+        if !dispatch_guarded::is_guarded(&rt) {
+            continue;
+        }
+        checked += 1;
+        let r = Resource {
+            resource_type: rt.clone(),
+            ..Default::default()
+        };
+        let check_ok = check_script(&r).is_ok();
+        let query_ok = state_query_script(&r).is_ok();
+        let create_ok = apply_script_mode(&r, ApplyMode::Create).is_ok();
+        let in_pending = pending.contains(&(rt.clone(), ApplyMode::Create));
+        assert!(
+            guarded_symmetry_holds(check_ok, query_ok, create_ok, in_pending),
+            "{rt:?}: check={check_ok} query={query_ok} create={create_ok} pending={in_pending}"
+        );
+    }
+    assert!(checked > 0, "at least one guarded type must be checked");
+    // Red-capable assertions: missing Create+pending, stale pending, create-without-check, query mismatch.
+    assert!(!guarded_symmetry_holds(true, true, false, false));
+    assert!(!guarded_symmetry_holds(true, true, true, true));
+    assert!(!guarded_symmetry_holds(false, false, true, false));
+    assert!(!guarded_symmetry_holds(true, false, true, false));
+    assert!(guarded_symmetry_holds(true, true, false, true));
+    assert!(guarded_symmetry_holds(true, true, true, false));
 }
