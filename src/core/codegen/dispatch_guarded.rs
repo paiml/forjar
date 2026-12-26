@@ -11,6 +11,9 @@ use super::dispatch::{handlers, in_declared_privilege_context, NOT_DISPATCHABLE}
 use crate::core::error::ForjarError;
 use crate::core::types::{Resource, ResourceType};
 
+/// Line emitted by guarded create-mode scripts once object creation succeeds (FJ-CODEBUILD-001 §4.4).
+pub(crate) const CREATE_MARKER: &str = "forjar-created: yes";
+
 /// Mode selected by the overwrite guard for a guarded type (FJ-CODEBUILD-001 §4.3).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ApplyMode {

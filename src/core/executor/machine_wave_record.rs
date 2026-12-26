@@ -100,13 +100,13 @@ fn record_skipped(
 }
 
 /// One executed resource and everything the record phase learned about it.
-struct Recorded<'a> {
-    change: &'a PlannedChange,
-    resource: &'a Resource,
-    prep: &'a PreparedResource,
-    duration: f64,
-    output: Result<transport::ExecOutput, String>,
-    executed_script: &'a str,
+pub(super) struct Recorded<'a> {
+    pub(super) change: &'a PlannedChange,
+    pub(super) resource: &'a Resource,
+    pub(super) prep: &'a PreparedResource,
+    pub(super) duration: f64,
+    pub(super) output: Result<transport::ExecOutput, String>,
+    pub(super) executed_script: &'a str,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -300,9 +300,33 @@ fn converge(
     ResourceOutcome::Converged
 }
 
+/// Return the `(aws_account, aws_region)` pair to preserve in a `Failed` row (FJ-CODEBUILD-001 §4.4).
+fn retained_aws_pair<'a>(rec: &'a Recorded<'a>) -> Option<(&'a str, &'a str)> {
+    use codegen::{dispatch_guarded, ApplyMode};
+    if !dispatch_guarded::is_guarded(&rec.prep.resolved.resource_type) {
+        return None;
+    }
+    let keep = match rec.prep.apply_mode {
+        ApplyMode::Update => true,
+        ApplyMode::Create => matches!(
+            &rec.output,
+            Ok(o) if o.stdout.lines().any(|l| l.trim_end_matches('\r') == dispatch_guarded::CREATE_MARKER)
+        ),
+        ApplyMode::Unguarded => false,
+    };
+    if !keep {
+        return None;
+    }
+    let aws = &rec.prep.resolved.cloud.aws;
+    match (aws.aws_account.as_deref(), aws.aws_region.as_deref()) {
+        (Some(acc), Some(reg)) if !acc.is_empty() && !reg.is_empty() => Some((acc, reg)),
+        _ => None,
+    }
+}
+
 /// Record a failed resource: lock, event, trace span, counters.
 #[allow(clippy::too_many_arguments)]
-fn fail(
+pub(super) fn fail(
     cfg: &ApplyConfig,
     rec: &Recorded,
     ctx: &mut RecordCtx,
@@ -319,6 +343,19 @@ fn fail(
         rec.duration,
         error,
     );
+    if let (Some((acc, reg)), Some(entry)) = (
+        retained_aws_pair(rec),
+        ctx.lock.resources.get_mut(&change.resource_id),
+    ) {
+        entry.details.insert(
+            "aws_account".into(),
+            serde_yaml_ng::Value::String(acc.into()),
+        );
+        entry.details.insert(
+            "aws_region".into(),
+            serde_yaml_ng::Value::String(reg.into()),
+        );
+    }
     counters.failed += 1;
     counters.failed_resources.insert(change.resource_id.clone());
     // The width-1 path labels a verified-but-failed resource "update" and a
