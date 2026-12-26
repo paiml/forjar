@@ -1,5 +1,6 @@
 //! Consolidated falsification tests batch 06 (50 -> 1 binary).
 
+mod falsification_install_hooks_skips_scripts;
 mod falsification_mcp_registry_image;
 mod falsification_meta_secret_gc;
 mod falsification_metric_event;
