@@ -5,8 +5,10 @@
 
 use super::commands::{PrintFormat, SurfaceArgs};
 use crate::core::error::ForjarError;
+use crate::verb::intent;
 use crate::verb::partition::{partition, Bucket, Leaf};
 use serde_json::{json, Value};
+use std::ffi::OsString;
 
 /// `(where it can be reached, status, the reason or ticket)` of one bucket.
 fn reach(bucket: &Bucket) -> (&'static [&'static str], &'static str, Option<&'static str>) {
@@ -17,10 +19,39 @@ fn reach(bucket: &Bucket) -> (&'static [&'static str], &'static str, Option<&'st
     }
 }
 
+/// The noun a bare command acts on: `forjar host apply` is `forjar apply`.
+const DEFAULT_NOUN: &str = "host";
+
+/// A nested command names its noun; every other one acts on the host.
+fn noun(leaf: &Leaf) -> &'static str {
+    match leaf.path {
+        [noun, _, ..] => noun,
+        _ => DEFAULT_NOUN,
+    }
+}
+
+fn intent_name(leaf: &Leaf) -> &'static str {
+    intent::of(leaf.path).map_or("undeclared", intent::Intent::name)
+}
+
+/// The arguments with a leading default noun taken out. Only the first word is
+/// looked at, so `forjar exec host` keeps its machine.
+pub fn without_default_noun(args: impl Iterator<Item = OsString>) -> Vec<OsString> {
+    let mut args: Vec<OsString> = args.collect();
+    let flag = |a: &OsString| a.to_string_lossy().starts_with('-');
+    let word = args.iter().skip(1).position(|a| !flag(a)).map(|i| i + 1);
+    if let Some(i) = word.filter(|i| args[*i] == DEFAULT_NOUN) {
+        args.remove(i);
+    }
+    args
+}
+
 fn row(leaf: &Leaf) -> Value {
     let (transports, status, note) = reach(&leaf.bucket);
     json!({
         "command": leaf.path.join(" "),
+        "noun": noun(leaf),
+        "intent": intent_name(leaf),
         "transports": transports,
         "status": status,
         "note": note,
@@ -30,7 +61,8 @@ fn row(leaf: &Leaf) -> Value {
 fn line(leaf: &Leaf) -> String {
     let (transports, status, note) = reach(&leaf.bucket);
     let (name, on) = (leaf.path.join(" "), transports.join(","));
-    format!("{name:<26} {on:<13} {status:<9} {}", note.unwrap_or("-"))
+    let (intent, note) = (intent_name(leaf), note.unwrap_or("-"));
+    format!("{name:<26} {intent:<6} {on:<13} {status:<9} {note}")
 }
 
 /// The whole list, sorted by command, as text or JSON.
@@ -69,6 +101,25 @@ mod tests {
         let names: Vec<_> = rows.iter().map(|r| r["command"].as_str()).collect();
         assert!(names.contains(&Some("gate comply")), "a nested command");
         assert!(names.contains(&Some("surface")), "it lists itself");
+    }
+
+    #[test]
+    fn only_a_leading_host_is_the_default_noun() {
+        for (typed, meant) in [
+            ("forjar host apply --yes", "forjar apply --yes"),
+            ("forjar -v host apply", "forjar -v apply"),
+            ("forjar host", "forjar"),
+            ("forjar exec host -- ls", "forjar exec host -- ls"),
+            ("forjar host host", "forjar host"),
+            ("forjar gate comply", "forjar gate comply"),
+            ("forjar", "forjar"),
+        ] {
+            let got = without_default_noun(typed.split(' ').map(OsString::from));
+            assert_eq!(
+                got,
+                meant.split(' ').map(OsString::from).collect::<Vec<_>>()
+            );
+        }
     }
 
     #[test]
