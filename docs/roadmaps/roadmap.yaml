@@ -9511,7 +9511,7 @@ roadmap:
   github_issue: 1836
   item_type: task
   title: 'ci: ci/test and examples-validate skipped on PR heads (heavy_on: train) allows red main on direct merge'
-  status: inprogress
+  status: completed
   priority: high
   assigned_to: null
   created: 2026-12-08T19:03:22Z
@@ -9519,11 +9519,12 @@ roadmap:
   spec: null
   acceptance_criteria:
   - '[x] examples-validate runs on pull requests that touch code (#2470)'
-  - '[ ] ci / test runs before a merge'
+  - '[x] ci / test runs before a merge, and so do the guard tests, the doctests and the build without default features'
   phases: []
   subtasks: []
   estimated_effort: null
   labels:
+  - release:v1.39.0
   - kind:ci
   notes: null
 - id: PMAT-2330
