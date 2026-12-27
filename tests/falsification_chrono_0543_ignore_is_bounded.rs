@@ -1,13 +1,13 @@
 //! RUSTSEC-2026-0543: chrono is unmaintained (all versions affected, no fixed
-//! release, no vulnerability). It is locked only through bashrs and pmcp, both
-//! of which depend on it non-optionally, so forjar cannot drop it alone.
+//! release, no vulnerability). It is locked only through pmcp, so forjar
+//! cannot drop it alone.
 //! deny.toml and .cargo/audit.toml carry ONE dated ignore for that ID.
 //!
 //! The ignore is only honest while it is bounded; this test pins it:
 //!
 //! * PRESENT exactly while chrono is locked: without the row the advisory
 //!   check is red; with the row after chrono left the lock, the row is stale.
-//! * SCOPED: chrono's locked reverse dependencies are exactly {bashrs, pmcp};
+//! * SCOPED: chrono's locked reverse dependencies are exactly {pmcp};
 //!   a new dependent fails here and has to be reviewed, not inherited.
 //! * IN SYNC: both files carry the id with the identical reason text.
 //! * REMOVABLE: the reason states its removal condition.
@@ -19,7 +19,7 @@ use std::path::Path;
 
 const ID: &str = "RUSTSEC-2026-0543";
 const CRATE: &str = "chrono";
-const REVIEWED_DEPENDENTS: &[&str] = &["bashrs", "pmcp"];
+const REVIEWED_DEPENDENTS: &[&str] = &["pmcp"];
 
 fn read(rel: &str) -> String {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(rel);
@@ -114,7 +114,7 @@ fn the_ignore_is_present_exactly_while_chrono_is_locked() {
 }
 
 #[test]
-fn chrono_is_reached_only_by_bashrs_and_pmcp() {
+fn chrono_is_reached_only_by_pmcp() {
     assert!(
         dependents_ok(&read("Cargo.lock")),
         "chrono's locked dependents are {:?}, reviewed set is {REVIEWED_DEPENDENTS:?}",
@@ -142,7 +142,7 @@ fn the_reason_names_its_removal_condition() {
         "{ID} reason has no removal condition: {r}"
     );
     assert!(
-        r.contains("audited 2026-11-17"),
+        r.contains("audited 2026-12-27"),
         "{ID} reason has no audit date: {r}"
     );
 }
@@ -153,7 +153,7 @@ fn the_checks_fail_on_a_doctored_lock() {
     // chrono gone from the lock while the row exists -> stale row detected.
     let without: String = lock.replace("name = \"chrono\"", "name = \"chrono-gone\"");
     assert!(!presence_ok(&without, true), "stale row must be detected");
-    // a third dependent appears -> scope check fails.
+    // a second dependent appears -> scope check fails.
     let extra = format!("{lock}\n[[package]]\nname = \"newcomer\"\nversion = \"1.0.0\"\ndependencies = [\n \"chrono\",\n]\n");
     assert!(!dependents_ok(&extra), "a new dependent must be detected");
 }
@@ -189,7 +189,7 @@ fn locked_version(lock: &str, name: &str) -> Option<String> {
 
 /// Reason text names `<crate> <version>`; true when each matches the lock.
 fn versions_ok(lock: &str, reason: &str) -> bool {
-    [CRATE, "bashrs", "pmcp"]
+    [CRATE, "pmcp"]
         .iter()
         .all(|c| locked_version(lock, c).is_some_and(|v| reason.contains(&format!("{c} {v}"))))
 }
@@ -218,7 +218,7 @@ fn the_reason_versions_match_cargo_lock() {
     let r = deny_reason().unwrap_or_default();
     assert!(
         versions_ok(&lock, &r),
-        "reason names versions that differ from Cargo.lock (chrono/bashrs/pmcp): {r}"
+        "reason names versions that differ from Cargo.lock (chrono/pmcp): {r}"
     );
     // mutation: chrono bumped in the lock while the reason still says 0.4.45.
     let v = locked_version(&lock, CRATE).expect("chrono locked");
