@@ -1,0 +1,6 @@
+#!/bin/sh
+# Stands in for `docker exec -i NAME bash`: runs the script on stdin here, with the fake programs beside this file first.
+[ "$1 $2 $4" = "exec -i bash" ] || exit 64
+here=$(dirname "$0")
+export PATH="$here:$PATH"
+exec bash
