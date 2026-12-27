@@ -87,7 +87,7 @@ Falsifiers: `falsify_920_restores_and_a_new_machine_do_not_break_each_other` (30
 
 From the review of #2491, in the same file: refusals are checked for exit code 1 exactly; `a_destroy_refused_on_one_machine_gives_back_the_locks_of_the_others` runs `destroy` over two machines of which one is held; the `rm` stand-in finds the real `rm` through PATH. 6 of 6 pass.
 
-## Fourth part, for 1.39.0: the commands that rewrite state (2026-12-27)
+## Fifth part, for 1.39.0: the commands that rewrite state (2026-12-27)
 
 24 commands read a state file, change it and save it, and took no lock. `state_writer_lock::hold_for` now takes the locks for 23 of them where a command is dispatched; `apply --refresh-only` takes the ones of an `apply`.
 
