@@ -239,3 +239,46 @@ fn apply_during_the_replay_of_an_undo_is_refused() {
         "f"
     );
 }
+
+/// A command that rewrites state saves the copy it read, so beside an `apply`
+/// it would undo what that recorded. Readers and previews are not refused.
+#[test]
+fn a_state_writer_during_an_apply_is_refused() {
+    let fx = Fx::new();
+    let mut apply = fx.apply_in_progress();
+    let cfg = fx.path("forjar.yaml").display().to_string();
+    let state = fx.path("state").display().to_string();
+    let held = format!("locked by PID {}", apply.id());
+    let writers = format!(
+        "lock -f {cfg}|lock --restamp|lock-prune --yes -f {cfg}|lock-compact --yes|\
+         lock-gc --yes -f {cfg}|lock-compact-all --yes|lock-sign --key k|\
+         lock-rotate-keys --old-key a --new-key b|lock-defrag|lock-normalize|lock-repair|\
+         lock-rehash|lock-restore|lock-tag --name a --value b|lock-migrate --from-version 1|\
+         reseal --all|state-mv f g|state-rm f --force|state-encrypt|state-decrypt|\
+         state-rekey|apply --refresh-only -f {cfg}"
+    );
+    for line in writers.split('|') {
+        let out = words(&fx, &line.split_whitespace().collect::<Vec<_>>());
+        assert!(!out.status.success(), "{line} ran: {}", text(&out));
+        assert!(text(&out).contains(&held), "{line}: {}", text(&out));
+    }
+    for verb in ["lock-merge X X", "lock-rebase X -f Y"] {
+        let line = verb.replace('X', &state).replace('Y', &cfg);
+        let mut c = Command::new(env!("CARGO_BIN_EXE_forjar"));
+        c.args(line.split_whitespace()).arg("--output").arg(&state);
+        let out = c.stdin(Stdio::null()).output().unwrap();
+        assert!(text(&out).contains(&held), "{line}: {}", text(&out));
+    }
+    for line in [
+        "lock-info",
+        "state-list",
+        "reseal --all --dry-run",
+        "lock-compact",
+    ] {
+        let out = words(&fx, &line.split_whitespace().collect::<Vec<_>>());
+        assert!(!text(&out).contains("locked by"), "{line}: {}", text(&out));
+    }
+    fx.release();
+    assert!(apply.wait().unwrap().success());
+    assert!(fx.state().contains("  t:"), "state: {}", fx.state());
+}

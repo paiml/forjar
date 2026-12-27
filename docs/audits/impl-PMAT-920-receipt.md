@@ -62,6 +62,12 @@ Falsifier: `tests/falsification_group_13/falsification_920_destroy_takes_the_loc
 
 Falsifiers, in the same test file: `a_restore_during_an_apply_is_refused_and_leaves_its_lock` and `apply_during_the_replay_of_an_undo_is_refused`. Without the change under `src/`: both fail. With it: 5 of 5 pass.
 
-Still open under this ticket: the commands that edit a state file; and the check of a stale lock followed by its removal, which are two steps.
+## Fourth part, for 1.39.0: the commands that rewrite state (2026-12-27)
+
+24 commands read a state file, change it and save it, and took no lock. `state_writer_lock::hold_for` now takes the locks for 23 of them where a command is dispatched; `apply --refresh-only` takes the ones of an `apply`.
+
+Falsifier: `a_state_writer_during_an_apply_is_refused` runs all 24 beside a real `apply`, and four readers and previews that must not be refused. Without the change under `src/`: it fails. With it: 6 of 6 in the file pass.
+
+Still open under this ticket: `apply --encrypt-state`, which works on the whole folder after the locks are released; and the check of a stale lock followed by its removal, which are two steps.
 
 IMPL-PMAT-920-RECEIPT-END
