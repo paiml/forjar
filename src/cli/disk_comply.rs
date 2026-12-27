@@ -53,9 +53,10 @@ fn judged(rule: &str, verdict: Verdict, finding: Option<String>) -> Judged {
 }
 
 /// Free bytes for an ordinary user on the filesystem of `path`.
-fn free_bytes(path: &Path) -> Result<u64, String> {
-    let stat = nix::sys::statvfs::statvfs(path)
-        .map_err(|e| format!("{}: free space not measured: {e}", path.display()))?;
+fn free_bytes(path: &Path) -> Result<u64, ForjarError> {
+    let stat = nix::sys::statvfs::statvfs(path).map_err(|e| {
+        ForjarError::partial(format!("{}: free space not measured: {e}", path.display()))
+    })?;
     #[allow(clippy::unnecessary_cast)] // the field widths differ on macOS
     let (blocks, size) = (stat.blocks_available() as u64, stat.fragment_size() as u64);
     Ok(blocks.saturating_mul(size))
@@ -70,7 +71,7 @@ fn free_space(budget: &Resource) -> Judged {
     };
     let path = budget.path.as_deref().unwrap_or("/");
     match free_bytes(Path::new(path)) {
-        Err(e) => judged(rule, Verdict::NoVerdict, Some(e)),
+        Err(e) => judged(rule, Verdict::NoVerdict, Some(e.into_message())),
         Ok(free) if free >= floor.saturating_mul(GIB) => judged(rule, Verdict::Pass, None),
         Ok(free) => {
             let short = format!("{path}: {} GiB free, the floor is {floor} GiB", free / GIB);
