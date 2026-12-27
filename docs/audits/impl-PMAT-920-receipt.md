@@ -58,4 +58,10 @@ Falsifier: `tests/falsification_group_13/falsification_920_destroy_takes_the_loc
 
 Still open under this ticket: `undo` and `rollback --generation`, which delete the machine folders with the lock files in them; the commands that edit a state file; and the check of a stale lock followed by its removal, which are two steps.
 
+## Third part, for 1.39.0: a restore keeps the lock files (2026-12-27)
+
+`undo`, `rollback --generation` and `snapshot restore` empty the state dir, and removed the lock of a running `apply` with it; a snapshot or a generation took a copy of a lock along. `clear_state_dir` leaves lock files where they are, and no copy of the state has one.
+
+Falsifier: `falsify_920_a_restore_keeps_the_locks_and_no_copy_has_one` in `src/cli/tests_snapshot.rs`; red with `snapshot.rs` and `restore.rs` of main. That a restore also takes the locks comes with the next part.
+
 IMPL-PMAT-920-RECEIPT-END
