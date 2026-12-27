@@ -57,7 +57,8 @@ pub(super) fn copy_state_to_generation(state_dir: &Path, target: &Path) -> Resul
         std::fs::read_dir(state_dir).map_err(|e| format!("cannot read state dir: {e}"))?;
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().to_string();
-        if name == "generations" || name == "snapshots" || name == ".snapshots" {
+        let own = ["generations", "snapshots", ".snapshots"].contains(&name.as_str());
+        if own || crate::core::state::is_lock_file(&name) {
             continue;
         }
         let src = entry.path();
@@ -77,22 +78,8 @@ pub(super) fn copy_state_to_generation(state_dir: &Path, target: &Path) -> Resul
 /// Restore state from a generation directory back to state_dir.
 pub(super) fn restore_generation_to_state(gen_path: &Path, state_dir: &Path) -> Result<(), String> {
     // Remove current state (except generations/ and snapshots/)
-    let entries =
-        std::fs::read_dir(state_dir).map_err(|e| format!("cannot read state dir: {e}"))?;
-    for entry in entries.flatten() {
-        let name = entry.file_name().to_string_lossy().to_string();
-        if name == "generations" || name == "snapshots" || name == ".snapshots" {
-            continue;
-        }
-        let path = entry.path();
-        if path.is_dir() {
-            std::fs::remove_dir_all(&path)
-                .map_err(|e| format!("cannot remove {}: {e}", path.display()))?;
-        } else {
-            std::fs::remove_file(&path)
-                .map_err(|e| format!("cannot remove {}: {e}", path.display()))?;
-        }
-    }
+    crate::cli::snapshot::clear_state_dir(state_dir, &["generations", "snapshots", ".snapshots"])
+        .map_err(crate::core::error::ForjarError::into_message)?;
 
     // Copy generation contents back (skip metadata)
     let entries =
@@ -102,7 +89,10 @@ pub(super) fn restore_generation_to_state(gen_path: &Path, state_dir: &Path) -> 
         // Both are ABOUT the generation, not part of the state it holds. The
         // recorded config in particular must not leak into the state dir: the
         // next generation writes its own from the config actually applied.
-        if name == ".generation.yaml" || name == crate::cli::undo_replay::APPLIED_CONFIG {
+        if name == ".generation.yaml"
+            || name == crate::cli::undo_replay::APPLIED_CONFIG
+            || crate::core::state::is_lock_file(&name)
+        {
             continue;
         }
         let src = entry.path();

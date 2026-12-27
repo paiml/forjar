@@ -174,3 +174,42 @@ mod tests {
 
     // ── FJ-262: Apply report with per-resource timing ──
 }
+
+/// #920: a restore removed the lock of a running `apply`, and a snapshot or a
+/// generation took a copy of it along.
+#[test]
+fn falsify_920_a_restore_keeps_the_locks_and_no_copy_has_one() {
+    use super::generation::{create_generation, rollback_to_generation};
+    let dir = tempfile::tempdir().unwrap();
+    let sd = dir.path();
+    let write = |name: &str, text: &str| {
+        let path = sd.join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    let locks = [".forjar.lock", ".forjar.global.lock", "m/.forjar.lock"];
+    write("m/state.lock.yaml", "old");
+    locks.iter().for_each(|l| write(l, "held"));
+    cmd_snapshot_save("one", sd).unwrap();
+    create_generation(sd, None).unwrap();
+    for copy in ["snapshots/one", "generations/0"] {
+        assert!(sd.join(copy).join("m/state.lock.yaml").exists(), "{copy}");
+        let taken = locks.iter().any(|l| sd.join(copy).join(l).exists());
+        assert!(!taken, "{copy} holds a lock");
+    }
+    let restores: [&dyn Fn() -> Result<(), String>; 2] = [
+        &|| cmd_snapshot_restore("one", sd, true),
+        &|| rollback_to_generation(sd, 0, true),
+    ];
+    for restore in restores {
+        write("m/state.lock.yaml", "new");
+        write("later/state.lock.yaml", "new");
+        restore().unwrap();
+        for lock in locks {
+            assert_eq!(std::fs::read_to_string(sd.join(lock)).unwrap(), "held");
+        }
+        let state = std::fs::read_to_string(sd.join("m/state.lock.yaml"));
+        assert_eq!(state.unwrap(), "old");
+        assert!(!sd.join("later").exists(), "a machine of today is left");
+    }
+}
