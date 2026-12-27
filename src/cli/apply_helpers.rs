@@ -5,6 +5,7 @@ use std::path::Path;
 
 /// Run a local shell hook command. Returns Ok if the command succeeds, Err if it fails.
 pub(crate) fn run_hook(name: &str, command: &str, verbose: bool) -> Result<(), String> {
+    crate::core::hook_safety::refuse_unsafe_command(name, command)?;
     if verbose {
         eprintln!("Running {name} hook: {command}");
     }
@@ -36,6 +37,11 @@ pub(crate) fn run_notify(template: &str, vars: &[(&str, &str)]) {
     let mut cmd = template.to_string();
     for (key, value) in vars {
         cmd = cmd.replace(&format!("{{{{{key}}}}}"), value);
+    }
+    // Judged after expansion: this is the text `sh` receives.
+    if let Err(e) = crate::core::hook_safety::refuse_unsafe_command("notify", &cmd) {
+        eprintln!("Warning: {e}");
+        return;
     }
     let output = std::process::Command::new("sh")
         .arg("-c")

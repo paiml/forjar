@@ -225,6 +225,8 @@ pub(super) fn apply_config_gates(
 ) -> Result<(), String> {
     check_policy_violations(config)?;
     check_security_gate(config)?;
+    // Before the first of them runs: a bad post_apply must not wait for the writes.
+    crate::core::hook_safety::refuse_unsafe_policy_hooks(config)?;
     // #1025: names templated with `{{params.*}}` are skipped at parse time;
     // check them resolved, since the name+region pair keys teardown.
     let dup = crate::resources::cloud_instance::validate_unique_names_resolved(config);

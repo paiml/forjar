@@ -142,10 +142,40 @@ pub fn lint_script(script: &str) -> LintResult {
     lint_shell(script)
 }
 
-/// Validate every generated script in `config` against `transport::validate_i8`
-/// (forjar#626). Expects `config` already expanded by `parser::parse_and_validate`.
+/// Validate every script and hook in `config` that `apply` would run: generated
+/// scripts against `transport::validate_i8` (forjar#626), then resource hooks,
+/// the commands under `policy:` and the `checks:` blocks. Expects `config` already expanded by `parser::parse_and_validate`.
 pub fn validate_config_scripts_i8(config: &crate::core::types::ForjarConfig) -> Vec<String> {
-    use crate::core::{codegen, resolver, types::SecretsConfig};
+    use crate::core::codegen;
+    let mut errors = Vec::new();
+    for (id, r) in resources_for_lint(config) {
+        // Guarded/non-shell types intentionally return Err; only generated scripts enter I8.
+        for (kind, s) in [
+            ("check", codegen::check_script(&r)),
+            ("apply", codegen::apply_script_for_lint(&r)),
+            ("state_query", codegen::state_query_script(&r)),
+        ] {
+            if let Ok(script) = s {
+                if let Err((e, _)) = crate::transport::validate_i8(&script) {
+                    errors.push(format!("{id}/{kind}: {e}"));
+                }
+            }
+        }
+    }
+    let hooks = crate::core::hook_safety::hook_findings(config);
+    errors.extend(hooks.into_iter().map(|(id, e)| match id.as_str() {
+        "" => e,
+        id => format!("{id}/{e}"),
+    }));
+    errors
+}
+
+/// Every resource with its templates filled in as far as a check that contacts
+/// nothing can: secrets become placeholders, data sources their default.
+pub(crate) fn resources_for_lint(
+    config: &crate::core::types::ForjarConfig,
+) -> Vec<(String, crate::core::types::Resource)> {
+    use crate::core::{resolver, types::SecretsConfig};
     let mut params = config.params.clone();
     for (k, ds) in &config.data {
         let v = ds
@@ -162,9 +192,8 @@ pub fn validate_config_scripts_i8(config: &crate::core::types::ForjarConfig) -> 
         provider: Some(resolver::EXPORT_REDACTED_SECRET_PROVIDER.into()),
         ..Default::default()
     };
-    let mut errors = Vec::new();
-    for (id, res) in &config.resources {
-        let mut r = resolver::resolve_resource_templates_with_secrets(
+    let resolve = |res: &crate::core::types::Resource| {
+        let r = resolver::resolve_resource_templates_with_secrets(
             res,
             &params,
             &config.machines,
@@ -172,22 +201,15 @@ pub fn validate_config_scripts_i8(config: &crate::core::types::ForjarConfig) -> 
         )
         .unwrap_or_else(|_| res.clone());
         if resolver::has_unresolved_secret(&r) {
-            r = resolver::with_secret_placeholders(&r).unwrap_or(r);
+            return resolver::with_secret_placeholders(&r).unwrap_or(r);
         }
-        // Guarded/non-shell types intentionally return Err; only generated scripts enter I8.
-        for (kind, s) in [
-            ("check", codegen::check_script(&r)),
-            ("apply", codegen::apply_script_for_lint(&r)),
-            ("state_query", codegen::state_query_script(&r)),
-        ] {
-            if let Ok(script) = s {
-                if let Err((e, _)) = crate::transport::validate_i8(&script) {
-                    errors.push(format!("{id}/{kind}: {e}"));
-                }
-            }
-        }
-    }
-    errors
+        r
+    };
+    config
+        .resources
+        .iter()
+        .map(|(id, res)| (id.clone(), resolve(res)))
+        .collect()
 }
 
 /// Count lint errors (severity == Error) in a script.

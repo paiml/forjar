@@ -97,6 +97,8 @@ mod tests_apply_9_b;
 #[cfg(test)]
 mod tests_apply_helpers;
 #[cfg(test)]
+mod tests_policy_hook_refusal;
+#[cfg(test)]
 mod tests_check;
 #[cfg(test)]
 mod tests_check_1;

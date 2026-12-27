@@ -400,7 +400,8 @@ pub(crate) fn cmd_lint_with_writer(
         let sarif = report.to_sarif(&file.display().to_string());
         out.result(&serde_json::to_string_pretty(&sarif).map_err(|e| format!("JSON error: {e}"))?);
         out.flush();
-        return Ok(());
+        // The same verdict as every other format: SARIF changes the report, not the answer.
+        return i8_lint_result(&crate::core::purifier::validate_config_scripts_i8(&config));
     }
 
     let mut warnings: Vec<String> = Vec::new();
