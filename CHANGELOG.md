@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+**A `pepita` resource with `state: absent` can converge (#901).** `apply` removed the isolation and then checked that it was still there, so it exited 1 every time, and `check` failed as well. Now the check asks that the cgroup, the chroot directory, the overlay mount and the network namespace are gone. If one is left, it still fails.
+
 ## [1.38.0] - 2026-12-27
 
 Minor release after v1.37.0. `forjar apply` now refuses an unsafe command under `policy:`, so a config that applied before can be refused now. **A machine that repairs itself stops doing so** when its config holds such a command, until the command is changed: `drift --auto-remediate` and `agent --auto-apply` repair by way of `apply`. Run `forjar validate` of this version on your configs before you upgrade.
