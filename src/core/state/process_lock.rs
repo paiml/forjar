@@ -325,7 +325,7 @@ pub fn locked_by_other_live_pid(state_dir: &Path) -> Option<String> {
 /// the whole [`LockInfo`] so the operator can decide without opening the file.
 fn held_message(pid: u32, lock_path: &Path, info: &LockInfo) -> String {
     format!(
-        "state directory is locked by PID {pid} ({}): {}. Wait, or pass --lock-timeout <dur>; \
+        "state directory is locked by PID {pid} ({}): {}. Wait, or pass --lock-timeout <dur> to forjar apply; \
          if the holder is gone: forjar apply --force-unlock <ID> (refused while it is alive)",
         lock_path.display(),
         info.describe()

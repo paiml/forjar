@@ -717,6 +717,18 @@ Reads this machine once and prints one JSON line per value, with the fields
 status `not_measured`, null values and the reason on stderr; it is never 0.
 Off Linux the `/proc` signals are `not_applicable`.
 
+### forjar surface
+
+```bash
+forjar surface
+forjar surface --format json
+```
+
+Lists every command of this binary, nested ones too, with the transports it can
+be reached on (`cli`, `mcp`, `http`) and its status: `unified` is on all three,
+`cli-only` gives the reason why it is not, and `pending` names the ticket. A
+test compares the list with the commands the binary accepts, in both directions.
+
 ### forjar permission-deny
 
 ```bash

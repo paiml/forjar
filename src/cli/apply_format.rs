@@ -7,22 +7,21 @@
 use super::commands::{ApplyArgs, ApplyFormat, ApplyPrintArgs};
 use crate::core::error::ForjarError;
 
-/// The format an older spelling stands for.
-fn older_spelling(args: &ApplyArgs) -> Option<ApplyFormat> {
-    let spelled = [
-        (
-            args.dry_run_verbose || args.dry_run_graph,
-            ApplyFormat::Graph,
-        ),
+/// Does a flag from before `--format` ask for something else than `format`?
+/// Each one that is given counts, not only the first.
+fn contradicted(args: &ApplyArgs, format: ApplyFormat) -> bool {
+    let text = args.dry_run_diff || args.dry_run_summary || args.dry_run_shell;
+    let graph = args.dry_run_verbose || args.dry_run_graph;
+    let json = args.json || args.dry_run_json;
+    let older = [
+        (text, ApplyFormat::Text),
+        (graph, ApplyFormat::Graph),
         (args.dry_run_cost, ApplyFormat::Cost),
         (args.check, ApplyFormat::Check),
-        (args.json || args.dry_run_json, ApplyFormat::Json),
+        (json, ApplyFormat::Json),
         (output_of(&args.print).is_some(), ApplyFormat::Events),
     ];
-    spelled
-        .iter()
-        .find(|(on, _)| *on)
-        .map(|(_, format)| *format)
+    older.iter().any(|(on, asks)| *on && *asks != format)
 }
 
 fn format_of(print: &ApplyPrintArgs) -> Option<ApplyFormat> {
@@ -44,7 +43,7 @@ pub(super) fn settle(args: &mut ApplyArgs) -> Result<(), ForjarError> {
     let Some(format) = format_of(&args.print) else {
         return Ok(());
     };
-    if older_spelling(args).is_some_and(|older| older != format) {
+    if contradicted(args, format) {
         let why = "--format and an older flag ask for two different outputs; keep --format";
         return Err(ForjarError::validation(why));
     }

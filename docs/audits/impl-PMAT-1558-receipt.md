@@ -1,6 +1,6 @@
 # Implementation receipt — PMAT-1558 — apply --output is events or refused; formats are in --format
 
-verdict: COMPLETE
+verdict: PARTIAL, the exit codes come with PMAT-1555 (#2507)
 
 ## Identity
 
@@ -17,7 +17,7 @@ verdict: COMPLETE
 
 ## Falsifier
 
-- `output_is_events_or_refused_and_never_ignored` in `tests/apply_format.rs`.
+- `output_is_events_or_refused_and_never_ignored` in `tests/falsification_group_08/apply_format.rs`.
 
 ## Where the exit codes are
 

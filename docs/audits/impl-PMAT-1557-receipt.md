@@ -13,6 +13,6 @@ verdict: COMPLETE
 
 ## Falsifier
 
-- `tests/falsification_group_08/apply_format.rs` compares exit code, stdout and stderr of each format with each older flag, and holds that nothing is applied. A format that only looks is refused without `--dry-run`.
+- `tests/falsification_group_08/apply_format.rs` compares exit code, stdout and stderr of each format with each older flag, and holds that nothing is applied. A format that only looks is refused without `--dry-run`. `--format` beside any older flag that asks for something else is refused, each flag counted (from the review of #2506: seven combinations).
 
 IMPL-PMAT-1557-RECEIPT-END

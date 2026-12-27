@@ -388,3 +388,59 @@ fn test_fj040_absent_no_setup() {
         "absent must delete namespace"
     );
 }
+
+/// Exit code of the generated check, run by a real shell.
+fn check_exit(r: &Resource) -> i32 {
+    let script = check_script(r);
+    crate::core::purifier::validate_script(&script).expect("the check passes I8");
+    let mut bash = std::process::Command::new("bash");
+    let out = bash.arg("-c").arg(&script).output().unwrap();
+    out.status.code().unwrap()
+}
+
+/// #901: the check for `absent` asked for what the teardown had just removed,
+/// so every apply of it failed.
+#[test]
+fn falsify_901_absent_is_converged_once_the_isolation_is_gone() {
+    let dir = tempfile::tempdir().unwrap();
+    let jail = dir.path().join("jail");
+    let mut r = make_pepita_resource("fj901-not-there");
+    r.chroot_dir = Some(jail.display().to_string());
+    r.overlay_merged = Some(dir.path().join("merged").display().to_string());
+    r.memory_limit = Some(1024);
+    r.netns = true;
+    r.state = Some("absent".to_string());
+    assert_eq!(check_exit(&r), 0, "nothing is left");
+
+    std::fs::create_dir(&jail).unwrap();
+    assert_ne!(check_exit(&r), 0, "the chroot directory is still there");
+    r.chroot_dir = None;
+    r.overlay_merged = Some("/proc".to_string());
+    assert_ne!(check_exit(&r), 0, "something is still mounted");
+}
+
+/// Each part is judged for `absent`, also the two this test cannot create.
+#[test]
+fn falsify_901_absent_asks_for_the_cgroup_and_the_namespace_too() {
+    let mut r = make_pepita_resource("x");
+    r.state = Some("absent".to_string());
+    r.memory_limit = Some(1024);
+    r.netns = true;
+    let script = check_script(&r);
+    assert!(
+        script.contains("[ ! -e '/sys/fs/cgroup/forjar-x' ]"),
+        "{script}"
+    );
+    assert!(
+        script.contains("[ ! -e '/var/run/netns/forjar-x' ]"),
+        "{script}"
+    );
+}
+
+/// Nothing named, nothing measured: that is not a pass.
+#[test]
+fn falsify_901_absent_without_any_part_is_still_not_converged() {
+    let mut r = make_pepita_resource("x");
+    r.state = Some("absent".to_string());
+    assert_ne!(check_exit(&r), 0);
+}
