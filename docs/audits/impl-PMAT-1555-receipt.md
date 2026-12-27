@@ -19,7 +19,7 @@ verdict: COMPLETE
 
 ## Falsifier
 
-- `tests/comply.rs` holds that every `--check-*` flag in the help of `validate` is judged or listed as not judged, that every judged one can be read, and the exit code for twelve calls.
+- `tests/falsification_group_09/comply.rs` holds that every `--check-*` flag in the help of `validate` is judged or listed as not judged, that every judged one can be read, and the exit code for twelve calls.
 - `what_can_not_be_read_is_never_a_pass`: two lists, no list, no JSON, a killed rule.
 
 ## Not covered
