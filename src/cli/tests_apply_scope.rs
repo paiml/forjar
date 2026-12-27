@@ -234,6 +234,7 @@ fn selectors_compose_as_an_intersection() {
             only_machine: Some("local"),
             exclude_machine: None,
             exclude: &[],
+            unattended: false,
         },
     )
     .unwrap();

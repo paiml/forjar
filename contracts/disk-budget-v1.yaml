@@ -383,19 +383,19 @@ falsification_tests:
     if_fails: "Every machine between its target and trigger reports over-budget — a permanently-red signal nobody reads"
 
   - id: FALSIFY-DBG-020
-    rule: "a named directory is removed only when nothing in it can be lost"
+    rule: "a named directory is kept when git shows work that exists nowhere else"
     prediction: "a clone with an uncommitted change, a stash, an unpushed commit or a linked worktree is kept, and apply exits non-zero"
     test: "src/resources/disk_budget/named_tests.rs::work_that_exists_nowhere_else_is_kept"
     if_fails: "apply deletes the only copy of somebody's work"
 
   - id: FALSIFY-DBG-021
-    rule: "work that git status does not show is kept too"
-    prediction: "a file marked assume-unchanged or skip-worktree, or a clone in an ignored folder, keeps the directory"
+    rule: "files marked as not to check and clones inside the directory keep it, though git status is silent"
+    prediction: "a file marked assume-unchanged or skip-worktree, or a clone in an ignored folder or in .git, keeps the directory, a bare clone under any name too"
     test: "src/resources/disk_budget/named_tests.rs::work_that_git_status_does_not_show_is_kept"
     if_fails: "a silent status is read as a clean tree"
 
   - id: FALSIFY-DBG-022
-    rule: "a directory in use is kept"
+    rule: "a directory that a process uses at the moment of the look is kept"
     prediction: "a process with its cwd in the directory, or a path in it as an argument, keeps the directory"
     test: "src/resources/disk_budget/named_tests.rs::a_directory_in_use_is_kept"
     if_fails: "a running job loses its files"
@@ -411,6 +411,36 @@ falsification_tests:
     prediction: "the reaper script is the same with and without budget_remove_dirs"
     test: "src/resources/disk_budget/named_tests.rs::apply_removes_check_reports_and_the_timer_never_knows"
     if_fails: "a directory that comes back is deleted with nobody watching"
+
+  - id: FALSIFY-DBG-025
+    rule: "a mount on, in or of a named directory keeps it, an overlay layer excepted"
+    prediction: "rm never reaches the source of a bind mount, and a container that has the clone mounted is seen"
+    test: "src/resources/disk_budget/named_review_tests.rs::a_clone_that_a_mount_table_names_is_kept"
+    if_fails: "files outside the named path are deleted"
+
+  - id: FALSIFY-DBG-026
+    rule: "an unfinished rebase, merge, cherry-pick, revert, am or bisect, or an autostash, keeps the directory"
+    prediction: "a paused rebase with an autostash is kept although status is empty"
+    test: "src/resources/disk_budget/named_review_tests.rs::a_paused_git_operation_keeps_the_clone"
+    if_fails: "an edit that only .git/rebase-merge holds is deleted"
+
+  - id: FALSIFY-DBG-027
+    rule: "a commit that no branch holds is still a commit"
+    prediction: "a commit held by a note, a tag, another ref or the reflog keeps the directory"
+    test: "src/resources/disk_budget/named_review_tests.rs::a_commit_that_only_a_note_or_the_reflog_holds_is_kept"
+    if_fails: "unpushed commits are deleted"
+
+  - id: FALSIFY-DBG-028
+    rule: "an unattended run removes no named directory"
+    prediction: "drift --auto-remediate and agent --auto-apply keep a clean clone that apply removes"
+    test: "tests/falsification_group_07/falsification_2478_unattended_keeps_named_dirs.rs::drift_auto_remediate_and_agent_auto_apply_keep_a_named_clone"
+    if_fails: "a clone that came back is deleted with nobody present"
+
+  - id: FALSIFY-DBG-029
+    rule: "a tool that fails is not a tool that found nothing"
+    prediction: "a grep or sed that fails, or a process that cannot be looked at, keeps the directory"
+    test: "src/resources/disk_budget/named_review_tests.rs::a_tool_that_fails_keeps_the_clone"
+    if_fails: "a failed look is read as a clean one"
 
 kani_harnesses:
   - id: KANI-DBG-001
