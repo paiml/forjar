@@ -1,5 +1,6 @@
-//! Consolidated falsification test group 13 (7 integration test binaries -> 1).
+//! Consolidated falsification test group 13 (8 integration test binaries -> 1).
 
+mod falsification_920_destroy_takes_the_lock;
 mod falsification_backup_sync;
 mod falsification_lint_fix_preserves_comments;
 mod falsification_mcp_remediate;

@@ -1,5 +1,6 @@
 //! Consolidated falsification test group 12 (13 integration test binaries -> 1).
 
+mod falsification_2488_repair_runs_past_an_unsafe_notify;
 mod falsification_gate_coverage;
 mod falsification_include_deep_validation;
 mod falsification_planner;
