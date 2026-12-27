@@ -58,6 +58,7 @@ pub fn dispatch_classified(cmd: Commands, verbose: u8, no_color: bool) -> Result
 pub fn dispatch(cmd: Commands, verbose: u8, no_color: bool) -> Result<(), String> {
     let verbose = verbose > 0;
     NO_COLOR.store(no_color, Ordering::Relaxed);
+    let _locks = super::state_writer_lock::hold_for(&cmd).map_err(ForjarError::into_message)?;
     match cmd {
         Commands::Init(InitArgs { path }) => cmd_init(&path),
         Commands::Validate(args) => dispatch_validate(args),
