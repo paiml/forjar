@@ -56,12 +56,37 @@ The RED runs of the C1 and C3-C5 falsifiers were made by the authors of those co
 
 Falsifier: `tests/falsification_group_13/falsification_920_destroy_takes_the_lock.rs`, three tests with real processes: `destroy` during `apply`, `apply` during `destroy`, and `destroy` after an `apply` that was killed with SIGKILL. Without the change to `src/cli/destroy.rs`: 0 passed, 3 failed. With it: 3 passed.
 
-Still open under this ticket: `undo` and `rollback --generation`, which delete the machine folders with the lock files in them; the commands that edit a state file; and the check of a stale lock followed by its removal, which are two steps.
-
 ## Third part, for 1.39.0: a restore keeps the lock files (2026-12-27)
 
 `undo`, `rollback --generation` and `snapshot restore` empty the state dir, and removed the lock of a running `apply` with it; a snapshot or a generation took a copy of a lock along. `clear_state_dir` leaves lock files where they are, and no copy of the state has one.
 
 Falsifier: `falsify_920_a_restore_keeps_the_locks_and_no_copy_has_one` in `src/cli/tests_snapshot.rs`; red with `snapshot.rs` and `restore.rs` of main. That a restore also takes the locks comes with the next part.
+
+## Fourth part, for 1.39.0: whole-state restores (2026-12-27)
+
+`undo`, `rollback --generation` and `snapshot restore` hold the root lock and the lock of every machine there is (`state::hold_every_machine`), so none of them runs beside an `apply`.
+
+Falsifiers, in the same test file: `a_restore_during_an_apply_is_refused_and_leaves_its_lock` and `apply_during_the_replay_of_an_undo_is_refused`. Without the change under `src/`: both fail. With it: 5 of 5 pass.
+
+From the review of #2493:
+
+- A restore held only the machines it could see, so an `apply` of a new machine could start beside it. Now `apply` and `destroy` take their machine locks and then look for the root lock, and the restore takes the root lock and then looks for machine locks. One of the two sees the other and steps back. `apply` of 1.38.0 looks at the root lock too.
+- `snapshot restore` also holds the lock over the files shared by machines.
+- `undo` refuses a state dir of several stacks before it takes a lock, and asks for the current generation again after it.
+- `apply --rollback-on-failure` holds machine locks already, so it does not wait for the others.
+- An encrypted machine (`state.lock.yaml.age`) is held too.
+
+Falsifiers: `falsify_920_*` in `src/core/state/lock_scope/tests.rs` and `src/cli/tests_snapshot.rs`. With the four changes taken out, 4 of 5 fail; the fifth holds the order of locks that worked before. The order of the `undo` refusal has no test of its own.
+
+From the second and third review of #2493:
+
+- A restore can remove the folder of a machine just before an `apply` writes its lock there. The folder is made where the lock is written, and a folder that went away is a reason to try again, at most five times (`src/core/state/lock_folder.rs`). One such case was in `create_dir_all`: it says "File exists" when the folder goes away between its two looks.
+- `undo` holds everything and holds everything again for the restore. Who holds the root lock takes no machine lock a second time, so an `apply` that is about to step back can not stop it.
+
+Falsifiers: `falsify_920_restores_and_a_new_machine_do_not_break_each_other` runs 3000 restores beside applies of one and of two machines, and holds that no two have the state at once and that nobody is refused for another reason than a live holder; it passed 60 times in a row alone and 60 times with eight at once. `falsify_920_a_second_whole_hold_is_not_stopped_by_who_steps_back`. Without the retry, without the second look at the root lock, or with a second hold of the machine locks, one of them is red.
+
+From the review of #2491, in the same file: refusals are checked for exit code 1 exactly; `a_destroy_refused_on_one_machine_gives_back_the_locks_of_the_others` runs `destroy` over two machines of which one is held; the `rm` stand-in finds the real `rm` through PATH. 6 of 6 pass.
+
+Still open under this ticket: the commands that edit a state file; and the check of a stale lock followed by its removal, which are two steps.
 
 IMPL-PMAT-920-RECEIPT-END
