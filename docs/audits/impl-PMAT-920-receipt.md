@@ -97,6 +97,14 @@ From the review of #2494: `reseal --file` holds the state folder of that file, n
 
 `apply --encrypt-state` encrypts the whole folder after its own locks are released; it now takes them all for that, and leaves the state as it is, with a warning, while another forjar works. Falsifier: `encrypt_state_leaves_the_state_of_a_running_apply_alone`.
 
-Still open under this ticket: the check of a stale lock followed by its removal, which are two steps.
+## Sixth part, for 1.39.0: the stale lock (2026-12-27)
+
+`reap_stale_if_unchanged` re-read the lock and then removed it, two steps. It now holds the kernel's lock (`File::lock`) on that very file for both, and `--force-unlock` goes the same way. A process that dies lets the kernel's lock go, and no extra file is left.
+
+Falsifiers: `falsify_920_a_reaper_never_removes_the_lock_that_replaced_the_stale_one` puts a second forjar between the two steps. Before: `the live lock is gone`. After: it passes. `of_six_applies_on_a_stale_lock_one_runs` starts six real applies on one stale lock: one works, five are refused. It passed before the change, too: the window is short.
+
+A forjar older than 1.39.0 on the same state does not take the kernel's lock.
+
+From the review of #2495: every removal of a lock file (reaping, `--force-unlock`, release) now goes through `lock_remove::remove_if`. It holds the kernel's lock on the open file and checks by device and inode that the path still leads to it. `--force-unlock <ID>` says so when another lock took the place. Falsifiers in `process_lock/tests.rs`: `falsify_920_a_lock_with_the_same_content_is_another_lock` and `falsify_920_a_release_waits_for_who_removes_the_lock`. On a filesystem without kernel locks a release falls back to a plain look; reaping is refused there.
 
 IMPL-PMAT-920-RECEIPT-END
