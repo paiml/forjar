@@ -189,7 +189,10 @@ fn falsify_920_a_restore_keeps_the_locks_and_no_copy_has_one() {
     };
     let locks = [".forjar.lock", "m/.forjar.lock"];
     write("m/state.lock.yaml", "old");
-    locks.iter().for_each(|l| write(l, "held"));
+    let _root = crate::core::state::hold_process_lock(sd, false).unwrap();
+    let _m = crate::core::state::hold_machine_locks(sd, &["m".to_string()], false).unwrap();
+    let read = |l: &str| std::fs::read_to_string(sd.join(l)).unwrap();
+    let held = locks.map(read);
     cmd_snapshot_save("one", sd).unwrap();
     create_generation(sd, None).unwrap();
     for copy in ["snapshots/one", "generations/0"] {
@@ -205,11 +208,8 @@ fn falsify_920_a_restore_keeps_the_locks_and_no_copy_has_one() {
         write("m/state.lock.yaml", "new");
         write("later/state.lock.yaml", "new");
         restore().unwrap();
-        for lock in locks {
-            assert_eq!(std::fs::read_to_string(sd.join(lock)).unwrap(), "held");
-        }
-        let state = std::fs::read_to_string(sd.join("m/state.lock.yaml"));
-        assert_eq!(state.unwrap(), "old");
+        assert_eq!(locks.map(read), held, "a lock went away or changed");
+        assert_eq!(read("m/state.lock.yaml"), "old");
         assert!(!sd.join("later").exists(), "a machine of today is left");
     }
 }
