@@ -464,3 +464,28 @@ fn alias_map_guard_blocks_on_main_when_roadmaps_changed() {
         "alias-map-guard must run on every push to main: `if: {cond}`"
     );
 }
+
+/// #1836: what only main ran went red only after the merge. A job that can go red
+/// for a code change has the class as its whole `if`, so a pull request runs it.
+/// mutation: put `heavy_on: train` or `github.event_name != 'pull_request' &&` back.
+#[test]
+fn a_pull_request_runs_the_tests_that_main_runs() {
+    let doc: serde_yaml_ng::Value =
+        serde_yaml_ng::from_str(&workflow(".github/workflows/ci.yml")).unwrap();
+    let jobs = &doc["jobs"];
+    for (job, _) in jobs.as_mapping().unwrap() {
+        let name = job.as_str().unwrap();
+        let heavy = GATED[0].1.contains(&name) && name != "dogfood-surface";
+        let when = jobs[name]["if"].as_str();
+        assert!(
+            !heavy || when == Some("needs.classify.outputs.code == 'true'"),
+            "{name} is not run on every pull request that is code: {when:?}"
+        );
+    }
+    assert!(
+        jobs["ci"]["with"].get("heavy_on").is_none(),
+        "heavy_on switches `ci / test` off on a pull request"
+    );
+    let guards = serde_yaml_ng::to_string(&jobs["dogfood-guards"]).unwrap();
+    assert!(guards.contains("--test falsification_pr_spot_labels "));
+}
