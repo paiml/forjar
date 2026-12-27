@@ -165,9 +165,13 @@ jobs:
   # green on a developer's machine, and is never executed by CI again — which
   # is the same "guard nobody runs" shape as #242 and #298. Add new structural
   # guards to this list, or accept that they are documentation.
+  #
+  # #1836: it runs on pull requests too. While it was main-only, a guard that a
+  # change broke went red only after the merge. It is not in `gate`'s `needs`,
+  # so ORDER 222 stands: a red run here shows on the PR and does not block it.
   examples-validate:
     timeout-minutes: 60
-    if: github.event_name != 'pull_request' && (needs.classify.outputs.code == 'true')
+    if: needs.classify.outputs.code == 'true'
     needs: classify
     name: examples-validate
     # forjar#1090: X64, as every PR job. The aarch64 smoke is ci.yml `arm64-smoke` (main push / workflow_dispatch only).
