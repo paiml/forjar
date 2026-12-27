@@ -213,6 +213,7 @@ fn a_restore_during_an_apply_is_refused_and_leaves_its_lock() {
     let before = std::fs::read_to_string(&lock).unwrap();
     for out in [
         fx.run("undo", "slow"),
+        fx.run("undo", "other"),
         words(&fx, &["rollback", "--yes", "--generation", "0"]),
         words(&fx, &["snapshot", "restore", "s", "--yes"]),
     ] {
@@ -250,9 +251,14 @@ fn apply_during_the_replay_of_an_undo_is_refused() {
         .spawn()
         .unwrap();
     wait_for(&fx.path("started"), &mut undo);
-    let out = fx.run("destroy", "slow");
-    let held = format!("locked by PID {}", undo.id());
-    assert!(text(&out).contains(&held), "no owner: {}", text(&out));
+    // `other` has no state here, so there is no lock of its own to meet.
+    assert!(!fx.path("state/other").exists());
+    for out in [fx.run("destroy", "slow"), fx.run("apply", "other")] {
+        let held = format!("locked by PID {}", undo.id());
+        assert_eq!(out.status.code(), Some(1), "it ran: {}", text(&out));
+        assert!(text(&out).contains(&held), "no owner: {}", text(&out));
+    }
+    assert!(!fx.path("o.txt").exists(), "a refused apply wrote o");
     fx.release();
     assert!(undo.wait().unwrap().success());
     assert_eq!(

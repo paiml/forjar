@@ -174,3 +174,22 @@ mod tests {
 
     // ── FJ-262: Apply report with per-resource timing ──
 }
+
+/// `snapshot restore` replaces the files shared by machines, so it waits for
+/// who writes them now.
+#[test]
+fn falsify_920_a_snapshot_restore_waits_for_the_global_lock() {
+    let dir = tempfile::tempdir().unwrap();
+    let sd = dir.path();
+    std::fs::create_dir_all(sd.join("snapshots/s")).unwrap();
+    std::fs::write(sd.join("forjar.lock.yaml"), "x").unwrap();
+    let global = crate::core::state::hold_global_lock(sd).unwrap();
+    std::thread::scope(|s| {
+        let restore = s.spawn(|| cmd_snapshot_restore("s", sd, true));
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        assert!(sd.join("forjar.lock.yaml").exists(), "it did not wait");
+        drop(global);
+        restore.join().unwrap().unwrap();
+    });
+    assert!(!sd.join("forjar.lock.yaml").exists());
+}

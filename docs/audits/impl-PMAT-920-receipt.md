@@ -58,9 +58,19 @@ Falsifier: `tests/falsification_group_13/falsification_920_destroy_takes_the_loc
 
 ## Third part, for 1.39.0: whole-state restores (2026-12-27)
 
-`undo`, `rollback --generation` and `snapshot restore` empty the state dir, and removed the lock of a running `apply` with it. They now hold the lock of every machine (`state::hold_every_machine`), `clear_state_dir` leaves lock files alone, and no copy of the state takes one along.
+`undo`, `rollback --generation` and `snapshot restore` empty the state dir, and removed the lock of a running `apply` with it. They now hold the root lock and the lock of every machine there is (`state::hold_every_machine`), `clear_state_dir` leaves lock files alone, and no copy of the state takes one along.
 
 Falsifiers, in the same test file: `a_restore_during_an_apply_is_refused_and_leaves_its_lock` and `apply_during_the_replay_of_an_undo_is_refused`. Without the change under `src/`: both fail. With it: 5 of 5 pass.
+
+From the review of #2493:
+
+- A restore held only the machines it could see, so an `apply` of a new machine could start beside it. Now `apply` and `destroy` take their machine locks and then look for the root lock, and the restore takes the root lock and then looks for machine locks. One of the two sees the other and steps back. `apply` of 1.38.0 looks at the root lock too.
+- `snapshot restore` also holds the lock over the files shared by machines.
+- `undo` refuses a state dir of several stacks before it takes a lock, and asks for the current generation again after it.
+- `apply --rollback-on-failure` holds machine locks already, so it does not wait for the others.
+- An encrypted machine (`state.lock.yaml.age`) is held too.
+
+Falsifiers: `falsify_920_*` in `src/core/state/lock_scope/tests.rs` and `src/cli/tests_snapshot.rs`. With the four changes taken out, 4 of 5 fail; the fifth holds the order of locks that worked before. The order of the `undo` refusal has no test of its own.
 
 From the review of #2491, in the same file: refusals are checked for exit code 1 exactly; `a_destroy_refused_on_one_machine_gives_back_the_locks_of_the_others` runs `destroy` over two machines of which one is held; the `rm` stand-in finds the real `rm` through PATH. 6 of 6 pass.
 
