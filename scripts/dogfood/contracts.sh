@@ -51,7 +51,6 @@ MIN_CONTRACTS=30
 # rule above now resolves to tests/<target>.rs. Nothing about the contract
 # changed; the gate stopped looking in one field only.
 UNANCHORED=(
-  "codegen-dispatch-v1.yaml"
   "config-load-consistency-v1.yaml"
   "copia-provisioning-v1.yaml"
   "dag-ordering-v1.yaml"
