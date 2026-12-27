@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+**`forjar destroy` is refused while another forjar works on the machine (#920).** It now takes the state lock of each machine it works on, the one `forjar apply` takes. While another forjar holds that lock, `destroy` is refused before it removes anything, names the owner and exits 1; an `apply` during a `destroy` is refused the same way. Before, a `destroy` during an `apply` removed the resources, both exited 0, and the state still listed them. A lock left by a process that died is cleared.
+
 ## [1.38.0] - 2026-12-27
 
 Minor release after v1.37.0. `forjar apply` now refuses an unsafe command under `policy:`, so a config that applied before can be refused now. **A machine that repairs itself stops doing so** when its config holds such a command, until the command is changed: `drift --auto-remediate` and `agent --auto-apply` repair by way of `apply`. Run `forjar validate` of this version on your configs before you upgrade.

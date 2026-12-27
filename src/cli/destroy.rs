@@ -226,6 +226,15 @@ pub(crate) fn cmd_destroy(
     }
 
     let config = parse_and_validate(file)?;
+    // #920: held to the end. It removes what an `apply` creates and rewrites
+    // the same state, so the two never run on one machine at the same time.
+    let _state_lock = super::apply_lock_flags::hold_apply_locks(
+        &config,
+        state_dir,
+        machine_filter,
+        false, // no --force-unlock here: a dead holder is cleared anyway
+        false,
+    )?;
     // `build_execution_order` on the RAW config is sound: `depends_on` is
     // deliberately never templated (see resolver::tests_completeness).
     let execution_order = resolver::build_execution_order(&config)?;
