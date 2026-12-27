@@ -14,14 +14,14 @@ fn contradicted(args: &ApplyArgs, format: ApplyFormat) -> bool {
     let graph = args.dry_run_verbose || args.dry_run_graph;
     let json = args.json || args.dry_run_json;
     let older = [
-        (text, Some(ApplyFormat::Text)),
-        (graph, Some(ApplyFormat::Graph)),
-        (args.dry_run_cost, Some(ApplyFormat::Cost)),
-        (args.check, Some(ApplyFormat::Check)),
-        (json, Some(ApplyFormat::Json)),
-        (output_of(&args.print).is_some(), None),
+        (text, ApplyFormat::Text),
+        (graph, ApplyFormat::Graph),
+        (args.dry_run_cost, ApplyFormat::Cost),
+        (args.check, ApplyFormat::Check),
+        (json, ApplyFormat::Json),
+        (output_of(&args.print).is_some(), ApplyFormat::Events),
     ];
-    older.iter().any(|(on, asks)| *on && *asks != Some(format))
+    older.iter().any(|(on, asks)| *on && *asks != format)
 }
 
 fn format_of(print: &ApplyPrintArgs) -> Option<ApplyFormat> {
@@ -35,6 +35,11 @@ pub(super) fn output_of(print: &ApplyPrintArgs) -> Option<&str> {
 
 /// Check `--format` against the other flags, then set the flags it stands for.
 pub(super) fn settle(args: &mut ApplyArgs) -> Result<(), ForjarError> {
+    if output_of(&args.print).is_some_and(|word| word != "events") {
+        let why =
+            "--output takes only `events`; it names no file and no other format: see --format";
+        return Err(ForjarError::validation(why));
+    }
     let Some(format) = format_of(&args.print) else {
         return Ok(());
     };
@@ -50,6 +55,7 @@ pub(super) fn settle(args: &mut ApplyArgs) -> Result<(), ForjarError> {
     match format {
         ApplyFormat::Text => {}
         ApplyFormat::Json => args.json = true,
+        ApplyFormat::Events => args.print.output = Some("events".to_string()),
         ApplyFormat::Graph => args.dry_run_graph = true,
         ApplyFormat::Cost => args.dry_run_cost = true,
         ApplyFormat::Check => args.check = true,
