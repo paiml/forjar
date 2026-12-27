@@ -7,6 +7,10 @@ verdict: PASS for the change as written; an independent review was not done when
 - ticket PMAT-2478 (forjar#2478); kind: code. Points 1 to 9, 14 and 15 of the review of #2477, and points 1 to 7 of the review of #2479.
 - files: `src/resources/disk_budget/named.rs`, `named_tests.rs`, `named_review_tests.rs`, `mod.rs`, `src/cli/{apply,apply_scope,drift,observe}.rs`, `src/core/planner/hashing.rs`, `contracts/disk-budget-v1.yaml`
 
+## Review
+
+- REVIEW PASS on [#2479](https://github.com/paiml/forjar/pull/2479#issuecomment-8120072929), head `e75ef500`, written after this receipt and before the merge. No quorum record exists.
+
 ## Falsifier
 
 - `cargo test --lib named::tests`, the tests of this change on the `named.rs` of `c86289cd`: 11 passed, 10 failed.
