@@ -5956,6 +5956,25 @@ roadmap:
   labels: []
   notes: null
   release: backlog
+- id: PMAT-2510
+  github_issue: 2510
+  item_type: task
+  title: 'a pinned cargo package at another version does not pass check'
+  status: completed
+  priority: medium
+  assigned_to: null
+  created: 2026-12-27T16:00:00Z
+  updated: 2026-12-27T16:00:00Z
+  spec: null
+  acceptance_criteria:
+  - '[x] forjar check fails a cargo package whose live version only contains the pinned one'
+  phases: []
+  subtasks: []
+  estimated_effort: null
+  labels:
+  - kind:code
+  - release:v1.39.0
+  notes: null
 - id: GH-655
   github_issue: 655
   item_type: task
