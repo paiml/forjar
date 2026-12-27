@@ -396,3 +396,74 @@ fn falsify_fj_lock_c1_racer_never_reaps_a_fresh_lock() {
         "no staging file left"
     );
 }
+
+/// #920: two forjars find the same stale lock. The first has confirmed it and
+/// is about to remove it when the second removes it and takes the lock. The
+/// first must not remove that live lock: a third forjar would get in.
+#[test]
+fn falsify_920_a_reaper_never_removes_the_lock_that_replaced_the_stale_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let lock = process_lock_path(dir.path());
+    let stale = "id: gone\npid: 999999999\n";
+    std::fs::write(&lock, stale).unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let path = lock.clone();
+    let mut second = None;
+    let confirmed = |found: &str| found == stale;
+    super::super::lock_remove::remove_if_observed(&lock, confirmed, || {
+        second = Some(std::thread::spawn(move || {
+            let taken = acquire_at(&path, Duration::ZERO);
+            let _ = tx.send(());
+            taken
+        }));
+        // It either steps in now or has to wait until the removal is done.
+        let _ = rx.recv_timeout(Duration::from_millis(500));
+    })
+    .unwrap();
+    let taken = second.unwrap().join().unwrap().unwrap();
+    let found = read_lock_info(&lock).map(|i| i.id);
+    assert_eq!(found, Some(taken.id), "the live lock is gone");
+}
+
+/// Two reapers have the first stale lock open. The one that is late finds a
+/// second lock with the same content under that name: it is not the one it judged.
+#[test]
+fn falsify_920_a_lock_with_the_same_content_is_another_lock() {
+    let dir = tempfile::tempdir().unwrap();
+    let lock = process_lock_path(dir.path());
+    let stale = "pid: 999999999\n";
+    std::fs::write(&lock, stale).unwrap();
+    let first = std::fs::File::open(&lock).unwrap();
+    first.lock().unwrap();
+    let path = lock.clone();
+    let late = std::thread::spawn(move || remove_if(&path, |found| found == stale));
+    // It has opened the first lock by now and waits for its turn.
+    std::thread::sleep(Duration::from_millis(300));
+    std::fs::remove_file(&lock).unwrap();
+    std::fs::write(&lock, stale).unwrap();
+    drop(first);
+    assert!(!late.join().unwrap().unwrap());
+    assert!(lock.exists(), "the second lock is gone");
+}
+
+/// A release that is late meets the lock that replaced its own, and leaves it.
+#[test]
+fn falsify_920_a_release_waits_for_who_removes_the_lock() {
+    let dir = tempfile::tempdir().unwrap();
+    let lock = process_lock_path(dir.path());
+    let old = acquire_at(&lock, Duration::ZERO).unwrap();
+    let held = std::fs::File::open(&lock).unwrap();
+    held.lock().unwrap();
+    let path = lock.clone();
+    let release = std::thread::spawn(move || release_owned(&path, &old.id));
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(
+        !release.is_finished(),
+        "it removed a lock another one holds"
+    );
+    std::fs::remove_file(&lock).unwrap();
+    let new = acquire_at(&lock, Duration::ZERO).unwrap();
+    drop(held);
+    release.join().unwrap();
+    assert_eq!(read_lock_info(&lock).map(|i| i.id), Some(new.id));
+}

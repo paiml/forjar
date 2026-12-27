@@ -311,6 +311,36 @@ fn a_state_writer_during_an_apply_is_refused() {
     assert!(fx.state().contains("  t:"), "state: {}", fx.state());
 }
 
+/// Six real applies meet the same stale lock: one works, five are refused.
+#[test]
+fn of_six_applies_on_a_stale_lock_one_runs() {
+    let fx = Fx::new();
+    std::fs::create_dir_all(fx.path("state/slow")).unwrap();
+    let stale = "id: gone\npid: 999999999\n";
+    std::fs::write(fx.path("state/slow/.forjar.lock"), stale).unwrap();
+    let mut all: Vec<Child> = (0..6)
+        .map(|_| {
+            fx.forjar("apply", "slow")
+                .stderr(Stdio::null())
+                .spawn()
+                .unwrap()
+        })
+        .collect();
+    let end = Instant::now() + Duration::from_secs(60);
+    let mut refused = 0;
+    while refused < 5 && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(20));
+        let ended = |c: &mut Child| c.try_wait().unwrap().map(|s| s.success());
+        let done: Vec<bool> = all.iter_mut().filter_map(ended).collect();
+        assert!(!done.contains(&true), "one ended while the task waits");
+        refused = done.len();
+    }
+    assert_eq!(refused, 5);
+    fx.release();
+    let won = all.iter_mut().map(|c| c.wait().unwrap().success());
+    assert_eq!(won.filter(|ok| *ok).count(), 1);
+}
+
 /// The folder is not always the one of `--state-dir`, and not always there. The
 /// holder is this process: it writes the root lock by hand.
 #[test]
