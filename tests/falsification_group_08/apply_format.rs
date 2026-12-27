@@ -56,12 +56,24 @@ fn a_format_that_only_looks_is_refused_without_dry_run() {
         "--format check --yes",
         "--dry-run-graph --format cost --yes",
         "--dry-run --format text --json",
+        // From the review of #2506: the second older flag, and the ones that
+        // print text, were not looked at.
+        "--dry-run --dry-run-graph --dry-run-cost --format graph",
+        "--dry-run --dry-run-graph --json --format graph",
+        "--dry-run --dry-run-diff --format json",
+        "--dry-run-summary --format graph",
+        "--dry-run-shell --format cost --dry-run",
+        "--output events --format json --yes",
+        "--dry-run --output events --format graph",
     ] {
         let (code, _, err) = apply(fx.path(), flags);
         assert_eq!(code, Some(1), "{flags}: {err}");
         assert!(err.contains("--format"), "{flags}: {err}");
         assert!(!fx.path().join("a.txt").exists(), "{flags} applied");
     }
+    let (code, _, err) = apply(fx.path(), "--dry-run-diff --dry-run-shell --format text");
+    assert_eq!(code, Some(0), "flags that agree: {err}");
+    assert!(!fx.path().join("a.txt").exists(), "--dry-run-diff applied");
     // `json` is also the format of a real apply, as `--json` is.
     let (code, out, _) = apply(fx.path(), "--format json --yes");
     assert_eq!(code, Some(0));
