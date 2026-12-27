@@ -284,3 +284,27 @@ fn the_coverage_job_checks_out_the_whole_history() {
         .is_some_and(|u| u.starts_with("actions/checkout@")));
     assert_eq!(checkout["with"]["fetch-depth"].as_u64(), Some(0));
 }
+
+/// Both enforce the 95 % floor, so both have to measure the same thing. Without `--workspace` the
+/// lines of `forjar-contracts` counted as missed, because its own tests did not run: 94.33 % here,
+/// 96.91 % in gate F. mutation: drop `--workspace` from either.
+#[test]
+fn the_coverage_job_measures_what_gate_f_measures() {
+    let doc = workflow("coverage.yml");
+    let gate = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("scripts/dogfood/coverage.sh"),
+    )
+    .expect("gate F");
+    let scope = "cargo llvm-cov --workspace --locked ";
+    let steps = doc["jobs"]["coverage"]["steps"]
+        .as_sequence()
+        .expect("steps");
+    let runs: Vec<&str> = steps
+        .iter()
+        .filter_map(|s| s["run"].as_str())
+        .filter(|r| r.contains("--fail-under-lines"))
+        .collect();
+    assert_eq!(runs.len(), 1, "one step enforces the floor: {runs:?}");
+    assert!(runs[0].starts_with(scope), "{}", runs[0]);
+    assert!(gate.contains(&format!("$({scope}")), "gate F moved");
+}
