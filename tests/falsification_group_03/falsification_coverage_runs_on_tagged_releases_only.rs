@@ -269,3 +269,18 @@ fn the_job_gate_predicate_refuses_a_job_that_skips_on_a_tag() {
         );
     }
 }
+
+/// Tests of gate T ask git whether a named commit is history of HEAD, so the job needs
+/// the whole history. mutation: drop `fetch-depth: 0` from coverage.yml.
+#[test]
+fn the_coverage_job_checks_out_the_whole_history() {
+    let doc = workflow("coverage.yml");
+    let steps = doc["jobs"]["coverage"]["steps"].as_sequence();
+    let checkout = steps
+        .and_then(|s| s.first())
+        .expect("coverage has a first step");
+    assert!(checkout["uses"]
+        .as_str()
+        .is_some_and(|u| u.starts_with("actions/checkout@")));
+    assert_eq!(checkout["with"]["fetch-depth"].as_u64(), Some(0));
+}
