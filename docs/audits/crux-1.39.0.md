@@ -11,7 +11,7 @@ paragraphs in that section; each has one row below.
 **What was measured, and what was not.**
 
 - `measured` compares two debug builds on the same files on one x86_64 Linux
-  computer: the tag `v1.38.0` (`f41cead1`) and main at `47539f69` with #2513.
+  computer: the tag `v1.38.0` (`f41cead1`) and `cb24f332`, main with all pull requests of 1.39.0.
   "Beside an apply" means a second process while an `apply` of 4 seconds runs.
 - Every comparator is `not_measured`: the text is from each project's public
   documentation as the author knows it; no comparator was installed or run, and

@@ -1,6 +1,6 @@
 # Implementation receipt — PMAT-901 — lint, contracts and resource checks
 
-verdict: PASS for the two changes below; the children #1555 to #1560 were closed as not planned and are not in it.
+verdict: PASS for the two changes below; the children #1555 to #1560 are in 1.39.0 with receipts of their own.
 
 ## Identity
 
