@@ -134,5 +134,5 @@ fn falsify_920_a_second_whole_hold_is_not_stopped_by_who_steps_back() {
         super::super::lock_info::LockInfo::current().render(),
     )
     .unwrap();
-    hold_every_machine(dir.path()).expect("the root lock is held already");
+    let _again = hold_every_machine(dir.path()).expect("the root lock is held already");
 }
