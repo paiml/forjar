@@ -412,6 +412,24 @@ falsification_tests:
     test: "src/resources/disk_budget/named_tests.rs::apply_removes_check_reports_and_the_timer_never_knows"
     if_fails: "a directory that comes back is deleted with nobody watching"
 
+  - id: FALSIFY-DBG-025
+    rule: "a mount on, in or of a named directory keeps it"
+    prediction: "rm never reaches the source of a bind mount, and a container that has the clone mounted is seen"
+    test: "src/resources/disk_budget/named_review_tests.rs::a_clone_that_a_mount_table_names_is_kept"
+    if_fails: "files outside the named path are deleted"
+
+  - id: FALSIFY-DBG-026
+    rule: "an unfinished git operation keeps the directory"
+    prediction: "a paused rebase with an autostash is kept although status is empty"
+    test: "src/resources/disk_budget/named_review_tests.rs::a_paused_git_operation_keeps_the_clone"
+    if_fails: "an edit that only .git/rebase-merge holds is deleted"
+
+  - id: FALSIFY-DBG-027
+    rule: "a commit that no branch holds is still a commit"
+    prediction: "a commit held by a note, a tag, another ref or the reflog keeps the directory"
+    test: "src/resources/disk_budget/named_review_tests.rs::a_commit_that_only_a_note_or_the_reflog_holds_is_kept"
+    if_fails: "unpushed commits are deleted"
+
 kani_harnesses:
   - id: KANI-DBG-001
     obligation: "no accepted budget can thrash"

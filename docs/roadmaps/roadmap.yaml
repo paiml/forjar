@@ -9427,3 +9427,21 @@ roadmap:
   - kind:code
   notes: null
   epic: 763
+- id: PMAT-2478
+  github_issue: 2478
+  item_type: task
+  title: 'disk_budget: budget_remove_dirs can remove a clone that holds unpushed work'
+  status: inprogress
+  priority: high
+  assigned_to: null
+  created: 2026-12-27T11:10:00Z
+  updated: 2026-12-27T11:10:00Z
+  spec: null
+  acceptance_criteria:
+  - '[ ] each of points 1 to 9 of the review of #2477 has a test that is red without the fix'
+  phases: []
+  subtasks: []
+  estimated_effort: null
+  labels:
+  - kind:code
+  notes: null

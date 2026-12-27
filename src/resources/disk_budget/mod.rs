@@ -53,9 +53,11 @@
 //! nothing for inodes unless the eligible candidates are measured to hold enough of them.
 //!
 //! Named directories: `budget_remove_dirs` lists git clones that `apply` removes once, whatever
-//! the watermark. The timer never does. Each must be clean, fully pushed, without a stash and
-//! unused at that moment, or it is kept and `apply` fails. Files that git ignores are removed
-//! with the rest, and so are local tags. "Pushed" means what the clone last saw of its remote.
+//! the watermark. The timer never does. Each must be clean, without a stash, an unfinished git
+//! operation or a submodule, with every commit of its refs and its reflog on a remote branch. No
+//! process may use it, and no mount may be on it, in it or of it. Otherwise, or when one of these
+//! cannot be checked, it is kept and `apply` fails. Files that git ignores are removed with the
+//! rest, and so are tags. "Pushed" means what the clone last saw of its remote.
 //! Take the entry out of the config when it is done.
 
 use crate::core::shell_escape::sh_squote;

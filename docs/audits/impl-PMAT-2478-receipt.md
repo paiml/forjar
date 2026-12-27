@@ -1,0 +1,23 @@
+# Implementation receipt — PMAT-2478 — budget_remove_dirs keeps what it cannot prove is saved
+
+verdict: PASS for the change as written; an independent review was not done when this was written.
+
+## Identity
+
+- ticket PMAT-2478 (forjar#2478); kind: code. Points 1 to 9 of the review of #2477.
+- files: `src/resources/disk_budget/named.rs`, `named_tests.rs`, `named_review_tests.rs`, `mod.rs`, `contracts/disk-budget-v1.yaml`
+
+## Falsifier
+
+- `cargo test --lib named::tests`, the tests of this change on the `named.rs` of `c86289cd`: 11 passed, 10 failed.
+- The same tests with the fix: 21 passed, 0 failed.
+- As root with real mounts, on throwaway clones: kept with a bind mount inside (the files at its source stayed), kept when mounted in another mount namespace, kept when only the parent folder is mounted there and a process is in the clone, kept when edited, removed when clean.
+
+## Not measured
+
+- docker itself: a mount namespace from `unshare` stands for it.
+- A process or a mount that arrives between the last check and `rm`.
+- A bare clone in an ignored folder whose name does not end in `.git`.
+- `/proc` with processes hidden from root by another process namespace.
+
+IMPL-PMAT-2478-RECEIPT-END
