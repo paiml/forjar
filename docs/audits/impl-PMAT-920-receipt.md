@@ -97,7 +97,7 @@ From the review of #2494: `reseal --file` holds the state folder of that file, n
 
 `apply --encrypt-state` encrypts the whole folder after its own locks are released; it now takes them all for that, and leaves the state as it is, with a warning, while another forjar works. Falsifier: `encrypt_state_leaves_the_state_of_a_running_apply_alone`.
 
-## Fifth part, for 1.39.0: the stale lock (2026-12-27)
+## Sixth part, for 1.39.0: the stale lock (2026-12-27)
 
 `reap_stale_if_unchanged` re-read the lock and then removed it, two steps. It now holds the kernel's lock (`File::lock`) on that very file for both, and `--force-unlock` goes the same way. A process that dies lets the kernel's lock go, and no extra file is left.
 
