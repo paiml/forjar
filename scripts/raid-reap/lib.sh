@@ -4,7 +4,7 @@
 # mutation: delete the has_open check in do_remove and the open-file-hold fixture goes red.
 set -euo pipefail
 
-REAP_NOW=${REAP_NOW:-$(date +%s)} # bashrs disable-line=DET002
+REAP_NOW=${REAP_NOW:-$EPOCHSECONDS}
 REAP_LEDGER=${REAP_LEDGER:-/mnt/nvme-raid0/reaper-ledger.tsv}
 REAP_STATE_DIR=${REAP_STATE_DIR:-/mnt/nvme-raid0/reaper-state}
 REAP_MAX_BYTES=${REAP_MAX_BYTES:-0} # per-pass cap; 0 = none

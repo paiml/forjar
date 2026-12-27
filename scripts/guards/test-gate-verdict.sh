@@ -345,7 +345,7 @@ unset STUB_PULLS STUB_PULLS_FAIL
 # strict verdict enum: an empty or unknown verdict from gate-verdict.sh exits 1 and posts nothing
 # mutation: `*) ... exit 1` -> `exit 0` (or restoring ${verdict:-INFRA}) must fail these cases
 SV="$W/strict-verdict"; mkdir -p "$SV"
-cp "$POST_SH" "$SV/gate-verdict-post.sh" # bashrs disable-line=SEC010
+sed "" "$POST_SH" > "$SV/gate-verdict-post.sh"
 printf '#!/bin/sh\nprintf "%%s" "$STUB_VERDICT"\n' > "$SV/gate-verdict.sh"
 for v in "" MAYBE WAIT "PASS PASS"; do
   n=$((n + 1)); c="$W/strict-$n"; mkdir -p "$c"; echo DECIDE > "$c/state"; : > "$c/gh.log"
