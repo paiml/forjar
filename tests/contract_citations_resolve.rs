@@ -107,3 +107,46 @@ fn reference_paths_resolve() {
         dangling.join("\n")
     );
 }
+
+/// `reaches <name>` in an invariant is a claim about a function (#901).
+fn functions_reached(text: &str) -> Vec<&str> {
+    let outside = |c: char| !(c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_');
+    text.split("reaches ")
+        .skip(1)
+        .filter_map(|rest| rest.split(outside).next())
+        .filter(|name| name.contains('_'))
+        .collect()
+}
+
+/// #901: `execute_resource` was retired and the contract went on naming it.
+#[test]
+fn a_function_that_an_invariant_reaches_exists() {
+    let sources = rust_sources(&repo_root().join("src"));
+    let mut found = 0usize;
+    for file in contract_files() {
+        let text = std::fs::read_to_string(&file).expect("readable contract");
+        for name in functions_reached(&text) {
+            found += 1;
+            let defined = sources.contains(&format!("fn {name}("));
+            assert!(defined, "{}: no fn {name} in src/", file.display());
+        }
+    }
+    assert!(
+        found > 0,
+        "no invariant names a function: the test is blind"
+    );
+}
+
+/// Every Rust file below `dir`, as one text.
+fn rust_sources(dir: &std::path::Path) -> String {
+    let mut all = String::new();
+    for entry in std::fs::read_dir(dir).expect("readable directory") {
+        let path = entry.expect("readable entry").path();
+        if path.is_dir() {
+            all.push_str(&rust_sources(&path));
+        } else if path.extension().is_some_and(|e| e == "rs") {
+            all.push_str(&std::fs::read_to_string(&path).expect("readable source"));
+        }
+    }
+    all
+}

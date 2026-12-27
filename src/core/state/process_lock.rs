@@ -14,6 +14,7 @@
 //!     before unlinking (TOCTOU guard), so it can never delete a concurrent
 //!     winner's freshly-acquired valid lock.
 
+use super::lock_folder::{make_folder, LockAcquireError};
 use super::lock_info::{is_pid_running, read_lock_info, Holder, LockInfo};
 use super::lock_wait;
 use std::path::{Path, PathBuf};
@@ -42,6 +43,7 @@ pub(crate) fn acquire_at(lock_path: &Path, timeout: Duration) -> Result<LockInfo
     let info = LockInfo::current();
     let content = info.render();
     let deadline = Instant::now() + timeout;
+    let _ = make_folder(lock_path); // for the ticket; the lock makes it again
     let ticket = (!timeout.is_zero()).then(|| lock_wait::enqueue(lock_path, &info.id));
     let outcome = acquire_loop(lock_path, &content, deadline, ticket.as_deref());
     if let Some(t) = ticket {
@@ -68,7 +70,7 @@ fn acquire_loop(
         if my_turn {
             match try_create_lock(lock_path, content) {
                 Ok(()) => return Ok(()),
-                Err(LockAcquireError::Io(e)) => return Err(e),
+                Err(LockAcquireError::Io(e) | LockAcquireError::FolderGone(e)) => return Err(e),
                 Err(LockAcquireError::AlreadyExists) => {
                     match reap_or_reject_stale_lock(lock_path)? {
                         ReapOutcome::Retry => {
@@ -123,17 +125,18 @@ const LOCK_ACQUIRE_BACKOFF: Duration = Duration::from_millis(50);
 /// How often a waiting acquirer re-checks a live holder.
 const LOCK_WAIT_POLL: Duration = Duration::from_millis(50);
 
-/// Outcome of an atomic lock-file creation attempt.
-enum LockAcquireError {
-    /// The lock file already exists (lost the race or a held/stale lock).
-    AlreadyExists,
-    /// A non-recoverable I/O error (already formatted for the caller).
-    Io(String),
-}
-
-/// Atomically create the lock file with O_EXCL semantics.
+/// Atomically create the lock file with O_EXCL semantics. A folder that a
+/// restore removes in between is made again, a few times.
 fn try_create_lock(lock_path: &Path, content: &str) -> Result<(), LockAcquireError> {
-    try_create_lock_observed(lock_path, content, || {})
+    let mut last = try_create_lock_observed(lock_path, content, || {});
+    for _ in 1..MAX_LOCK_ACQUIRE_ATTEMPTS {
+        if !matches!(last, Err(LockAcquireError::FolderGone(_))) {
+            break;
+        }
+        std::thread::sleep(LOCK_ACQUIRE_BACKOFF);
+        last = try_create_lock_observed(lock_path, content, || {});
+    }
+    last
 }
 
 /// [`try_create_lock`] with `on_visible` run the moment the lock path exists.
@@ -149,9 +152,9 @@ fn try_create_lock_observed(
     content: &str,
     on_visible: impl FnOnce(),
 ) -> Result<(), LockAcquireError> {
+    make_folder(lock_path)?;
     let staging = staging_path(lock_path);
-    std::fs::write(&staging, content)
-        .map_err(|e| LockAcquireError::Io(format!("cannot write lock file: {e}")))?;
+    std::fs::write(&staging, content).map_err(|e| LockAcquireError::of("write lock file", e))?;
     let linked = std::fs::hard_link(&staging, lock_path);
     let _ = std::fs::remove_file(&staging);
     match linked {
@@ -162,9 +165,7 @@ fn try_create_lock_observed(
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
             Err(LockAcquireError::AlreadyExists)
         }
-        Err(e) => Err(LockAcquireError::Io(format!(
-            "cannot create lock file: {e}"
-        ))),
+        Err(e) => Err(LockAcquireError::of("create lock file", e)),
     }
 }
 
@@ -311,21 +312,26 @@ fn unlink_confirmed_stale_lock(lock_path: &Path) -> Result<ReapOutcome, String> 
 /// It only ensures the LOSER has not written anything first.
 pub fn locked_by_other_live_pid(state_dir: &Path) -> Option<String> {
     let lock_path = process_lock_path(state_dir);
-    let content = std::fs::read_to_string(&lock_path).ok()?;
-    let info = LockInfo::parse(&content);
-    match classify_lock_owner(&content, is_pid_running) {
-        LockOwner::Live(pid) if !info.owned_by_this_process() => {
-            Some(held_message(pid, &lock_path, &info))
-        }
-        _ => None,
-    }
+    let ours = read_lock_info(&lock_path).is_some_and(|i| i.owned_by_this_process());
+    (!ours).then(|| live_holder(&lock_path)).flatten()
+}
+
+/// The refusal message when the lock at `lock_path` has a live holder.
+pub(super) fn live_holder(lock_path: &Path) -> Option<String> {
+    let info = read_lock_info(lock_path)?;
+    (info.holder() != Holder::Dead).then(|| held_message(info.pid, lock_path, &info))
+}
+
+/// Does this thread hold a lock that `which` accepts?
+pub(super) fn held_here(which: impl Fn(&Path) -> bool) -> bool {
+    HELD.with(|h| h.borrow().iter().any(|p| which(p)))
 }
 
 /// The refusal for a live holder: PID first (older readers match on it), then
 /// the whole [`LockInfo`] so the operator can decide without opening the file.
 fn held_message(pid: u32, lock_path: &Path, info: &LockInfo) -> String {
     format!(
-        "state directory is locked by PID {pid} ({}): {}. Wait, or pass --lock-timeout <dur>; \
+        "state directory is locked by PID {pid} ({}): {}. Wait, or pass --lock-timeout <dur> to forjar apply; \
          if the holder is gone: forjar apply --force-unlock <ID> (refused while it is alive)",
         lock_path.display(),
         info.describe()
@@ -406,6 +412,19 @@ pub(crate) fn hold_paths(
         guard.held.push((path.clone(), info.id));
     }
     Ok(guard)
+}
+
+impl ProcessLockGuard {
+    /// Releases the locks of `other` too, and before its own.
+    pub(super) fn join(&mut self, mut other: Self) {
+        self.held.append(&mut other.held);
+    }
+
+    /// Are its lock files still there and still its own?
+    pub(super) fn is_intact(&self) -> bool {
+        let own = |(p, id): &(PathBuf, String)| read_lock_info(p).is_some_and(|i| i.id == *id);
+        self.held.iter().all(own)
+    }
 }
 
 impl Drop for ProcessLockGuard {

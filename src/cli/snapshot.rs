@@ -1,5 +1,6 @@
 //! Snapshot management.
 
+use crate::core::error::ForjarError;
 use std::path::{Path, PathBuf};
 
 pub(crate) fn cmd_snapshot_save(name: &str, state_dir: &Path) -> Result<(), String> {
@@ -97,28 +98,49 @@ pub(crate) fn cmd_snapshot_restore(name: &str, state_dir: &Path, yes: bool) -> R
         return Err("Restore will overwrite current state. Use --yes to confirm.".to_string());
     }
 
-    // Remove current state (except snapshots dir)
-    let entries =
-        std::fs::read_dir(state_dir).map_err(|e| format!("cannot read state dir: {e}"))?;
-    for entry in entries.flatten() {
-        let name_os = entry.file_name();
-        if name_os.to_string_lossy() == "snapshots" {
-            continue;
-        }
-        let path = entry.path();
-        if path.is_dir() {
-            std::fs::remove_dir_all(&path)
-                .map_err(|e| format!("cannot remove {}: {}", path.display(), e))?;
-        } else {
-            std::fs::remove_file(&path)
-                .map_err(|e| format!("cannot remove {}: {}", path.display(), e))?;
-        }
-    }
+    // #920: an `apply` that runs now would write into the state this replaces.
+    let _locks =
+        crate::core::state::hold_every_machine(state_dir).map_err(ForjarError::into_message)?;
+    let _global = crate::core::state::hold_global_lock(state_dir)?;
+    clear_state_dir(state_dir, &["snapshots"]).map_err(ForjarError::into_message)?;
 
     // Copy snapshot back (excluding .snapshot.yaml metadata)
     copy_dir_recursive(&snap_dir, state_dir, ".snapshot.yaml")?;
 
     println!("Restored snapshot: {name}");
+    Ok(())
+}
+
+/// Empties a state dir before a restore, except for `keep` and the lock files:
+/// removing a held lock would let a second forjar in (#920).
+pub(crate) fn clear_state_dir(state_dir: &Path, keep: &[&str]) -> Result<(), ForjarError> {
+    let entries = match std::fs::read_dir(state_dir) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        entries => {
+            entries.map_err(|e| ForjarError::other(format!("cannot read state dir: {e}")))?
+        }
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if keep.contains(&name.as_str()) || crate::core::state::is_lock_file(&name) {
+            continue;
+        }
+        let path = entry.path();
+        let removed = if entry.file_type().is_ok_and(|t| t.is_dir()) {
+            clear_state_dir(&path, &[])?;
+            std::fs::remove_dir(&path)
+        } else {
+            std::fs::remove_file(&path)
+        };
+        use std::io::ErrorKind::{DirectoryNotEmpty, NotFound};
+        match removed {
+            // A lock is left in it, or another forjar stepped back and tidied up.
+            Err(e) if matches!(e.kind(), DirectoryNotEmpty | NotFound) => {}
+            other => other.map_err(|e| {
+                ForjarError::other(format!("cannot remove {}: {e}", path.display()))
+            })?,
+        }
+    }
     Ok(())
 }
 
@@ -144,7 +166,8 @@ pub(crate) fn copy_dir_recursive(src: &Path, dst: &Path, skip: &str) -> Result<(
         std::fs::read_dir(src).map_err(|e| format!("cannot read {}: {}", src.display(), e))?;
     for entry in entries.flatten() {
         let name = entry.file_name();
-        if name.to_string_lossy() == skip {
+        let text = name.to_string_lossy();
+        if text == skip || crate::core::state::is_lock_file(&text) {
             continue;
         }
         let src_path = entry.path();

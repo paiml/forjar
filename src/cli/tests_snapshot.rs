@@ -174,3 +174,110 @@ mod tests {
 
     // ── FJ-262: Apply report with per-resource timing ──
 }
+
+/// `snapshot restore` replaces the files shared by machines, so it waits for
+/// who writes them now.
+#[test]
+fn falsify_920_a_snapshot_restore_waits_for_the_global_lock() {
+    let dir = tempfile::tempdir().unwrap();
+    let sd = dir.path();
+    std::fs::create_dir_all(sd.join("snapshots/s")).unwrap();
+    std::fs::write(sd.join("forjar.lock.yaml"), "x").unwrap();
+    let global = crate::core::state::hold_global_lock(sd).unwrap();
+    std::thread::scope(|s| {
+        let restore = s.spawn(|| cmd_snapshot_restore("s", sd, true));
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        assert!(sd.join("forjar.lock.yaml").exists(), "it did not wait");
+        drop(global);
+        restore.join().unwrap().unwrap();
+    });
+    assert!(!sd.join("forjar.lock.yaml").exists());
+}
+
+/// From the review of #2493: restores and applies of a new machine at the same
+/// time. No two hold the state at once, each is refused only because of the
+/// other, never for a folder that went away, and a restore ends well.
+#[test]
+fn falsify_920_restores_and_a_new_machine_do_not_break_each_other() {
+    use crate::core::state::{hold_every_machine, hold_machine_locks};
+    use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+    let dir = tempfile::tempdir().unwrap();
+    let sd = dir.path();
+    let (done, restoring) = (AtomicBool::new(false), AtomicBool::new(false));
+    let fault = |e: String| (!e.contains("locked by PID")).then_some(e);
+    let applies = |machines: &[&str]| {
+        let machines: Vec<String> = machines.iter().map(|m| m.to_string()).collect();
+        let (mut held, mut faults) = (0, Vec::new());
+        while !done.load(SeqCst) {
+            match hold_machine_locks(sd, &machines, false) {
+                Ok(_guard) if restoring.load(SeqCst) => faults.push("beside".to_string()),
+                Ok(_guard) => held += 1,
+                Err(e) => faults.extend(fault(e)),
+            }
+        }
+        (held, faults)
+    };
+    std::thread::scope(|s| {
+        let one = s.spawn(|| applies(&["a"]));
+        let two = s.spawn(|| applies(&["a", "b"]));
+        let (mut cleared, mut faults) = (0, Vec::new());
+        for _ in 0..3000 {
+            match hold_every_machine(sd) {
+                Ok(_whole) => {
+                    restoring.store(true, SeqCst);
+                    let end = clear_state_dir(sd, &[]);
+                    faults.extend(end.err().map(|e| e.into_message()));
+                    cleared += 1;
+                    restoring.store(false, SeqCst);
+                }
+                Err(e) => faults.extend(fault(e.into_message())),
+            }
+        }
+        done.store(true, SeqCst);
+        for (held, others) in [one.join().unwrap(), two.join().unwrap()] {
+            assert!(held > 0, "no apply got its locks");
+            faults.extend(others);
+        }
+        assert!(cleared > 0, "no restore got the locks");
+        assert!(faults.is_empty(), "{} faults: {faults:?}", faults.len());
+    });
+}
+
+/// #920: a restore removed the lock of a running `apply`, and a snapshot or a
+/// generation took a copy of it along.
+#[test]
+fn falsify_920_a_restore_keeps_the_locks_and_no_copy_has_one() {
+    use super::generation::{create_generation, rollback_to_generation};
+    let dir = tempfile::tempdir().unwrap();
+    let sd = dir.path();
+    let write = |name: &str, text: &str| {
+        let path = sd.join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    let locks = [".forjar.lock", "m/.forjar.lock"];
+    write("m/state.lock.yaml", "old");
+    let _root = crate::core::state::hold_process_lock(sd, false).unwrap();
+    let _m = crate::core::state::hold_machine_locks(sd, &["m".to_string()], false).unwrap();
+    let read = |l: &str| std::fs::read_to_string(sd.join(l)).unwrap();
+    let held = locks.map(read);
+    cmd_snapshot_save("one", sd).unwrap();
+    create_generation(sd, None).unwrap();
+    for copy in ["snapshots/one", "generations/0"] {
+        assert!(sd.join(copy).join("m/state.lock.yaml").exists(), "{copy}");
+        let taken = locks.iter().any(|l| sd.join(copy).join(l).exists());
+        assert!(!taken, "{copy} holds a lock");
+    }
+    let restores: [&dyn Fn() -> Result<(), String>; 2] = [
+        &|| rollback_to_generation(sd, 0, true),
+        &|| cmd_snapshot_restore("one", sd, true),
+    ];
+    for restore in restores {
+        write("m/state.lock.yaml", "new");
+        write("later/state.lock.yaml", "new");
+        restore().unwrap();
+        assert_eq!(locks.map(read), held, "a lock went away or changed");
+        assert_eq!(read("m/state.lock.yaml"), "old");
+        assert!(!sd.join("later").exists(), "a machine of today is left");
+    }
+}
