@@ -462,7 +462,7 @@ mod exec_unmeasured;
 #[cfg(unix)]
 mod exec_unmeasured_heartbeat;
 #[cfg(unix)]
-mod execution;
+pub(super) mod execution;
 #[cfg(unix)]
 mod inode_count;
 #[cfg(unix)]

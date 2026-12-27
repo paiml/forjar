@@ -29,6 +29,7 @@ metadata:
     - "src/resources/disk_budget/ — handler (check/apply/state_query)"
     - "src/resources/disk_budget/reaper.rs — watermark loop"
     - "src/resources/disk_budget/detect.rs — marker-based detection"
+    - "src/resources/disk_budget/named.rs — named directories, removed by apply only (#2330)"
     - "src/core/types/disk_budget_types.rs — watermark hysteresis"
     - "tests/falsification_disk_budget.rs — executes the generated shell"
     - "kubelet image GC: imageGCLowThreshold < imageGCHighThreshold"
@@ -380,6 +381,36 @@ falsification_tests:
     prediction: "check and state_query judge health at the trigger (85), not the target (80)"
     test: "src/resources/disk_budget/tests.rs::health_is_judged_against_the_trigger_not_the_target"
     if_fails: "Every machine between its target and trigger reports over-budget — a permanently-red signal nobody reads"
+
+  - id: FALSIFY-DBG-020
+    rule: "a named directory is removed only when nothing in it can be lost"
+    prediction: "a clone with an uncommitted change, a stash, an unpushed commit or a linked worktree is kept, and apply exits non-zero"
+    test: "src/resources/disk_budget/named_tests.rs::work_that_exists_nowhere_else_is_kept"
+    if_fails: "apply deletes the only copy of somebody's work"
+
+  - id: FALSIFY-DBG-021
+    rule: "work that git status does not show is kept too"
+    prediction: "a file marked assume-unchanged or skip-worktree, or a clone in an ignored folder, keeps the directory"
+    test: "src/resources/disk_budget/named_tests.rs::work_that_git_status_does_not_show_is_kept"
+    if_fails: "a silent status is read as a clean tree"
+
+  - id: FALSIFY-DBG-022
+    rule: "a directory in use is kept"
+    prediction: "a process with its cwd in the directory, or a path in it as an argument, keeps the directory"
+    test: "src/resources/disk_budget/named_tests.rs::a_directory_in_use_is_kept"
+    if_fails: "a running job loses its files"
+
+  - id: FALSIFY-DBG-023
+    rule: "an unmeasured check keeps the directory"
+    prediction: "a git command or a look at /proc that times out, or a user who cannot see every process, keeps the directory"
+    test: "src/resources/disk_budget/named_tests.rs::what_cannot_be_measured_is_kept"
+    if_fails: "a check that could not run is read as a check that passed"
+
+  - id: FALSIFY-DBG-024
+    rule: "the timer never removes a named directory"
+    prediction: "the reaper script is the same with and without budget_remove_dirs"
+    test: "src/resources/disk_budget/named_tests.rs::apply_removes_check_reports_and_the_timer_never_knows"
+    if_fails: "a directory that comes back is deleted with nobody watching"
 
 kani_harnesses:
   - id: KANI-DBG-001

@@ -112,6 +112,7 @@ fn resource_fields_has_no_stale_entries() {
     const ALIASES: &[&str] = &[
         "budget_inode_high_watermark_pct",
         "budget_inode_target_used_pct",
+        "budget_remove_dirs",
         "type",
         "moved_from",
         "max_age",

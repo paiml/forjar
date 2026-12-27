@@ -26,7 +26,7 @@ pub(super) fn script_for(root: &str, kind: ReclaimKind) -> String {
 /// forjar#1125: a sibling test thread can fork while this one still holds the
 /// write fd, so an immediate exec fails with ETXTBSY. Probe-exec until the
 /// kernel stops refusing (a successful exec proves no writer is left).
-pub(super) fn settle_exec(p: &std::path::Path) {
+pub(in crate::resources::disk_budget) fn settle_exec(p: &std::path::Path) {
     for _ in 0..500 {
         match Command::new(p).arg("--version").output() {
             Err(e) if e.raw_os_error() == Some(26) => {
@@ -58,7 +58,10 @@ pub(super) fn mk_target(root: &std::path::Path, name: &str) -> std::path::PathBu
 /// what they exercise is liveness and the timeout fail-safe, not reachability.
 /// Poll /proc until the child is really inside `dir` (cwd or exe): a fixed sleep raced
 /// the exec on a loaded box (intel runs at load 500+).
-pub(super) fn wait_until_inside(child: &std::process::Child, dir: &std::path::Path) {
+pub(in crate::resources::disk_budget) fn wait_until_inside(
+    child: &std::process::Child,
+    dir: &std::path::Path,
+) {
     for _ in 0..200 {
         for l in ["cwd", "exe"] {
             if let Ok(t) = std::fs::read_link(format!("/proc/{}/{l}", child.id())) {

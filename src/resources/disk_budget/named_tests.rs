@@ -1,0 +1,268 @@
+//! `budget_remove_dirs`: run the generated shell against real git clones.
+
+use super::super::{apply_script, budget_of, check_script, reaper_script, state_query_script};
+use super::*;
+use crate::core::types::{ReclaimKind, ReclaimRule, Resource, ResourceType};
+use std::os::unix::fs::{symlink, PermissionsExt};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+fn budget(path: &str, dirs: &[&str]) -> Resource {
+    let mut r = Resource {
+        resource_type: ResourceType::DiskBudget,
+        path: Some(path.into()),
+        ..Default::default()
+    };
+    r.budget.remove_dirs = dirs.iter().map(|d| d.to_string()).collect();
+    r.budget.reclaim = vec![ReclaimRule {
+        name: "builds".into(),
+        roots: vec!["/home/ci/src".into()],
+        kind: ReclaimKind::CargoTarget,
+        min_idle_minutes: 60,
+        max_age: None,
+        idle_days: None,
+    }];
+    r
+}
+
+fn git(dir: &Path, args: &[&str]) {
+    let out = Command::new("git")
+        .current_dir(dir)
+        .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+        .args(["-c", "commit.gpgsign=false"])
+        .args(args)
+        .output()
+        .expect("git runs");
+    assert!(
+        out.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+/// A pushed, clean clone in its own temp dir, and a `bin` with stubs that go first on PATH.
+struct Fixture {
+    _tmp: tempfile::TempDir,
+    root: PathBuf,
+    clone: PathBuf,
+    bin: PathBuf,
+}
+
+impl Fixture {
+    fn new() -> Self {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        let (clone, bin) = (root.join("clone"), root.join("bin"));
+        std::fs::create_dir(&bin).unwrap();
+        git(&root, &["init", "-q", "--bare", "origin.git"]);
+        git(&root, &["clone", "-q", "origin.git", "clone"]);
+        std::fs::write(clone.join("a.txt"), "a").unwrap();
+        std::fs::write(clone.join(".gitignore"), "target/\n").unwrap();
+        git(&clone, &["add", "."]);
+        git(&clone, &["commit", "-q", "-m", "one"]);
+        git(&clone, &["push", "-q", "origin", "HEAD"]);
+        let f = Self {
+            _tmp: tmp,
+            root,
+            clone,
+            bin,
+        };
+        // The test may run as any user: play root, and "become" the owner by doing nothing.
+        f.stub("id", "echo 0");
+        f.stub("runuser", "shift 3; exec \"$@\"");
+        f
+    }
+
+    fn stub(&self, name: &str, body: &str) {
+        let p = self.bin.join(name);
+        std::fs::write(&p, format!("#!/bin/sh\n{body}\n")).unwrap();
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+        super::super::tests::execution::settle_exec(&p);
+    }
+
+    /// The removal half and the verdict half of the apply script, without the installer.
+    fn run_on(&self, dir: &Path) -> (bool, String) {
+        let r = budget("/", &[dir.to_str().unwrap()]);
+        let [remove, verdict] = apply_shell(&r.budget, "/");
+        let path = format!("{}:{}", self.bin.display(), std::env::var("PATH").unwrap());
+        let script = self.root.join("run.sh");
+        std::fs::write(&script, format!("set -eu\n{remove}{verdict}")).unwrap();
+        let out = Command::new("bash")
+            .stdin(std::fs::File::open(&script).unwrap())
+            .env("PATH", path)
+            .current_dir("/")
+            .output()
+            .unwrap();
+        let text = [out.stdout, out.stderr].concat();
+        (
+            out.status.success(),
+            String::from_utf8_lossy(&text).into_owned(),
+        )
+    }
+
+    fn assert_kept(&self, why: &str) {
+        let (ok, text) = self.run_on(&self.clone);
+        assert!(!ok && text.contains("KEEP"), "{why}: {text}");
+        assert!(text.contains(why), "{why}: {text}");
+        assert!(self.clone.join("a.txt").exists(), "{why}: it was removed");
+    }
+}
+
+#[test]
+fn a_clean_pushed_unused_clone_is_removed_and_the_inodes_are_logged() {
+    let f = Fixture::new();
+    std::fs::create_dir(f.clone.join("target")).unwrap();
+    std::fs::write(f.clone.join("target/ignored"), "x").unwrap();
+    let (ok, text) = f.run_on(&f.clone);
+    assert!(ok, "{text}");
+    assert!(!f.clone.exists(), "{text}");
+    assert!(f.root.join("origin.git").exists());
+    assert!(text.contains("inodes before") && text.contains("inodes after"));
+    // A second run finds nothing to do.
+    let (ok, text) = f.run_on(&f.clone);
+    assert!(ok && text.contains("already gone"), "{text}");
+}
+
+#[test]
+fn work_that_exists_nowhere_else_is_kept() {
+    let f = Fixture::new();
+    std::fs::write(f.clone.join("new.txt"), "x").unwrap();
+    f.assert_kept("not committed");
+    git(&f.clone, &["config", "status.showUntrackedFiles", "no"]);
+    f.assert_kept("not committed");
+
+    let f = Fixture::new();
+    std::fs::write(f.clone.join("a.txt"), "b").unwrap();
+    git(&f.clone, &["stash", "-q"]);
+    f.assert_kept("it has a stash");
+
+    // A commit on a branch that is not checked out.
+    let f = Fixture::new();
+    git(&f.clone, &["checkout", "-q", "-b", "side"]);
+    git(&f.clone, &["commit", "-q", "--allow-empty", "-m", "two"]);
+    git(&f.clone, &["checkout", "-q", "-"]);
+    f.assert_kept("is on no remote branch");
+
+    // A commit on no branch at all.
+    let f = Fixture::new();
+    git(&f.clone, &["checkout", "-q", "--detach"]);
+    git(&f.clone, &["commit", "-q", "--allow-empty", "-m", "two"]);
+    f.assert_kept("is on no remote branch");
+
+    let f = Fixture::new();
+    git(
+        &f.clone,
+        &["worktree", "add", "-q", "--detach", "../linked"],
+    );
+    f.assert_kept("it has linked worktrees");
+}
+
+#[test]
+fn work_that_git_status_does_not_show_is_kept() {
+    for flag in ["--assume-unchanged", "--skip-worktree"] {
+        let f = Fixture::new();
+        git(&f.clone, &["update-index", flag, "a.txt"]);
+        std::fs::write(f.clone.join("a.txt"), "edited").unwrap();
+        f.assert_kept("told not to check");
+    }
+    let f = Fixture::new();
+    git(&f.clone, &["init", "-q", "target/inner"]);
+    f.assert_kept("another clone is inside it");
+}
+
+#[test]
+fn a_directory_in_use_is_kept() {
+    let f = Fixture::new();
+    let mut inside = Command::new("sleep")
+        .arg("60")
+        .current_dir(&f.clone)
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap();
+    super::super::tests::execution::wait_until_inside(&inside, &f.clone);
+    f.assert_kept("in use");
+    inside.kill().unwrap();
+    inside.wait().unwrap();
+    // Only named in the arguments of a process.
+    let mut named = Command::new("sh")
+        .args(["-c", "read x", "sh"])
+        .arg(f.clone.join("a.txt"))
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
+    f.assert_kept("in use");
+    named.kill().unwrap();
+    named.wait().unwrap();
+    assert!(f.run_on(&f.clone).0);
+}
+
+#[test]
+fn what_cannot_be_measured_is_kept() {
+    let f = Fixture::new();
+    f.stub("timeout", "exit 124");
+    f.assert_kept("git cannot read it");
+    // Only the look at /proc runs out of time.
+    f.stub(
+        "timeout",
+        "shift; case \"$1\" in find|grep) exit 124 ;; esac; exec \"$@\"",
+    );
+    f.assert_kept("did not finish");
+    std::fs::remove_file(f.bin.join("timeout")).unwrap();
+    f.stub("id", "echo 1000");
+    f.assert_kept("only root can see every process");
+}
+
+#[test]
+fn a_directory_that_is_not_its_own_clone_is_kept() {
+    let f = Fixture::new();
+    let sub = f.clone.join("sub");
+    std::fs::create_dir(&sub).unwrap();
+    let (ok, text) = f.run_on(&sub);
+    assert!(!ok && text.contains("not a git clone of its own"), "{text}");
+    let link = f.root.join("link");
+    symlink(&f.clone, &link).unwrap();
+    let (ok, text) = f.run_on(&link);
+    assert!(!ok && text.contains("symbolic link"), "{text}");
+    assert!(sub.exists() && link.exists());
+}
+
+#[test]
+fn only_a_plain_deep_path_below_the_budget_is_accepted() {
+    let refused = [
+        ("/mnt/raid", "raid"),
+        ("/mnt/raid", "/mnt/raid/a/../b"),
+        ("/mnt/raid", "/mnt/raid//a"),
+        ("/mnt/raid", "/mnt/raid/a/"),
+        ("/mnt/raid", "/mnt/raid/*"),
+        ("/mnt/raid", "/mnt/raid/a b"),
+        ("/mnt/raid", "/mnt/raid/$(id)"),
+        ("/mnt/raid", "/mnt/raid2/a"),
+        ("/mnt/raid", "/mnt/raid"),
+        ("/", "/home/ci"),
+        ("/", "/"),
+    ];
+    for (path, dir) in refused {
+        assert!(budget_of(&budget(path, &[dir])).is_err(), "{path} {dir}");
+    }
+    for (path, dir) in [("/mnt/raid", "/mnt/raid/w70-c05"), ("/", "/tmp/cic-dm")] {
+        budget_of(&budget(path, &[dir])).unwrap();
+    }
+}
+
+#[test]
+fn apply_removes_check_reports_and_the_timer_never_knows() {
+    let dir = "/mnt/raid/w70-c05";
+    let (with, without) = (budget("/mnt/raid", &[dir]), budget("/mnt/raid", &[]));
+    assert_eq!(reaper_script(&with), reaper_script(&without));
+    let apply = apply_script(&with);
+    crate::transport::validate_i8(&apply).unwrap_or_else(|(e, _)| panic!("{e}"));
+    let removal = apply.find("fd_remove '/mnt/raid/w70-c05'").unwrap();
+    assert!(removal < apply.find("mkdir -p /usr/local/sbin").unwrap());
+    assert!(!apply_script(&without).contains("fd_"));
+    assert!(check_script(&with).contains("unremoved"));
+    assert!(state_query_script(&with).contains("disk_budget_unremoved_dirs"));
+    assert!(!state_query_script(&without).contains("unremoved"));
+    for script in [check_script(&with), state_query_script(&with)] {
+        crate::transport::validate_i8(&script).unwrap_or_else(|(e, _)| panic!("{e}"));
+    }
+}
