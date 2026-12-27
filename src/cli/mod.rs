@@ -43,6 +43,7 @@ mod checkpoint;
 pub(crate) mod colors;
 pub mod commands;
 mod complexity_analysis;
+mod comply;
 mod config_merge;
 mod contracts;
 mod cost_estimate;

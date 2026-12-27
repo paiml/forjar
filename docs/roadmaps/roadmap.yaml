@@ -1023,14 +1023,14 @@ roadmap:
   github_issue: 1555
   item_type: task
   title: 'forjar comply: every validate check flag as a rule, judged in one pass'
-  status: inprogress
+  status: completed
   priority: medium
   assigned_to: null
   created: 2026-12-27T16:00:00Z
   updated: 2026-12-27T16:00:00Z
   spec: null
   acceptance_criteria:
-  - '[ ] (#2507) forjar comply reports every violation in one pass and its exit code is the verdict; the flags stay'
+  - '[x] forjar comply reports every violation in one pass and its exit code is the verdict; the flags stay'
   phases: []
   subtasks: []
   estimated_effort: null
@@ -2688,7 +2688,7 @@ roadmap:
   github_issue: null
   item_type: task
   title: 'S3: README''s `forjar make clean` claim is KNOWN_BROKEN in gate D (docs.sh) — make the claim true or remove it (DF quorum, 1.27)'
-  status: planned
+  status: completed
   priority: low
   assigned_to: null
   created: 2026-09-07T12:00:00Z
@@ -3062,14 +3062,14 @@ roadmap:
   github_issue: 1558
   item_type: task
   title: 'apply --output is events or refused; formats are in --format'
-  status: inprogress
+  status: completed
   priority: medium
   assigned_to: null
   created: 2026-12-27T16:00:00Z
   updated: 2026-12-27T16:00:00Z
   spec: null
   acceptance_criteria:
-  - '[ ] (#2507) a verdict exits 0 pass, 1 fail, 2 no verdict, 3 contract broken; --output means a file and formats are in --format'
+  - '[x] a verdict exits 0 pass, 1 fail, 2 no verdict, 3 contract broken; --output means a file and formats are in --format'
   phases: []
   subtasks: []
   estimated_effort: null
@@ -3774,7 +3774,6 @@ roadmap:
   labels:
   - kind:code
   - orch:fable
-  - release:v1.34.3
   notes: 'Found by a review lane on the 1.29.0 cut: README.md:96 read `forjar = "1.28"` while the tree built 1.29.0, and gate D said "version claims reconcile with Cargo.toml". The gate is correct by its predicate — a caret admits 1.29.0 — but the predicate is not what its own comment describes. The comment names "a README pinning a version the crate has moved past" as the defect; the code only fails when the README claims something NEWER (`want > have`). The README was corrected by hand in the cut and nothing would have caught the next one.'
   release: 1.30.0
 - id: PMAT-528
@@ -3798,7 +3797,6 @@ roadmap:
   labels:
   - kind:code
   - orch:fable
-  - release:v1.34.3
   notes: 'Found by three review lanes on the v1.29.0 ledger booking. PMAT-240 read status: completed while thirteen pipelines of its own shape were still in scripts/ and neither acceptance criterion had been met. It was planned when minted at f98b388d and completed by c5e4aaa3, flipped during unrelated work with no commit saying so. T7 (PMAT-236) checks that every ticket a tagged row names reads completed|cancelled and has no arm in the other direction, so a row can claim work that never happened and stay green forever. Worse than a stale field: release-goal.sh cut moves such a ticket''s label into the next window at every cut, so a ticket nobody has done rides the ledger forward wearing a badge that says it is finished.'
   release: 1.30.0
 - id: PMAT-529
@@ -3821,7 +3819,6 @@ roadmap:
   labels:
   - kind:code
   - orch:fable
-  - release:v1.34.3
   notes: 'Found by three review lanes on the v1.29.0 booking, where `release-goal.sh cut v1.29.0 --next v1.30.0` printed "removed PMAT-233 release:v1.29.0 / labelled PMAT-233 release:v1.30.0" over a row reading status: cancelled. A cancelled ticket belongs to no release, so moving its label forward puts it on a treadmill: every future cut carries it one window further and gate T''s window arms keep counting it as open work. The label was removed by hand in the booking commit; nothing stops the next cut from re-adding it.'
   release: 1.30.0
 - id: PMAT-531
@@ -3938,6 +3935,7 @@ roadmap:
   - kind:code
   - orch:fable
   - release:v1.30.0
+  - release:v1.35.1
   notes: 'Found by three review lanes on the v1.29.0 release record. PMAT-520 shipped in 1.29.0 — its PR #527''s merge commit IS the commit v1.29.0 points at — and also carries release:v1.30.0, which gate T demanded. The window rule resolves a PR''s ticket from the first PMAT-<n> in the BRANCH NAME, and the booking PR #532 was pushed from PMAT-520-book-v1.29.0 while its ticket is PMAT-531 (trailer, title and receipt all say 531). So every window arm resolves #532 to PMAT-520, PMAT-520 claims two releases, and PMAT-531 is invisible to all of them. The branch name is LOAD-BEARING for three gates — A resolves a receipt path from it, E resolves .quorum/<slug>.json from it, T resolves the window from it — and nothing checks it against the trailer.'
   release: 1.30.0
 - id: PMAT-537
@@ -4481,7 +4479,6 @@ roadmap:
   estimated_effort: null
   labels:
   - kind:triage
-  - release:v1.34.3
   notes: null
   release: 1.35.0
   epic: 697
@@ -4801,7 +4798,6 @@ roadmap:
   estimated_effort: null
   labels:
   - kind:code
-  - release:v1.34.3
   notes: null
 - id: PMAT-614
   github_issue: 614
@@ -4906,7 +4902,6 @@ roadmap:
   estimated_effort: null
   labels:
   - kind:code
-  - release:v1.34.3
   notes: null
   release: 1.33.0
   epic: 696
@@ -5124,7 +5119,6 @@ roadmap:
   estimated_effort: null
   labels:
   - kind:code
-  - release:v1.34.3
   notes: null
 - id: PMAT-727
   github_issue: 727
@@ -5425,7 +5419,6 @@ roadmap:
   estimated_effort: null
   labels:
   - kind:code
-  - release:v1.34.3
   notes: null
   epic: 764
 - id: PMAT-829
@@ -7966,6 +7959,25 @@ roadmap:
   - release:v1.34.2
   notes: null
   epic: 764
+- id: PMAT-1696
+  github_issue: 1696
+  item_type: task
+  title: 'gate T: the ledger has a row for every tag'
+  status: completed
+  priority: medium
+  assigned_to: null
+  created: 2026-12-27T15:50:00Z
+  updated: 2026-12-27T15:50:00Z
+  spec: null
+  acceptance_criteria:
+  - '[x] v1.34.3 to v1.38.0 have a row in releases.yaml that holds only measured fields'
+  phases: []
+  subtasks: []
+  estimated_effort: null
+  labels:
+  - kind:docs
+  - release:v1.39.0
+  notes: null
 - id: PMAT-1067
   github_issue: 1067
   item_type: task
@@ -8747,6 +8759,7 @@ roadmap:
   labels:
   - kind:code
   - release:v1.34.2
+  - release:v1.39.0
   notes: null
   release: 1.35.0
   epic: 913
@@ -8867,6 +8880,7 @@ roadmap:
   labels:
   - kind:code
   - release:v1.34.2
+  - release:v1.35.0
   notes: null
   epic: 764
 - id: PMAT-1141
@@ -9488,21 +9502,22 @@ roadmap:
   github_issue: 1699
   item_type: task
   title: 'test(build): direct tests for build_git nearest_existing_dir'
-  status: planned
+  status: completed
   priority: medium
   assigned_to: null
   created: 2026-12-04T07:31:44Z
   updated: 2026-12-04T07:31:44Z
   spec: null
   acceptance_criteria:
-  - '[ ] A test calls nearest_existing_dir for a path whose first parent exists and asserts that parent is returned.'
-  - '[ ] A test asserts None when max_up is 0 or every ancestor within max_up is missing.'
-  - '[ ] The test lives in tests/build_git_nearest_dir.rs and is run by cargo test -p forjar --test build_git_nearest_dir.'
+  - '[x] A test calls nearest_existing_dir for a path whose first parent exists and asserts that parent is returned.'
+  - '[x] A test asserts None when max_up is 0 or every ancestor within max_up is missing.'
+  - '[x] The test lives in tests/build_git_nearest_dir.rs and is run by cargo test -p forjar --test build_git_nearest_dir.'
   phases: []
   subtasks: []
   estimated_effort: null
   labels:
   - kind:code
+  - release:v1.35.0
   notes: null
   epic: 913
 - id: GH-1699
@@ -9531,7 +9546,7 @@ roadmap:
   github_issue: 1701
   item_type: task
   title: 'docs(readme): rewrite the README around provable IaC and harness and loop engineering'
-  status: inprogress
+  status: completed
   priority: medium
   assigned_to: null
   created: 2026-12-04T08:00:00Z
@@ -9539,14 +9554,15 @@ roadmap:
   spec: docs/specifications/provable-iac.md
   acceptance_criteria:
   - '[ ] README.md is a project page of about 150 lines with a provable IaC part and a harness and loop engineering part; unshipped crates are labelled roadmap.'
-  - '[ ] The old reference sections are in docs/book/src/101-reference.md, listed in SUMMARY.md.'
-  - '[ ] scripts/dogfood/docs.sh (gate D) passes with at least 15 fenced invocations.'
+  - '[x] The old reference sections are in docs/book/src/101-reference.md, listed in SUMMARY.md.'
+  - '[x] scripts/dogfood/docs.sh (gate D) passes with at least 15 fenced invocations.'
   phases: []
   subtasks: []
   estimated_effort: null
   labels:
   - kind:docs
-  notes: 'Removes the unmeasured comparison table, which meets the done test of #1564.'
+  - release:v1.35.0
+  notes: 'Removes the unmeasured comparison table, which meets the done test of #1564. The README had 200 lines when it was merged, not about 150.'
   epic: 696
 - id: GH-1627
   github_issue: 1627
@@ -9589,21 +9605,22 @@ roadmap:
   github_issue: 2144
   item_type: task
   title: 'fix(scripts): remove pipes into early-exit commands for SIGPIPE'
-  status: planned
+  status: completed
   priority: high
   assigned_to: null
   created: 2026-12-15T04:32:13Z
   updated: 2026-12-15T04:32:13Z
   spec: null
   acceptance_criteria:
-  - '[ ] `cargo test --test falsification_no_script_pipes_into_an_early_exit` passes, with the test unchanged'
-  - '[ ] every flagged site uses a here-string or command substitution instead of a pipe into an early-exit command'
-  - '[ ] no `# sigpipe-ok` exception is added'
+  - '[x] `cargo test --test falsification_no_script_pipes_into_an_early_exit` passes, with the test unchanged'
+  - '[x] every flagged site uses a here-string or command substitution instead of a pipe into an early-exit command'
+  - '[x] no `# sigpipe-ok` exception is added'
   phases: []
   subtasks: []
   estimated_effort: null
   labels:
   - kind:code
+  - release:v1.35.1
   notes: null
   epic: 763
 - id: PMAT-2478
@@ -9644,6 +9661,7 @@ roadmap:
   labels:
   - release:v1.39.0
   - kind:ci
+  - release:v1.38.0
   notes: null
 - id: PMAT-2330
   github_issue: 2330
@@ -9682,6 +9700,7 @@ roadmap:
   labels:
   - kind:ci
   - release:v1.38.0
+  - release:v1.39.0
   notes: null
 - id: PMAT-2483
   github_issue: 2483
@@ -9720,21 +9739,22 @@ roadmap:
   estimated_effort: null
   labels:
   - kind:code
+  - release:v1.38.0
   notes: null
 - id: PMAT-2485
   github_issue: 2485
   item_type: task
   title: 'release: cut v1.38.0'
-  status: inprogress
+  status: completed
   priority: high
   assigned_to: null
   created: 2026-12-27T12:50:00Z
   updated: 2026-12-27T13:00:00Z
   spec: null
   acceptance_criteria:
-  - '[ ] #2477 is merged with a REVIEW PASS for its head; the full CI run on the merged commit is green'
-  - '[ ] v1.38.0 is tagged and published by the owner'
-  - '[ ] docs/roadmaps/releases.yaml has the row'
+  - '[x] #2477 is merged with a REVIEW PASS for its head; the full CI run on the merged commit is green'
+  - '[x] v1.38.0 is tagged and published by the owner'
+  - '[x] docs/roadmaps/releases.yaml has the row'
   phases: []
   subtasks: []
   estimated_effort: null
@@ -9760,4 +9780,5 @@ roadmap:
   estimated_effort: null
   labels:
   - kind:code
+  - release:v1.39.0
   notes: null
