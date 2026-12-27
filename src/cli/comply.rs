@@ -1,0 +1,171 @@
+//! `forjar comply`: every `validate --check-*` flag as a rule, in one pass (#1555).
+//!
+//! The rules are read from the live arguments of `validate`, so a new flag is a
+//! rule at once. Each runs in a process of its own and is judged by what it
+//! found: see `comply_judge`.
+
+use super::commands::{ComplyConfigArgs, PrintFormat, ValidateArgs};
+use crate::core::comply_judge::{judge, REPORTS};
+use crate::core::error::ForjarError;
+use crate::core::verdict::Verdict;
+use serde_json::{json, Value};
+use std::path::Path;
+use std::process::{Command, Stdio};
+
+/// Flags without `check-` in the name that give a verdict on the config, too.
+const OTHER_RULES: &[&str] = &["exhaustive", "strict-deps"];
+
+/// A rule, and the flag of `validate` that runs it, with its value if it has one.
+struct Rule {
+    name: String,
+    flag: String,
+    takes_value: bool,
+}
+
+struct Judged {
+    rule: String,
+    verdict: Verdict,
+    findings: Vec<String>,
+}
+
+fn rules() -> Vec<Rule> {
+    let cmd = <ValidateArgs as clap::Args>::augment_args(clap::Command::new("validate"));
+    let flags = cmd.get_arguments().filter_map(|a| {
+        let flag = a.get_long()?;
+        let name = flag.strip_prefix("check-");
+        let name = name.or_else(|| OTHER_RULES.contains(&flag).then_some(flag))?;
+        Some(Rule {
+            name: name.to_string(),
+            flag: format!("--{flag}"),
+            takes_value: a.get_action().takes_values(),
+        })
+    });
+    flags.collect()
+}
+
+/// Why a rule is left out unless it is asked for by name.
+fn left_out(rule: &Rule) -> Option<&'static str> {
+    if REPORTS.contains(&rule.name.as_str()) {
+        Some("prints scores, no verdict")
+    } else if rule.name == "connectivity" {
+        Some("connects to the machines")
+    } else {
+        rule.takes_value.then_some("needs a value")
+    }
+}
+
+/// The rule somebody named, or why it can not be judged.
+fn asked(all: &[Rule], word: &str) -> Result<Rule, ForjarError> {
+    let (name, value) = word
+        .split_once('=')
+        .map_or((word, None), |(n, v)| (n, Some(v)));
+    let no = |why: &str| Err(ForjarError::partial(format!("rule `{name}`: {why}")));
+    let Some(rule) = all.iter().find(|r| r.name == name) else {
+        return no("there is no such rule; `forjar comply --format json` lists them");
+    };
+    if REPORTS.contains(&name) || name == "connectivity" {
+        return no("it prints no findings to judge; run `forjar validate` with its flag");
+    }
+    match (rule.takes_value, value) {
+        (true, None) => no("needs a value: --rule NAME=VALUE"),
+        (false, Some(_)) => no("takes no value"),
+        (takes_value, value) => Ok(Rule {
+            name: name.to_string(),
+            flag: value.map_or(rule.flag.clone(), |v| format!("{}={v}", rule.flag)),
+            takes_value,
+        }),
+    }
+}
+
+fn run(exe: &Path, file: &Path, rule: &Rule) -> Judged {
+    // One argument, so that a name that starts with a hyphen is no flag.
+    let mut named = std::ffi::OsString::from("--file=");
+    named.push(file);
+    let mut cmd = Command::new(exe);
+    cmd.args(["validate", "--json", &rule.flag]).arg(named);
+    let (verdict, findings) = match cmd.stdin(Stdio::null()).output() {
+        Ok(out) => {
+            let printed = String::from_utf8_lossy(&out.stdout);
+            judge(&rule.name, out.status.code(), &printed)
+        }
+        Err(e) => (Verdict::NoVerdict, vec![format!("did not start: {e}")]),
+    };
+    let rule = rule.name.clone();
+    Judged {
+        rule,
+        verdict,
+        findings,
+    }
+}
+
+/// Run the rules on up to eight threads and keep their order.
+fn run_all(exe: &Path, file: &Path, rules: &[Rule]) -> Vec<Judged> {
+    let cores = std::thread::available_parallelism().map_or(1, usize::from);
+    let share = rules.len().div_ceil(cores.min(8)).max(1);
+    let some = |part: &[Rule]| -> Vec<_> { part.iter().map(|r| run(exe, file, r)).collect() };
+    std::thread::scope(|s| {
+        let parts = rules.chunks(share).map(|p| s.spawn(move || some(p)));
+        let parts: Vec<_> = parts.collect();
+        let done = parts.into_iter().map(|p| p.join());
+        done.flat_map(|p| p.expect("a rule thread panicked"))
+            .collect()
+    })
+}
+
+fn print_text(judged: &[Judged], skipped: &[Rule], summary: &str) {
+    for j in judged.iter().filter(|j| j.verdict != Verdict::Pass) {
+        println!("{} {}", j.verdict.name().to_uppercase(), j.rule);
+        for finding in &j.findings {
+            println!("  {finding}");
+        }
+    }
+    for rule in skipped {
+        let why = left_out(rule).unwrap_or("-");
+        println!("not judged: {} ({why})", rule.name);
+    }
+    println!("{summary}");
+}
+
+fn document(file: &Path, all: Verdict, judged: &[Judged], skipped: &[Rule]) -> Value {
+    let row =
+        |j: &Judged| json!({"rule": j.rule, "verdict": j.verdict.name(), "findings": j.findings});
+    let skip = |r: &Rule| json!({"rule": r.name, "why": left_out(r)});
+    json!({
+        "file": file.display().to_string(),
+        "verdict": all.name(),
+        "rules": judged.iter().map(row).collect::<Vec<_>>(),
+        "not_judged": skipped.iter().map(skip).collect::<Vec<_>>(),
+    })
+}
+
+pub(crate) fn cmd_comply(args: &ComplyConfigArgs) -> Result<(), ForjarError> {
+    let file = args.file.as_path();
+    crate::core::parser::parse_and_validate(file)
+        .map_err(|e| ForjarError::partial(format!("no verdict, the config is not valid: {e}")))?;
+    let rules = rules();
+    let named: Result<Vec<Rule>, _> = args.rule.iter().map(|w| asked(&rules, w)).collect();
+    let (mut chosen, mut skipped) = (named?, Vec::new());
+    if args.rule.is_empty() {
+        (skipped, chosen) = rules.into_iter().partition(|r| left_out(r).is_some());
+    }
+    let exe = std::env::current_exe().map_err(|e| {
+        ForjarError::partial(format!("no verdict, forjar can not find itself: {e}"))
+    })?;
+    let judged = run_all(&exe, file, &chosen);
+    let all = Verdict::of_all(judged.iter().map(|j| j.verdict));
+    let count = |v| judged.iter().filter(|j| j.verdict == v).count();
+    let summary = format!(
+        "{}: {} rule(s): {} pass, {} fail, {} without a verdict; {} not judged",
+        all.name(),
+        judged.len(),
+        count(Verdict::Pass),
+        count(Verdict::Fail),
+        judged.len() - count(Verdict::Pass) - count(Verdict::Fail),
+        skipped.len()
+    );
+    match args.format {
+        PrintFormat::Text => print_text(&judged, &skipped, &summary),
+        PrintFormat::Json => println!("{:#}", document(file, all, &judged, &skipped)),
+    }
+    all.into_result(summary)
+}
