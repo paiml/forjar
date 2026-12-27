@@ -6523,6 +6523,26 @@ roadmap:
   estimated_effort: null
   labels: []
   notes: null
+- id: PMAT-901
+  github_issue: 901
+  item_type: task
+  title: 'lint, contracts and resource checks: the part in 1.39.0'
+  status: completed
+  priority: medium
+  assigned_to: null
+  created: 2026-12-27T15:45:00Z
+  updated: 2026-12-27T15:45:00Z
+  spec: null
+  acceptance_criteria:
+  - '[x] pepita with state absent converges once its parts are gone, and fails while one is left'
+  - '[x] plan-apply-equivalence-v1 names a function that exists'
+  phases: []
+  subtasks: []
+  estimated_effort: null
+  labels:
+  - kind:code
+  - release:v1.39.0
+  notes: null
 - id: GH-861
   github_issue: 861
   item_type: task
@@ -9581,23 +9601,22 @@ roadmap:
   - kind:docs
   - release:v1.38.0
   notes: null
-- id: PMAT-901
-  github_issue: 901
+- id: PMAT-2489
+  github_issue: 2489
   item_type: task
-  title: 'lint, contracts and resource checks: the part in 1.39.0'
-  status: completed
+  title: 'tests: store-import tests run real imports on the machine'
+  status: inprogress
   priority: medium
   assigned_to: null
-  created: 2026-12-27T15:45:00Z
-  updated: 2026-12-27T15:45:00Z
+  created: 2026-12-27T14:20:00Z
+  updated: 2026-12-27T14:30:00Z
   spec: null
   acceptance_criteria:
-  - '[x] pepita with state absent converges once its parts are gone, and fails while one is left'
-  - '[x] plan-apply-equivalence-v1 names a function that exists'
+  - '[x] the tests hand in a stand-in and check what the provider was asked for'
+  - '[ ] decided: whether store-import returns an error when the import failed'
   phases: []
   subtasks: []
   estimated_effort: null
   labels:
   - kind:code
-  - release:v1.39.0
   notes: null
