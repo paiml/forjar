@@ -188,6 +188,7 @@ cli,subcommand,gate verify-proof,yes,yes
 cli,subcommand,generation diff,yes,yes
 cli,subcommand,generation gc,yes,yes
 cli,subcommand,generation list,yes,yes
+cli,subcommand,image comply,yes,yes
 cli,subcommand,merge-queue reconcile,yes,yes
 cli,subcommand,merge-queue shadow-check,yes,yes
 cli,subcommand,plugin build,yes,yes

@@ -788,6 +788,22 @@ The exit codes are those of `forjar comply`. Without a `disk_budget` there is no
 floor, so `free-space` has no verdict. When several machines have a budget, say
 with `-m` which one this computer is.
 
+### forjar image comply
+
+Judges every version the config pins for this computer by running the program
+with `--version`. It changes nothing.
+
+```bash
+forjar image comply -f forjar.yaml
+forjar image comply -f forjar.yaml -m build-host --format json
+```
+
+It asks for each `github_release` with a version tag and each `package` with
+`provider: cargo` and a `version`. A pin of another provider has no verdict
+(exit 2), because its version is only read from a package database. The exit
+codes are those of `forjar comply`. `forjar image` without a subcommand makes an
+image, as before.
+
 ### forjar permission-deny
 
 ```bash

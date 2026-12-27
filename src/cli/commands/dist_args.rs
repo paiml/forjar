@@ -84,7 +84,12 @@ pub struct DistArgs {
 
 /// FJ-52: CLI arguments for `image` (autoinstall ISO generation).
 #[derive(clap::Args, Debug)]
+#[command(args_conflicts_with_subcommands = true)]
 pub struct ImageArgs {
+    /// Without a subcommand, `image` makes an image
+    #[command(subcommand)]
+    pub sub: Option<super::ImageCmd>,
+
     /// Path to forjar.yaml
     #[arg(short, long, default_value = "forjar.yaml")]
     pub file: PathBuf,

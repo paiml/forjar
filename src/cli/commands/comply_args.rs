@@ -5,6 +5,27 @@ pub enum DiskCmd {
     Comply(DiskComplyArgs),
 }
 
+/// Verdicts on what an image installed on this computer.
+#[derive(clap::Subcommand, Debug)]
+pub enum ImageCmd {
+    /// Judge every pinned program by the version it prints when it runs
+    Comply(ImageComplyArgs),
+}
+
+/// CLI arguments for `image comply`.
+#[derive(clap::Args, Debug)]
+pub struct ImageComplyArgs {
+    /// Path to forjar.yaml, whose pinned versions are asked for
+    #[arg(short, long, default_value = "forjar.yaml")]
+    pub file: std::path::PathBuf,
+    /// The machine in the config that this computer is (needed when several have pins)
+    #[arg(short, long)]
+    pub machine: Option<String>,
+    /// How to print the result
+    #[arg(long, value_enum, default_value_t)]
+    pub format: super::PrintFormat,
+}
+
 /// CLI arguments for `disk comply`.
 #[derive(clap::Args, Debug)]
 pub struct DiskComplyArgs {
