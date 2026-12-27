@@ -369,6 +369,7 @@ pub use dispatch::{dispatch, dispatch_classified};
 pub use secrets::{
     argv_has_later_secrets_word, argv_is_help, argv_is_secrets_encrypt, argv_mentions_secrets,
 };
+pub use surface::without_default_noun;
 
 // Test module declarations (split across include files for file size).
 include!("mod_test_decl.rs");

@@ -9600,3 +9600,22 @@ roadmap:
   - kind:code
   - release:v1.39.0
   notes: null
+- id: PMAT-1560
+  github_issue: 1560
+  item_type: task
+  title: 'every command declares its intent; host is the default noun'
+  status: completed
+  priority: medium
+  assigned_to: null
+  created: 2026-12-27T16:00:00Z
+  updated: 2026-12-27T16:00:00Z
+  spec: null
+  acceptance_criteria:
+  - '[x] forjar surface shows one declared intent for every command, and forjar host <command> is forjar <command>'
+  phases: []
+  subtasks: []
+  estimated_effort: null
+  labels:
+  - kind:code
+  - release:v1.39.0
+  notes: null
