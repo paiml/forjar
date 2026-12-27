@@ -742,6 +742,33 @@ A nested command names its noun: `gate` in `forjar gate comply`. Every other
 command acts on the noun `host`, which you may write or leave out: `forjar host
 apply` is `forjar apply`.
 
+### forjar comply
+
+Judges a config by every rule of `validate --check-*` in one pass and reports
+all findings. `forjar host comply` is the same command.
+
+```bash
+forjar comply -f forjar.yaml
+forjar comply -f forjar.yaml --rule secrets --rule resource-count=20
+forjar comply -f forjar.yaml --format json
+```
+
+| Exit | Verdict |
+|---|---|
+| 0 | `pass`: every rule was judged and nothing was found |
+| 1 | `fail`: at least one rule found something |
+| 2 | `no_verdict`: the config is not valid, or a rule could not be judged |
+| 3 | `contract_broken`: a rule printed no JSON or was killed |
+
+`forjar validate --check-<rule>` prints its findings and mostly exits 0 even
+when there are some, so a script should ask `comply`. Those flags stay as they
+are until 2027-01-31.
+
+Some rules are not judged unless you name them, and the output lists them: the
+ones that need a value (`--rule NAME=VALUE`). Flags that print scores without a
+line between good and bad, and `--check-connectivity`, which connects to the
+machines, are never judged.
+
 ### forjar permission-deny
 
 ```bash

@@ -38,6 +38,7 @@ pub fn dispatch_classified(cmd: Commands, verbose: u8, no_color: bool) -> Result
         Commands::Pool(sub) => super::pool::dispatch_pool(sub),
         Commands::Gate(sub) => super::gate::dispatch_gate(sub),
         Commands::Find(args) => super::find::cmd_find(&args),
+        Commands::Comply(args) => super::comply::cmd_comply(&args),
         Commands::Surface(args) => super::surface::cmd_surface(&args),
         Commands::Observe(args) => super::host_observe::cmd_observe(&args),
         Commands::PermissionDeny(args) => super::permission_deny::cmd_permission_deny(&args),
@@ -52,6 +53,7 @@ pub fn dispatch_classified(cmd: Commands, verbose: u8, no_color: bool) -> Result
 pub fn dispatch(cmd: Commands, verbose: u8, no_color: bool) -> Result<(), String> {
     let verbose = verbose > 0;
     NO_COLOR.store(no_color, Ordering::Relaxed);
+    let _locks = super::state_writer_lock::hold_for(&cmd).map_err(ForjarError::into_message)?;
     match cmd {
         Commands::Init(InitArgs { path }) => cmd_init(&path),
         Commands::Validate(args) => dispatch_validate(args),

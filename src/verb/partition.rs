@@ -94,6 +94,7 @@ static PARTITION: &[Leaf] = &[
     Leaf { path: &["completion"], bucket: Bucket::CliOnly("emits a shell completion script — a terminal affordance with no transport-neutral meaning") },
     Leaf { path: &["complexity"], bucket: Bucket::Pending("paiml/forjar#288") },
     Leaf { path: &["compliance"], bucket: Bucket::Pending("paiml/forjar#288") },
+    Leaf { path: &["comply"], bucket: Bucket::CliOnly("runs this binary once for each rule; a remote caller has no binary to run") },
     Leaf { path: &["config-merge"], bucket: Bucket::Pending("paiml/forjar#288") },
     Leaf { path: &["contracts"], bucket: Bucket::Pending("paiml/forjar#288") },
     Leaf { path: &["convert"], bucket: Bucket::Pending("paiml/forjar#288") },

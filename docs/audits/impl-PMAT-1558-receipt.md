@@ -1,6 +1,6 @@
 # Implementation receipt — PMAT-1558 — apply --output is events or refused; formats are in --format
 
-verdict: PARTIAL, the exit codes come with PMAT-1555 (#2507)
+verdict: COMPLETE, the exit codes came with PMAT-1555 (#2520, #2507)
 
 ## Identity
 
