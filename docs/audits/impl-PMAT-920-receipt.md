@@ -82,6 +82,8 @@ Falsifier: `a_state_writer_during_an_apply_is_refused` runs all 24 beside a real
 
 From the review of #2494: `reseal --file` holds the state folder of that file, not the default one; `lock`, `lock-merge` and `lock-rebase` make the folder they write to first, so that they can hold it; a command on a folder that is not there makes none. Falsifier: `a_state_writer_holds_the_folder_it_writes_to`.
 
-Still open under this ticket: `apply --encrypt-state`, which works on the whole folder after the locks are released; and the check of a stale lock followed by its removal, which are two steps.
+`apply --encrypt-state` encrypts the whole folder after its own locks are released; it now takes them all for that, and leaves the state as it is, with a warning, while another forjar works. Falsifier: `encrypt_state_leaves_the_state_of_a_running_apply_alone`.
+
+Still open under this ticket: the check of a stale lock followed by its removal, which are two steps.
 
 IMPL-PMAT-920-RECEIPT-END

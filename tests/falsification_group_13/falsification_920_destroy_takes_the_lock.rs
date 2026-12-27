@@ -351,3 +351,27 @@ fn a_state_writer_holds_the_folder_it_writes_to() {
         fx.path("made/slow/state.lock.yaml").exists() && !fx.path("made/.forjar.lock").exists()
     );
 }
+
+/// `apply --encrypt-state` encrypts every machine, also one that another
+/// `apply` writes to now.
+#[test]
+fn encrypt_state_leaves_the_state_of_a_running_apply_alone() {
+    let fx = Fx::new();
+    let mut apply = fx.apply_in_progress();
+    let encrypting = || {
+        let mut c = fx.forjar("apply", "other");
+        c.arg("--encrypt-state").env("FORJAR_AGE_KEY", "k");
+        c.output().unwrap()
+    };
+    let out = encrypting();
+    assert!(out.status.success(), "{}", text(&out));
+    let held = format!(
+        "state encryption failed: state directory is locked by PID {}",
+        apply.id()
+    );
+    assert!(text(&out).contains(&held), "no owner: {}", text(&out));
+    fx.release();
+    assert!(apply.wait().unwrap().success());
+    assert!(fx.state().contains("  f:"), "state: {}", fx.state());
+    assert!(!text(&encrypting()).contains("locked by"));
+}
