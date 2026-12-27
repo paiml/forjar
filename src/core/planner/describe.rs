@@ -2,13 +2,26 @@
 
 use crate::core::types::*;
 
-/// Push an optional field's value onto the components list.
 /// Generate a human-readable description of a planned action.
+/// The plan line of an action, with every directory it would remove by name.
 pub(super) fn describe_action(
     resource_id: &str,
     resource: &Resource,
     action: &PlanAction,
 ) -> String {
+    let line = describe_verb(resource_id, resource, action);
+    let dirs = &resource.budget.remove_dirs;
+    if dirs.is_empty() || !matches!(action, PlanAction::Create | PlanAction::Update) {
+        return line;
+    }
+    format!(
+        "{line}; remove if clean, pushed and unused: {}",
+        dirs.join(", ")
+    )
+}
+
+/// The plan line without the directories.
+fn describe_verb(resource_id: &str, resource: &Resource, action: &PlanAction) -> String {
     match action {
         PlanAction::Create => match resource.resource_type {
             ResourceType::Package => {

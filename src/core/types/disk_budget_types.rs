@@ -115,6 +115,15 @@ pub struct DiskBudgetSpec {
     /// Ordered reclaim rules, most-disposable first.
     #[serde(rename = "budget_reclaim", default)]
     pub reclaim: Vec<ReclaimRule>,
+
+    /// Git clones that `apply` removes, whatever the watermark. The timer never does.
+    /// Skipped when empty, so the state hash of an existing budget does not change.
+    #[serde(
+        rename = "budget_remove_dirs",
+        default,
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub remove_dirs: Vec<String>,
 }
 
 /// One reclaim rule. Rules are applied in declaration order, most-disposable

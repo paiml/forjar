@@ -51,6 +51,12 @@
 //! Inodes: `budget_inode_high_watermark_pct` is the used share at which the tier is `pressure`.
 //! With `budget_inode_target_used_pct` the pass also frees inodes down to that share. It deletes
 //! nothing for inodes unless the eligible candidates are measured to hold enough of them.
+//!
+//! Named directories: `budget_remove_dirs` lists git clones that `apply` removes once, whatever
+//! the watermark. The timer never does. Each must be clean, fully pushed, without a stash and
+//! unused at that moment, or it is kept and `apply` fails. Files that git ignores are removed
+//! with the rest, and so are local tags. "Pushed" means what the clone last saw of its remote.
+//! Take the entry out of the config when it is done.
 
 use crate::core::shell_escape::sh_squote;
 use crate::core::types::{validate_pct, DiskBudget, Resource};
@@ -60,6 +66,7 @@ use crate::core::types::{
 
 mod detect;
 mod inodes;
+mod named;
 mod reaper;
 mod ttl;
 mod units;
@@ -111,6 +118,7 @@ pub fn budget_of(resource: &Resource) -> Result<DiskBudget, String> {
     for rule in &budget.reclaim {
         ttl::validate_rule(rule).map_err(|e| e.to_string())?;
     }
+    named::validate(&resource.budget, &budget.path).map_err(|e| e.to_string())?;
     Ok(budget)
 }
 
@@ -235,10 +243,12 @@ pub fn check_script(resource: &Resource) -> String {
             read_inodes(&budget, "echo")
         )
     };
+    let named = named::check_shell(&resource.budget);
     // `df -P` does not escape a space in the name of a source or a mount point, so the
     // columns are found by the used percentage with three numbers before it, not by position.
     format!(
         "set -u\n\
+         {named}\
          if [ ! -f {scr} ] || [ ! -f {svc} ] || [ ! -f {tmr} ]; then echo 'absent'; echo 'the reclaim script or one of its units is not installed' >&2; exit 1; fi\n\
          set -- $(df -P -k {p} 2>/dev/null | awk 'NR==2{{for (i=5; i<=NF; i++) if ($i ~ /^[0-9]+%$/ && $(i-1) ~ /^-?[0-9]+$/ && $(i-2) ~ /^[0-9]+$/ && $(i-3) ~ /^[0-9]+$/) {{sub(/%/,\"\",$i); print $i, $(i-1); exit}}}}')\n\
          USED=$(awk -v v=\"${{1-}}\" 'BEGIN{{if (v ~ /^[0-9]+$/ && length(v) <= 3 && v + 0 <= 100) printf \"%d\", v}}')\n\
@@ -285,9 +295,11 @@ pub fn apply_script(resource: &Resource) -> String {
     let body = reaper::script(&budget, &status_json(&budget.path), &name);
     let svc = units::service_unit(&scr, &budget.path);
     let tmr = units::timer_unit(&budget.schedule, &budget.path);
+    let [remove_dirs, dirs_verdict] = named::apply_shell(&resource.budget, &budget.path);
 
     format!(
         "set -eu\n\
+         {remove_dirs}\
          # -- reaper script --\n\
          mkdir -p /usr/local/sbin\n\
          NEW_SCRIPT=$(cat <<'FORJAR_REAPER_EOF'\n\
@@ -315,7 +327,8 @@ pub fn apply_script(resource: &Resource) -> String {
          # this string into `hash_desired_state`. An env-dependent apply script\n\
          # would make a machine's desired state depend on whoever ran forjar.\n\
          echo 'forjar: running one disk-budget reclaim pass in EXECUTE mode (this deletes)'\n\
-         FORJAR_BUDGET_EXECUTE=1 {scr_q}\n",
+         FORJAR_BUDGET_EXECUTE=1 {scr_q}\n\
+         {dirs_verdict}",
         svc_install = units::install_unit(&service_path(&budget.path), &svc, "SVC_CHANGED"),
         tmr_install = units::install_unit(&timer_path(&budget.path), &tmr, "TMR_CHANGED"),
     )
@@ -365,9 +378,11 @@ pub fn state_query_script(resource: &Resource) -> String {
     let scr = script_path(&budget.path);
     let svc = service_path(&budget.path);
     let tmr = timer_path(&budget.path);
+    let named = named::state_shell(&resource.budget);
 
     format!(
         "set -u\n\
+         {named}\
          set -- $(df -P -k {p} 2>/dev/null | awk 'NR==2{{gsub(/%/,\"\",$5); print $5, $4}}')\n\
          # FAIL CLOSED, as the reaper does: a figure that is not a plain integer is\n\
          # UNMEASURED, never 0 (0 read as ok). Use% is 0-100; Available is KB, a\n\
