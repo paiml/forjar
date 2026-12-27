@@ -12,6 +12,7 @@
 
 use super::lock_info::read_lock_info;
 use super::process_lock::{force_unlock_path, hold_paths, ProcessLockGuard};
+use crate::core::error::ForjarError;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
@@ -98,6 +99,35 @@ pub fn hold_machine_locks(
 pub fn hold_global_lock(state_dir: &Path) -> Result<ProcessLockGuard, String> {
     std::fs::create_dir_all(state_dir).map_err(|e| format!("cannot create state dir: {e}"))?;
     hold_paths(&[global_guard_path(state_dir)], false, GLOBAL_LOCK_WAIT)
+}
+
+/// #920: the hold of a command that replaces the WHOLE state dir (`undo`,
+/// `rollback --generation`, `snapshot restore`): the lock of every machine that
+/// has state or a lock in it or in `incoming`, the copy that will replace it.
+pub fn hold_every_machine(
+    state_dir: &Path,
+    incoming: &Path,
+) -> Result<ProcessLockGuard, ForjarError> {
+    let mut machines = Vec::new();
+    for entry in [state_dir, incoming]
+        .iter()
+        .filter_map(|d| std::fs::read_dir(d).ok())
+        .flat_map(|entries| entries.flatten())
+    {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let has = |file: &str| entry.path().join(file).exists();
+        if has(".forjar.lock") || has("state.lock.yaml") {
+            machines.push(name);
+        }
+    }
+    hold_machine_locks(state_dir, &machines, false).map_err(ForjarError::other)
+}
+
+/// Is `name` a lock, its queue or its staging file? These say who works on the
+/// state now. They are no part of it: never copied into a generation or a
+/// snapshot, never removed by a restore.
+pub fn is_lock_file(name: &str) -> bool {
+    name.starts_with(".forjar.lock") || name.starts_with(".forjar.global.lock")
 }
 
 /// Every lock file under a state dir: the root lock, the global lock and one

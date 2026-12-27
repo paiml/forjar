@@ -56,6 +56,12 @@ The RED runs of the C1 and C3-C5 falsifiers were made by the authors of those co
 
 Falsifier: `tests/falsification_group_13/falsification_920_destroy_takes_the_lock.rs`, three tests with real processes: `destroy` during `apply`, `apply` during `destroy`, and `destroy` after an `apply` that was killed with SIGKILL. Without the change to `src/cli/destroy.rs`: 0 passed, 3 failed. With it: 3 passed.
 
-Still open under this ticket: `undo` and `rollback --generation`, which delete the machine folders with the lock files in them; the commands that edit a state file; and the check of a stale lock followed by its removal, which are two steps.
+## Third part, for 1.39.0: whole-state restores (2026-12-27)
+
+`undo`, `rollback --generation` and `snapshot restore` empty the state dir, and removed the lock of a running `apply` with it. They now hold the lock of every machine (`state::hold_every_machine`), `clear_state_dir` leaves lock files alone, and no copy of the state takes one along.
+
+Falsifiers, in the same test file: `a_restore_during_an_apply_is_refused_and_leaves_its_lock` and `apply_during_the_replay_of_an_undo_is_refused`. Without the change under `src/`: both fail. With it: 5 of 5 pass.
+
+Still open under this ticket: the commands that edit a state file; and the check of a stale lock followed by its removal, which are two steps.
 
 IMPL-PMAT-920-RECEIPT-END

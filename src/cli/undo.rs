@@ -1,6 +1,7 @@
 use super::helpers::*;
 use super::helpers_state::{load_generation_locks, load_generation_locks_strict};
 use crate::core::types;
+use crate::core::{error::ForjarError, state::hold_every_machine};
 use std::path::Path;
 
 // Re-export cmd_undo_destroy from undo_helpers so callers using `undo::*` still find it.
@@ -267,9 +268,11 @@ pub(crate) fn cmd_undo(
     // is the defect itself.
     let target_body = super::undo_replay::load_snapshot(&target_gen_dir)
         .ok_or_else(|| super::undo_replay::no_snapshot_error(target, &target_gen_dir))?;
-    refuse_unsealed_target(&target_gen_dir, target)
-        .map_err(crate::core::error::ForjarError::into_untyped)?;
+    refuse_unsealed_target(&target_gen_dir, target).map_err(ForjarError::into_untyped)?;
 
+    // #920: from the first read of the state to the last write of the replay.
+    let hold = || hold_every_machine(state_dir, &target_gen_dir).map_err(ForjarError::into_message);
+    let _locks = (yes && !dry_run).then(hold).transpose()?;
     print_undo_header(&target_gen_dir, current, target);
 
     let current_locks =
@@ -445,6 +448,8 @@ pub(crate) fn cmd_undo_resume(
     }
 
     let target_gen_dir = state_dir.join("generations").join(target.to_string());
+    let _locks =
+        hold_every_machine(state_dir, &target_gen_dir).map_err(ForjarError::into_message)?;
     let body = super::undo_replay::load_snapshot(&target_gen_dir)
         .ok_or_else(|| super::undo_replay::no_snapshot_error(target, &target_gen_dir))?;
     let (replay, _) = stage_target_config(file, target, &body)?;

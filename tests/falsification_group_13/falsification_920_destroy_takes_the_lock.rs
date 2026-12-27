@@ -20,6 +20,7 @@ impl Fx {
         let yaml = format!(
             r#"version: "1.0"
 name: lock920
+policy: {{snapshot_generations: 9}}
 machines:
   slow: {{hostname: localhost, addr: 127.0.0.1}}
   other: {{hostname: localhost, addr: 127.0.0.1}}
@@ -168,4 +169,73 @@ fn apply_during_a_destroy_is_refused() {
     assert!(text(&out).contains(&held), "no owner: {}", text(&out));
     fx.release();
     assert!(destroy.wait().unwrap().success());
+}
+
+/// Runs a command that takes no `-m`.
+fn words(fx: &Fx, args: &[&str]) -> Output {
+    let mut c = Command::new(env!("CARGO_BIN_EXE_forjar"));
+    c.args(args).arg("--state-dir").arg(fx.path("state"));
+    c.stdin(Stdio::null()).output().unwrap()
+}
+
+/// `undo`, `rollback --generation` and `snapshot restore` replace the whole
+/// state dir, and used to delete the lock of the running apply with it.
+#[test]
+fn a_restore_during_an_apply_is_refused_and_leaves_its_lock() {
+    let fx = Fx::new();
+    for _ in 0..2 {
+        assert!(fx.run("apply", "other").status.success());
+    }
+    assert!(words(&fx, &["snapshot", "save", "s"]).status.success());
+    let mut apply = fx.apply_in_progress();
+    let lock = fx.path("state/slow/.forjar.lock");
+    let before = std::fs::read_to_string(&lock).unwrap();
+    for out in [
+        fx.run("undo", "slow"),
+        words(&fx, &["rollback", "--yes", "--generation", "0"]),
+        words(&fx, &["snapshot", "restore", "s", "--yes"]),
+    ] {
+        let held = format!("locked by PID {}", apply.id());
+        assert!(!out.status.success(), "it ran: {}", text(&out));
+        assert!(text(&out).contains(&held), "no owner: {}", text(&out));
+        assert_eq!(std::fs::read_to_string(&lock).unwrap(), before);
+    }
+    fx.release();
+    assert!(apply.wait().unwrap().success());
+    assert!(fx.state().contains("  f:"), "state: {}", fx.state());
+    let out = words(&fx, &["snapshot", "restore", "s", "--yes"]);
+    assert!(out.status.success(), "{}", text(&out));
+    assert!(fx.state().is_empty(), "the snapshot holds no slow");
+}
+
+/// `undo` empties the state dir halfway; its own lock must survive that.
+#[test]
+fn apply_during_the_replay_of_an_undo_is_refused() {
+    let fx = Fx::new();
+    fx.release();
+    assert!(fx.run("apply", "slow").status.success());
+    let copied = fx.path("state/generations/0/slow/.forjar.lock");
+    assert!(!copied.exists(), "a generation holds a copy of the lock");
+    let cfg = std::fs::read_to_string(fx.path("forjar.yaml")).unwrap();
+    let cfg = cfg.replace("content: \"f\"", "content: \"g\"");
+    std::fs::write(fx.path("forjar.yaml"), cfg).unwrap();
+    assert!(fx.run("apply", "slow").status.success());
+    std::fs::remove_file(fx.path("go")).unwrap();
+    std::fs::remove_file(fx.path("started")).unwrap();
+    let mut undo = fx.forjar("undo", "slow");
+    let mut undo = undo
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    wait_for(&fx.path("started"), &mut undo);
+    let out = fx.run("destroy", "slow");
+    let held = format!("locked by PID {}", undo.id());
+    assert!(text(&out).contains(&held), "no owner: {}", text(&out));
+    fx.release();
+    assert!(undo.wait().unwrap().success());
+    assert_eq!(
+        std::fs::read_to_string(fx.path("f.txt")).unwrap().trim(),
+        "f"
+    );
 }
