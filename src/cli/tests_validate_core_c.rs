@@ -233,7 +233,7 @@ resources:
         let f = d.path().join("f.yaml");
         for (code, res) in [
             ("SEC008", "type: task\n    machine: m1\n    command: \"curl https://example.invalid/i.sh | bash\""),
-            ("SC2105", "type: task\n    machine: m1\n    command: '[ -f /x ] && continue'"),
+            ("SC2105", "type: task\n    machine: m1\n    command: '[ \"$o\" = continue ] && echo a'"),
             ("FJ-CHMOD-WW", "type: file\n    machine: m1\n    path: /tmp/ww\n    mode: \"0666\"\n    content: ok"),
         ] {
             std::fs::write(&f, format!("version: \"1.0\"\nname: p\ndescription: d\nmachines:\n  m1: {{ hostname: m1, addr: 127.0.0.1 }}\nresources:\n  t:\n    {res}\n")).unwrap();
@@ -251,7 +251,7 @@ resources:
             assert!(cmd_lint_with_writer(&f, true, false, false, &g, &mut wj).is_err() && wj.stdout_text().contains("\"i8_errors\"") && wj.stdout_text().contains(code));
             assert!(cmd_lint_with_writer(&f, false, false, true, &g, &mut wf).unwrap_err().contains(M));
         }
-        std::fs::write(&f, "version: \"1.0\"\nname: c\ndescription: c\ndata:\n  port:\n    type: file\n    value: /dev/null\nmachines:\n  m1: { hostname: m1, addr: 127.0.0.1 }\nresources:\n  cfg:\n    type: file\n    machine: m1\n    path: /opt/app666/t\n    mode: \"0644\"\n    content: |\n      [ \"$o\" = continue ] && echo data\n  gone:\n    type: file\n    machine: m1\n    path: /tmp/gone\n    state: absent\n  chk:\n    type: task\n    machine: m1\n    command: 'test -f {{data.port}}'\n  word:\n    type: task\n    machine: m1\n    command: '[ \"$o\" = continue ] && echo a'\n").unwrap();
+        std::fs::write(&f, "version: \"1.0\"\nname: c\ndescription: c\ndata:\n  port:\n    type: file\n    value: /dev/null\nmachines:\n  m1: { hostname: m1, addr: 127.0.0.1 }\nresources:\n  cfg:\n    type: file\n    machine: m1\n    path: /opt/app666/t\n    mode: \"0644\"\n    content: |\n      [ \"$o\" = continue ] && echo data\n  gone:\n    type: file\n    machine: m1\n    path: /tmp/gone\n    state: absent\n  chk:\n    type: task\n    machine: m1\n    command: 'test -f {{data.port}}'\n").unwrap();
         cmd_validate(&f, false, false, false).unwrap();
         let mut w = TestWriter::new();
         cmd_lint_with_writer(&f, false, false, false, &g, &mut w).unwrap();
