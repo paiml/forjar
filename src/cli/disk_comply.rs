@@ -4,9 +4,9 @@
 //! judges the computer it runs on and changes nothing.
 
 use super::commands::{DiskCmd, DiskComplyArgs};
-use super::comply::{config_of, report, Judged};
+use super::comply::{config_of, on_this_computer, report, Judged};
 use crate::core::error::ForjarError;
-use crate::core::types::{ForjarConfig, ReclaimKind, Resource, ResourceType};
+use crate::core::types::{ReclaimKind, Resource, ResourceType};
 use crate::core::verdict::Verdict;
 use crate::resources::disk_budget::budget_of;
 use std::path::{Path, PathBuf};
@@ -19,29 +19,6 @@ const SCRATCH: &[&str] = &["/tmp", "/var/tmp"];
 pub(crate) fn dispatch_disk(cmd: &DiskCmd) -> Result<(), ForjarError> {
     let DiskCmd::Comply(args) = cmd;
     disk_comply(args)
-}
-
-/// The budgets of this computer. The config does not say which of its machines
-/// that is, so with budgets on several of them it has to be named.
-fn budgets<'a>(
-    config: &'a ForjarConfig,
-    machine: Option<&str>,
-) -> Result<Vec<&'a Resource>, ForjarError> {
-    let no = |why: String| Err(ForjarError::partial(format!("no verdict: {why}")));
-    if let Some(name) = machine.filter(|m| !config.machines.contains_key(*m)) {
-        return no(format!("the config has no machine `{name}`"));
-    }
-    let all = config.resources.values();
-    let mine = all.filter(|r| {
-        r.resource_type == ResourceType::DiskBudget
-            && machine.is_none_or(|m| r.machine.iter().any(|x| x == m))
-    });
-    let mine: Vec<&Resource> = mine.collect();
-    let on: std::collections::BTreeSet<_> = mine.iter().flat_map(|r| r.machine.iter()).collect();
-    if machine.is_none() && on.len() > 1 {
-        return no("several machines have a disk_budget; name this one with -m".to_string());
-    }
-    Ok(mine)
 }
 
 fn judged(rule: &str, verdict: Verdict, finding: Option<String>) -> Judged {
@@ -131,7 +108,9 @@ fn scratch_cleanup(scratch: &[PathBuf], budgets: &[&Resource]) -> Judged {
 
 fn disk_comply(args: &DiskComplyArgs) -> Result<(), ForjarError> {
     let config = config_of(&args.file)?;
-    let budgets = budgets(&config, args.machine.as_deref())?;
+    let budget = |r: &Resource| r.resource_type == ResourceType::DiskBudget;
+    let mine = on_this_computer(&config, args.machine.as_deref(), budget)?;
+    let budgets: Vec<&Resource> = mine.into_iter().map(|(_, r)| r).collect();
     let tmp = std::env::var_os("TMPDIR").map(PathBuf::from);
     let mut scratch: Vec<PathBuf> = SCRATCH.iter().map(PathBuf::from).collect();
     scratch.extend(tmp.clone());

@@ -140,6 +140,7 @@ mod tests {
 
     fn image_args(file: PathBuf, dir: &Path) -> ImageArgs {
         ImageArgs {
+            sub: None,
             file,
             machine: None,
             user_data: true,

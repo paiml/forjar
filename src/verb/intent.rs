@@ -60,7 +60,7 @@ const INTENTS: &[(Intent, &str)] = &[
          compliance comply config-merge contracts cost-estimate cross-deps data-freshness data-validate \
          dataset-lineage diff disk/comply drift-predict env env-diff environments/diff environments/history \
          environments/list explain export extract facts fault-inject find gate/comply \
-         gate/verify-proof generation/diff generation/list graph history impact \
+         gate/verify-proof generation/diff generation/list graph history image/comply impact \
          import-brownfield invariants inventory lineage lock-audit lock-diff lock-export \
          lock-history lock-info lock-integrity lock-stats lock-validate lock-verify \
          lock-verify-chain lock-verify-schema lock-verify-sig merge-queue/shadow-check migrate \

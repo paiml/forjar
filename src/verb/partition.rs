@@ -132,6 +132,7 @@ static PARTITION: &[Leaf] = &[
     Leaf { path: &["graph"], bucket: Bucket::Unified },
     Leaf { path: &["history"], bucket: Bucket::Pending("paiml/forjar#288") },
     Leaf { path: &["image"], bucket: Bucket::Pending("paiml/forjar#288") },
+    Leaf { path: &["image", "comply"], bucket: Bucket::CliOnly("runs the programs of the computer the binary is on, so a remote caller would get the verdict on the server") },
     Leaf { path: &["impact"], bucket: Bucket::Pending("paiml/forjar#288") },
     Leaf { path: &["import"], bucket: Bucket::Pending("paiml/forjar#288") },
     Leaf { path: &["import-brownfield"], bucket: Bucket::Pending("paiml/forjar#288") },
@@ -311,6 +312,10 @@ mod tests {
                     out.insert(prefix.clone());
                 }
                 return;
+            }
+            // `image` does something by itself and has `image comply` below it.
+            if !prefix.is_empty() && !cmd.is_subcommand_required_set() {
+                out.insert(prefix.clone());
             }
             for s in subs {
                 prefix.push(s.get_name().to_string());

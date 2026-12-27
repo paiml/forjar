@@ -228,6 +228,7 @@ fn dispatch_infra_cmd(cmd: Commands) -> Result<(), String> {
 /// Route `forjar image` to its android, ISO, or cloud-init handler.
 fn dispatch_image(args: ImageArgs) -> Result<(), String> {
     let ImageArgs {
+        sub,
         file,
         machine,
         user_data,
@@ -239,6 +240,9 @@ fn dispatch_image(args: ImageArgs) -> Result<(), String> {
         timezone,
         json,
     } = args;
+    if let Some(super::commands::ImageCmd::Comply(args)) = sub {
+        return super::image_comply::cmd_image_comply(&args).map_err(|e| e.into_message());
+    }
     if android {
         let out = output
             .as_deref()

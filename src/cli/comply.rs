@@ -7,7 +7,7 @@
 use super::commands::{ComplyConfigArgs, PrintFormat, ValidateArgs};
 use super::comply_judge::{judge, REPORTS};
 use crate::core::error::ForjarError;
-use crate::core::types::ForjarConfig;
+use crate::core::types::{ForjarConfig, Resource};
 use crate::core::verdict::Verdict;
 use serde_json::{json, Value};
 use std::path::Path;
@@ -175,6 +175,28 @@ pub(super) fn report(
 pub(super) fn config_of(file: &Path) -> Result<ForjarConfig, ForjarError> {
     crate::core::parser::parse_and_validate(file)
         .map_err(|e| ForjarError::partial(format!("no verdict, the config is not valid: {e}")))
+}
+
+/// The wanted resources of this computer. The config does not say which of its
+/// machines that is, so when several have such a resource it has to be named.
+pub(super) fn on_this_computer<'a>(
+    config: &'a ForjarConfig,
+    machine: Option<&str>,
+    wanted: impl Fn(&Resource) -> bool,
+) -> Result<Vec<(&'a String, &'a Resource)>, ForjarError> {
+    let no = |why: String| Err(ForjarError::partial(format!("no verdict: {why}")));
+    if let Some(name) = machine.filter(|m| !config.machines.contains_key(*m)) {
+        return no(format!("the config has no machine `{name}`"));
+    }
+    let here = |r: &Resource| machine.is_none_or(|m| r.machine.iter().any(|x| x == m));
+    let all = config.resources.iter();
+    let mine: Vec<_> = all.filter(|(_, r)| wanted(r) && here(r)).collect();
+    let on: std::collections::BTreeSet<_> =
+        mine.iter().flat_map(|(_, r)| r.machine.iter()).collect();
+    if machine.is_none() && on.len() > 1 {
+        return no("the config asks this of several machines; name this one with -m".to_string());
+    }
+    Ok(mine)
 }
 
 pub(crate) fn cmd_comply(args: &ComplyConfigArgs) -> Result<(), ForjarError> {

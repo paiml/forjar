@@ -166,6 +166,7 @@ mod history_resource;
 mod host_observe;
 pub mod image_android;
 pub mod image_cmd;
+mod image_comply;
 pub mod image_seed;
 mod impact_analysis;
 mod import_cmd;

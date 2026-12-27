@@ -40,6 +40,10 @@ pub fn dispatch_classified(cmd: Commands, verbose: u8, no_color: bool) -> Result
         Commands::Find(args) => super::find::cmd_find(&args),
         Commands::Comply(args) => super::comply::cmd_comply(&args),
         Commands::Disk(sub) => super::disk_comply::dispatch_disk(&sub),
+        Commands::Image(ImageArgs {
+            sub: Some(ImageCmd::Comply(args)),
+            ..
+        }) => super::image_comply::cmd_image_comply(&args),
         Commands::Surface(args) => super::surface::cmd_surface(&args),
         Commands::Observe(args) => super::host_observe::cmd_observe(&args),
         Commands::PermissionDeny(args) => super::permission_deny::cmd_permission_deny(&args),

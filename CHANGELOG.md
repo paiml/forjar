@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+**`forjar image comply` asks every pinned program for its version (PMAT-1556, #1556).**
+It runs each `github_release` and cargo binary that the config pins with
+`--version` and fails when the answer is not the pin. A pin that can not be
+asked that way has no verdict (exit 2). `forjar image` works as before.
+
 **`forjar disk comply` judges the disk of the computer it runs on (PMAT-1556, #1556).**
 Free space over the floor of each `disk_budget`, `TMPDIR` set, and a `ttl_tree`
 rule for every scratch directory. It changes nothing and has the exit codes of

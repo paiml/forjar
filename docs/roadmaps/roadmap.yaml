@@ -9641,7 +9641,7 @@ roadmap:
 - id: PMAT-1556
   github_issue: 1556
   item_type: task
-  title: 'forjar disk comply'
+  title: 'forjar disk comply and forjar image comply'
   status: completed
   priority: medium
   assigned_to: null
