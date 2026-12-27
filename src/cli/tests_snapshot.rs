@@ -193,3 +193,39 @@ fn falsify_920_a_snapshot_restore_waits_for_the_global_lock() {
     });
     assert!(!sd.join("forjar.lock.yaml").exists());
 }
+
+/// From the review of #2493: restores and applies of a new machine at the same
+/// time. A restore that holds the state always ends well, and an apply is
+/// refused only because of the restore, never for a folder that went away.
+#[test]
+fn falsify_920_restores_and_a_new_machine_do_not_break_each_other() {
+    use crate::core::state::{hold_every_machine, hold_machine_locks};
+    let dir = tempfile::tempdir().unwrap();
+    let (sd, new) = (dir.path(), ["new".to_string()]);
+    let done = std::sync::atomic::AtomicBool::new(false);
+    std::thread::scope(|s| {
+        let applies = s.spawn(|| {
+            let (mut held, mut other) = (0, Vec::new());
+            while !done.load(std::sync::atomic::Ordering::Relaxed) {
+                match hold_machine_locks(sd, &new, false) {
+                    Ok(_guard) => held += 1,
+                    Err(e) if e.contains("locked by PID") || e.contains("run again") => {}
+                    Err(e) => other.push(e),
+                }
+            }
+            (held, other)
+        });
+        let (mut cleared, mut failed) = (0, None);
+        for _ in 0..3000 {
+            if let Ok(_whole) = hold_every_machine(sd) {
+                failed = failed.or(clear_state_dir(sd, &[]).err());
+                cleared += 1;
+            }
+        }
+        done.store(true, std::sync::atomic::Ordering::Relaxed);
+        let (held, other) = applies.join().unwrap();
+        assert!(failed.is_none(), "{failed:?}");
+        assert!(cleared > 0 && held > 0, "{cleared} restores, {held} applies");
+        assert!(other.is_empty(), "{other:?}");
+    });
+}

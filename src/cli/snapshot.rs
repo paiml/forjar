@@ -114,25 +114,32 @@ pub(crate) fn cmd_snapshot_restore(name: &str, state_dir: &Path, yes: bool) -> R
 /// Empties a state dir before a restore, except for `keep` and the lock files:
 /// removing a held lock would let a second forjar in (#920).
 pub(crate) fn clear_state_dir(state_dir: &Path, keep: &[&str]) -> Result<(), ForjarError> {
-    let entries = std::fs::read_dir(state_dir)
-        .map_err(|e| ForjarError::other(format!("cannot read state dir: {e}")))?;
+    let entries = match std::fs::read_dir(state_dir) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        entries => {
+            entries.map_err(|e| ForjarError::other(format!("cannot read state dir: {e}")))?
+        }
+    };
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
         if keep.contains(&name.as_str()) || crate::core::state::is_lock_file(&name) {
             continue;
         }
         let path = entry.path();
-        let real_dir = entry.file_type().is_ok_and(|t| t.is_dir());
-        let removed = if real_dir && path.join(".forjar.lock").exists() {
+        let removed = if entry.file_type().is_ok_and(|t| t.is_dir()) {
             clear_state_dir(&path, &[])?;
-            Ok(())
-        } else if path.is_dir() {
-            std::fs::remove_dir_all(&path)
+            std::fs::remove_dir(&path)
         } else {
             std::fs::remove_file(&path)
         };
-        removed
-            .map_err(|e| ForjarError::other(format!("cannot remove {}: {e}", path.display())))?;
+        use std::io::ErrorKind::{DirectoryNotEmpty, NotFound};
+        match removed {
+            // A lock is left in it, or another forjar stepped back and tidied up.
+            Err(e) if matches!(e.kind(), DirectoryNotEmpty | NotFound) => {}
+            other => other.map_err(|e| {
+                ForjarError::other(format!("cannot remove {}: {e}", path.display()))
+            })?,
+        }
     }
     Ok(())
 }

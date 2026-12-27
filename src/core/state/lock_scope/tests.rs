@@ -100,3 +100,39 @@ fn falsify_920_who_holds_a_lock_does_not_wait_for_every_other() {
         drop(done);
     });
 }
+
+/// From the review of #2493: a refused `apply` of a new machine leaves no folder.
+#[test]
+fn falsify_920_a_refused_new_machine_leaves_no_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    let new = ["new".to_string()];
+    let whole = hold_every_machine(dir.path()).unwrap();
+    assert!(elsewhere(
+        || hold_machine_locks(dir.path(), &new, false).is_err()
+    ));
+    assert!(!dir.path().join("new").exists());
+    drop(whole);
+    assert!(hold_machine_locks(dir.path(), &new, false).is_ok());
+    // Refused because of another machine, after its own folder was made.
+    let _busy = hold_machine_locks(dir.path(), &["other".to_string()], false).unwrap();
+    let both = ["first".to_string(), "other".to_string()];
+    assert!(elsewhere(
+        || hold_machine_locks(dir.path(), &both, false).is_err()
+    ));
+    assert!(!dir.path().join("first").exists());
+}
+
+/// From the review of #2493: `undo` holds the root lock and holds all again for
+/// the restore, while an `apply` of a new machine is about to step back.
+#[test]
+fn falsify_920_a_second_whole_hold_is_not_stopped_by_who_steps_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let new = lock_of(dir.path(), "new");
+    let _whole = hold_every_machine(dir.path()).unwrap();
+    std::fs::write(
+        &new[0],
+        super::super::lock_info::LockInfo::current().render(),
+    )
+    .unwrap();
+    hold_every_machine(dir.path()).expect("the root lock is held already");
+}
