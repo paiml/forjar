@@ -195,38 +195,51 @@ fn falsify_920_a_snapshot_restore_waits_for_the_global_lock() {
 }
 
 /// From the review of #2493: restores and applies of a new machine at the same
-/// time. A restore that holds the state always ends well, and an apply is
-/// refused only because of the restore, never for a folder that went away.
+/// time. No two hold the state at once, each is refused only because of the
+/// other, never for a folder that went away, and a restore ends well.
 #[test]
 fn falsify_920_restores_and_a_new_machine_do_not_break_each_other() {
     use crate::core::state::{hold_every_machine, hold_machine_locks};
+    use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
     let dir = tempfile::tempdir().unwrap();
-    let (sd, new) = (dir.path(), ["new".to_string()]);
-    let done = std::sync::atomic::AtomicBool::new(false);
-    std::thread::scope(|s| {
-        let applies = s.spawn(|| {
-            let (mut held, mut other) = (0, Vec::new());
-            while !done.load(std::sync::atomic::Ordering::Relaxed) {
-                match hold_machine_locks(sd, &new, false) {
-                    Ok(_guard) => held += 1,
-                    Err(e) if e.contains("locked by PID") || e.contains("run again") => {}
-                    Err(e) => other.push(e),
-                }
-            }
-            (held, other)
-        });
-        let (mut cleared, mut failed) = (0, None);
-        for _ in 0..3000 {
-            if let Ok(_whole) = hold_every_machine(sd) {
-                failed = failed.or(clear_state_dir(sd, &[]).err());
-                cleared += 1;
+    let sd = dir.path();
+    let (done, restoring) = (AtomicBool::new(false), AtomicBool::new(false));
+    let fault = |e: String| (!e.contains("locked by PID")).then_some(e);
+    let applies = |machines: &[&str]| {
+        let machines: Vec<String> = machines.iter().map(|m| m.to_string()).collect();
+        let (mut held, mut faults) = (0, Vec::new());
+        while !done.load(SeqCst) {
+            match hold_machine_locks(sd, &machines, false) {
+                Ok(_guard) if restoring.load(SeqCst) => faults.push("beside".to_string()),
+                Ok(_guard) => held += 1,
+                Err(e) => faults.extend(fault(e)),
             }
         }
-        done.store(true, std::sync::atomic::Ordering::Relaxed);
-        let (held, other) = applies.join().unwrap();
-        assert!(failed.is_none(), "{failed:?}");
-        assert!(cleared > 0 && held > 0, "{cleared} restores, {held} applies");
-        assert!(other.is_empty(), "{other:?}");
+        (held, faults)
+    };
+    std::thread::scope(|s| {
+        let one = s.spawn(|| applies(&["a"]));
+        let two = s.spawn(|| applies(&["a", "b"]));
+        let (mut cleared, mut faults) = (0, Vec::new());
+        for _ in 0..3000 {
+            match hold_every_machine(sd) {
+                Ok(_whole) => {
+                    restoring.store(true, SeqCst);
+                    let end = clear_state_dir(sd, &[]);
+                    faults.extend(end.err().map(|e| e.into_message()));
+                    cleared += 1;
+                    restoring.store(false, SeqCst);
+                }
+                Err(e) => faults.extend(fault(e.into_message())),
+            }
+        }
+        done.store(true, SeqCst);
+        for (held, others) in [one.join().unwrap(), two.join().unwrap()] {
+            assert!(held > 0, "no apply got its locks");
+            faults.extend(others);
+        }
+        assert!(cleared > 0, "no restore got the locks");
+        assert!(faults.is_empty(), "{} faults: {faults:?}", faults.len());
     });
 }
 
