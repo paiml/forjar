@@ -311,14 +311,19 @@ fn unlink_confirmed_stale_lock(lock_path: &Path) -> Result<ReapOutcome, String> 
 /// It only ensures the LOSER has not written anything first.
 pub fn locked_by_other_live_pid(state_dir: &Path) -> Option<String> {
     let lock_path = process_lock_path(state_dir);
-    let content = std::fs::read_to_string(&lock_path).ok()?;
-    let info = LockInfo::parse(&content);
-    match classify_lock_owner(&content, is_pid_running) {
-        LockOwner::Live(pid) if !info.owned_by_this_process() => {
-            Some(held_message(pid, &lock_path, &info))
-        }
-        _ => None,
-    }
+    let ours = read_lock_info(&lock_path).is_some_and(|i| i.owned_by_this_process());
+    (!ours).then(|| live_holder(&lock_path)).flatten()
+}
+
+/// The refusal message when the lock at `lock_path` has a live holder.
+pub(super) fn live_holder(lock_path: &Path) -> Option<String> {
+    let info = read_lock_info(lock_path)?;
+    (info.holder() != Holder::Dead).then(|| held_message(info.pid, lock_path, &info))
+}
+
+/// Does this thread hold a lock that `which` accepts?
+pub(super) fn held_here(which: impl Fn(&Path) -> bool) -> bool {
+    HELD.with(|h| h.borrow().iter().any(|p| which(p)))
 }
 
 /// The refusal for a live holder: PID first (older readers match on it), then
@@ -406,6 +411,19 @@ pub(crate) fn hold_paths(
         guard.held.push((path.clone(), info.id));
     }
     Ok(guard)
+}
+
+impl ProcessLockGuard {
+    /// Releases the locks of `other` too, and before its own.
+    pub(super) fn join(&mut self, mut other: Self) {
+        self.held.append(&mut other.held);
+    }
+
+    /// Are its lock files still there and still its own?
+    pub(super) fn is_intact(&self) -> bool {
+        let own = |(p, id): &(PathBuf, String)| read_lock_info(p).is_some_and(|i| i.id == *id);
+        self.held.iter().all(own)
+    }
 }
 
 impl Drop for ProcessLockGuard {
