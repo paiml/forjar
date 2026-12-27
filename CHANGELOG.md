@@ -7,6 +7,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.38.0] - 2026-12-27
+
+Minor release after v1.37.0. `forjar apply` now refuses an unsafe command under `policy:`, so a config that applied before can be refused now.
+
+### Changed
+
+**`forjar apply` refuses an unsafe command under `policy:` (#2472).** Before, those hooks ran without the shell check that scripts and resource hooks get: `curl ... | sh` in `policy.pre_apply` ran and `apply` exited 0. Now `apply` exits with code 3 before it changes anything, also with `--dry-run`. This covers `pre_apply`, `post_apply` and the `notify` commands `on_success`, `on_failure` and `on_drift`. To find such commands before you upgrade a fleet, run `forjar validate` of this version on your configs.
+
+**`forjar validate` and `forjar lint` report unsafe hooks too (#2472).** They now read the hooks under `policy:`, the `pre_apply` and `post_apply` hooks of a resource and the `checks:` blocks, and exit with code 3 when `apply` would refuse one. The `validate` and `lint` verbs do the same, also over MCP. `forjar validate` with `--exhaustive`, `--deep`, `--policy-file` or a `--check-...` option still does not make this check. Commands under `data:` and the health checks of a rollout or promotion still run unchecked.
+
+**`forjar lint --sarif` exits with code 3 when `forjar apply` would refuse the config (#2472).** Before, it exited 0. It still prints the report.
+
+**The shell check uses bashrs 8.2.0; it was 7.4.2 (#2474).** The words `continue` and `break` used as data, as in `[ "$x" = continue ]`, are no longer refused as SC2105. `forjar lint` can print different warnings; no other difference in what is refused was found. forjar no longer builds the command line part of bashrs, and `Cargo.lock` has 38 fewer packages.
+
+### Added
+
+**`disk_budget` can remove named git clones (#2330).** `budget_remove_dirs` lists them by absolute path. `forjar apply` removes each one whatever the watermark; the timer never does, and `forjar plan` names them. `apply` keeps a clone, finishes the rest and then fails with the reason when the clone has:
+
+- uncommitted or unpushed work, or a stash
+- a linked worktree, a submodule or another clone inside it
+- a process that uses it
+- a check that could not run
+
+Files that git ignores and local tags are deleted with the clone. "Pushed" means what the clone last saw of its remote. A folder that is not a clone of its own is always kept. Remove the entry from the config when it is done.
+
+`forjar-contracts` 0.31.4 and `forjar-contracts-macros` 0.31.3 are unchanged. CI, release workflow and test changes are not listed.
+
 ## [1.37.0] - 2026-12-27
 
 Minor release after v1.36.0. `forjar validate` and `forjar lint` now fail when `forjar apply` would refuse a script that forjar generates for a resource, so a config that passed them before can fail now.
