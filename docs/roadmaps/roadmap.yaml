@@ -5915,6 +5915,25 @@ roadmap:
   labels: []
   notes: null
   release: backlog
+- id: PMAT-2510
+  github_issue: 2510
+  item_type: task
+  title: 'a pinned cargo package at another version does not pass check'
+  status: completed
+  priority: medium
+  assigned_to: null
+  created: 2026-12-27T16:00:00Z
+  updated: 2026-12-27T16:00:00Z
+  spec: null
+  acceptance_criteria:
+  - '[x] forjar check fails a cargo package whose live version only contains the pinned one'
+  phases: []
+  subtasks: []
+  estimated_effort: null
+  labels:
+  - kind:code
+  - release:v1.39.0
+  notes: null
 - id: GH-655
   github_issue: 655
   item_type: task
@@ -9581,22 +9600,22 @@ roadmap:
   - kind:docs
   - release:v1.38.0
   notes: null
-- id: PMAT-2510
-  github_issue: 2510
+- id: PMAT-2489
+  github_issue: 2489
   item_type: task
-  title: 'a pinned cargo package at another version does not pass check'
-  status: completed
+  title: 'tests: store-import tests run real imports on the machine'
+  status: inprogress
   priority: medium
   assigned_to: null
-  created: 2026-12-27T16:00:00Z
-  updated: 2026-12-27T16:00:00Z
+  created: 2026-12-27T14:20:00Z
+  updated: 2026-12-27T14:30:00Z
   spec: null
   acceptance_criteria:
-  - '[x] forjar check fails a cargo package whose live version only contains the pinned one'
+  - '[x] the tests hand in a stand-in and check what the provider was asked for'
+  - '[ ] decided: whether store-import returns an error when the import failed'
   phases: []
   subtasks: []
   estimated_effort: null
   labels:
   - kind:code
-  - release:v1.39.0
   notes: null
