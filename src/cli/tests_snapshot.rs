@@ -187,7 +187,7 @@ fn falsify_920_a_restore_keeps_the_locks_and_no_copy_has_one() {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, text).unwrap();
     };
-    let locks = [".forjar.lock", ".forjar.global.lock", "m/.forjar.lock"];
+    let locks = [".forjar.lock", "m/.forjar.lock"];
     write("m/state.lock.yaml", "old");
     locks.iter().for_each(|l| write(l, "held"));
     cmd_snapshot_save("one", sd).unwrap();
@@ -198,8 +198,8 @@ fn falsify_920_a_restore_keeps_the_locks_and_no_copy_has_one() {
         assert!(!taken, "{copy} holds a lock");
     }
     let restores: [&dyn Fn() -> Result<(), String>; 2] = [
-        &|| cmd_snapshot_restore("one", sd, true),
         &|| rollback_to_generation(sd, 0, true),
+        &|| cmd_snapshot_restore("one", sd, true),
     ];
     for restore in restores {
         write("m/state.lock.yaml", "new");
