@@ -103,7 +103,7 @@ fn destroy_during_an_apply_is_refused_and_removes_nothing() {
     let mut apply = fx.apply_in_progress();
 
     let out = fx.run("destroy", "slow");
-    assert!(!out.status.success(), "destroy ran: {}", text(&out));
+    assert_eq!(out.status.code(), Some(1), "destroy ran: {}", text(&out));
     let held = format!("locked by PID {}", apply.id());
     assert!(text(&out).contains(&held), "no owner: {}", text(&out));
     assert!(fx.path("f.txt").exists(), "a refused destroy removed f");
@@ -120,6 +120,27 @@ fn destroy_during_an_apply_is_refused_and_removes_nothing() {
     let out = fx.run("destroy", "slow");
     assert!(out.status.success(), "{}", text(&out));
     assert!(!fx.path("f.txt").exists() && fx.state().is_empty());
+}
+
+/// `other` is locked before `slow` is refused; that lock must be given back.
+#[test]
+fn a_destroy_refused_on_one_machine_gives_back_the_locks_of_the_others() {
+    let fx = Fx::new();
+    assert!(fx.run("apply", "other").status.success());
+    let mut apply = fx.apply_in_progress();
+
+    let mut all = Command::new(env!("CARGO_BIN_EXE_forjar"));
+    all.args(["destroy", "--yes", "-f"])
+        .arg(fx.path("forjar.yaml"));
+    all.arg("--state-dir").arg(fx.path("state"));
+    let out = all.stdin(Stdio::null()).output().unwrap();
+    assert_eq!(out.status.code(), Some(1), "destroy ran: {}", text(&out));
+    assert!(fx.path("f.txt").exists() && fx.path("o.txt").exists());
+    assert!(!fx.path("state/other/.forjar.lock").exists());
+    assert!(fx.path("state/slow/.forjar.lock").exists());
+
+    fx.release();
+    assert!(apply.wait().unwrap().success());
 }
 
 #[test]
@@ -147,7 +168,7 @@ fn apply_during_a_destroy_is_refused() {
     let rm = fx.path("bin/rm");
     std::fs::create_dir(fx.path("bin")).unwrap();
     let shim = format!(
-        "#!/bin/sh\ntouch {d}/started\nwhile [ -e {d}/started ] && [ ! -e {d}/go ]; do sleep 0.05; done\nexec /bin/rm \"$@\"\n"
+        "#!/bin/sh\ntouch '{d}/started'\nwhile [ -e '{d}/started' ] && [ ! -e '{d}/go' ]; do sleep 0.05; done\nPATH=\"${{PATH#*:}}\"\nexec rm \"$@\"\n"
     );
     std::fs::write(&rm, shim).unwrap();
     std::fs::set_permissions(&rm, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -165,7 +186,7 @@ fn apply_during_a_destroy_is_refused() {
 
     let out = fx.run("apply", "other");
     let held = format!("locked by PID {}", destroy.id());
-    assert!(!out.status.success(), "apply ran: {}", text(&out));
+    assert_eq!(out.status.code(), Some(1), "apply ran: {}", text(&out));
     assert!(text(&out).contains(&held), "no owner: {}", text(&out));
     fx.release();
     assert!(destroy.wait().unwrap().success());
@@ -196,7 +217,7 @@ fn a_restore_during_an_apply_is_refused_and_leaves_its_lock() {
         words(&fx, &["snapshot", "restore", "s", "--yes"]),
     ] {
         let held = format!("locked by PID {}", apply.id());
-        assert!(!out.status.success(), "it ran: {}", text(&out));
+        assert_eq!(out.status.code(), Some(1), "it ran: {}", text(&out));
         assert!(text(&out).contains(&held), "no owner: {}", text(&out));
         assert_eq!(std::fs::read_to_string(&lock).unwrap(), before);
     }

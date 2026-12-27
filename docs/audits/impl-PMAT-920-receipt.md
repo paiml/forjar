@@ -62,6 +62,8 @@ Falsifier: `tests/falsification_group_13/falsification_920_destroy_takes_the_loc
 
 Falsifiers, in the same test file: `a_restore_during_an_apply_is_refused_and_leaves_its_lock` and `apply_during_the_replay_of_an_undo_is_refused`. Without the change under `src/`: both fail. With it: 5 of 5 pass.
 
+From the review of #2491, in the same file: refusals are checked for exit code 1 exactly; `a_destroy_refused_on_one_machine_gives_back_the_locks_of_the_others` runs `destroy` over two machines of which one is held; the `rm` stand-in finds the real `rm` through PATH. 6 of 6 pass.
+
 Still open under this ticket: the commands that edit a state file; and the check of a stale lock followed by its removal, which are two steps.
 
 IMPL-PMAT-920-RECEIPT-END
