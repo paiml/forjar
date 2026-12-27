@@ -98,6 +98,10 @@ pub(crate) fn cmd_snapshot_restore(name: &str, state_dir: &Path, yes: bool) -> R
         return Err("Restore will overwrite current state. Use --yes to confirm.".to_string());
     }
 
+    // #920: an `apply` that runs now would write into the state this replaces.
+    let _locks =
+        crate::core::state::hold_every_machine(state_dir).map_err(ForjarError::into_message)?;
+    let _global = crate::core::state::hold_global_lock(state_dir)?;
     clear_state_dir(state_dir, &["snapshots"]).map_err(ForjarError::into_message)?;
 
     // Copy snapshot back (excluding .snapshot.yaml metadata)

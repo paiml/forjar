@@ -2,6 +2,7 @@
 
 pub mod ephemeral;
 pub mod integrity;
+mod lock_folder;
 pub mod lock_info;
 pub mod lock_scope;
 mod lock_wait;
@@ -355,8 +356,8 @@ pub fn load_apply_report(state_dir: &Path, machine: &str) -> Result<Option<Strin
 
 pub use lock_info::LockInfo;
 pub use lock_scope::{
-    force_unlock_by_id, hold_global_lock, hold_machine_locks, is_lock_file, parse_lock_timeout,
-    set_lock_timeout,
+    force_unlock_by_id, hold_every_machine, hold_global_lock, hold_machine_locks, is_lock_file,
+    parse_lock_timeout, set_lock_timeout,
 };
 pub use process_lock::{
     acquire_process_lock, force_unlock, hold_process_lock, locked_by_other_live_pid,
