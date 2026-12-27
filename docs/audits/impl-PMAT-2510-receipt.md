@@ -16,7 +16,7 @@ verdict: COMPLETE
 
 ## Falsifier
 
-- `tests/cargo_pin.rs` runs the real check against a stand-in for cargo and the tool.
+- `tests/falsification_group_09/cargo_pin.rs` runs the real check against a stand-in for cargo and the tool.
 
 ## Not covered
 
