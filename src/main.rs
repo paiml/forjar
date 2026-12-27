@@ -44,7 +44,7 @@ fn main() {
     #[cfg(feature = "dhat-heap")]
     let _profiler = dhat::Profiler::new_heap();
 
-    let cli = Cli::try_parse().unwrap_or_else(exit_redacted);
+    let cli = Cli::try_parse_from(argv()).unwrap_or_else(exit_redacted);
     let no_color = cli.no_color || std::env::var("NO_COLOR").is_ok();
     if let Err(e) = forjar::cli::dispatch_classified(cli.command, cli.verbose, no_color) {
         eprintln!("error: {e}");
@@ -70,6 +70,11 @@ fn abort_on_panic() {
 #[cfg(not(panic = "unwind"))]
 fn abort_on_panic() {}
 
+/// The arguments, without a leading default noun: `forjar host apply` is `forjar apply`.
+fn argv() -> Vec<std::ffi::OsString> {
+    forjar::cli::without_default_noun(std::env::args_os())
+}
+
 /// Exit on a usage error. clap quotes the offending argument in its message
 /// and "tip" line; a secret can be that argument. So the whole secrets family
 /// (subcommand word `secret*`), clap's built-in `help`, and an
@@ -77,7 +82,8 @@ fn abort_on_panic() {}
 /// echoes nothing. Every other command keeps clap's own error.
 fn exit_redacted(e: clap::Error) -> Cli {
     // args_os + lossy: `args()` panics on a non-UTF-8 value and prints it.
-    let argv: Vec<String> = std::env::args_os()
+    let argv: Vec<String> = argv()
+        .iter()
         .map(|a| a.to_string_lossy().into_owned())
         .collect();
     if e.use_stderr() && forjar::cli::argv_is_secrets_encrypt(&argv) {

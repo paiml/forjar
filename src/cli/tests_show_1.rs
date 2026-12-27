@@ -117,7 +117,7 @@ resources:
             check: false,
             report: false,
             lock: Default::default(),
-            output: Some("events".to_string()),
+            print: ApplyPrintArgs { output: Some("events".to_string()), ..Default::default() },
             progress: false,
             retry: 0,
             yes: false,
@@ -282,8 +282,8 @@ resources:
             operator: None,
         });
         match cmd {
-            Commands::Apply(ApplyArgs { output, .. }) => {
-                assert_eq!(output.as_deref(), Some("events"));
+            Commands::Apply(ApplyArgs { print, .. }) => {
+                assert_eq!(print.output.as_deref(), Some("events"));
             }
             _ => panic!("expected Apply"),
         }

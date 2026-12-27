@@ -268,7 +268,7 @@ resources:
                 check: true,
                 report: false,
                 lock: Default::default(),
-                output: None,
+                print: Default::default(),
                 progress: false,
                 retry: 0,
                 yes: false,

@@ -16,6 +16,7 @@
 
 pub mod cli;
 pub mod http;
+pub mod intent;
 pub mod partition;
 pub mod registry;
 pub mod spec;

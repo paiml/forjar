@@ -2366,6 +2366,25 @@ roadmap:
   labels:
   - kind:code
   notes: 'Completed in 1.26.0 by #480.'
+- id: PMAT-1557
+  github_issue: 1557
+  item_type: task
+  title: 'one apply --dry-run, with --format'
+  status: completed
+  priority: medium
+  assigned_to: null
+  created: 2026-12-27T16:00:00Z
+  updated: 2026-12-27T16:00:00Z
+  spec: null
+  acceptance_criteria:
+  - '[x] apply --dry-run --format prints text, json, graph, cost or check; the older flags stay and mean the same'
+  phases: []
+  subtasks: []
+  estimated_effort: null
+  labels:
+  - kind:code
+  - release:v1.39.0
+  notes: null
 - id: PMAT-187
   github_issue: null
   item_type: task
@@ -4542,6 +4561,25 @@ roadmap:
   - release:v1.32.0
   notes: null
   release: 1.32.0
+- id: PMAT-1560
+  github_issue: 1560
+  item_type: task
+  title: 'every command declares its intent; host is the default noun'
+  status: completed
+  priority: medium
+  assigned_to: null
+  created: 2026-12-27T16:00:00Z
+  updated: 2026-12-27T16:00:00Z
+  spec: null
+  acceptance_criteria:
+  - '[x] forjar surface shows one declared intent for every command, and forjar host <command> is forjar <command>'
+  phases: []
+  subtasks: []
+  estimated_effort: null
+  labels:
+  - kind:code
+  - release:v1.39.0
+  notes: null
 - id: PMAT-579
   github_issue: 579
   item_type: task
@@ -6588,7 +6626,7 @@ roadmap:
   github_issue: 901
   item_type: task
   title: 'lint, contracts and resource checks: the part in 1.39.0'
-  status: inprogress
+  status: completed
   priority: medium
   assigned_to: null
   created: 2026-12-27T15:45:00Z
@@ -6596,7 +6634,7 @@ roadmap:
   spec: null
   acceptance_criteria:
   - '[x] pepita with state absent converges once its parts are gone, and fails while one is left'
-  - '[ ] plan-apply-equivalence-v1 names a function that exists'
+  - '[x] plan-apply-equivalence-v1 names a function that exists'
   phases: []
   subtasks: []
   estimated_effort: null
