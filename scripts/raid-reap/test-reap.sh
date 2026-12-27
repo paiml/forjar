@@ -57,12 +57,13 @@ run_suite() {
   check "$label dry-run default changes nothing" [ "$before" = "$after" ]
   check "$label dry-run lists candidates" grep -q "WOULD-REMOVE R1-tmp $t/old15" "$f/dry.out"
 
-  rc=0; FORJAR_BUDGET_EXECUTE=1 "$sd/reap-tmp.sh" >"$f/exec.out" 2>&1 || rc=$?
+  local now=$EPOCHSECONDS
+  rc=0; REAP_NOW=$now FORJAR_BUDGET_EXECUTE=1 "$sd/reap-tmp.sh" >"$f/exec.out" 2>&1 || rc=$?
   check "$label tmp 15d reaped" [ ! -e "$t/old15" ]
   check "$label tmp exactly 14d reaped" [ ! -e "$t/old14" ]
   check "$label tmp 13d kept" [ -e "$t/new13/a" ]
   check "$label open file holds the tree" [ -e "$t/held/a" ]
-  check "$label deliverable moved to rescue not deleted" [ -e "$f"/rescue/????-??-??/deliv/clip.mp4 ]
+  check "$label deliverable moved to rescue not deleted" [ -e "$f/rescue/$(date -u -d "@$now" +%F)/deliv/clip.mp4" ]
   check "$label build 4d reaped" [ ! -e "$t/proj/target" ]
   check "$label build 2d kept" [ -e "$t/proj2/target" ]
   check "$label target without cargo marker kept" [ -e "$t/proj3/target" ]
