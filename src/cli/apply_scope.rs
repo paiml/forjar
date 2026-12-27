@@ -42,6 +42,7 @@
 //! left here is the struct that carries them.
 
 use super::apply::cmd_apply_scoped;
+use super::apply_selection::{resolve_selection, Selectors};
 use std::path::Path;
 
 /// The four scope selectors that reach `cmd_apply` alongside `--subset`/`-r`/`-m`.
@@ -60,6 +61,20 @@ pub(crate) struct ApplyScope<'a> {
     pub exclude: &'a [String],
     /// Not a flag: nobody started this run by hand, so `budget_remove_dirs` removes nothing.
     pub unattended: bool,
+}
+
+/// Resolve the selection, and mark it when the run is unattended.
+pub(super) fn resolve(
+    config: &mut crate::core::types::ForjarConfig,
+    selectors: &Selectors,
+    verbose: bool,
+    scope: &ApplyScope,
+) -> Result<(), String> {
+    resolve_selection(config, selectors, verbose)?;
+    if scope.unattended {
+        keep_named_dirs(config);
+    }
+    Ok(())
 }
 
 /// Keep every directory that `budget_remove_dirs` names, for an unattended run.
