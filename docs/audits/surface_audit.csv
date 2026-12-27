@@ -21,6 +21,7 @@ cli,command,compare,yes,yes
 cli,command,completion,yes,yes
 cli,command,complexity,yes,yes
 cli,command,compliance,yes,yes
+cli,command,comply,yes,yes
 cli,command,config-merge,yes,yes
 cli,command,contracts,yes,yes
 cli,command,convert,yes,yes

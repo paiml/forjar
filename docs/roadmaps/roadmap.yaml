@@ -9619,3 +9619,22 @@ roadmap:
   - kind:code
   - release:v1.39.0
   notes: null
+- id: PMAT-1555
+  github_issue: 1555
+  item_type: task
+  title: 'forjar comply: every validate check flag as a rule, judged in one pass'
+  status: completed
+  priority: medium
+  assigned_to: null
+  created: 2026-12-27T16:00:00Z
+  updated: 2026-12-27T16:00:00Z
+  spec: null
+  acceptance_criteria:
+  - '[x] forjar comply reports every violation in one pass and its exit code is the verdict; the flags stay'
+  phases: []
+  subtasks: []
+  estimated_effort: null
+  labels:
+  - kind:code
+  - release:v1.39.0
+  notes: null

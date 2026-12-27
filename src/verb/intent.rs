@@ -57,7 +57,7 @@ const INTENTS: &[(Intent, &str)] = &[
         Intent::Read,
         "agent-registry agent-sbom anomaly archive/inspect archive/verify audit bundle \
          cache/list cache/verify catalog-list cbom checkpoint codegen compare completion complexity \
-         compliance config-merge contracts cost-estimate cross-deps data-freshness data-validate \
+         compliance comply config-merge contracts cost-estimate cross-deps data-freshness data-validate \
          dataset-lineage diff drift-predict env env-diff environments/diff environments/history \
          environments/list explain export extract facts fault-inject find gate/comply \
          gate/verify-proof generation/diff generation/list graph history impact \

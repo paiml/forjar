@@ -142,6 +142,7 @@ pub mod toolchain_zip;
 pub mod types;
 /// forjar#372: what a config may make a ReadOnly verb execute, removed.
 pub mod unattended;
+pub mod verdict;
 pub mod verify;
 pub mod watch_daemon;
 pub mod webhook_http;

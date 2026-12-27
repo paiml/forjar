@@ -1,5 +1,6 @@
 mod apply_args;
 mod apply_lock_args;
+mod comply_args;
 mod dist_args;
 mod find_args;
 mod gate_args;
@@ -29,6 +30,7 @@ mod verify_args;
 pub use apply_args::*;
 pub use apply_lock_args::*;
 use clap::Subcommand;
+pub use comply_args::*;
 pub use dist_args::*;
 pub use find_args::*;
 pub use gate_args::*;
@@ -78,6 +80,8 @@ pub enum Commands {
     /// stays green in every parity test while being reachable by no user
     /// (paiml/forjar#288).
     Verb(crate::verb::cli::VerbArgs),
+    /// Judge a config by every rule of `validate --check-*` in one pass
+    Comply(ComplyConfigArgs),
     /// List every command, where it can be reached, and why not elsewhere
     Surface(SurfaceArgs),
     /// Run the forjar.yaml language server on stdio (editor integration)
