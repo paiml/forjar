@@ -124,6 +124,11 @@ pub struct DiskBudgetSpec {
         skip_serializing_if = "Vec::is_empty"
     )]
     pub remove_dirs: Vec<String>,
+
+    /// Set by a run that nobody started by hand: the named directories stay. Not a config key,
+    /// and in no state or hash, so that the next `apply` still sees the same desired state.
+    #[serde(skip)]
+    pub keep_dirs: bool,
 }
 
 /// One reclaim rule. Rules are applied in declaration order, most-disposable

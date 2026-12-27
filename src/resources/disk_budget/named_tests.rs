@@ -46,6 +46,7 @@ struct Fixture {
     root: PathBuf,
     clone: PathBuf,
     bin: PathBuf,
+    unattended: bool,
 }
 
 impl Fixture {
@@ -66,6 +67,7 @@ impl Fixture {
             root,
             clone,
             bin,
+            unattended: false,
         };
         // The test may run as any user: play root, and "become" the owner by doing nothing.
         f.stub("id", "echo 0");
@@ -86,7 +88,8 @@ impl Fixture {
     }
 
     fn run_with(&self, dir: &Path, env: &[(&str, &str)]) -> (bool, String) {
-        let r = budget("/", &[dir.to_str().unwrap()]);
+        let mut r = budget("/", &[dir.to_str().unwrap()]);
+        r.budget.keep_dirs = self.unattended;
         let [remove, verdict] = apply_shell(&r.budget, "/");
         let path = format!("{}:{}", self.bin.display(), std::env::var("PATH").unwrap());
         let script = self.root.join("run.sh");

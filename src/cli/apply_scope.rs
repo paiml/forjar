@@ -58,6 +58,15 @@ pub(crate) struct ApplyScope<'a> {
     /// `--exclude <GLOB>`, repeatable (FJ-345, #622): drop every resource any
     /// pattern matches. Carried here so `--check` and the apply read one list.
     pub exclude: &'a [String],
+    /// Not a flag: nobody started this run by hand, so `budget_remove_dirs` removes nothing.
+    pub unattended: bool,
+}
+
+/// Keep every directory that `budget_remove_dirs` names, for an unattended run.
+pub(super) fn keep_named_dirs(config: &mut crate::core::types::ForjarConfig) {
+    for resource in config.resources.values_mut() {
+        resource.budget.keep_dirs = true;
+    }
 }
 
 // GH-208: `cmd_apply` is the default-scope entry point. It lived in apply.rs as

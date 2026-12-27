@@ -77,6 +77,20 @@ fn a_proc_that_cannot_be_read_keeps_the_clone() {
     f.assert_kept("the mount tables cannot be read");
 }
 
+/// Review of #2477, 14: an unattended run keeps what `apply` would remove, and wants the same state.
+#[test]
+fn an_unattended_run_keeps_a_clean_clone() {
+    let mut r = budget("/", &["/srv/ws/clone"]);
+    let attended = crate::core::planner::hash_desired_state(&r);
+    r.budget.keep_dirs = true;
+    assert_eq!(attended, crate::core::planner::hash_desired_state(&r));
+    let mut f = Fixture::new();
+    f.unattended = true;
+    f.assert_kept("run forjar apply to remove it");
+    let (ok, text) = f.run_on(&f.root.join("gone"));
+    assert!(ok, "a directory that is gone is no reason to fail: {text}");
+}
+
 /// Review of #2477, 2: the edit is only in .git/rebase-merge/autostash.
 #[test]
 fn a_paused_git_operation_keeps_the_clone() {

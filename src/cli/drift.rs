@@ -2,6 +2,7 @@
 
 use super::apply::*;
 use super::apply_helpers::*;
+use super::apply_scope::ApplyScope;
 use super::colors::{red, yellow};
 pub(crate) use super::drift_dry_run::cmd_drift_dry_run;
 pub(super) use super::drift_dry_run::print_dry_run_report;
@@ -152,7 +153,7 @@ pub(crate) fn run_drift_remediation(
         println!();
         println!("Auto-remediating {total_drift} drifted resource(s)...");
     }
-    cmd_apply(
+    cmd_apply_scoped(
         config_path,
         state_dir,
         machine_filter,
@@ -189,6 +190,10 @@ pub(crate) fn run_drift_remediation(
         false, // refresh
         None,  // force_tag
         &[],
+        &ApplyScope {
+            unattended: true,
+            ..ApplyScope::default()
+        },
     )?;
     if !json {
         println!("Remediation complete.");

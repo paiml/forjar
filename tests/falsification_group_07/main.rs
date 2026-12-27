@@ -2,6 +2,9 @@
 #![allow(dead_code)]
 #![allow(unused_imports)]
 
+#[cfg(unix)]
+mod falsification_2478_unattended_keeps_named_dirs;
+
 mod falsification_cis_plugin_b;
 mod falsification_codegen_secrets;
 mod falsification_competitive_features_b;

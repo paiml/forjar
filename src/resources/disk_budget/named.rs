@@ -2,8 +2,8 @@
 //!
 //! The reaper runs unattended, so it only ever deletes what it can prove is
 //! rebuildable. A named directory is different: an operator chose it. So only
-//! `apply` removes it. The timer's script never names one, and a directory
-//! that comes back is not deleted behind anyone's back.
+//! `apply` removes it, each time it finds it. The timer's script never names one, and
+//! `drift --auto-remediate`, `agent --auto-apply` and `watch --apply` keep it.
 //!
 //! Each check is made again for each directory, right before its removal. What
 //! cannot be measured keeps the directory, and `apply` then fails and says why.
@@ -86,7 +86,14 @@ pub(super) fn apply_shell(spec: &DiskBudgetSpec, budget_path: &str) -> [String; 
     let calls: String = spec
         .remove_dirs
         .iter()
-        .map(|d| format!("fd_remove {} || FD_KEPT=$((FD_KEPT + 1))\n", sh_squote(d)))
+        .map(|d| {
+            let remove = if spec.keep_dirs {
+                "fd_unattended"
+            } else {
+                "fd_remove"
+            };
+            format!("{remove} {} || FD_KEPT=$((FD_KEPT + 1))\n", sh_squote(d))
+        })
         .collect();
     let path = sh_squote(budget_path);
     [
@@ -103,6 +110,7 @@ pub(super) fn apply_shell(spec: &DiskBudgetSpec, budget_path: &str) -> [String; 
 const REMOVE: &str = r#"
 fd_say() { echo "forjar: remove_dirs: $*"; }
 fd_keep() { fd_say "KEEP $1: $2"; return 1; }
+fd_unattended() { [ ! -e "$1" ] && [ ! -L "$1" ] || fd_keep "$1" "nobody started this run by hand; run forjar apply to remove it"; }
 fd_inodes() { fd_say "inodes $2: $(df -P -i "$1" 2>/dev/null | awk 'NR==2{print $3 " used, " $4 " free, " $5}')"; }
 # A stale fsmonitor hook or untracked cache can hide a change from status.
 fd_git() {

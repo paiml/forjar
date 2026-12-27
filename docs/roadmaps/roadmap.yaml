@@ -9438,7 +9438,7 @@ roadmap:
   updated: 2026-12-27T11:10:00Z
   spec: null
   acceptance_criteria:
-  - '[ ] each of points 1 to 9 of the review of #2477 has a test that is red without the fix'
+  - '[ ] each of points 1 to 9, 14 and 15 of the review of #2477 has a test that is red without the fix'
   phases: []
   subtasks: []
   estimated_effort: null

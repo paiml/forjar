@@ -95,6 +95,9 @@ pub(crate) fn cmd_apply_scoped(
     }
     .with_scope(scope);
     resolve_selection(&mut config, &selectors, verbose)?;
+    if scope.unattended {
+        super::apply_scope::keep_named_dirs(&mut config);
+    }
     // Unchanged position: the goal closure has always run over the UNSTRIPPED
     // graph, so a goal's phony prerequisite is ordered and then dropped.
     strip_unrequested_phony(&mut config, goals);

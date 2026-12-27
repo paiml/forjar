@@ -430,6 +430,12 @@ falsification_tests:
     test: "src/resources/disk_budget/named_review_tests.rs::a_commit_that_only_a_note_or_the_reflog_holds_is_kept"
     if_fails: "unpushed commits are deleted"
 
+  - id: FALSIFY-DBG-028
+    rule: "an unattended run removes no named directory"
+    prediction: "drift --auto-remediate and agent --auto-apply keep a clean clone that apply removes"
+    test: "tests/falsification_group_07/falsification_2478_unattended_keeps_named_dirs.rs::drift_auto_remediate_and_agent_auto_apply_keep_a_named_clone"
+    if_fails: "a clone that came back is deleted with nobody present"
+
 kani_harnesses:
   - id: KANI-DBG-001
     obligation: "no accepted budget can thrash"
