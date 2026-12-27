@@ -1,19 +1,19 @@
 //! #714 (PMAT-714): `cargo deny check advisories` reds `ci / lint` on
 //! RUSTSEC-2024-0449 — unsafe-libyaml 0.2.11 is unmaintained and has no
-//! patched release. It enters through four crates, two of which forjar does not
-//! own (bashrs 7.4.2, pforge-config 0.2.2), so no change in this repo can drop
+//! patched release. It enters through three crates, one of which forjar does not
+//! own (pforge-config 0.2.2), so no change in this repo can drop
 //! it from Cargo.lock today. deny.toml carries ONE scoped ignore for that ID.
 //!
 //! An ignore is only honest while it is bounded, so this test pins both ends:
 //!
 //! * PRESENT while the crate is locked: without the deny.toml line, `ci / lint`
 //!   is red on every PR (the defect). Revert the line and this test fails.
-//! * STALE once the crate is gone: when bashrs#452, a pforge release and
+//! * STALE once the crate is gone: when a pforge release and
 //!   forjar's own YAML swap take unsafe-libyaml out of Cargo.lock, the ignore
 //!   must be deleted in the same change, or this test fails.
 //! * SCOPED: the ignore silences the ID for any crate that pulls unsafe-libyaml,
-//!   so the set of locked crates that reach it is pinned to the four reviewed
-//!   ones. A fifth consumer fails here and has to be reviewed, not inherited.
+//!   so the set of locked crates that reach it is pinned to the three reviewed
+//!   ones. A fourth consumer fails here and has to be reviewed, not inherited.
 //! * IN SYNC: cargo-audit reads `.cargo/audit.toml`, not deny.toml, and both
 //!   lanes run in audit.yml, so the ID must be in both or neither.
 //!
@@ -27,7 +27,7 @@ const CRATE: &str = "unsafe-libyaml";
 /// The YAML crates that link unsafe-libyaml directly.
 const YAML_CRATES: &[&str] = &["serde_yaml", "serde_yaml_ng"];
 /// The reviewed crates that reach unsafe-libyaml through `YAML_CRATES`.
-const REVIEWED_CONSUMERS: &[&str] = &["bashrs", "forjar", "forjar-contracts", "pforge-config"];
+const REVIEWED_CONSUMERS: &[&str] = &["forjar", "forjar-contracts", "pforge-config"];
 
 fn read(rel: &str) -> String {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(rel);

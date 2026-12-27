@@ -52,13 +52,30 @@ fn the_contract_crates_are_path_dependencies() {
     }
 }
 
+/// The packages in `lock` that depend on a registry contract crate.
+fn users_of_registry_contracts(lock: &str) -> Vec<&str> {
+    lock.split("[[package]]")
+        .filter(|block| block.contains("\n \"aprender-contracts"))
+        .filter_map(|block| block.split("name = \"").nth(1)?.split('"').next())
+        .collect()
+}
+
 /// The lockfile records the in-tree crates with no registry source.
+///
+/// bashrs 8 uses the registry macro on its own functions, and cannot be built
+/// without it. That is bashrs's code, not forjar's, so bashrs alone may name it.
+/// A crate of this workspace, or any other package, may not.
 #[test]
 fn the_lockfile_carries_no_registry_copy_of_the_contract_crates() {
     let lock = read("Cargo.lock");
+    assert_eq!(
+        users_of_registry_contracts(&lock),
+        ["bashrs"],
+        "only bashrs may depend on a registry contract crate"
+    );
     assert!(
-        !lock.contains("name = \"aprender-contracts"),
-        "Cargo.lock still resolves a registry contract crate"
+        !lock.contains("name = \"aprender-contracts\""),
+        "Cargo.lock resolves the registry contract library"
     );
     for name in ["forjar-contracts-macros", "forjar-contracts"] {
         let idx = lock
@@ -70,6 +87,17 @@ fn the_lockfile_carries_no_registry_copy_of_the_contract_crates() {
             "{name} resolves from a registry, not the workspace:\n{block}"
         );
     }
+}
+
+/// The check above can fail: a workspace crate that names the registry macro is found.
+#[test]
+fn a_workspace_crate_that_uses_the_registry_macro_is_found() {
+    let lock = read("Cargo.lock").replacen(
+        "name = \"forjar\"\n",
+        "name = \"forjar\"\nplanted = [\n \"aprender-contracts-macros\",\n",
+        1,
+    );
+    assert_eq!(users_of_registry_contracts(&lock), ["bashrs", "forjar"]);
 }
 
 /// The library names forjar imports are unchanged, and they link from the

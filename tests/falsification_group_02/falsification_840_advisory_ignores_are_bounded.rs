@@ -1,6 +1,7 @@
-//! PMAT-840 (#835): the 14 advisory ignores added for the zstd advisories
-//! (RUSTSEC-2026-0391, -0395..-0406) and basic-toml (RUSTSEC-2026-0374) are
-//! only honest while bounded. Each ignore must be
+//! PMAT-840 (#835): the advisory ignore for basic-toml (RUSTSEC-2026-0374) is
+//! only honest while bounded. The 13 zstd ignores that came with it are gone:
+//! bashrs 8.2.0 no longer brings zstd 0.13.3 into Cargo.lock, and a test here
+//! keeps it out. An ignore must be
 //!
 //! * LOCKED: its crate is still in Cargo.lock, else the ignore is stale and
 //!   must be deleted in the same change;
@@ -14,14 +15,7 @@ use std::path::Path;
 
 /// `(advisory id, locked crate name, locked version)`.
 fn ignores() -> Vec<(String, &'static str, &'static str)> {
-    let mut v: Vec<(String, &'static str, &'static str)> = vec![
-        ("RUSTSEC-2026-0391".into(), "zstd", "0.13.3"),
-        ("RUSTSEC-2026-0374".into(), "basic-toml", "0.1.10"),
-    ];
-    for n in 395..=406 {
-        v.push((format!("RUSTSEC-2026-0{n}"), "zstd", "0.13.3"));
-    }
-    v
+    vec![("RUSTSEC-2026-0374".into(), "basic-toml", "0.1.10")]
 }
 
 fn read(rel: &str) -> String {
@@ -107,7 +101,7 @@ fn the_ignore_set_does_not_grow_unreviewed() {
                 && ignores().iter().any(|(i, _, _)| l.contains(i.as_str()))
         })
         .count();
-    assert_eq!(n, 14, "the PMAT-840 ignore set is exactly 14 lines");
+    assert_eq!(n, 1, "the PMAT-840 ignore set is exactly 1 line");
 }
 
 // ---- reachability: the ignore silences the ID for ANY consumer of the crate,
@@ -182,18 +176,12 @@ fn dependents(name: &str, version: &str) -> Vec<String> {
     out
 }
 
+/// The versions the 13 deleted zstd ignores covered. If one comes back, the
+/// advisories come back with it and need a review, not the old rows.
 #[test]
-fn zstd_0_13_reaches_forjar_only_through_batuta_common() {
-    assert_eq!(
-        dependents("zstd", "0.13.3"),
-        ["batuta-common"],
-        "zstd 0.13.3 must be consumed by batuta-common alone; forjar's own zstd is 0.14"
-    );
-    assert_eq!(
-        dependents("zstd-safe", "7.2.4"),
-        ["zstd"],
-        "zstd-safe 7.2.4 must be consumed only by zstd 0.13.3"
-    );
+fn the_zstd_the_old_ignores_covered_is_not_locked() {
+    assert!(!locked("zstd", "0.13.3"));
+    assert!(!locked("zstd-safe", "7.2.4"));
 }
 
 #[test]
@@ -201,7 +189,7 @@ fn basic_toml_reaches_forjar_only_through_i18n_config() {
     assert_eq!(dependents("basic-toml", "0.1.10"), ["i18n-config"]);
 }
 
-// ---- totals: a 15th ignore (or any new one) fails here.
+// ---- totals: any new ignore fails here.
 
 fn deny_ids() -> Vec<String> {
     let mut v: Vec<String> = read("deny.toml")
@@ -229,8 +217,8 @@ fn audit_ids() -> Vec<String> {
 fn every_ignore_line_is_counted_in_both_files() {
     assert_eq!(
         deny_ids().len(),
-        19,
-        "deny.toml ignore lines: bincode + proc-macro-error2 + unsafe-libyaml + 14 of PMAT-840 + chrono + curve25519-dalek"
+        6,
+        "deny.toml ignore lines: bincode + proc-macro-error2 + unsafe-libyaml + basic-toml + chrono + curve25519-dalek"
     );
     assert_eq!(
         audit_ids(),
@@ -256,7 +244,6 @@ fn ignore_crate_of(id: &str) -> Option<&'static str> {
         "RUSTSEC-2026-0374" => Some("basic-toml"),
         "RUSTSEC-2026-0543" => Some("chrono"),
         "RUSTSEC-2026-0620" => Some("curve25519-dalek"),
-        s if s.starts_with("RUSTSEC-2026-039") || s.starts_with("RUSTSEC-2026-040") => Some("zstd"),
         _ => None,
     }
 }
