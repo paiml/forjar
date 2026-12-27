@@ -717,6 +717,31 @@ Reads this machine once and prints one JSON line per value, with the fields
 status `not_measured`, null values and the reason on stderr; it is never 0.
 Off Linux the `/proc` signals are `not_applicable`.
 
+### forjar surface
+
+```bash
+forjar surface
+forjar surface --format json
+```
+
+Lists every command of this binary, nested ones too, with its intent, the
+transports it can be reached on (`cli`, `mcp`, `http`) and its status: `unified` is on all three,
+`cli-only` gives the reason why it is not, and `pending` names the ticket. A
+test compares the list with the commands the binary accepts, in both directions.
+
+| Intent | The strongest thing the command can do, whatever flags it gets |
+|---|---|
+| `read` | prints what it finds, or a verdict |
+| `write` | writes config, state, store or build files on this computer |
+| `act` | changes a machine or a remote service, or runs commands from the config |
+| `serve` | runs until it is stopped, or answers another program |
+
+A file that you name with a flag, such as `--output`, does not count.
+
+A nested command names its noun: `gate` in `forjar gate comply`. Every other
+command acts on the noun `host`, which you may write or leave out: `forjar host
+apply` is `forjar apply`.
+
 ### forjar permission-deny
 
 ```bash

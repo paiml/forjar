@@ -19,10 +19,12 @@ mod permission_deny_args;
 mod plan_args;
 mod platform_args;
 mod pool_args;
+mod print_args;
 mod state_args;
 mod status_args;
 mod store_args;
 mod subcmd_args;
+mod surface_args;
 mod validate_args;
 mod verify_args;
 pub use apply_args::*;
@@ -47,10 +49,12 @@ pub use permission_deny_args::*;
 pub use plan_args::*;
 pub use platform_args::*;
 pub use pool_args::*;
+pub use print_args::*;
 pub use state_args::*;
 pub use status_args::*;
 pub use store_args::*;
 pub use subcmd_args::*;
+pub use surface_args::*;
 pub use validate_args::*;
 pub use verify_args::*;
 /// Top-level CLI subcommands.
@@ -76,6 +80,8 @@ pub enum Commands {
     /// stays green in every parity test while being reachable by no user
     /// (paiml/forjar#288).
     Verb(crate::verb::cli::VerbArgs),
+    /// List every command, where it can be reached, and why not elsewhere
+    Surface(SurfaceArgs),
     /// Run the forjar.yaml language server on stdio (editor integration)
     Lsp,
     /// Detect unauthorized changes (tripwire)

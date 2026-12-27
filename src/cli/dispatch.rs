@@ -38,6 +38,7 @@ pub fn dispatch_classified(cmd: Commands, verbose: u8, no_color: bool) -> Result
         Commands::Pool(sub) => super::pool::dispatch_pool(sub),
         Commands::Gate(sub) => super::gate::dispatch_gate(sub),
         Commands::Find(args) => super::find::cmd_find(&args),
+        Commands::Surface(args) => super::surface::cmd_surface(&args),
         Commands::Observe(args) => super::host_observe::cmd_observe(&args),
         Commands::PermissionDeny(args) => super::permission_deny::cmd_permission_deny(&args),
         cmd => dispatch(cmd, verbose, no_color).map_err(ForjarError::from_untyped),

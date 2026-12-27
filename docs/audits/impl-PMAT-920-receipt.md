@@ -50,4 +50,18 @@ The RED runs of the C1 and C3-C5 falsifiers were made by the authors of those co
 
 - Three-lane review of PR #930 at a60316a (agy, Gemini 4 Carbon): 3/3 PASS; the refuted claims are listed under `quorum.refuted_claims` in the receipt. One lane finding (the FIFO claim in the `lock_wait.rs` module doc was wider than the code) is fixed in be9aa5db. Quorum receipt: `.quorum/forjar-cop-fj-lock-001-c1c2.json`, written by agy and committed unedited.
 
+## Second part, for 1.39.0: `destroy` (2026-12-27)
+
+`destroy` took no lock. Measured with the 1.38.0 build: `destroy` during an `apply` of the same machine removed the file, both exited 0, and `state.lock.yaml` still listed the file. `cmd_destroy` now holds the locks of its machines from before the first script to its last write.
+
+Falsifier: `tests/falsification_group_13/falsification_920_destroy_takes_the_lock.rs`, three tests with real processes: `destroy` during `apply`, `apply` during `destroy`, and `destroy` after an `apply` that was killed with SIGKILL. Without the change to `src/cli/destroy.rs`: 0 passed, 3 failed. With it: 3 passed.
+
+Still open under this ticket: `undo` and `rollback --generation`, which delete the machine folders with the lock files in them; the commands that edit a state file; and the check of a stale lock followed by its removal, which are two steps.
+
+## Third part, for 1.39.0: a restore keeps the lock files (2026-12-27)
+
+`undo`, `rollback --generation` and `snapshot restore` empty the state dir, and removed the lock of a running `apply` with it; a snapshot or a generation took a copy of a lock along. `clear_state_dir` leaves lock files where they are, and no copy of the state has one.
+
+Falsifier: `falsify_920_a_restore_keeps_the_locks_and_no_copy_has_one` in `src/cli/tests_snapshot.rs`; red with `snapshot.rs` and `restore.rs` of main. That a restore also takes the locks comes with the next part.
+
 IMPL-PMAT-920-RECEIPT-END

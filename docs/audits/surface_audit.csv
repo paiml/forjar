@@ -156,6 +156,7 @@ cli,command,status,yes,yes
 cli,command,store,yes,yes
 cli,command,store-import,yes,yes
 cli,command,suggest,yes,yes
+cli,command,surface,yes,yes
 cli,command,template,yes,yes
 cli,command,test,yes,yes
 cli,command,trace,yes,yes

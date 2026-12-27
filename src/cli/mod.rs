@@ -6,6 +6,7 @@ mod apply;
 mod apply_drift;
 mod apply_drift_fanout;
 mod apply_dry_run;
+mod apply_format;
 mod apply_from_plan;
 mod apply_from_plan_checks;
 mod apply_from_plan_gates;
@@ -318,6 +319,7 @@ mod store_ops;
 mod store_pin;
 mod store_verify;
 pub mod structured_log;
+mod surface;
 mod template_cmd;
 #[cfg(test)]
 mod tests_pool;
@@ -368,6 +370,7 @@ pub use dispatch::{dispatch, dispatch_classified};
 pub use secrets::{
     argv_has_later_secrets_word, argv_is_help, argv_is_secrets_encrypt, argv_mentions_secrets,
 };
+pub use surface::without_default_noun;
 
 // Test module declarations (split across include files for file size).
 include!("mod_test_decl.rs");
