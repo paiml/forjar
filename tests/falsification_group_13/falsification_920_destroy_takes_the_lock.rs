@@ -20,6 +20,7 @@ impl Fx {
         let yaml = format!(
             r#"version: "1.0"
 name: lock920
+policy: {{snapshot_generations: 9}}
 machines:
   slow: {{hostname: localhost, addr: 127.0.0.1}}
   other: {{hostname: localhost, addr: 127.0.0.1}}
@@ -102,7 +103,7 @@ fn destroy_during_an_apply_is_refused_and_removes_nothing() {
     let mut apply = fx.apply_in_progress();
 
     let out = fx.run("destroy", "slow");
-    assert!(!out.status.success(), "destroy ran: {}", text(&out));
+    assert_eq!(out.status.code(), Some(1), "destroy ran: {}", text(&out));
     let held = format!("locked by PID {}", apply.id());
     assert!(text(&out).contains(&held), "no owner: {}", text(&out));
     assert!(fx.path("f.txt").exists(), "a refused destroy removed f");
@@ -119,6 +120,27 @@ fn destroy_during_an_apply_is_refused_and_removes_nothing() {
     let out = fx.run("destroy", "slow");
     assert!(out.status.success(), "{}", text(&out));
     assert!(!fx.path("f.txt").exists() && fx.state().is_empty());
+}
+
+/// `other` is locked before `slow` is refused; that lock must be given back.
+#[test]
+fn a_destroy_refused_on_one_machine_gives_back_the_locks_of_the_others() {
+    let fx = Fx::new();
+    assert!(fx.run("apply", "other").status.success());
+    let mut apply = fx.apply_in_progress();
+
+    let mut all = Command::new(env!("CARGO_BIN_EXE_forjar"));
+    all.args(["destroy", "--yes", "-f"])
+        .arg(fx.path("forjar.yaml"));
+    all.arg("--state-dir").arg(fx.path("state"));
+    let out = all.stdin(Stdio::null()).output().unwrap();
+    assert_eq!(out.status.code(), Some(1), "destroy ran: {}", text(&out));
+    assert!(fx.path("f.txt").exists() && fx.path("o.txt").exists());
+    assert!(!fx.path("state/other/.forjar.lock").exists());
+    assert!(fx.path("state/slow/.forjar.lock").exists());
+
+    fx.release();
+    assert!(apply.wait().unwrap().success());
 }
 
 #[test]
@@ -146,7 +168,7 @@ fn apply_during_a_destroy_is_refused() {
     let rm = fx.path("bin/rm");
     std::fs::create_dir(fx.path("bin")).unwrap();
     let shim = format!(
-        "#!/bin/sh\ntouch {d}/started\nwhile [ -e {d}/started ] && [ ! -e {d}/go ]; do sleep 0.05; done\nexec /bin/rm \"$@\"\n"
+        "#!/bin/sh\ntouch '{d}/started'\nwhile [ -e '{d}/started' ] && [ ! -e '{d}/go' ]; do sleep 0.05; done\nPATH=\"${{PATH#*:}}\"\nexec rm \"$@\"\n"
     );
     std::fs::write(&rm, shim).unwrap();
     std::fs::set_permissions(&rm, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -164,8 +186,83 @@ fn apply_during_a_destroy_is_refused() {
 
     let out = fx.run("apply", "other");
     let held = format!("locked by PID {}", destroy.id());
-    assert!(!out.status.success(), "apply ran: {}", text(&out));
+    assert_eq!(out.status.code(), Some(1), "apply ran: {}", text(&out));
     assert!(text(&out).contains(&held), "no owner: {}", text(&out));
     fx.release();
     assert!(destroy.wait().unwrap().success());
+}
+
+/// Runs a command that takes no `-m`.
+fn words(fx: &Fx, args: &[&str]) -> Output {
+    let mut c = Command::new(env!("CARGO_BIN_EXE_forjar"));
+    c.args(args).arg("--state-dir").arg(fx.path("state"));
+    c.stdin(Stdio::null()).output().unwrap()
+}
+
+/// `undo`, `rollback --generation` and `snapshot restore` replace the whole
+/// state dir, and used to delete the lock of the running apply with it.
+#[test]
+fn a_restore_during_an_apply_is_refused_and_leaves_its_lock() {
+    let fx = Fx::new();
+    for _ in 0..2 {
+        assert!(fx.run("apply", "other").status.success());
+    }
+    assert!(words(&fx, &["snapshot", "save", "s"]).status.success());
+    let mut apply = fx.apply_in_progress();
+    let lock = fx.path("state/slow/.forjar.lock");
+    let before = std::fs::read_to_string(&lock).unwrap();
+    for out in [
+        fx.run("undo", "slow"),
+        fx.run("undo", "other"),
+        words(&fx, &["rollback", "--yes", "--generation", "0"]),
+        words(&fx, &["snapshot", "restore", "s", "--yes"]),
+    ] {
+        let held = format!("locked by PID {}", apply.id());
+        assert_eq!(out.status.code(), Some(1), "it ran: {}", text(&out));
+        assert!(text(&out).contains(&held), "no owner: {}", text(&out));
+        assert_eq!(std::fs::read_to_string(&lock).unwrap(), before);
+    }
+    fx.release();
+    assert!(apply.wait().unwrap().success());
+    assert!(fx.state().contains("  f:"), "state: {}", fx.state());
+    let out = words(&fx, &["snapshot", "restore", "s", "--yes"]);
+    assert!(out.status.success(), "{}", text(&out));
+    assert!(fx.state().is_empty(), "the snapshot holds no slow");
+}
+
+/// `undo` empties the state dir halfway; its own lock must survive that.
+#[test]
+fn apply_during_the_replay_of_an_undo_is_refused() {
+    let fx = Fx::new();
+    fx.release();
+    assert!(fx.run("apply", "slow").status.success());
+    let copied = fx.path("state/generations/0/slow/.forjar.lock");
+    assert!(!copied.exists(), "a generation holds a copy of the lock");
+    let cfg = std::fs::read_to_string(fx.path("forjar.yaml")).unwrap();
+    let cfg = cfg.replace("content: \"f\"", "content: \"g\"");
+    std::fs::write(fx.path("forjar.yaml"), cfg).unwrap();
+    assert!(fx.run("apply", "slow").status.success());
+    std::fs::remove_file(fx.path("go")).unwrap();
+    std::fs::remove_file(fx.path("started")).unwrap();
+    let mut undo = fx.forjar("undo", "slow");
+    let mut undo = undo
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    wait_for(&fx.path("started"), &mut undo);
+    // `other` has no state here, so there is no lock of its own to meet.
+    assert!(!fx.path("state/other").exists());
+    for out in [fx.run("destroy", "slow"), fx.run("apply", "other")] {
+        let held = format!("locked by PID {}", undo.id());
+        assert_eq!(out.status.code(), Some(1), "it ran: {}", text(&out));
+        assert!(text(&out).contains(&held), "no owner: {}", text(&out));
+    }
+    assert!(!fx.path("o.txt").exists(), "a refused apply wrote o");
+    fx.release();
+    assert!(undo.wait().unwrap().success());
+    assert_eq!(
+        std::fs::read_to_string(fx.path("f.txt")).unwrap().trim(),
+        "f"
+    );
 }

@@ -11,10 +11,13 @@
 //! outputs) are written under a short [`hold_global_lock`] instead.
 
 use super::lock_info::read_lock_info;
-use super::process_lock::{force_unlock_path, hold_paths, ProcessLockGuard};
+use super::process_lock::{
+    force_unlock_path, held_here, hold_paths, live_holder, process_lock_path, ProcessLockGuard,
+};
+use crate::core::error::ForjarError;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// `--lock-timeout` in milliseconds; 0 (the default) fails fast.
 static LOCK_TIMEOUT_MS: AtomicU64 = AtomicU64::new(0);
@@ -83,14 +86,9 @@ pub fn hold_machine_locks(
     names.dedup();
     let mut paths = Vec::with_capacity(names.len());
     for m in names {
-        let path = machine_lock_path(state_dir, m)?;
-        if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir)
-                .map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
-        }
-        paths.push(path);
+        paths.push(machine_lock_path(state_dir, m)?);
     }
-    hold_paths(&paths, force_unlock, lock_timeout())
+    hold_beside_no_restore(state_dir, &paths, force_unlock, lock_timeout())
 }
 
 /// Take the short global lock for a write to a file shared by machines.
@@ -98,6 +96,85 @@ pub fn hold_machine_locks(
 pub fn hold_global_lock(state_dir: &Path) -> Result<ProcessLockGuard, String> {
     std::fs::create_dir_all(state_dir).map_err(|e| format!("cannot create state dir: {e}"))?;
     hold_paths(&[global_guard_path(state_dir)], false, GLOBAL_LOCK_WAIT)
+}
+
+/// Takes `paths` while nobody holds the whole state ([`hold_every_machine`]).
+///
+/// That command takes the root lock and then looks for machine locks; this
+/// takes the machine locks and then looks for the root lock. So one of the two
+/// sees the other, also for a machine that had no state yet (#920). The one
+/// here steps back: it gives up what it took, and tries again until `wait` ends.
+fn hold_beside_no_restore(
+    state_dir: &Path,
+    paths: &[PathBuf],
+    force_unlock: bool,
+    wait: Duration,
+) -> Result<ProcessLockGuard, String> {
+    let whole = process_lock_path(state_dir);
+    let joins = |path: &PathBuf| held_here(|held| held == path);
+    if joins(&whole) || (!paths.is_empty() && paths.iter().all(joins)) {
+        return hold_paths(paths, force_unlock, wait);
+    }
+    let deadline = Instant::now() + wait;
+    loop {
+        let mut blocked = live_holder(&whole);
+        if blocked.is_none() {
+            let left = deadline.saturating_duration_since(Instant::now());
+            let guard = hold_paths(paths, force_unlock, left)?;
+            blocked = live_holder(&whole);
+            if blocked.is_none() && guard.is_intact() {
+                return Ok(guard);
+            }
+        }
+        if Instant::now() >= deadline {
+            let replaced = || "the state was replaced just now, please run again".to_string();
+            return Err(blocked.unwrap_or_else(replaced));
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// #920: the hold of a command that works on the WHOLE state dir (`undo`,
+/// `rollback --generation`, `snapshot restore`): the root lock, which keeps
+/// every machine lock from being taken, and then each machine lock there is.
+pub fn hold_every_machine(state_dir: &Path) -> Result<ProcessLockGuard, ForjarError> {
+    hold_every_machine_within(state_dir, lock_timeout())
+}
+
+fn hold_every_machine_within(
+    state_dir: &Path,
+    wait: Duration,
+) -> Result<ProcessLockGuard, ForjarError> {
+    let root = [process_lock_path(state_dir)];
+    // The root lock keeps every other forjar from working on a machine. One that
+    // steps back right now holds a lock for a moment, and is no reason to stop.
+    if held_here(|p| p == root[0]) {
+        return hold_paths(&root, false, Duration::ZERO).map_err(ForjarError::other);
+    }
+    // Who holds one of the locks already (`apply --rollback-on-failure`) must
+    // not wait for the others: their holders may wait for that one.
+    let nested = held_here(|p| p.starts_with(state_dir));
+    let deadline = Instant::now() + if nested { Duration::ZERO } else { wait };
+    let left = || deadline.saturating_duration_since(Instant::now());
+    let mut guard = hold_paths(&root, false, left()).map_err(ForjarError::other)?;
+    let paths = machine_locks_in(state_dir)
+        .map_err(|e| ForjarError::other(format!("cannot read {}: {e}", state_dir.display())))?;
+    guard.join(hold_paths(&paths, false, left()).map_err(ForjarError::other)?);
+    Ok(guard)
+}
+
+/// The lock of every machine that has state, encrypted or not, or a lock.
+fn machine_locks_in(state_dir: &Path) -> std::io::Result<Vec<PathBuf>> {
+    let mut paths = Vec::new();
+    for entry in std::fs::read_dir(state_dir)? {
+        let dir = entry?.path();
+        let has = |file: &str| dir.join(file).exists();
+        if has(".forjar.lock") || has("state.lock.yaml") || has("state.lock.yaml.age") {
+            paths.push(dir.join(".forjar.lock"));
+        }
+    }
+    paths.sort();
+    Ok(paths)
 }
 
 /// Is `name` a lock, its queue or its staging file? These say who works on the
