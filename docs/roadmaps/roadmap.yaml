@@ -1765,7 +1765,7 @@ roadmap:
 - id: PMAT-1556
   github_issue: 1556
   item_type: task
-  title: 'forjar disk comply'
+  title: 'forjar disk comply and image comply'
   status: inprogress
   priority: medium
   assigned_to: null
@@ -1773,7 +1773,7 @@ roadmap:
   updated: 2026-12-27T16:00:00Z
   spec: null
   acceptance_criteria:
-  - '[ ] (#2509, #2513) forjar disk comply judges free space over the floor, TMPDIR set and a cleanup rule for every scratch root'
+  - '[ ] (image comply comes with #2513) forjar disk comply judges free space over the floor, TMPDIR set and a cleanup rule for every scratch root'
   phases: []
   subtasks: []
   estimated_effort: null

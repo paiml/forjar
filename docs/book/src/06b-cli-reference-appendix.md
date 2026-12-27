@@ -769,6 +769,25 @@ ones that need a value (`--rule NAME=VALUE`). Flags that print scores without a
 line between good and bad, and `--check-connectivity`, which connects to the
 machines, are never judged.
 
+### forjar disk comply
+
+Judges the disk of the computer it runs on. It changes nothing.
+
+```bash
+forjar disk comply -f forjar.yaml
+forjar disk comply -f forjar.yaml -m build-host --format json
+```
+
+| Rule | Passes when |
+|---|---|
+| `free-space` | the filesystem of each `disk_budget` has at least `budget_critical_free_gb` free (default 50) |
+| `tmpdir` | `TMPDIR` is set and is a directory |
+| `scratch-cleanup` | `/tmp`, `/var/tmp` and `TMPDIR` each lie under a root of a `ttl_tree` reclaim rule |
+
+The exit codes are those of `forjar comply`. Without a `disk_budget` there is no
+floor, so `free-space` has no verdict. When several machines have a budget, say
+with `-m` which one this computer is.
+
 ### forjar permission-deny
 
 ```bash

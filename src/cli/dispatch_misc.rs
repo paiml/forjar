@@ -79,6 +79,9 @@ pub(crate) fn dispatch_misc_cmd(cmd: Commands, verbose: bool) -> Result<(), Stri
         | Commands::PolicyInstall(..)) => super::dispatch_misc_c::dispatch_misc_ops(cmd, verbose),
         Commands::Find(a) => super::find::cmd_find(&a).map_err(ForjarError::into_message),
         Commands::Comply(a) => super::comply::cmd_comply(&a).map_err(ForjarError::into_message),
+        Commands::Disk(a) => {
+            super::disk_comply::dispatch_disk(&a).map_err(ForjarError::into_message)
+        }
         Commands::Surface(a) => super::surface::cmd_surface(&a).map_err(ForjarError::into_message),
         Commands::Observe(a) => {
             super::host_observe::cmd_observe(&a).map_err(ForjarError::into_message)

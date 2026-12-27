@@ -1,3 +1,24 @@
+/// Verdicts on the disk of this computer.
+#[derive(clap::Subcommand, Debug)]
+pub enum DiskCmd {
+    /// Judge free space, TMPDIR and the cleanup of scratch directories
+    Comply(DiskComplyArgs),
+}
+
+/// CLI arguments for `disk comply`.
+#[derive(clap::Args, Debug)]
+pub struct DiskComplyArgs {
+    /// Path to forjar.yaml, whose disk_budget resources say what is asked of the disk
+    #[arg(short, long, default_value = "forjar.yaml")]
+    pub file: std::path::PathBuf,
+    /// The machine in the config that this computer is (needed when several have a budget)
+    #[arg(short, long)]
+    pub machine: Option<String>,
+    /// How to print the result
+    #[arg(long, value_enum, default_value_t)]
+    pub format: super::PrintFormat,
+}
+
 /// CLI arguments for the `comply` command.
 #[derive(clap::Args, Debug)]
 pub struct ComplyConfigArgs {

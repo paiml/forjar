@@ -61,12 +61,12 @@ const INTENTS: &[(Intent, &str)] = &[
         "agent-registry agent-sbom anomaly archive/inspect archive/verify audit bundle \
          cache/list cache/verify catalog-list cbom checkpoint codegen compare completion \
          complexity comply config-merge contracts cost-estimate cross-deps data-freshness \
-         data-validate dataset-lineage diff drift-predict env env-diff environments/diff \
-         environments/history environments/list export extract facts fault-inject find \
-         gate/comply gate/verify-proof generation/diff generation/list graph history \
-         impact import-brownfield invariants inventory lineage lock-audit lock-diff \
-         lock-export lock-history lock-info lock-integrity lock-stats lock-validate \
-         lock-verify lock-verify-chain lock-verify-schema lock-verify-sig \
+         data-validate dataset-lineage diff disk/comply drift-predict env env-diff \
+         environments/diff environments/history environments/list export extract facts \
+         fault-inject find gate/comply gate/verify-proof generation/diff generation/list \
+         graph history impact import-brownfield invariants inventory lineage lock-audit \
+         lock-diff lock-export lock-history lock-info lock-integrity lock-stats \
+         lock-validate lock-verify lock-verify-chain lock-verify-schema lock-verify-sig \
          merge-queue/shadow-check migrate model-card model-eval multi-apply observe \
          output parallel-apply plugin/list plugin/verify policy policy-coverage pool/plan \
          preservation privilege-analysis provenance query registry-list remediate \

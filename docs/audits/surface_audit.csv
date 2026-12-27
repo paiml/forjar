@@ -33,6 +33,7 @@ cli,command,dataset-lineage,yes,yes
 cli,command,destroy,yes,yes
 cli,command,diff,yes,yes
 cli,command,digest,yes,yes
+cli,command,disk,yes,yes
 cli,command,dist,yes,yes
 cli,command,doctor,yes,yes
 cli,command,dogfood,yes,yes
@@ -177,6 +178,7 @@ cli,subcommand,cache list,yes,yes
 cli,subcommand,cache pull,yes,yes
 cli,subcommand,cache push,yes,yes
 cli,subcommand,cache verify,yes,yes
+cli,subcommand,disk comply,yes,yes
 cli,subcommand,environments diff,yes,yes
 cli,subcommand,environments history,yes,yes
 cli,subcommand,environments list,yes,yes

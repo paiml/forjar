@@ -7,7 +7,8 @@
 use super::commands::{ComplyConfigArgs, PrintFormat, ValidateArgs};
 use crate::core::comply_judge::{judge, REPORTS};
 use crate::core::error::ForjarError;
-use crate::core::types::ForjarConfig;
+use crate::core::resolver::resolve_resource_templates;
+use crate::core::types::{ForjarConfig, Resource};
 use crate::core::verdict::Verdict;
 use serde_json::{json, Value};
 use std::path::Path;
@@ -30,6 +31,17 @@ pub(super) struct Judged {
 }
 
 impl Judged {
+    /// A rule that was measured: it fails when something was found.
+    pub fn found(rule: &str, findings: Vec<String>) -> Self {
+        let verdict = [Verdict::Pass, Verdict::Fail][usize::from(!findings.is_empty())];
+        let rule = rule.to_string();
+        Self {
+            rule,
+            verdict,
+            findings,
+        }
+    }
+
     /// A rule that could not be measured, and why.
     pub fn unknown(rule: &str, why: String) -> Self {
         let (rule, verdict) = (rule.to_string(), Verdict::NoVerdict);
@@ -185,6 +197,38 @@ pub(super) fn report(
 pub(super) fn config_of(file: &Path) -> Result<ForjarConfig, ForjarError> {
     crate::core::parser::parse_and_validate(file)
         .map_err(|e| ForjarError::partial(format!("no verdict, the config is not valid: {e}")))
+}
+
+/// The wanted resources of this computer, with their templates resolved. The
+/// config does not say which of its machines that is, so when several have such
+/// a resource it has to be named. What is `absent` asks for nothing.
+pub(super) fn on_this_computer(
+    config: &ForjarConfig,
+    machine: Option<&str>,
+    wanted: impl Fn(&Resource) -> bool,
+) -> Result<Vec<(String, Resource)>, Judged> {
+    let no = |why: String| Err(Judged::unknown("this-computer", why));
+    if let Some(name) = machine.filter(|m| !config.machines.contains_key(*m)) {
+        return no(format!("the config has no machine `{name}`"));
+    }
+    let (mut mine, mut on) = (Vec::new(), std::collections::BTreeSet::new());
+    for (id, raw) in &config.resources {
+        let ready = resolve_resource_templates(raw, &config.params, &config.machines);
+        let r = ready.as_ref().unwrap_or(raw);
+        let here = machine.is_none_or(|m| r.machine.iter().any(|x| x == m));
+        if !here || r.state.as_deref() == Some("absent") || !wanted(r) {
+            continue;
+        }
+        on.extend(r.machine.iter().map(str::to_string));
+        match ready {
+            Ok(r) => mine.push((id.clone(), r)),
+            Err(e) => return Err(Judged::unknown(id, e)),
+        }
+    }
+    if machine.is_none() && on.len() > 1 {
+        return no("the config asks this of several machines; name this one with -m".to_string());
+    }
+    Ok(mine)
 }
 
 pub(crate) fn cmd_comply(args: &ComplyConfigArgs) -> Result<(), ForjarError> {

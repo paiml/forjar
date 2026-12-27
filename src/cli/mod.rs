@@ -56,6 +56,7 @@ mod dataset_lineage;
 mod destroy;
 mod destroy_remaining;
 mod diff_cmd;
+mod disk_comply;
 pub mod dispatch;
 mod dispatch_analysis;
 mod dispatch_apply;
