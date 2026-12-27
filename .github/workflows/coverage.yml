@@ -113,6 +113,10 @@ jobs:
       MIN_FREE_GIB: "40"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          # Tests of gate T ask git whether a named commit is history of HEAD. With one
+          # commit they fail, and that turned this job red on every tag since v1.35.1.
+          fetch-depth: 0
 
       - name: Install Rust toolchain
         run: rustup show
@@ -152,8 +156,9 @@ jobs:
             exit 1
           fi
 
+      # Every test program runs, so one red run names all the failures, not the first.
       - name: Generate coverage
-        run: cargo llvm-cov --summary-only --fail-under-lines 95
+        run: cargo llvm-cov --no-fail-fast --summary-only --fail-under-lines 95
 
       # The measurement that makes the budget above auditable instead of a
       # guess. Runs even when coverage fails, because a failure caused by disk
