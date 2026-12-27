@@ -318,6 +318,7 @@ mod store_ops;
 mod store_pin;
 mod store_verify;
 pub mod structured_log;
+mod surface;
 mod template_cmd;
 #[cfg(test)]
 mod tests_pool;

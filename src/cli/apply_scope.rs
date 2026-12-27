@@ -59,7 +59,8 @@ pub(crate) struct ApplyScope<'a> {
     /// `--exclude <GLOB>`, repeatable (FJ-345, #622): drop every resource any
     /// pattern matches. Carried here so `--check` and the apply read one list.
     pub exclude: &'a [String],
-    /// Not a flag: nobody started this run by hand, so `budget_remove_dirs` removes nothing.
+    /// Not a flag: nobody started this run by hand, so `budget_remove_dirs` removes
+    /// nothing and an unsafe notify command is skipped instead of refused (#2488).
     pub unattended: bool,
 }
 
@@ -73,6 +74,10 @@ pub(super) fn resolve(
     resolve_selection(config, selectors, verbose)?;
     if scope.unattended {
         keep_named_dirs(config);
+        // A bad message must not cost the repair; a bad apply hook still does.
+        for error in crate::core::hook_safety::drop_unsafe_notify(config) {
+            eprintln!("Warning: the repair runs without {error}");
+        }
     }
     Ok(())
 }

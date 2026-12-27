@@ -303,9 +303,8 @@ fn refuses_to_block_on_main(job: &serde_yaml_ng::Value) -> Result<(), String> {
 
 #[test]
 fn ci_runs_this_falsifier_on_main() {
-    // The dogfood-guards job is main-only since the gate cut (#1592).
     // On pull requests the no-pull-request-target job in pr-gate.yml runs the
-    // guard instead; the test near :240 holds that wiring. Here we hold the
+    // guard as well; the test near :240 holds that wiring. Here we hold the
     // main side: the job runs the falsifier and cannot be skipped or waived.
     let text = fs::read_to_string(repo().join(".github/workflows/ci.yml")).expect("read");
     let doc: serde_yaml_ng::Value = serde_yaml_ng::from_str(&text).expect("parse");
