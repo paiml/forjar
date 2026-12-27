@@ -32,6 +32,10 @@ jobs:
     env:
       # No ".." in this path: actions/cache (below) refuses one when it saves.
       CARGO_HOME: ${{ github.workspace }}-cargo-home-${{ github.job }}
+      # Without this line the runner builds in a folder that all repos on the mac share. A cleaner
+      # deletes old files there, and cargo does not make the generated ones again. The cache step
+      # below already saves this folder.
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
 
