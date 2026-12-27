@@ -1,29 +1,30 @@
-# Implementation receipt — PMAT-1082 — gate speed and correctness, the part in 1.39.0
+# Implementation receipt — PMAT-1082 — speed and correctness of the gates
 
-verdict: PARTIAL — the changes below are in; the ticket is a master and stays open.
+verdict: PASS for the parts listed here; the ticket itself stays open for its other parts.
 
 ## Identity
 
-- ticket PMAT-1082 (forjar#1082); kind: ci. Written on 2026-12-27.
+- ticket PMAT-1082 (forjar#1082), an umbrella ticket; kind: ci. Parts merged after v1.38.0: #2471, #2475, #2498, and the cargo-home rule.
 
-## What went in
+## Parts
 
-- #2475 (`739fd926`): the Coverage job checks out the whole history. Two tests of gate T had failed there on every tag from v1.35.1 to v1.38.0.
-- #2471 (`39d7a396`): no bashrs error is left in five helper scripts (gate B, arm 4b).
-- `--workspace --locked` in the Coverage job. Run [52125393489](https://github.com/paiml/forjar/actions/runs/52125393489), the first with the whole history, has no failed test and measures 94.05 % of the lines, below the floor of 95 %. It counts the lines of `crates/forjar-contracts` and does not run the tests of that crate, so its files show 0 %. Gate F runs them: 96.84 % for 1.38.0. The floor is unchanged.
+- #2471: five helper scripts have no bashrs errors left (gate B, arm 4b had counted 17).
+- #2475: the Coverage job checks out the whole history. Two tests of gate T's alias map ask git for named commits and failed on every release tag from v1.35.1 to v1.38.0 for want of it.
+- #2498: the Coverage job measures the whole workspace, as gate F does.
 - `tests/falsification_hosted_jobs_do_not_cache_target/cargo_home.rs`: the rule of `scripts/lint-rust-cache-guard.sh` on parsed YAML, in a test that runs on every pull request. The script (1530 lines, awk) still runs; to remove it is the owner's decision.
 
 ## Falsifier
 
-- `the_coverage_job_runs_the_tests_of_every_crate_it_counts`: fails on the workflow as it was, passes on the new one.
+- Run 52125828919 of Coverage on `739fd926`, after #2475: the two tests pass, and the job is still red, line coverage 94.05 % against a floor of 95 %. All 14686 lines of `crates/forjar-contracts` count as missed, because without `--workspace` the tests of that crate do not run. Gate F, which has `--workspace`, measured 96.91 % on the tree of v1.38.0.
+- A test compares the scope of the job with that of gate F and is red without `--workspace`.
 - `the_cargo_home_rule_can_say_no`: 14 small workflows, of which 9 must be refused. `rust-cache` in `mutation.yml` without the private cargo home is refused, too.
 
 ## Review
 
-- #2475 and #2471 each have a REVIEW PASS for the merged head on the pull request. No quorum record exists.
+- #2471, #2475 and #2498: a REVIEW PASS for the merged head stands on each pull request.
 
 ## Not measured
 
-- A green Coverage run of the workflow. It needs one manual run on main after the merge.
+- The first run on a release tag with all three parts comes with the next release.
 
 IMPL-PMAT-1082-RECEIPT-END

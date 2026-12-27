@@ -9581,3 +9581,22 @@ roadmap:
   - kind:docs
   - release:v1.38.0
   notes: null
+- id: PMAT-2489
+  github_issue: 2489
+  item_type: task
+  title: 'tests: store-import tests run real imports on the machine'
+  status: inprogress
+  priority: medium
+  assigned_to: null
+  created: 2026-12-27T14:20:00Z
+  updated: 2026-12-27T14:30:00Z
+  spec: null
+  acceptance_criteria:
+  - '[x] the tests hand in a stand-in and check what the provider was asked for'
+  - '[ ] decided: whether store-import returns an error when the import failed'
+  phases: []
+  subtasks: []
+  estimated_effort: null
+  labels:
+  - kind:code
+  notes: null
