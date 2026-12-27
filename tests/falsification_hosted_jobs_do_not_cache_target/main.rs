@@ -59,6 +59,7 @@
 //! DENOMINATOR — a structural guard that scanned zero coverage jobs would
 //! otherwise pass loudly while checking nothing.
 
+mod cargo_home;
 mod controls;
 mod scan;
 
