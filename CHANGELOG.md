@@ -12,12 +12,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 **`forjar image comply` asks every pinned program for its version (PMAT-1556, #1556).**
 It runs each `github_release` and cargo binary that the config pins with
 `--version` and fails when the answer is not the pin. A pin that can not be
-asked that way has no verdict (exit 2). `forjar image` works as before.
+asked that way, or a config without a pin, has no verdict (exit 2). `forjar image`
+works as before.
 
 **`forjar disk comply` judges the disk of the computer it runs on (PMAT-1556, #1556).**
 Free space over the floor of each `disk_budget`, `TMPDIR` set, and a `ttl_tree`
-rule for every scratch directory. It changes nothing and has the exit codes of
-`forjar comply`.
+rule for every scratch directory. Without a `disk_budget` there is no verdict. It
+changes nothing and has the exit codes of `forjar comply`.
 
 **`forjar comply` judges a config by every `validate --check-*` rule in one pass (PMAT-1555, #1555).**
 It exits 0 for a pass, 1 for findings, 2 when there is no verdict and 3 when a
@@ -48,7 +49,8 @@ now says what they do: `--dry-run-diff`, `--dry-run-summary` and
 **`apply --output` takes only `events`, and `--format events` replaces it (PMAT-1558, #1558).**
 Everywhere else `--output` names a file. In `apply` any other word was ignored
 and the apply ran: `apply --output plan.json` wrote no file and changed the
-machine. It is refused now. `--output events` stays.
+machine. It is refused now, before anything runs, so a script that passes such a
+word has to drop it. `--output events` stays.
 
 ### Fixed
 
@@ -56,7 +58,7 @@ machine. It is refused now. `--output events` stays.
 
 **`undo`, `rollback --generation` and `snapshot restore` are refused while another forjar works on the state (#920).** They replace the state of every machine, so they now take the lock of every machine, also of those outside `-m`. Before, they ran beside an `apply` and deleted its lock, so a third forjar could start as well. Generations and snapshots no longer hold a copy of a lock file, and a copy in an old one is not restored. `apply --rollback-on-failure` meets the same rule: while another machine is worked on, it prints a warning and does not roll back.
 
-**A command that rewrites state is refused while another forjar works on it (#920).** This covers `lock`, `lock-prune`, `lock-gc`, `lock-compact`, `lock-compact-all`, `lock-sign`, `lock-rotate-keys`, `lock-defrag`, `lock-normalize`, `lock-repair`, `lock-rehash`, `lock-restore`, `lock-tag`, `lock-migrate`, `lock-merge` and `lock-rebase` into a state folder, `reseal`, `state-mv`, `state-rm`, `state-encrypt`, `state-decrypt`, `state-rekey` and `apply --refresh-only`. Before, such a command could save an older copy over what a running `apply` had recorded. Previews and commands that only read are not refused. Not covered: `apply --encrypt-state` encrypts the whole folder after its own locks are released.
+**A command that rewrites state is refused while another forjar works on it (#920).** This covers `lock`, `lock-prune`, `lock-gc`, `lock-compact`, `lock-compact-all`, `lock-sign`, `lock-rotate-keys`, `lock-defrag`, `lock-normalize`, `lock-repair`, `lock-rehash`, `lock-restore`, `lock-tag`, `lock-migrate`, `lock-merge` and `lock-rebase` into a state folder, `reseal`, `state-mv`, `state-rm`, `state-encrypt`, `state-decrypt`, `state-rekey` and `apply --refresh-only`. Before, such a command could save an older copy over what a running `apply` had recorded. Previews and commands that only read are not refused. `apply --encrypt-state` encrypts the state of every machine at the end: while another forjar works, it leaves the state unencrypted, prints a warning and still exits 0.
 
 **A forjar that clears a stale lock can no longer remove a live one (#920).** It read the lock, found its owner dead and then removed the file. When a second forjar cleared the lock and took it in between, the first removed that new lock, and a third could start. The check and the removal are now one step, also for `--force-unlock`.
 
