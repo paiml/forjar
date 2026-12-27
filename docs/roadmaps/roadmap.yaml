@@ -8744,7 +8744,7 @@ roadmap:
   github_issue: 1082
   item_type: task
   title: 'MASTER: pre-push and PR gate speed and correctness (7 tickets)'
-  status: inprogress
+  status: completed
   priority: high
   assigned_to: null
   created: 2026-11-20T00:00:00Z
