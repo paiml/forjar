@@ -213,8 +213,10 @@ pub(crate) fn handle_watch_change(file: &Path, state_dir: &Path, auto_apply: boo
 /// Execute an auto-apply during watch mode.
 fn run_watch_apply(config: &types::ForjarConfig, state_dir: &Path) {
     println!("\nAuto-applying...");
+    let mut config = config.clone();
+    super::apply_scope::keep_named_dirs(&mut config);
     let cfg = executor::ApplyConfig {
-        config,
+        config: &config,
         state_dir,
         force: false,
         dry_run: false,

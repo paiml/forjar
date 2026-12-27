@@ -91,9 +91,7 @@ clap = { version = "4", features = ["derive"], optional = true }
 indexmap = { version = "2.7", features = ["serde"] }
 forjar-contracts-macros = { path = "crates/forjar-contracts-macros", version = "=0.31.3" }
 base64 = "0.22.1"
-# No default features: they build bashrs's own command line, with an updater
-# that replaces binaries. forjar uses the linter and parser only.
-bashrs = { version = "8.2.0", default-features = false, features = ["validation"] }
+bashrs = "7.4.2"
 pforge-runtime = { version = "0.2.2", default-features = false, features = ["http-handlers"], optional = true }
 # forjar serves MCP with pmcp 2.x, and names it directly because pforge's own
 # tool adapter builds `ToolInfo::new(..)`, which hard-sets `annotations: None`

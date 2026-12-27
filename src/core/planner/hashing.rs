@@ -257,6 +257,10 @@ fn canonical_generated_script(resource: &Resource) -> String {
     // hash does not, `apply` reports "unchanged" forever while `drift` reports
     // "drifted" forever, and nothing re-records the state. Covering all three
     // scripts makes any codegen change re-converge exactly once.
+    // An unattended run changes what the apply script does, never what is desired.
+    let mut attended = resource.clone();
+    attended.budget.keep_dirs = false;
+    let resource = &attended;
     let parts = [
         crate::core::codegen::apply_script(resource),
         crate::core::codegen::state_query_script(resource),

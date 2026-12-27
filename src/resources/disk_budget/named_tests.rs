@@ -40,12 +40,18 @@ fn git(dir: &Path, args: &[&str]) {
     );
 }
 
+/// Whether this process can look at every other one, as root on a host can.
+fn sees_every_process() -> bool {
+    std::fs::read_link("/proc/1/cwd").is_ok()
+}
+
 /// A pushed, clean clone in its own temp dir, and a `bin` with stubs that go first on PATH.
 struct Fixture {
     _tmp: tempfile::TempDir,
     root: PathBuf,
     clone: PathBuf,
     bin: PathBuf,
+    unattended: bool,
 }
 
 impl Fixture {
@@ -66,6 +72,7 @@ impl Fixture {
             root,
             clone,
             bin,
+            unattended: false,
         };
         // The test may run as any user: play root, and "become" the owner by doing nothing.
         f.stub("id", "echo 0");
@@ -82,14 +89,34 @@ impl Fixture {
 
     /// The removal half and the verdict half of the apply script, without the installer.
     fn run_on(&self, dir: &Path) -> (bool, String) {
-        let r = budget("/", &[dir.to_str().unwrap()]);
+        self.run_with(dir, &[])
+    }
+
+    fn run_with(&self, dir: &Path, env: &[(&str, &str)]) -> (bool, String) {
+        let mut r = budget("/", &[dir.to_str().unwrap()]);
+        r.budget.keep_dirs = self.unattended;
         let [remove, verdict] = apply_shell(&r.budget, "/");
         let path = format!("{}:{}", self.bin.display(), std::env::var("PATH").unwrap());
         let script = self.root.join("run.sh");
-        std::fs::write(&script, format!("set -eu\n{remove}{verdict}")).unwrap();
+        let mut text = format!("set -eu\n{remove}{verdict}");
+        let proc = self.root.join("proc");
+        if proc.exists() {
+            text = text.replace("/proc/", &format!("{}/", proc.display()));
+        }
+        if !sees_every_process() {
+            // Not as in production: there such a process keeps the clone.
+            text = text.replace("(No such file", "(Permission denied|No such file");
+        }
+        if proc.join("7").exists() {
+            // The shell has to find itself in its /proc.
+            let me = format!("{}/$$", proc.display());
+            text = format!("mkdir -p {me}; ln -s / {me}/cwd\n{text}");
+        }
+        std::fs::write(&script, text).unwrap();
         let out = Command::new("bash")
             .stdin(std::fs::File::open(&script).unwrap())
             .env("PATH", path)
+            .envs(env.iter().copied())
             .current_dir("/")
             .output()
             .unwrap();
@@ -168,6 +195,100 @@ fn work_that_git_status_does_not_show_is_kept() {
     let f = Fixture::new();
     git(&f.clone, &["init", "-q", "target/inner"]);
     f.assert_kept("another clone is inside it");
+}
+
+/// git obeys GIT_DIR before `-C`: the checks must look at the named clone, not at that one.
+#[test]
+fn an_inherited_git_dir_does_not_redirect_the_checks() {
+    let f = Fixture::new();
+    git(&f.root, &["clone", "-q", "origin.git", "other"]);
+    git(&f.clone, &["checkout", "-q", "-b", "side"]);
+    git(&f.clone, &["commit", "-q", "--allow-empty", "-m", "two"]);
+    let other = f.root.join("other/.git");
+    let (ok, text) = f.run_with(&f.clone, &[("GIT_DIR", other.to_str().unwrap())]);
+    assert!(!ok && text.contains("is on no remote branch"), "{text}");
+    assert!(f.clone.exists());
+}
+
+#[test]
+fn a_commit_that_only_a_tag_or_another_ref_holds_is_kept() {
+    for name in ["refs/tags/mine", "refs/jj/keep/one"] {
+        let f = Fixture::new();
+        git(&f.clone, &["checkout", "-q", "--detach"]);
+        git(&f.clone, &["commit", "-q", "--allow-empty", "-m", "two"]);
+        git(&f.clone, &["update-ref", name, "HEAD"]);
+        git(&f.clone, &["checkout", "-q", "-"]);
+        f.assert_kept("is on no remote branch");
+    }
+}
+
+#[test]
+fn a_bare_clone_inside_is_kept() {
+    // A repository is what holds HEAD, objects and refs, whatever its name.
+    for inner in ["target/inner.git", "target/my backup", ".git/copy"] {
+        let f = Fixture::new();
+        git(&f.clone, &["init", "-q", "--bare", inner]);
+        f.assert_kept("another clone is inside it");
+    }
+    let f = Fixture::new();
+    std::fs::create_dir_all(f.clone.join("target/objects")).unwrap();
+    std::fs::create_dir_all(f.clone.join("target/refs")).unwrap();
+    let (ok, text) = f.run_on(&f.clone);
+    assert!(
+        ok && !f.clone.exists(),
+        "a build folder is no repository: {text}"
+    );
+}
+
+#[test]
+fn an_edit_a_staged_file_and_an_untracked_file_are_each_kept() {
+    let f = Fixture::new();
+    std::fs::write(f.clone.join("a.txt"), "edited").unwrap();
+    f.assert_kept("not committed");
+    git(&f.clone, &["checkout", "-q", "a.txt"]);
+    std::fs::write(f.clone.join("b.txt"), "b").unwrap();
+    f.assert_kept("not committed");
+    git(&f.clone, &["add", "b.txt"]);
+    f.assert_kept("not committed");
+}
+
+#[test]
+fn a_plain_folder_a_linked_worktree_and_a_submodule_are_kept() {
+    let f = Fixture::new();
+    let (plain, linked) = (f.root.join("plain"), f.root.join("linked"));
+    std::fs::create_dir(&plain).unwrap();
+    std::fs::write(plain.join("only-copy"), "x").unwrap();
+    git(
+        &f.clone,
+        &["worktree", "add", "-q", "--detach", "../linked"],
+    );
+    for dir in [&plain, &linked] {
+        let (ok, text) = f.run_on(dir);
+        assert!(!ok && text.contains("not a git clone of its own"), "{text}");
+        assert!(dir.exists());
+    }
+    let f = Fixture::new();
+    std::fs::create_dir_all(f.clone.join(".git/modules/sub")).unwrap();
+    f.assert_kept("it has submodules");
+}
+
+/// A link in the middle of the path, and a link in the clone that points out of it.
+#[test]
+fn a_symlink_never_leads_the_removal_out_of_the_named_directory() {
+    let f = Fixture::new();
+    let outside = f.root.join("outside");
+    std::fs::create_dir(&outside).unwrap();
+    std::fs::write(outside.join("keep"), "x").unwrap();
+    symlink(&f.root, f.root.join("way")).unwrap();
+    let (ok, text) = f.run_on(&f.root.join("way/clone"));
+    assert!(!ok && text.contains("symbolic link"), "{text}");
+    symlink(&outside, f.clone.join("out")).unwrap();
+    git(&f.clone, &["add", "out"]);
+    git(&f.clone, &["commit", "-q", "-m", "link"]);
+    git(&f.clone, &["push", "-q", "origin", "HEAD"]);
+    let (ok, text) = f.run_on(&f.clone);
+    assert!(ok && !f.clone.exists(), "{text}");
+    assert!(outside.join("keep").exists(), "rm followed the link");
 }
 
 #[test]
@@ -266,3 +387,6 @@ fn apply_removes_check_reports_and_the_timer_never_knows() {
         crate::transport::validate_i8(&script).unwrap_or_else(|(e, _)| panic!("{e}"));
     }
 }
+
+#[path = "named_review_tests.rs"]
+mod review;

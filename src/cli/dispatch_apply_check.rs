@@ -37,6 +37,7 @@ pub(super) fn scope_of(args: &ApplyArgs) -> super::apply_scope::ApplyScope<'_> {
         exclude_machine: args.exclude_machine.as_deref(),
         resource_filter: args.resource_filter.as_deref(),
         exclude: &args.exclude,
+        unattended: false,
     }
 }
 
