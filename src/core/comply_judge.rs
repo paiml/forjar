@@ -5,11 +5,11 @@
 //! something else are named below, and a document that fits neither way is no
 //! verdict, never a pass.
 
-use crate::core::verdict::Verdict;
+use super::verdict::Verdict;
 use serde_json::Value;
 
 /// Flags that print scores or a listing, with no line between good and bad.
-pub(super) const REPORTS: &[&str] = &[
+pub const REPORTS: &[&str] = &[
     "drift-risk",
     "group-consistency",
     "recipe-purity",
@@ -107,7 +107,7 @@ fn findings(rule: &str, doc: &Value) -> Option<Vec<String>> {
 }
 
 /// The verdict on one flag, from its exit code and what it printed.
-pub(super) fn judge(rule: &str, exit: Option<i32>, stdout: &str) -> (Verdict, Vec<String>) {
+pub fn judge(rule: &str, exit: Option<i32>, stdout: &str) -> (Verdict, Vec<String>) {
     let Some(code @ (0 | 1)) = exit else {
         let how = exit.map_or("was killed".to_string(), |c| format!("exited {c}"));
         let verdict = if exit.is_none() {

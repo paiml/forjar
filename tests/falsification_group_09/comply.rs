@@ -102,3 +102,23 @@ fn the_exit_code_says_pass_fail_or_no_verdict() {
         );
     }
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_file_name_is_a_name_whatever_it_looks_like() {
+    use std::os::unix::ffi::OsStringExt;
+    let fx = fixture();
+    for name in [b"-x.yaml".to_vec(), b"caf\xe9.yaml".to_vec()] {
+        let name = std::ffi::OsString::from_vec(name);
+        std::fs::copy(fx.path().join("forjar.yaml"), fx.path().join(&name)).unwrap();
+        let mut file = std::ffi::OsString::from("--file=");
+        file.push(&name);
+        for (rule, want) in [("secrets", 0), ("permissions", 1)] {
+            let mut cmd = Command::new(env!("CARGO_BIN_EXE_forjar"));
+            cmd.args(["comply", "--format", "json", "--rule", rule]);
+            let out = cmd.arg(&file).current_dir(fx.path()).output().unwrap();
+            assert_eq!(out.status.code(), Some(want), "{name:?}: {out:?}");
+            serde_json::from_slice::<Value>(&out.stdout).expect("one document");
+        }
+    }
+}

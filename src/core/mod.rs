@@ -10,6 +10,7 @@ pub mod compliance;
 pub mod compliance_gate;
 pub mod compliance_pack;
 pub mod compliance_pack_builtin;
+pub mod comply_judge;
 pub mod conditions;
 pub mod config_hash;
 pub mod cron_source;

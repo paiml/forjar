@@ -74,6 +74,36 @@ fn a_floor_that_is_not_known_is_no_verdict() {
     let (code, out) = comply(&gone, Some("/tmp"), &[]);
     assert_eq!(code, Some(2), "{out}");
     assert!(out.contains("NO_VERDICT free-space"), "{out}");
-    let (_, out) = comply(" {}", Some("/tmp"), &[]);
-    assert!(out.contains("NO_VERDICT free-space"), "{out}");
+    let absent = budget("m1", 0, "ttl_tree", ROOTS) + "\n    state: absent";
+    for nothing in [" {}", &absent] {
+        let (code, out) = comply(nothing, Some("/tmp"), &["--format", "json"]);
+        assert_eq!(code, Some(2), "{nothing}: {out}");
+        let doc: serde_json::Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(doc["verdict"], "no_verdict", "{nothing}");
+    }
+    let (code, out) = comply(&two, Some("/tmp"), &["--format", "json"]);
+    assert_eq!(code, Some(2));
+    assert!(out.contains("name this one with -m"), "{out}");
+}
+
+/// From the review of #2509 and #2513: a path is judged by where it leads.
+#[test]
+fn a_directory_is_the_same_however_it_is_written() {
+    let good = budget("m1", 0, "ttl_tree", ROOTS);
+    let own = tempfile::tempdir_in("/var/tmp").unwrap();
+    let slash = format!("{}/", own.path().display());
+    assert_eq!(comply(&good, Some(&slash), &[]).0, Some(0));
+    let (code, out) = comply(&good, Some("/tmp/../etc"), &[]);
+    assert_eq!(code, Some(1), "{out}");
+    assert!(out.contains("/etc: no ttl_tree rule"), "{out}");
+    let link = own.path().join("link");
+    std::os::unix::fs::symlink("/etc", &link).unwrap();
+    let (code, out) = comply(&good, link.to_str(), &[]);
+    assert_eq!(code, Some(1), "{out}");
+
+    // The path of a budget may be a template, as everywhere else.
+    let named = good.replace("path: /tmp", "path: \"{{params.dir}}\"");
+    let named = format!("{named}\nparams: {{dir: /tmp}}");
+    let (code, out) = comply(&named, Some("/tmp"), &[]);
+    assert_eq!(code, Some(0), "{out}");
 }
