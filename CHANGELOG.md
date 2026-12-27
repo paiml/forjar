@@ -7,24 +7,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Added
-
-**`forjar comply` judges a config by every `validate --check-*` rule in one pass (PMAT-1555, #1555).**
-It exits 0 for a pass, 1 for findings, 2 when there is no verdict and 3 when a
-rule broke its contract. Most `--check-*` flags exit 0 even when they print
-findings: on a bad config on which 39 of them find something, 8 exit 1, and
-with `--json` 3. Their exit codes do not change here; `comply` reads what they
-found instead. Flags that need a value are judged with `--rule NAME=VALUE`.
-
-**`forjar surface` lists every command and where it can be reached (PMAT-1559, #1559).**
-`--format json` prints one document with the version and, for each command, its
-transports, its status and the reason or ticket when it is not on all of them.
-
-**Every command declares its intent, and `host` is the default noun (PMAT-1560, #1560).**
-`forjar surface` shows for each command whether it can `read`, `write` files on
-this computer, `act` on machines, or `serve`. `forjar host apply` is the same as
-`forjar apply`. No command changes what it does.
-
 ## [1.38.0] - 2026-12-27
 
 Minor release after v1.37.0. `forjar apply` now refuses an unsafe command under `policy:`, so a config that applied before can be refused now. **A machine that repairs itself stops doing so** when its config holds such a command, until the command is changed: `drift --auto-remediate` and `agent --auto-apply` repair by way of `apply`. Run `forjar validate` of this version on your configs before you upgrade.
