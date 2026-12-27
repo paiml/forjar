@@ -224,9 +224,20 @@ fn a_commit_that_only_a_tag_or_another_ref_holds_is_kept() {
 
 #[test]
 fn a_bare_clone_inside_is_kept() {
+    // A repository is what holds HEAD, objects and refs, whatever its name.
+    for inner in ["target/inner.git", "target/my backup", ".git/copy"] {
+        let f = Fixture::new();
+        git(&f.clone, &["init", "-q", "--bare", inner]);
+        f.assert_kept("another clone is inside it");
+    }
     let f = Fixture::new();
-    git(&f.clone, &["init", "-q", "--bare", "target/inner.git"]);
-    f.assert_kept("another clone is inside it");
+    std::fs::create_dir_all(f.clone.join("target/objects")).unwrap();
+    std::fs::create_dir_all(f.clone.join("target/refs")).unwrap();
+    let (ok, text) = f.run_on(&f.clone);
+    assert!(
+        ok && !f.clone.exists(),
+        "a build folder is no repository: {text}"
+    );
 }
 
 #[test]

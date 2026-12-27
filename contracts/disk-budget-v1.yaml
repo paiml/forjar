@@ -390,7 +390,7 @@ falsification_tests:
 
   - id: FALSIFY-DBG-021
     rule: "files marked as not to check and clones inside the directory keep it, though git status is silent"
-    prediction: "a file marked assume-unchanged or skip-worktree, or a clone in an ignored folder or in .git, keeps the directory; a bare clone counts only if its name ends in .git"
+    prediction: "a file marked assume-unchanged or skip-worktree, or a clone in an ignored folder or in .git, keeps the directory, a bare clone under any name too"
     test: "src/resources/disk_budget/named_tests.rs::work_that_git_status_does_not_show_is_kept"
     if_fails: "a silent status is read as a clean tree"
 
