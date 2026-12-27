@@ -3816,6 +3816,25 @@ roadmap:
   - release:v1.30.0
   notes: 'The third PR of the release shape. Gate T was red on main after the booking for one reason it named precisely: PMAT-531 carried release:v1.29.0 and its PR merged after the tag.'
   release: 1.30.0
+- id: PMAT-1559
+  github_issue: 1559
+  item_type: task
+  title: 'forjar surface --format json'
+  status: completed
+  priority: medium
+  assigned_to: null
+  created: 2026-12-27T16:00:00Z
+  updated: 2026-12-27T16:00:00Z
+  spec: null
+  acceptance_criteria:
+  - '[x] forjar surface --format json lists every command of the binary, with its transports'
+  phases: []
+  subtasks: []
+  estimated_effort: null
+  labels:
+  - kind:code
+  - release:v1.39.0
+  notes: null
 - id: PMAT-534
   github_issue: 534
   item_type: task
@@ -5937,6 +5956,25 @@ roadmap:
   labels: []
   notes: null
   release: backlog
+- id: PMAT-2510
+  github_issue: 2510
+  item_type: task
+  title: 'a pinned cargo package at another version does not pass check'
+  status: completed
+  priority: medium
+  assigned_to: null
+  created: 2026-12-27T16:00:00Z
+  updated: 2026-12-27T16:00:00Z
+  spec: null
+  acceptance_criteria:
+  - '[x] forjar check fails a cargo package whose live version only contains the pinned one'
+  phases: []
+  subtasks: []
+  estimated_effort: null
+  labels:
+  - kind:code
+  - release:v1.39.0
+  notes: null
 - id: GH-655
   github_issue: 655
   item_type: task
@@ -9511,7 +9549,7 @@ roadmap:
   github_issue: 1836
   item_type: task
   title: 'ci: ci/test and examples-validate skipped on PR heads (heavy_on: train) allows red main on direct merge'
-  status: inprogress
+  status: completed
   priority: high
   assigned_to: null
   created: 2026-12-08T19:03:22Z
@@ -9519,11 +9557,12 @@ roadmap:
   spec: null
   acceptance_criteria:
   - '[x] examples-validate runs on pull requests that touch code (#2470)'
-  - '[ ] ci / test runs before a merge'
+  - '[x] ci / test runs before a merge, and so do the guard tests, the doctests and the build without default features'
   phases: []
   subtasks: []
   estimated_effort: null
   labels:
+  - release:v1.39.0
   - kind:ci
   notes: null
 - id: PMAT-2330

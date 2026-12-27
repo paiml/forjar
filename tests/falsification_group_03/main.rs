@@ -1,6 +1,7 @@
 //! Consolidated integration test harness (group 03: 49 standalone falsification modules).
 //! Reduces Cargo integration test binary link count by 48 with exact test parity.
 
+mod cargo_pin;
 mod falsification_2307_failure_excerpt_secrets;
 mod falsification_446_exec_facts_doctor;
 mod falsification_620_release_archive_digest;
