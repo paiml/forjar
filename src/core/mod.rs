@@ -10,6 +10,7 @@ pub mod compliance;
 pub mod compliance_gate;
 pub mod compliance_pack;
 pub mod compliance_pack_builtin;
+pub mod comply_judge;
 pub mod conditions;
 pub mod config_hash;
 pub mod cron_source;
@@ -142,6 +143,7 @@ pub mod toolchain_zip;
 pub mod types;
 /// forjar#372: what a config may make a ReadOnly verb execute, removed.
 pub mod unattended;
+pub mod verdict;
 pub mod verify;
 pub mod watch_daemon;
 pub mod webhook_http;
