@@ -54,6 +54,7 @@ jobs:
       gate_c: ${{ steps.class.outputs.gate_c }}
       gate_d: ${{ steps.class.outputs.gate_d }}
       gates: ${{ steps.class.outputs.gates }}
+      surface_pr: ${{ steps.class.outputs.surface_pr }}
       roadmaps: ${{ steps.class.outputs.roadmaps }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -272,6 +273,7 @@ jobs:
           --test find_cli \
           --test integration_smoke \
           --test misc_consolidated_01 \
+          --test falsification_pr_waits_for_the_surface_gates \
           --test observe_cli \
           --test permission_deny_cli \
           --test falsification_ci_light_jobs_are_hardened
@@ -385,7 +387,14 @@ jobs:
   # refuses this job's skip whenever `gates` says it should have run.
   dogfood-surface:
     timeout-minutes: 60
-    if: github.event_name != 'pull_request' && (needs.classify.outputs.code == 'true' && needs.classify.outputs.gates != 'none')
+    # On main, for every change that can move the built binary. On a pull request
+    # only when it touches a path that changed-class.sh names (surface_pr): the
+    # declared commands and tools, README.md, the surface list, or the gates
+    # themselves. NOT CAUGHT BEFORE THE MERGE: a change to anything else that goes into
+    # the binary (the rest of src/, build.rs, Cargo.lock, crates/, contracts/) and breaks a
+    # documented call, and one to scripts/dogfood/release-check.sh, which the gate R step
+    # reads. Main runs everything after the merge and goes red there.
+    if: needs.classify.outputs.code == 'true' && needs.classify.outputs.gates != 'none' && (github.event_name != 'pull_request' || needs.classify.outputs.surface_pr == 'true')
     needs: classify
     runs-on: ${{ (github.event_name == 'pull_request') && fromJSON('["self-hosted","tier2","X64"]') || fromJSON('["self-hosted","clean-room","X64"]') }}
     permissions:
@@ -415,14 +424,29 @@ jobs:
       - name: Gate C — NOT-SELECTED
         if: needs.classify.outputs.gate_c != 'true'
         run: echo "GATE C NOT-SELECTED this change touches nothing gate C reads (the built binary, docs/audits/surface_audit.csv, scripts/dogfood/surface.sh) — measured in full by make dogfood-release before the tag"
-      - name: Cookbook — clone paiml/forjar-cookbook (public) beside the workspace for gate D
+      - name: Cookbook — the named commit on a pull request, the newest on main
         if: needs.classify.outputs.gate_d == 'true'
-        run: git clone --quiet --depth 1 --branch master https://github.com/paiml/forjar-cookbook "$RUNNER_TEMP/forjar-cookbook"
+        run: bash scripts/ci/cookbook.sh "$WHICH" "$RUNNER_TEMP/forjar-cookbook"
+        env:
+          WHICH: ${{ github.event_name == 'pull_request' && 'pinned' || 'newest' }}
       - name: Gate D — documented invocations run against fixtures
+        id: gate_d
         if: needs.classify.outputs.gate_d == 'true'
         run: bash scripts/dogfood/docs.sh
         env:
           COOKBOOK: ${{ runner.temp }}/forjar-cookbook
+      - name: Gate D is red — is it the newest cookbook, or forjar?
+        if: failure() && steps.gate_d.outcome == 'failure' && github.event_name != 'pull_request'
+        run: |
+          bash scripts/ci/cookbook.sh pinned "$RUNNER_TEMP/forjar-cookbook-pinned"
+          newest="$(git -C "$RUNNER_TEMP/forjar-cookbook" rev-parse HEAD)"
+          if [ "$newest" = "$(git -C "$RUNNER_TEMP/forjar-cookbook-pinned" rev-parse HEAD)" ]; then
+            echo "::error::not a new cookbook: main used the same commit as pull requests, $newest. Look at forjar."
+          elif COOKBOOK="$RUNNER_TEMP/forjar-cookbook-pinned" bash scripts/dogfood/docs.sh; then
+            echo "::error::the cause is the COOKBOOK: gate D passes with the commit that pull requests use and fails with the newest one. Repair paiml/forjar-cookbook."
+          else
+            echo "::error::the cause is not the newest cookbook: gate D fails with the commit that pull requests use, too."
+          fi
       - name: Gate D — NOT-SELECTED
         if: needs.classify.outputs.gate_d != 'true'
         run: echo "GATE D NOT-SELECTED this change touches nothing gate D reads (the built binary, README.md, docs/audits/surface_audit.csv, scripts/dogfood/docs.sh) — measured in full by make dogfood-release before the tag"
@@ -530,8 +554,9 @@ jobs:
     timeout-minutes: 15
     runs-on: [self-hosted, gate-light]
     # ORDER 222 (operator, 2026-12-03 08:53Z): PR required checks are build (ci), lockfile and lint only.
-    # The rows below moved to main-only; they are not PR blockers.
-    needs: [classify, ci, lockfile]
+    # Changed in one point (operator, 2026-12-27): dogfood-surface is required on a pull
+    # request that touches a path it is about; any other pull request does not wait for it.
+    needs: [classify, ci, lockfile, dogfood-surface]
     if: always()
     steps:
       - name: Check required jobs
@@ -539,6 +564,8 @@ jobs:
           CODE: ${{ needs.classify.outputs.code }}
           GATES: ${{ needs.classify.outputs.gates }}
           ROADMAPS: ${{ needs.classify.outputs.roadmaps }}
+          EVENT: ${{ github.event_name }}
+          SURFACE_PR: ${{ needs.classify.outputs.surface_pr }}
         run: |
           # PMAT-237: a job may be SKIPPED only because the change cannot reach
           # it. The gate re-reads the class rather than trusting the skip: if
@@ -614,5 +641,29 @@ jobs:
             echo "lockfile preflight failed: ${{ needs.lockfile.result }}"
             exit 1
           fi
+          if [ -z "$SURFACE_PR" ]; then
+            echo "::error::nothing measured whether this pull request needs the surface gates"
+            exit 1
+          fi
+          # Skipped is right only when the change is not about the surface. Failed
+          # and cancelled are never right, whatever the change is.
+          surface_due=false
+          if [ "$GATES" != "none" ] && { [ "$EVENT" != "pull_request" ] || [ "$SURFACE_PR" = "true" ]; }; then
+            surface_due=true
+          fi
+          case "${{ needs.dogfood-surface.result }}" in
+            success) echo "dogfood-surface: success" ;;
+            skipped)
+              if [ "$surface_due" = true ]; then
+                echo "::error::dogfood-surface was skipped on a change that needs it"
+                exit 1
+              fi
+              echo "dogfood-surface: NOT-SELECTED, main runs it after the merge"
+              ;;
+            *)
+              echo "::error::dogfood-surface: ${{ needs.dogfood-surface.result }}"
+              exit 1
+              ;;
+          esac
           echo "All required jobs passed"
 

@@ -4,7 +4,7 @@
 # usage: sh scripts/guards/test-gate-verdict.sh [VERDICT_SCRIPT]
 SCRIPT=${1:-$(dirname "$0")/gate-verdict.sh}
 W=$(mktemp -d "${TMPDIR:-/tmp}/gate-verdict.XXXXXX") || exit 2
-trap 'rm -rf "$W"' EXIT
+trap 'rm -rf "${W:?}"' EXIT
 n=0; red=0
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 WF="$ROOT/.github/workflows/gate-verdict.yml"
@@ -217,7 +217,7 @@ got=$(STUB_PULLS="" STUB_DEFAULT="" sh "$BASE_SH" "" deadbeef paiml/forjar 2>"$W
 if [ "$rc" -eq 1 ] && [ -z "$got" ] && grep -q UNMEASURED "$W/base.err"; then
   printf 'PASS  base-unresolvable-UNMEASURED (exit 1, no base printed)\n'
 else
-  red=$((red + 1)); printf 'FAIL  base-unresolvable-UNMEASURED: exit %s, out "%s", err "%s"\n' "$rc" "$got" "$(cat "$W/base.err")"
+  red=$((red + 1)); printf 'FAIL  base-unresolvable-UNMEASURED: exit %s, out "%s", err "%s"\n' "$rc" "$got" "$(sed "" "$W/base.err")"
 fi
 
 # git fixture: a head commit that no PR names, diffed against the default branch, has readable changed paths
@@ -230,8 +230,9 @@ git init -q "$G" && (
   git update-ref refs/remotes/origin/main main
 ) >/dev/null 2>&1
 HEAD_SHA=$(git -C "$G" rev-parse train 2>/dev/null)
-GOT_BASE=$(cd "$G" && STUB_PULLS="" STUB_DEFAULT=main sh "$BASE_SH" "" "$HEAD_SHA" paiml/forjar 2>/dev/null)
-GOT_PATHS=$(cd "$G" && git diff --name-only "origin/$GOT_BASE...$HEAD_SHA" 2>/dev/null)
+GOT_BASE=$(cd "$G" || exit 1
+  STUB_PULLS="" STUB_DEFAULT=main sh "$BASE_SH" "" "$HEAD_SHA" paiml/forjar 2>/dev/null)
+GOT_PATHS=$(git -C "$G" diff --name-only "origin/$GOT_BASE...$HEAD_SHA" 2>/dev/null)
 if [ "$GOT_PATHS" = "b" ]; then
   printf 'PASS  git-fixture-headless-commit-changed-paths-readable (b)\n'
 else
@@ -344,7 +345,7 @@ unset STUB_PULLS STUB_PULLS_FAIL
 # strict verdict enum: an empty or unknown verdict from gate-verdict.sh exits 1 and posts nothing
 # mutation: `*) ... exit 1` -> `exit 0` (or restoring ${verdict:-INFRA}) must fail these cases
 SV="$W/strict-verdict"; mkdir -p "$SV"
-cp "$POST_SH" "$SV/gate-verdict-post.sh"
+sed "" "$POST_SH" > "$SV/gate-verdict-post.sh"
 printf '#!/bin/sh\nprintf "%%s" "$STUB_VERDICT"\n' > "$SV/gate-verdict.sh"
 for v in "" MAYBE WAIT "PASS PASS"; do
   n=$((n + 1)); c="$W/strict-$n"; mkdir -p "$c"; echo DECIDE > "$c/state"; : > "$c/gh.log"
@@ -369,7 +370,8 @@ collect_case() {
   c="$W/collect-$n"; mkdir -p "$c"
   printf '%s\n' "$4" > "$c/runs.in"
   printf '%s\n' "$5" > "$c/checks.in"
-  (cd "$G" && RUNNER_TEMP="$c" REPO=paiml/forjar SHA="$HEAD_SHA" BASE_REF="$3" \
+  (cd "$G" || exit 1
+    RUNNER_TEMP="$c" REPO=paiml/forjar SHA="$HEAD_SHA" BASE_REF="$3" \
     STUB_RUNS_TSV="$c/runs.in" STUB_CHECKS_TSV="$c/checks.in" \
     sh "$COLLECT_SH" > "$c/out" 2>&1); rc=$?
   got=$(cat "$c/state" 2>/dev/null)
@@ -405,7 +407,8 @@ unset STUB_LOGVIEW_FAIL
 # end to end: a failed base read leaves UNMEASURED in the state file, and the verdict step posts error on SHA and exits 0 (no main pollution)
 n=$((n + 1))
 c="$W/e2e"; mkdir -p "$c"; printf '%s\n' "$RUNS_OK" > "$c/runs.in"; printf '%s\n' "$CHECKS_OK" > "$c/checks.in"; : > "$c/gh.log"
-(cd "$G" && RUNNER_TEMP="$c" REPO=paiml/forjar SHA="$HEAD_SHA" BASE_REF="" STUB_PULLS_FAIL=1 STUB_DEFAULT=main \
+(cd "$G" || exit 1
+  RUNNER_TEMP="$c" REPO=paiml/forjar SHA="$HEAD_SHA" BASE_REF="" STUB_PULLS_FAIL=1 STUB_DEFAULT=main \
   STUB_RUNS_TSV="$c/runs.in" STUB_CHECKS_TSV="$c/checks.in" sh "$COLLECT_SH" > "$c/collect.out" 2>&1)
 RUNNER_TEMP="$c" REPO=paiml/forjar SHA="$HEAD_SHA" PR_NUMBER=1 GH_LOG="$c/gh.log" \
   GITHUB_STEP_SUMMARY="$c/summary" GITHUB_OUTPUT="$c/output" sh "$POST_SH" > "$c/post.out" 2>&1; rc=$?

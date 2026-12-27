@@ -1,0 +1,5 @@
+#!/bin/sh
+# Stands in for `cargo install --version V --root DIR NAME`: "installs" one file that holds its arguments.
+[ "$1 $2 $4" = "install --version --root" ] || exit 64
+[ "$6" != broken ] || { echo "no such crate" >&2; exit 7; }
+mkdir -p "$5/bin" && echo "$3 $6" > "$5/bin/$6"
