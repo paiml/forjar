@@ -12,7 +12,7 @@ verdict: PASS for the change described here; the review is on the pull request.
 
 ## Falsifier
 
-- `tests/falsification_group_13/falsification_2488_repair_runs_past_an_unsafe_notify.rs`, with the real program, for `drift --auto-remediate` and `agent --auto-apply` and each of the three notify commands. Without the change under `src/`: `repaired nothing`. With it: 3 of 3 pass.
+- `tests/falsification_group_12/falsification_2488_repair_runs_past_an_unsafe_notify.rs`, with the real program, for `drift --auto-remediate` and `agent --auto-apply` and each of the three notify commands. Without the change under `src/`: `repaired nothing`. With it: 3 of 3 pass.
 - The two tests that pass before and after hold what must not change: an unsafe `pre_apply` or `post_apply` refuses the repair, and `apply --yes` and `validate` refuse every unsafe command.
 - Exit codes with an unsafe `on_drift`: 1 for `drift --auto-remediate`, 0 for `agent --auto-apply`, as with 1.37.0.
 

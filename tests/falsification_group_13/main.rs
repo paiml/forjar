@@ -1,6 +1,5 @@
 //! Consolidated falsification test group 13 (7 integration test binaries -> 1).
 
-mod falsification_2488_repair_runs_past_an_unsafe_notify;
 mod falsification_backup_sync;
 mod falsification_lint_fix_preserves_comments;
 mod falsification_mcp_remediate;
