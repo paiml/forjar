@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+**`forjar disk comply` judges the disk of the computer it runs on (PMAT-1556, #1556).**
+Free space over the floor of each `disk_budget`, `TMPDIR` set, and a `ttl_tree`
+rule for every scratch directory. It changes nothing and has the exit codes of
+`forjar comply`.
+
 **`forjar comply` judges a config by every `validate --check-*` rule in one pass (PMAT-1555, #1555).**
 It exits 0 for a pass, 1 for findings, 2 when there is no verdict and 3 when a
 rule broke its contract. Most `--check-*` flags exit 0 even when they print

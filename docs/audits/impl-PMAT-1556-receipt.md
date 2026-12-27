@@ -1,0 +1,23 @@
+# Implementation receipt — PMAT-1556 — forjar disk comply
+
+verdict: COMPLETE
+
+## Identity
+
+- ticket PMAT-1556 (forjar#1556); kind: code. Written on 2026-12-27.
+
+## What changed
+
+- `src/cli/disk_comply.rs`: three rules, judged on the computer the command runs on. The `disk_budget` resources of the config give the floor and the cleanup rules.
+- `src/cli/comply.rs`: the report is shared.
+
+## Falsifier
+
+- `tests/disk_comply.rs` breaks each rule alone: a floor above the disk, no `TMPDIR`, a cleanup rule on another directory or of another kind. An unknown floor is no verdict, never a pass.
+
+## Not covered
+
+- That the cleanup rule was applied and its timer runs. `forjar check` and `forjar drift` ask that.
+- `forjar image comply` is a change of its own.
+
+IMPL-PMAT-1556-RECEIPT-END

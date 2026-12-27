@@ -7,6 +7,7 @@
 use super::commands::{ComplyConfigArgs, PrintFormat, ValidateArgs};
 use super::comply_judge::{judge, REPORTS};
 use crate::core::error::ForjarError;
+use crate::core::types::ForjarConfig;
 use crate::core::verdict::Verdict;
 use serde_json::{json, Value};
 use std::path::Path;
@@ -27,10 +28,10 @@ struct Job {
     flag: String,
 }
 
-struct Judged {
-    rule: String,
-    verdict: Verdict,
-    findings: Vec<String>,
+pub(super) struct Judged {
+    pub rule: String,
+    pub verdict: Verdict,
+    pub findings: Vec<String>,
 }
 
 fn rules() -> Vec<Rule> {
@@ -117,27 +118,26 @@ fn run_all(exe: &Path, file: &Path, jobs: &[Job]) -> Vec<Judged> {
     })
 }
 
-fn print_text(judged: &[Judged], skipped: &[&Rule], summary: &str) {
+/// A rule that was left out, and why. The output names it.
+type Skipped = (String, &'static str);
+
+fn print_text(judged: &[Judged], skipped: &[Skipped], summary: &str) {
     for j in judged.iter().filter(|j| j.verdict != Verdict::Pass) {
         println!("{} {}", j.verdict.name().to_uppercase(), j.rule);
         for finding in &j.findings {
             println!("  {finding}");
         }
     }
-    for rule in skipped {
-        println!(
-            "not judged: {} ({})",
-            rule.name,
-            left_out(rule).unwrap_or("-")
-        );
+    for (rule, why) in skipped {
+        println!("not judged: {rule} ({why})");
     }
     println!("{summary}");
 }
 
-fn document(file: &Path, all: Verdict, judged: &[Judged], skipped: &[&Rule]) -> Value {
+fn document(file: &Path, all: Verdict, judged: &[Judged], skipped: &[Skipped]) -> Value {
     let row =
         |j: &Judged| json!({"rule": j.rule, "verdict": j.verdict.name(), "findings": j.findings});
-    let skip = |r: &&Rule| json!({"rule": r.name, "why": left_out(r)});
+    let skip = |(rule, why): &Skipped| json!({"rule": rule, "why": why});
     json!({
         "file": file,
         "verdict": all.name(),
@@ -146,26 +146,13 @@ fn document(file: &Path, all: Verdict, judged: &[Judged], skipped: &[&Rule]) -> 
     })
 }
 
-pub(crate) fn cmd_comply(args: &ComplyConfigArgs) -> Result<(), ForjarError> {
-    let file = args.file.as_path();
-    crate::core::parser::parse_and_validate(file)
-        .map_err(|e| ForjarError::partial(format!("no verdict, the config is not valid: {e}")))?;
-    let rules = rules();
-    let named: Result<Vec<Job>, _> = args.rule.iter().map(|w| asked(&rules, w)).collect();
-    let (mut jobs, mut skipped) = (named?, Vec::new());
-    if args.rule.is_empty() {
-        let (out, kept): (Vec<_>, Vec<_>) = rules.iter().partition(|r| left_out(r).is_some());
-        let job = |r: &&Rule| Job {
-            name: r.name.clone(),
-            flag: r.flag.clone(),
-        };
-        jobs = kept.iter().map(job).collect();
-        skipped = out;
-    }
-    let exe = std::env::current_exe().map_err(|e| {
-        ForjarError::partial(format!("no verdict, forjar can not find itself: {e}"))
-    })?;
-    let judged = run_all(&exe, file, &jobs);
+/// Print the verdicts and exit with the strongest one.
+pub(super) fn report(
+    file: &Path,
+    format: PrintFormat,
+    judged: &[Judged],
+    skipped: &[Skipped],
+) -> Result<(), ForjarError> {
     let all = Verdict::of_all(judged.iter().map(|j| j.verdict));
     let count = |v| judged.iter().filter(|j| j.verdict == v).count();
     let summary = format!(
@@ -177,9 +164,38 @@ pub(crate) fn cmd_comply(args: &ComplyConfigArgs) -> Result<(), ForjarError> {
         judged.len() - count(Verdict::Pass) - count(Verdict::Fail),
         skipped.len()
     );
-    match args.format {
-        PrintFormat::Text => print_text(&judged, &skipped, &summary),
-        PrintFormat::Json => println!("{:#}", document(file, all, &judged, &skipped)),
+    match format {
+        PrintFormat::Text => print_text(judged, skipped, &summary),
+        PrintFormat::Json => println!("{:#}", document(file, all, judged, skipped)),
     }
     all.into_result(summary)
+}
+
+/// The config, or no verdict when it is not valid.
+pub(super) fn config_of(file: &Path) -> Result<ForjarConfig, ForjarError> {
+    crate::core::parser::parse_and_validate(file)
+        .map_err(|e| ForjarError::partial(format!("no verdict, the config is not valid: {e}")))
+}
+
+pub(crate) fn cmd_comply(args: &ComplyConfigArgs) -> Result<(), ForjarError> {
+    let file = args.file.as_path();
+    config_of(file)?;
+    let rules = rules();
+    let named: Result<Vec<Job>, _> = args.rule.iter().map(|w| asked(&rules, w)).collect();
+    let (mut jobs, mut skipped) = (named?, Vec::new());
+    if args.rule.is_empty() {
+        let (out, kept): (Vec<_>, Vec<_>) = rules.iter().partition(|r| left_out(r).is_some());
+        let job = |r: &&Rule| Job {
+            name: r.name.clone(),
+            flag: r.flag.clone(),
+        };
+        jobs = kept.iter().map(job).collect();
+        let why = |r: &Rule| Some((r.name.clone(), left_out(r)?));
+        skipped = out.into_iter().filter_map(why).collect();
+    }
+    let exe = std::env::current_exe().map_err(|e| {
+        ForjarError::partial(format!("no verdict, forjar can not find itself: {e}"))
+    })?;
+    let judged = run_all(&exe, file, &jobs);
+    report(file, args.format, &judged, &skipped)
 }

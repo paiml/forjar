@@ -82,6 +82,9 @@ pub enum Commands {
     Verb(crate::verb::cli::VerbArgs),
     /// Judge a config by every rule of `validate --check-*` in one pass
     Comply(ComplyConfigArgs),
+    /// Verdicts on the disk of this computer
+    #[command(subcommand)]
+    Disk(DiskCmd),
     /// List every command, where it can be reached, and why not elsewhere
     Surface(SurfaceArgs),
     /// Run the forjar.yaml language server on stdio (editor integration)
