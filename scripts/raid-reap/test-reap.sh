@@ -62,7 +62,7 @@ run_suite() {
   check "$label tmp exactly 14d reaped" [ ! -e "$t/old14" ]
   check "$label tmp 13d kept" [ -e "$t/new13/a" ]
   check "$label open file holds the tree" [ -e "$t/held/a" ]
-  check "$label deliverable moved to rescue not deleted" [ -e "$f/rescue/$(date -u +%F)/deliv/clip.mp4" ]
+  check "$label deliverable moved to rescue not deleted" [ -e "$f/rescue/$(date -u +%F)/deliv/clip.mp4" ] # bashrs disable-line=DET002
   check "$label build 4d reaped" [ ! -e "$t/proj/target" ]
   check "$label build 2d kept" [ -e "$t/proj2/target" ]
   check "$label target without cargo marker kept" [ -e "$t/proj3/target" ]
