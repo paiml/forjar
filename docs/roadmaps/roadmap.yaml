@@ -9482,8 +9482,8 @@ roadmap:
   subtasks: []
   estimated_effort: null
   labels:
-  - kind:ci
   - release:v1.39.0
+  - kind:ci
   notes: null
 - id: PMAT-2330
   github_issue: 2330
