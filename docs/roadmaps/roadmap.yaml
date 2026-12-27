@@ -9406,6 +9406,24 @@ roadmap:
   - priority:p1
   - NONE
   notes: null
+- id: PMAT-2480
+  github_issue: 2480
+  item_type: task
+  title: '1.38.0 goes back to bashrs 7.4.2'
+  status: inprogress
+  priority: high
+  assigned_to: null
+  created: 2026-12-27T11:30:00Z
+  updated: 2026-12-27T11:30:00Z
+  spec: null
+  acceptance_criteria:
+  - '[ ] Cargo.lock has bashrs 7.4.2 and the advisory records match it'
+  phases: []
+  subtasks: []
+  estimated_effort: null
+  labels:
+  - kind:code
+  notes: null
 - id: PMAT-2144
   github_issue: 2144
   item_type: task
