@@ -158,8 +158,10 @@ while IFS= read -r f || [ -n "$f" ]; do
   # above this one names the paths that DO count, because "whatever can move the
   # binary" is nine changes in ten. Named here: where the commands, the MCP tools
   # and the verbs are declared, and the files the two gates read themselves.
-  # WHAT IT MISSES: a change deep in src/core or src/resources that breaks a
-  # documented call. Main runs both gates after every merge and finds it there.
+  # WHAT IT MISSES: anything else that goes into the binary (the rest of src/,
+  # build.rs, Cargo.lock, crates/, contracts/) and breaks a documented call, and
+  # scripts/dogfood/release-check.sh, which a step of the same job reads. Main
+  # runs everything after every merge and goes red there.
   case "$f" in
     src/cli/*|src/mcp/*|src/verb/*|src/main.rs|Cargo.toml) surface_pr=true ;;
     README.md|docs/audits/surface_audit.csv|tests/fixtures/dogfood/*) surface_pr=true ;;

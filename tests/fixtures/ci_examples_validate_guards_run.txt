@@ -62,6 +62,7 @@ cargo test --locked --no-fail-fast \
 --test find_cli \
 --test integration_smoke \
 --test misc_consolidated_01 \
+--test falsification_pr_waits_for_the_surface_gates \
 --test observe_cli \
 --test permission_deny_cli \
 --test falsification_ci_light_jobs_are_hardened

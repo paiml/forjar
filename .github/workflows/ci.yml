@@ -273,6 +273,7 @@ jobs:
           --test find_cli \
           --test integration_smoke \
           --test misc_consolidated_01 \
+          --test falsification_pr_waits_for_the_surface_gates \
           --test observe_cli \
           --test permission_deny_cli \
           --test falsification_ci_light_jobs_are_hardened
@@ -389,8 +390,10 @@ jobs:
     # On main, for every change that can move the built binary. On a pull request
     # only when it touches a path that changed-class.sh names (surface_pr): the
     # declared commands and tools, README.md, the surface list, or the gates
-    # themselves. NOT CAUGHT BEFORE THE MERGE: a change elsewhere in src/ that breaks
-    # a documented call. The run on main catches it, after the merge.
+    # themselves. NOT CAUGHT BEFORE THE MERGE: a change to anything else that goes into
+    # the binary (the rest of src/, build.rs, Cargo.lock, crates/, contracts/) and breaks a
+    # documented call, and one to scripts/dogfood/release-check.sh, which the gate R step
+    # reads. Main runs everything after the merge and goes red there.
     if: needs.classify.outputs.code == 'true' && needs.classify.outputs.gates != 'none' && (github.event_name != 'pull_request' || needs.classify.outputs.surface_pr == 'true')
     needs: classify
     runs-on: ${{ (github.event_name == 'pull_request') && fromJSON('["self-hosted","tier2","X64"]') || fromJSON('["self-hosted","clean-room","X64"]') }}
@@ -436,7 +439,10 @@ jobs:
         if: failure() && steps.gate_d.outcome == 'failure' && github.event_name != 'pull_request'
         run: |
           bash scripts/ci/cookbook.sh pinned "$RUNNER_TEMP/forjar-cookbook-pinned"
-          if COOKBOOK="$RUNNER_TEMP/forjar-cookbook-pinned" bash scripts/dogfood/docs.sh; then
+          newest="$(git -C "$RUNNER_TEMP/forjar-cookbook" rev-parse HEAD)"
+          if [ "$newest" = "$(git -C "$RUNNER_TEMP/forjar-cookbook-pinned" rev-parse HEAD)" ]; then
+            echo "::error::not a new cookbook: main used the same commit as pull requests, $newest. Look at forjar."
+          elif COOKBOOK="$RUNNER_TEMP/forjar-cookbook-pinned" bash scripts/dogfood/docs.sh; then
             echo "::error::the cause is the COOKBOOK: gate D passes with the commit that pull requests use and fails with the newest one. Repair paiml/forjar-cookbook."
           else
             echo "::error::the cause is not the newest cookbook: gate D fails with the commit that pull requests use, too."
