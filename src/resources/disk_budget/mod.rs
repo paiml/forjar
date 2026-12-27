@@ -53,14 +53,17 @@
 //! nothing for inodes unless the eligible candidates are measured to hold enough of them.
 //!
 //! Named directories: `budget_remove_dirs` lists git clones that `apply` removes, whatever the
-//! watermark, and again if one comes back. The timer and an unattended run never do. Each must be
-//! clean, without a stash, an unfinished git operation or a submodule, with every commit of its
-//! refs and its reflog on a remote branch. No process may use it, and no mount may be on it, in
-//! it or of it. Otherwise, or when one of these cannot be checked, it is kept and `apply` fails.
-//! Files that git ignores are removed with the rest, and so are tags. "Pushed" means what the
-//! clone last saw of its remote. Not seen: a clone that is a layer of an overlay mount, a clone
-//! made from this one with `--shared` or `--reference` (it breaks), an old graft file, and what
-//! starts after the last check.
+//! watermark, and again if one comes back (not with `policy.tripwire: false`). The timer, `drift
+//! --auto-remediate`, `agent --auto-apply` and `watch --apply` never do; `apply` from cron or a
+//! unit, and `trigger`, count as started by hand. Each must be clean, without a stash, an
+//! unfinished git operation or a submodule, with every commit of its refs and its reflog on a
+//! remote branch. No process may use it, and no mount may be on it, in it or of it. Otherwise, or
+//! when one of these cannot be checked, it is kept and `apply` fails. Files that git ignores,
+//! tags, branch names, hooks and the git config go with it. "Pushed" means what the clone last
+//! saw of its remote. Not seen: a clone that is a layer of an overlay mount, a clone made from
+//! this one with `--shared` or `--reference` (it breaks), an old graft file, git-lfs or git-annex
+//! content that was never uploaded, a process in a PID namespace that is not visible, a write
+//! after the git checks, and a mount or process that starts after the last look.
 //! Take the entry out of the config when it is done.
 
 use crate::core::shell_escape::sh_squote;

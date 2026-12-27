@@ -9410,19 +9410,20 @@ roadmap:
   github_issue: 2480
   item_type: task
   title: '1.38.0 goes back to bashrs 7.4.2'
-  status: inprogress
+  status: completed
   priority: high
   assigned_to: null
   created: 2026-12-27T11:30:00Z
-  updated: 2026-12-27T11:30:00Z
+  updated: 2026-12-27T13:00:00Z
   spec: null
   acceptance_criteria:
-  - '[ ] Cargo.lock has bashrs 7.4.2 and the advisory records match it'
+  - '[x] Cargo.lock has bashrs 7.4.2 and the advisory records match it'
   phases: []
   subtasks: []
   estimated_effort: null
   labels:
   - kind:code
+  - release:v1.38.0
   notes: null
 - id: PMAT-2144
   github_issue: 2144
@@ -9449,17 +9450,134 @@ roadmap:
   github_issue: 2478
   item_type: task
   title: 'disk_budget: budget_remove_dirs can remove a clone that holds unpushed work'
-  status: inprogress
+  status: completed
   priority: high
   assigned_to: null
   created: 2026-12-27T11:10:00Z
-  updated: 2026-12-27T11:10:00Z
+  updated: 2026-12-27T13:00:00Z
   spec: null
   acceptance_criteria:
-  - '[ ] each of points 1 to 9, 14 and 15 of the review of #2477 has a test that is red without the fix'
+  - '[x] each of points 1 to 9, 14 and 15 of the review of #2477 has a test that is red without the fix'
   phases: []
   subtasks: []
   estimated_effort: null
   labels:
   - kind:code
+  - release:v1.38.0
+  notes: null
+- id: PMAT-1836
+  github_issue: 1836
+  item_type: task
+  title: 'ci: ci/test and examples-validate skipped on PR heads (heavy_on: train) allows red main on direct merge'
+  status: inprogress
+  priority: high
+  assigned_to: null
+  created: 2026-12-08T19:03:22Z
+  updated: 2026-12-27T13:00:00Z
+  spec: null
+  acceptance_criteria:
+  - '[x] examples-validate runs on pull requests that touch code (#2470)'
+  - '[ ] ci / test runs before a merge'
+  phases: []
+  subtasks: []
+  estimated_effort: null
+  labels:
+  - kind:ci
+  notes: null
+- id: PMAT-2330
+  github_issue: 2330
+  item_type: task
+  title: 'disk_budget: no kind removes a named directory after per-directory safety checks'
+  status: completed
+  priority: high
+  assigned_to: null
+  created: 2026-12-21T13:35:37Z
+  updated: 2026-12-27T13:00:00Z
+  spec: null
+  acceptance_criteria:
+  - '[x] apply removes a named clone only after its checks (#2476, repaired by #2479)'
+  phases: []
+  subtasks: []
+  estimated_effort: null
+  labels:
+  - kind:code
+  - release:v1.38.0
+  notes: null
+- id: PMAT-2482
+  github_issue: 2482
+  item_type: task
+  title: 'ci: the nightly macOS lint loses a generated file in a shared build folder'
+  status: completed
+  priority: high
+  assigned_to: null
+  created: 2026-12-27T12:50:00Z
+  updated: 2026-12-27T13:00:00Z
+  spec: null
+  acceptance_criteria:
+  - '[x] the job builds in its own folder (#2467)'
+  phases: []
+  subtasks: []
+  estimated_effort: null
+  labels:
+  - kind:ci
+  - release:v1.38.0
+  notes: null
+- id: PMAT-2483
+  github_issue: 2483
+  item_type: task
+  title: 'apply runs commands under policy: without the shell safety check'
+  status: completed
+  priority: high
+  assigned_to: null
+  created: 2026-12-27T12:50:00Z
+  updated: 2026-12-27T13:00:00Z
+  spec: null
+  acceptance_criteria:
+  - '[x] apply, validate and lint refuse an unsafe command under policy:, each with a test (#2472)'
+  phases: []
+  subtasks: []
+  estimated_effort: null
+  labels:
+  - kind:code
+  - release:v1.38.0
+  notes: null
+- id: PMAT-2484
+  github_issue: 2484
+  item_type: task
+  title: 'deps: move bashrs from 7.4.2 to 8'
+  status: planned
+  priority: high
+  assigned_to: null
+  created: 2026-12-27T12:50:00Z
+  updated: 2026-12-27T13:00:00Z
+  spec: null
+  acceptance_criteria:
+  - '[ ] a bashrs 8 release has repaired the false alarms that the review of #2477 lists'
+  - '[ ] no recipe that passes with 7.4.2 is refused without a true finding'
+  phases: []
+  subtasks: []
+  estimated_effort: null
+  labels:
+  - kind:code
+  notes: null
+- id: PMAT-2485
+  github_issue: 2485
+  item_type: task
+  title: 'release: cut v1.38.0'
+  status: inprogress
+  priority: high
+  assigned_to: null
+  created: 2026-12-27T12:50:00Z
+  updated: 2026-12-27T13:00:00Z
+  spec: null
+  acceptance_criteria:
+  - '[ ] #2477 is merged with a REVIEW PASS for its head; the full CI run on the merged commit is green'
+  - '[ ] v1.38.0 is tagged and published by the owner'
+  - '[ ] docs/roadmaps/releases.yaml has the row'
+  phases: []
+  subtasks: []
+  estimated_effort: null
+  labels:
+  - kind:docs
+  - release:v1.38.0
   notes: null

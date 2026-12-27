@@ -7,6 +7,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.38.0] - 2026-12-27
+
+Minor release after v1.37.0. `forjar apply` now refuses an unsafe command under `policy:`, so a config that applied before can be refused now. **A machine that repairs itself stops doing so** when its config holds such a command, until the command is changed: `drift --auto-remediate` and `agent --auto-apply` repair by way of `apply`. Run `forjar validate` of this version on your configs before you upgrade.
+
+### Changed
+
+**`forjar apply` refuses an unsafe command under `policy:` (#2472).** Before, those hooks ran without the shell check that scripts and resource hooks get: `curl ... | sh` in `policy.pre_apply` ran and `apply` exited 0. Now `apply` exits with code 3 before it changes a resource, also with `--dry-run`. If the check for drift before the apply found some, the state lock already says `drifted`. This covers `pre_apply`, `post_apply` and the `notify` commands `on_success`, `on_failure` and `on_drift`. `drift --auto-remediate` and `agent --auto-apply` meet the same refusal: they repair nothing and exit with code 3. With 1.37.0 they repaired.
+
+**`forjar validate` and `forjar lint` report unsafe hooks too (#2472).** They now read the hooks under `policy:`, the `pre_apply` and `post_apply` hooks of a resource and the `checks:` blocks, and exit with code 3 when `apply` would refuse one. The `validate` and `lint` verbs report it too, also over MCP (`valid: false`, `gate_passed: false`), but `forjar verb call` still exits 0. `forjar validate` with `--exhaustive`, `--deep`, `--strict-deps`, `--dry-expand`, `--policy-file` or a `--check-...` option still does not make this check. Commands under `data:` and the health checks of a rollout or promotion still run unchecked.
+
+**`forjar lint --sarif` exits with code 3 when `forjar apply` would refuse the config (#2472).** Before, it exited 0. It still prints the report.
+
+**`forjar drift` does not run an unsafe `on_drift` command (#2472).** Without `--auto-remediate` it prints a warning and the exit code stays the same, so an alert that such a command used to send is no longer sent. With `--auto-remediate` the repair is refused first: nothing is repaired, the warning is not printed and the exit code is 3. `forjar validate` finds the command.
+
+### Added
+
+**`disk_budget` can remove named git clones (#2330).** `budget_remove_dirs` lists them by absolute path. Each must lie below the `path` of the budget, and the checks need root, so set `sudo: true` unless forjar runs as root. `forjar apply` removes each one whatever the watermark. While the entry is still in the config it removes a clone that came back, unless `policy.tripwire` is `false`: then `apply` does not look. `forjar plan` names the clones when it plans the resource, but not when only a clone came back. The timer of the budget, `drift --auto-remediate`, `agent --auto-apply` and `watch --apply` never remove one. `forjar apply` from cron, a systemd timer or a first-boot unit, and `forjar trigger`, count as started by hand and do remove it. `apply` keeps a clone, finishes the rest and then fails with the reason when the clone has:
+
+- uncommitted work, a stash, an autostash, or a rebase, merge or other git operation that is not finished
+- a commit that is on no remote branch, also when only a tag, a note or the reflog holds it
+- a linked worktree, a submodule or another clone inside it
+- a mount on it or inside it, or a container that has it mounted
+- a process that uses it
+- a check that could not run, or a process that root cannot look at, as in a container without that right
+
+An amended or rebased commit stays in the reflog and keeps the clone; the message names the command that clears it. All that is only in the clone goes with it: files that git ignores, local tags and branch names, `.git/config` and hooks. "Pushed" means what the clone last saw of its remote. A folder that is not a clone of its own is always kept. Remove the entry from the config when it is done. If the clone comes back, `drift --auto-remediate` and `agent --auto-apply` keep it, and when they repair a drift the budget counts as failed: what depends on it is skipped, the other resources are still repaired, and `agent --pull --auto-apply` ends.
+
+Not seen by these checks: a write after the git checks, a mount or a process that starts after the last look at them, a clone that is a layer of an overlay mount, a clone made from this one with `--shared` or `--reference` (it breaks), an old graft file, git-lfs or git-annex content that was never uploaded, and a process in a PID namespace that is not visible to root there.
+
+`forjar-contracts` 0.31.4 and `forjar-contracts-macros` 0.31.3 are unchanged. CI, release workflow and test changes are not listed.
+
 ## [1.37.0] - 2026-12-27
 
 Minor release after v1.36.0. `forjar validate` and `forjar lint` now fail when `forjar apply` would refuse a script that forjar generates for a resource, so a config that passed them before can fail now.

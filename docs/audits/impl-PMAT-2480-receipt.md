@@ -7,6 +7,10 @@ verdict: PASS for the change as written; an independent review was not done when
 - ticket PMAT-2480 (forjar#2480); kind: code. Reverts #2474.
 - The nine files that #2474 changed are byte for byte those of v1.37.0.
 
+## Review
+
+- REVIEW PASS on [#2481](https://github.com/paiml/forjar/pull/2481#issuecomment-8119589712), head `935020a1`, written after this receipt and before the merge. No quorum record exists.
+
 ## Falsifier
 
 - `git diff v1.37.0 -- <the nine files>` prints nothing.
