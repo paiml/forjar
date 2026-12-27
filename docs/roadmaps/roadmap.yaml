@@ -3835,6 +3835,25 @@ roadmap:
   - release:v1.30.0
   notes: 'The third PR of the release shape. Gate T was red on main after the booking for one reason it named precisely: PMAT-531 carried release:v1.29.0 and its PR merged after the tag.'
   release: 1.30.0
+- id: PMAT-1559
+  github_issue: 1559
+  item_type: task
+  title: 'forjar surface --format json'
+  status: completed
+  priority: medium
+  assigned_to: null
+  created: 2026-12-27T16:00:00Z
+  updated: 2026-12-27T16:00:00Z
+  spec: null
+  acceptance_criteria:
+  - '[x] forjar surface --format json lists every command of the binary, with its transports'
+  phases: []
+  subtasks: []
+  estimated_effort: null
+  labels:
+  - kind:code
+  - release:v1.39.0
+  notes: null
 - id: PMAT-534
   github_issue: 534
   item_type: task
@@ -5273,6 +5292,27 @@ roadmap:
   notes: null
   release: 1.34.0
   epic: 696
+- id: PMAT-2488
+  github_issue: 2488
+  item_type: task
+  title: 'an unsafe notify command stops self-repair'
+  status: completed
+  priority: high
+  assigned_to: null
+  created: 2026-12-27T15:30:00Z
+  updated: 2026-12-27T15:30:00Z
+  spec: null
+  acceptance_criteria:
+  - '[x] drift --auto-remediate and agent --auto-apply repair past an unsafe on_success, on_failure or on_drift, do not run it, and print a warning'
+  - '[x] an unsafe pre_apply or post_apply still refuses both'
+  - '[x] forjar apply by hand and validate still refuse all of them'
+  phases: []
+  subtasks: []
+  estimated_effort: null
+  labels:
+  - kind:code
+  - release:v1.39.0
+  notes: null
 - id: PMAT-672
   github_issue: 672
   item_type: task
@@ -5749,12 +5789,13 @@ roadmap:
   priority: critical
   assigned_to: null
   created: 2026-11-09T14:21:24Z
-  updated: 2026-11-12T11:15:20Z
+  updated: 2026-12-27T15:00:00Z
   spec: null
   acceptance_criteria:
   - 'C1: the process lock is published with link(2), so a racer never reads or reaps an empty lock file.'
   - 'C2: the state lock is held from the pre-validate gates to the post-apply actions, on the apply and the --plan-file path, and released on every exit; a dry run takes none.'
   - 'C3-C5: locks carry an owner id, are per machine plus one short global lock, and --lock-timeout waits first come first served.'
+  - 'C7: destroy holds the same per-machine locks as apply, so neither runs while the other does.'
   phases: []
   subtasks: []
   estimated_effort: null
@@ -5934,6 +5975,25 @@ roadmap:
   labels: []
   notes: null
   release: backlog
+- id: PMAT-2510
+  github_issue: 2510
+  item_type: task
+  title: 'a pinned cargo package at another version does not pass check'
+  status: completed
+  priority: medium
+  assigned_to: null
+  created: 2026-12-27T16:00:00Z
+  updated: 2026-12-27T16:00:00Z
+  spec: null
+  acceptance_criteria:
+  - '[x] forjar check fails a cargo package whose live version only contains the pinned one'
+  phases: []
+  subtasks: []
+  estimated_effort: null
+  labels:
+  - kind:code
+  - release:v1.39.0
+  notes: null
 - id: GH-655
   github_issue: 655
   item_type: task
@@ -6541,6 +6601,26 @@ roadmap:
   subtasks: []
   estimated_effort: null
   labels: []
+  notes: null
+- id: PMAT-901
+  github_issue: 901
+  item_type: task
+  title: 'lint, contracts and resource checks: the part in 1.39.0'
+  status: inprogress
+  priority: medium
+  assigned_to: null
+  created: 2026-12-27T15:45:00Z
+  updated: 2026-12-27T15:45:00Z
+  spec: null
+  acceptance_criteria:
+  - '[x] pepita with state absent converges once its parts are gone, and fails while one is left'
+  - '[ ] plan-apply-equivalence-v1 names a function that exists'
+  phases: []
+  subtasks: []
+  estimated_effort: null
+  labels:
+  - kind:code
+  - release:v1.39.0
   notes: null
 - id: GH-861
   github_issue: 861
@@ -9488,7 +9568,7 @@ roadmap:
   github_issue: 1836
   item_type: task
   title: 'ci: ci/test and examples-validate skipped on PR heads (heavy_on: train) allows red main on direct merge'
-  status: inprogress
+  status: completed
   priority: high
   assigned_to: null
   created: 2026-12-08T19:03:22Z
@@ -9496,11 +9576,12 @@ roadmap:
   spec: null
   acceptance_criteria:
   - '[x] examples-validate runs on pull requests that touch code (#2470)'
-  - '[ ] ci / test runs before a merge'
+  - '[x] ci / test runs before a merge, and so do the guard tests, the doctests and the build without default features'
   phases: []
   subtasks: []
   estimated_effort: null
   labels:
+  - release:v1.39.0
   - kind:ci
   notes: null
 - id: PMAT-2330

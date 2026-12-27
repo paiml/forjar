@@ -59,6 +59,26 @@ pub fn policy_hook_errors(config: &ForjarConfig) -> Vec<String> {
         .collect()
 }
 
+/// Take each notify command that fails I8 out of `config`, and say why (#2488).
+/// For a repair nobody started by hand: the command does not run, the repair does.
+pub fn drop_unsafe_notify(config: &mut ForjarConfig) -> Vec<String> {
+    let errors = policy_hook_errors(config);
+    let notify = &mut config.policy.notify;
+    let slots = [
+        ("policy.notify.on_success: ", &mut notify.on_success),
+        ("policy.notify.on_failure: ", &mut notify.on_failure),
+        ("policy.notify.on_drift: ", &mut notify.on_drift),
+    ];
+    let mut dropped = Vec::new();
+    for (key, slot) in slots {
+        if let Some(error) = errors.iter().find(|e| e.starts_with(key)) {
+            *slot = None;
+            dropped.push(error.clone());
+        }
+    }
+    dropped
+}
+
 /// Every hook and check block `apply` would refuse, as `(resource, reason)`.
 /// The resource is empty for a command that belongs to the whole config.
 pub fn hook_findings(config: &ForjarConfig) -> Vec<(String, String)> {

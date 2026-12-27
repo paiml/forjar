@@ -84,7 +84,7 @@ jobs:
       # the coverage job is SKIPPED and the gate prints "coverage: NOT MEASURED"
       # -- never green. On a v* tag push it is mandatory: skipped there is RED.
       coverage_on: tag
-      heavy_on: train
+      # No `heavy_on: train` (#1836): it switched `ci / test` off on pull requests.
     secrets: inherit
 
   # Release preflight: a stale Cargo.lock must fail PR CI, not the tag.
@@ -300,7 +300,8 @@ jobs:
   # The gates are load-bearing in one direction only: dropping `cli` must not
   # break the library, and nothing in the default lane would ever notice if it did.
   no-default-features:
-    if: github.event_name != 'pull_request' && (needs.classify.outputs.code == 'true')
+    # On pull requests too (#1836); not in `gate`'s `needs`, as with examples-validate.
+    if: needs.classify.outputs.code == 'true'
     needs: classify
     name: no-default-features
     runs-on: ${{ (github.event_name == 'pull_request') && fromJSON('["self-hosted","tier2","X64"]') || fromJSON('["self-hosted","clean-room","X64"]') }}
@@ -339,7 +340,8 @@ jobs:
   # because it conflicts with that job's `--lib` target selection. So the PR lane
   # needs its own job. Deterministic and offline; ~8s of doctests once built.
   doctests:
-    if: github.event_name != 'pull_request' && (needs.classify.outputs.code == 'true')
+    # On pull requests too (#1836); not in `gate`'s `needs`, as with examples-validate.
+    if: needs.classify.outputs.code == 'true'
     needs: classify
     name: doctests
     runs-on: ${{ (github.event_name == 'pull_request') && fromJSON('["self-hosted","tier2","X64"]') || fromJSON('["self-hosted","clean-room","X64"]') }}
@@ -453,7 +455,8 @@ jobs:
 
   dogfood-guards:
     timeout-minutes: 30
-    if: github.event_name != 'pull_request' && (needs.classify.outputs.code == 'true')
+    # On pull requests too (#1836); not in `gate`'s `needs`, as with examples-validate.
+    if: needs.classify.outputs.code == 'true'
     needs: classify
     runs-on: ${{ (github.event_name == 'pull_request') && fromJSON('["self-hosted","tier2","X64"]') || fromJSON('["self-hosted","clean-room","X64"]') }}
     permissions:
@@ -477,7 +480,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Guard tests
-        run: cargo test --locked --test falsification_no_pull_request_target --test falsification_dogfood_skill_is_named --test falsification_dogfood_scripts_declare_mutations --test falsification_dogfood_release_check_pr_window --test falsification_dogfood_pr_window_pagination --test falsification_dogfood_prpage_fail_closed --test falsification_dogfood_harness_and_quorum --test falsification_dogfood_store_receipt --test falsification_crux_gate_reads_the_release_section --test falsification_cb200_ratchet_measures_this_tree --test falsification_pr_lane_runs_what_the_change_can_break --test falsification_pr_lane_selects_the_gate_the_change_can_move --test falsification_gate_a_the_pr_and_its_commits_name_one_ticket --test falsification_gate_t_pr_ticket_aliases --test falsification_gate_t_unpublished_exemption --test falsification_gate_t_unpublished_hardening --test falsification_release_cookbook_is_part_of_the_release --test falsification_dogfood_canary_receipts --test falsification_quorum_gate_canary_branches --test falsification_canary_postmerge_path --test falsification_receipt_pick_matches_main
+        run: cargo test --locked --test falsification_no_pull_request_target --test falsification_dogfood_skill_is_named --test falsification_dogfood_scripts_declare_mutations --test falsification_dogfood_release_check_pr_window --test falsification_dogfood_pr_window_pagination --test falsification_dogfood_prpage_fail_closed --test falsification_dogfood_harness_and_quorum --test falsification_dogfood_store_receipt --test falsification_crux_gate_reads_the_release_section --test falsification_cb200_ratchet_measures_this_tree --test falsification_pr_lane_runs_what_the_change_can_break --test falsification_pr_lane_selects_the_gate_the_change_can_move --test falsification_gate_a_the_pr_and_its_commits_name_one_ticket --test falsification_gate_t_pr_ticket_aliases --test falsification_gate_t_unpublished_exemption --test falsification_gate_t_unpublished_hardening --test falsification_release_cookbook_is_part_of_the_release --test falsification_dogfood_canary_receipts --test falsification_quorum_gate_canary_branches --test falsification_canary_postmerge_path --test falsification_receipt_pick_matches_main --test falsification_pr_spot_labels --test falsification_ci_reusable_jobs_route_to_x64
 
 
   alias-map-guard:
