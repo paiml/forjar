@@ -143,6 +143,10 @@ pub fn check_script(resource: &Resource) -> String {
                     // to report the pin, not all of them: a multi-binary crate
                     // may ship a helper that versions itself differently, and
                     // failing on that would be a new false negative.
+                    //
+                    // #2510: no digit may follow the pin and no digit or dot may
+                    // precede it, or a live 1.2.30 satisfies `1.2.3`. A dot may
+                    // follow: cargo reads the pin `0.1` as any 0.1.x.
                     let condition = format!(
                         "_fj_bins=\"$(cargo install --list 2>/dev/null \
                          | awk -v p={} {})\"; \
@@ -162,7 +166,7 @@ pub fn check_script(resource: &Resource) -> String {
                          || _fj_v=\"\";; esac; fi; \
                          [ -n \"$_fj_v\" ] || continue; \
                          if [ -z \"$_fj_want\" ]; then _fj_seen=1; \
-                         else case \"$_fj_v\" in *\"$_fj_want\"*) _fj_seen=1;; esac; fi; \
+                         else case \" $_fj_v \" in *[!0-9.]\"$_fj_want\"[!0-9]*) _fj_seen=1;; esac; fi; \
                          done; \
                          [ \"$_fj_seen\" = 1 ] )",
                         sh_squote(&needle),
