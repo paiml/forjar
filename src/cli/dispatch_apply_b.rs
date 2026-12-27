@@ -13,9 +13,10 @@ use super::workspace::*;
 
 /// Dispatch the Apply command variant.
 pub(crate) fn dispatch_apply_cmd(cmd: Commands, verbose: bool) -> Result<(), String> {
-    let Commands::Apply(args) = cmd else {
+    let Commands::Apply(mut args) = cmd else {
         unreachable!()
     };
+    super::apply_format::settle(&mut args).map_err(|e| e.into_message())?;
     let verbose = verbose || args.trace;
 
     // GH-211: refuse before ANY early exit, hook or backup runs. A flag that
@@ -455,7 +456,7 @@ fn apply_execute(args: &ApplyArgs, verbose: bool) -> Result<(), String> {
         args.workspace.as_deref(),
         args.report,
         args.lock.force_unlock.is_some(),
-        args.output.as_deref(),
+        super::apply_format::output_of(&args.print),
         args.progress,
         args.timing,
         args.retry,

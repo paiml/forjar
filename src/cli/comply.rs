@@ -88,7 +88,10 @@ fn asked(all: &[Rule], word: &str) -> Result<Rule, ForjarError> {
     let Some(rule) = all.iter().find(|r| r.name == name) else {
         return no("there is no such rule; `forjar comply --format json` lists them");
     };
-    if REPORTS.contains(&name) || name == "connectivity" {
+    if name == "connectivity" {
+        return no("it connects to the machines; run `forjar validate --check-connectivity`");
+    }
+    if REPORTS.contains(&name) {
         return no("it prints no findings to judge; run `forjar validate` with its flag");
     }
     match (rule.takes_value, value) {
