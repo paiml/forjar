@@ -5254,6 +5254,27 @@ roadmap:
   notes: null
   release: 1.34.0
   epic: 696
+- id: PMAT-2488
+  github_issue: 2488
+  item_type: task
+  title: 'an unsafe notify command stops self-repair'
+  status: completed
+  priority: high
+  assigned_to: null
+  created: 2026-12-27T15:30:00Z
+  updated: 2026-12-27T15:30:00Z
+  spec: null
+  acceptance_criteria:
+  - '[x] drift --auto-remediate and agent --auto-apply repair past an unsafe on_success, on_failure or on_drift, do not run it, and print a warning'
+  - '[x] an unsafe pre_apply or post_apply still refuses both'
+  - '[x] forjar apply by hand and validate still refuse all of them'
+  phases: []
+  subtasks: []
+  estimated_effort: null
+  labels:
+  - kind:code
+  - release:v1.39.0
+  notes: null
 - id: PMAT-672
   github_issue: 672
   item_type: task
@@ -9581,24 +9602,22 @@ roadmap:
   - kind:docs
   - release:v1.38.0
   notes: null
-- id: PMAT-2488
-  github_issue: 2488
+- id: PMAT-2489
+  github_issue: 2489
   item_type: task
-  title: 'an unsafe notify command stops self-repair'
-  status: completed
-  priority: high
+  title: 'tests: store-import tests run real imports on the machine'
+  status: inprogress
+  priority: medium
   assigned_to: null
-  created: 2026-12-27T15:30:00Z
-  updated: 2026-12-27T15:30:00Z
+  created: 2026-12-27T14:20:00Z
+  updated: 2026-12-27T14:30:00Z
   spec: null
   acceptance_criteria:
-  - '[x] drift --auto-remediate and agent --auto-apply repair past an unsafe on_success, on_failure or on_drift, do not run it, and print a warning'
-  - '[x] an unsafe pre_apply or post_apply still refuses both'
-  - '[x] forjar apply by hand and validate still refuse all of them'
+  - '[x] the tests hand in a stand-in and check what the provider was asked for'
+  - '[ ] decided: whether store-import returns an error when the import failed'
   phases: []
   subtasks: []
   estimated_effort: null
   labels:
   - kind:code
-  - release:v1.39.0
   notes: null
