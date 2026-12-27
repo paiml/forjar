@@ -13,7 +13,7 @@ verdict: PASS for the change as merged; the nightly run on main had not run yet 
 
 ## Review
 
-- Two independent readings of `ba0c74c5`, the head that was merged, one of them adversarial: both PASS. The reviewer [reported them after the merge](https://github.com/paiml/forjar/pull/2477#issuecomment-8120611371); the pull request itself shows no review, and no quorum record exists.
+- Two independent readings of `ba0c74c5`, the head that was merged, one of them adversarial: both PASS. The author of #2467 [reported them after the merge](https://github.com/paiml/forjar/pull/2477#issuecomment-8120611371); the pull request itself shows no review, and no quorum record exists.
 
 ## Not measured
 
