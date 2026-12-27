@@ -1,8 +1,10 @@
 //! What each command may do, declared once per command.
 //!
-//! A command has the strongest intent that any of its flags can give it.
+//! A command has the strongest intent that any of its flags can give it: `act`
+//! is stronger than `serve`, so `agent` and `watch`, which can apply, both `act`.
 //! Writing a file that the caller names with a flag does not count.
-//! `tests/falsification_group_09/surface_intents.rs` runs the `read` commands and compares the files.
+//! `tests/falsification_group_09/surface_intents.rs` runs the `read`
+//! commands: they change no file and run no command that the config names.
 
 /// The strongest effect a command can have.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -32,46 +34,48 @@ impl Intent {
 const INTENTS: &[(Intent, &str)] = &[
     (
         Intent::Serve,
-        "lsp mcp permission-deny rules/serve verb/serve watch",
+        "lsp mcp permission-deny rules/serve verb/serve",
     ),
     (
         Intent::Act,
-        "agent apply bootstrap build cache/push canary check destroy dogfood drift exec make \
-         plugin/run promote retry-failed rollback rolling run test trigger undo \
-         undo-destroy verify",
+        "agent apply bootstrap build cache/push canary check compliance comply destroy \
+         dogfood drift exec explain make plan plan-compact plugin/run promote prove \
+         retry-failed rollback rolling run show test trigger undo undo-destroy verify \
+         watch",
     ),
     (
         Intent::Write,
         "archive/pack archive/unpack bench cache/pull convert digest dist doctor \
-         environments/rollback fmt generation/gc image import import-makefile init iso-export \
-         lint lock lock-archive lock-backup lock-compact lock-compact-all lock-compress \
-         lock-defrag lock-gc lock-merge lock-migrate lock-normalize lock-prune lock-rebase \
-         lock-rehash lock-repair lock-restore lock-rotate-keys lock-sign lock-snapshot lock-tag \
-         logs merge-queue/reconcile oci-pack pin plugin/build plugin/init plugin/install \
-         plugin/remove policy-install reseal secrets/keygen secrets/rekey secrets/rotate \
-         snapshot/delete snapshot/restore snapshot/save state-decrypt state-encrypt state-mv state-query \
-         state-rekey state-rm store/gc store/sync store/verify store-import workspace/delete \
+         environments/rollback fmt generation/gc image import import-makefile init \
+         iso-export lint lock lock-archive lock-backup lock-compact lock-compact-all \
+         lock-compress lock-defrag lock-gc lock-merge lock-migrate lock-normalize \
+         lock-prune lock-rebase lock-rehash lock-repair lock-restore lock-rotate-keys \
+         lock-sign lock-snapshot lock-tag logs merge-queue/reconcile oci-pack pin \
+         plugin/build plugin/init plugin/install plugin/remove policy-install reseal \
+         secrets/keygen secrets/rekey secrets/rotate snapshot/delete snapshot/restore \
+         snapshot/save state-decrypt state-encrypt state-mv state-query state-rekey \
+         state-rm store/gc store/sync store/verify store-import workspace/delete \
          workspace/new workspace/select",
     ),
     (
         Intent::Read,
         "agent-registry agent-sbom anomaly archive/inspect archive/verify audit bundle \
-         cache/list cache/verify catalog-list cbom checkpoint codegen compare completion complexity \
-         compliance comply config-merge contracts cost-estimate cross-deps data-freshness data-validate \
-         dataset-lineage diff drift-predict env env-diff environments/diff environments/history \
-         environments/list explain export extract facts fault-inject find gate/comply \
-         gate/verify-proof generation/diff generation/list graph history impact \
-         import-brownfield invariants inventory lineage lock-audit lock-diff lock-export \
-         lock-history lock-info lock-integrity lock-stats lock-validate lock-verify \
-         lock-verify-chain lock-verify-schema lock-verify-sig merge-queue/shadow-check migrate \
-         model-card model-eval multi-apply observe output parallel-apply plan plan-compact \
-         plugin/list plugin/verify policy policy-coverage pool/plan preservation \
-         privilege-analysis prove provenance query registry-list remediate repro-proof \
-         rules/coverage rules/validate saga sbom schema score secrets/decrypt secrets/encrypt \
-         secrets/view security-scan show snapshot/list sovereignty stack-diff stack-graph \
-         state-backend state-list state-reconstruct status store/diff store/list suggest \
-         surface template trace validate verb/call verb/list verb/schema workspace/current \
-         workspace/list",
+         cache/list cache/verify catalog-list cbom checkpoint codegen compare completion \
+         complexity config-merge contracts cost-estimate cross-deps data-freshness \
+         data-validate dataset-lineage diff drift-predict env env-diff environments/diff \
+         environments/history environments/list export extract facts fault-inject find \
+         gate/comply gate/verify-proof generation/diff generation/list graph history \
+         impact import-brownfield invariants inventory lineage lock-audit lock-diff \
+         lock-export lock-history lock-info lock-integrity lock-stats lock-validate \
+         lock-verify lock-verify-chain lock-verify-schema lock-verify-sig \
+         merge-queue/shadow-check migrate model-card model-eval multi-apply observe \
+         output parallel-apply plugin/list plugin/verify policy policy-coverage pool/plan \
+         preservation privilege-analysis provenance query registry-list remediate \
+         repro-proof rules/coverage rules/validate saga sbom schema score secrets/decrypt \
+         secrets/encrypt secrets/view security-scan snapshot/list sovereignty stack-diff \
+         stack-graph state-backend state-list state-reconstruct status store/diff \
+         store/list suggest surface template trace validate verb/call verb/list \
+         verb/schema workspace/current workspace/list",
     ),
 ];
 
