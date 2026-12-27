@@ -86,12 +86,7 @@ pub fn hold_machine_locks(
     names.dedup();
     let mut paths = Vec::with_capacity(names.len());
     for m in names {
-        let path = machine_lock_path(state_dir, m)?;
-        if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir)
-                .map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
-        }
-        paths.push(path);
+        paths.push(machine_lock_path(state_dir, m)?);
     }
     hold_beside_no_restore(state_dir, &paths, force_unlock, lock_timeout())
 }
@@ -117,25 +112,72 @@ fn hold_beside_no_restore(
 ) -> Result<ProcessLockGuard, String> {
     let whole = process_lock_path(state_dir);
     let joins = |path: &PathBuf| held_here(|held| held == path);
-    if joins(&whole) || paths.iter().all(joins) {
+    if joins(&whole) || (!paths.is_empty() && paths.iter().all(joins)) {
+        let _made = Folders::make(paths)?;
         return hold_paths(paths, force_unlock, wait);
     }
     let deadline = Instant::now() + wait;
     loop {
-        let mut blocked = live_holder(&whole);
-        if blocked.is_none() {
-            let left = deadline.saturating_duration_since(Instant::now());
-            let guard = hold_paths(paths, force_unlock, left)?;
-            blocked = live_holder(&whole);
-            if blocked.is_none() && guard.is_intact() {
-                return Ok(guard);
-            }
-        }
+        let left = deadline.saturating_duration_since(Instant::now());
+        let refusal = match live_holder(&whole) {
+            Some(holder) => holder,
+            None => match hold_once(&whole, paths, force_unlock, left)? {
+                Ok(guard) => return Ok(guard),
+                Err(refusal) => refusal,
+            },
+        };
         if Instant::now() >= deadline {
-            let replaced = || "the state was replaced just now, please run again".to_string();
-            return Err(blocked.unwrap_or_else(replaced));
+            return Err(refusal);
         }
         std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// One try. The inner error is a restore that came in between: worth a retry.
+fn hold_once(
+    whole: &Path,
+    paths: &[PathBuf],
+    force_unlock: bool,
+    wait: Duration,
+) -> Result<Result<ProcessLockGuard, String>, String> {
+    let _made = Folders::make(paths)?;
+    let replaced = "the state was replaced just now, please run again".to_string();
+    match hold_paths(paths, force_unlock, wait) {
+        Ok(guard) => match live_holder(whole) {
+            None if guard.is_intact() => Ok(Ok(guard)),
+            holder => Ok(Err(holder.unwrap_or(replaced))),
+        },
+        // The restore removed the empty folder before the lock was in it.
+        Err(_) if paths.iter().any(|p| !p.with_file_name("").exists()) => {
+            Ok(Err(live_holder(whole).unwrap_or(replaced)))
+        }
+        Err(e) => Err(e),
+    }
+}
+
+/// The machine folders that a try made. Those that hold nothing go again when
+/// it ends, so a refused `apply` leaves none behind.
+struct Folders(Vec<PathBuf>);
+
+impl Folders {
+    fn make(locks: &[PathBuf]) -> Result<Self, String> {
+        let mut made = Self(Vec::new());
+        for dir in locks.iter().filter_map(|l| l.parent()) {
+            if !dir.exists() {
+                std::fs::create_dir_all(dir)
+                    .map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
+                made.0.push(dir.to_path_buf());
+            }
+        }
+        Ok(made)
+    }
+}
+
+impl Drop for Folders {
+    fn drop(&mut self) {
+        for dir in &self.0 {
+            let _ = std::fs::remove_dir(dir); // fails when a lock is in it
+        }
     }
 }
 
@@ -150,12 +192,17 @@ fn hold_every_machine_within(
     state_dir: &Path,
     wait: Duration,
 ) -> Result<ProcessLockGuard, ForjarError> {
+    let root = [process_lock_path(state_dir)];
+    // The root lock keeps every other forjar from working on a machine. One that
+    // steps back right now holds a lock for a moment, and is no reason to stop.
+    if held_here(|p| p == root[0]) {
+        return hold_paths(&root, false, Duration::ZERO).map_err(ForjarError::other);
+    }
     // Who holds one of the locks already (`apply --rollback-on-failure`) must
     // not wait for the others: their holders may wait for that one.
     let nested = held_here(|p| p.starts_with(state_dir));
     let deadline = Instant::now() + if nested { Duration::ZERO } else { wait };
     let left = || deadline.saturating_duration_since(Instant::now());
-    let root = [process_lock_path(state_dir)];
     let mut guard = hold_paths(&root, false, left()).map_err(ForjarError::other)?;
     let paths = machine_locks_in(state_dir)
         .map_err(|e| ForjarError::other(format!("cannot read {}: {e}", state_dir.display())))?;

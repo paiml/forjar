@@ -16,7 +16,52 @@ use crate::resources::verdict;
 /// Generate shell script to check isolation state.
 pub fn check_script(resource: &Resource) -> String {
     let name = resource.name.as_deref().unwrap_or("unknown");
+    let mut checks = match resource.state.as_deref() {
+        Some("absent") => absent_checks(name, resource),
+        _ => present_checks(name, resource),
+    };
+    if checks.is_empty() {
+        // An unconfigured pepita resource declares nothing observable, so
+        // forjar cannot show it is converged.
+        let marker = format!("pepita:{name}:unconfigured");
+        checks.push(verdict::always_diverged(&marker));
+    }
+    format!("set -euo pipefail\n{}", verdict::check_script_from(&checks))
+}
 
+/// What `apply_absent` removes must be gone (#901).
+fn absent_checks(name: &str, resource: &Resource) -> Vec<String> {
+    let mut gone: Vec<(&str, String)> = Vec::new();
+    if resource.cpuset.is_some() || resource.memory_limit.is_some() {
+        let test = format!("[ ! -e '/sys/fs/cgroup/forjar-{name}' ]");
+        gone.push(("cgroup", test));
+    }
+    if let Some(ref chroot) = resource.chroot_dir {
+        gone.push(("chroot", format!("[ ! -d '{chroot}' ]")));
+    }
+    if let Some(ref merged) = resource.overlay_merged {
+        // Without the tool nothing was measured, and that is not a pass.
+        let test =
+            format!("command -v mountpoint >/dev/null && ! mountpoint -q '{merged}' 2>/dev/null");
+        gone.push(("overlay", test));
+    }
+    if resource.netns {
+        // The file `ip netns add` makes: exact, and there without the `ip` tool.
+        let test = format!("[ ! -e '/var/run/netns/forjar-{name}' ]");
+        gone.push(("netns", test));
+    }
+    let assert = |(part, test): &(&str, String)| {
+        verdict::assert_that(
+            test,
+            &format!("{part}:gone:{name}"),
+            &format!("{part}:left:{name}"),
+        )
+    };
+    gone.iter().map(assert).collect()
+}
+
+/// What `apply_present` sets up must be there.
+fn present_checks(name: &str, resource: &Resource) -> Vec<String> {
     let mut checks: Vec<String> = Vec::new();
 
     // Check if namespace/cgroup exists
@@ -55,15 +100,7 @@ pub fn check_script(resource: &Resource) -> String {
         ));
     }
 
-    if checks.is_empty() {
-        // An unconfigured pepita resource declares nothing observable, so
-        // forjar cannot show it is converged.
-        checks.push(verdict::always_diverged(&format!(
-            "pepita:{name}:unconfigured"
-        )));
-    }
-
-    format!("set -euo pipefail\n{}", verdict::check_script_from(&checks))
+    checks
 }
 
 /// Generate shell script to apply namespace isolation.
