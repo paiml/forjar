@@ -89,6 +89,16 @@ impl ExecOutput {
     pub fn success(&self) -> bool {
         self.exit_code == 0
     }
+
+    /// Whether stdout holds `line` as a whole line (CRLF counts as LF).
+    ///
+    /// A yes/no answer by type: a caller that only looks for a marker gets no text
+    /// it could render, so `failure_text` stays the one place that does (Refs #390).
+    pub fn printed_line(&self, line: &str) -> bool {
+        self.stdout
+            .lines()
+            .any(|l| l.trim_end_matches('\r') == line)
+    }
 }
 
 /// FJ-1357: Validate script via bashrs before execution (I8 enforcement gate).

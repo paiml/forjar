@@ -310,7 +310,7 @@ fn retained_aws_pair<'a>(rec: &'a Recorded<'a>) -> Option<(&'a str, &'a str)> {
         ApplyMode::Update => true,
         ApplyMode::Create => matches!(
             &rec.output,
-            Ok(o) if o.stdout.lines().any(|l| l.trim_end_matches('\r') == dispatch_guarded::CREATE_MARKER)
+            Ok(o) if o.printed_line(dispatch_guarded::CREATE_MARKER)
         ),
         ApplyMode::Unguarded => false,
     };

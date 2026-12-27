@@ -492,3 +492,17 @@ fn test_154_kill_group_nonexistent_is_noop() {
     // A very high PID: killpg(2) of its (absent) group reports not-delivered.
     assert!(!kill_process_group(2_000_000_000));
 }
+
+#[test]
+fn printed_line_matches_whole_lines_of_stdout_only() {
+    let out = |stdout: &str, stderr: &str| ExecOutput {
+        exit_code: 1,
+        stdout: stdout.into(),
+        stderr: stderr.into(),
+    };
+    assert!(out("a\nMARK\nb", "").printed_line("MARK"));
+    assert!(out("MARK\r\nb", "").printed_line("MARK"));
+    for no in ["", "xMARK", "MARK x", " MARK"] {
+        assert!(!out(no, "MARK").printed_line("MARK"), "{no:?}");
+    }
+}
