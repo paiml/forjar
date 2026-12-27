@@ -88,7 +88,11 @@ pub(crate) fn rollback_to_generation(
         return Err(format!("generation {generation} does not exist"));
     }
 
-    // Restore state from generation snapshot
+    // #920: the restore replaces the state of every machine, so it runs beside
+    // no other forjar. A caller that holds some of the locks keeps them.
+    let _locks = crate::core::state::hold_every_machine(state_dir)
+        .map_err(crate::core::error::ForjarError::into_message)?;
+    let _global = crate::core::state::hold_global_lock(state_dir)?;
     restore::restore_generation_to_state(&target, state_dir)?;
 
     // Switch current symlink
