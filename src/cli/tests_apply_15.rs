@@ -18,6 +18,7 @@ mod tests {
     #[test]
     fn test_fj506_apply_change_window_flag() {
         let cmd = Commands::Apply(ApplyArgs {
+            format: None,
             file: PathBuf::from("forjar.yaml"),
             machine: None,
             resource: None,
@@ -213,6 +214,7 @@ mod tests {
     #[test]
     fn test_fj510_apply_canary_machine_flag() {
         let cmd = Commands::Apply(ApplyArgs {
+            format: None,
             file: PathBuf::from("forjar.yaml"),
             machine: None,
             resource: None,

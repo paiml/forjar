@@ -19,6 +19,7 @@ mod tests {
     #[test]
     fn test_fj446_apply_post_script_flag() {
         let cmd = Commands::Apply(ApplyArgs {
+            format: None,
             file: PathBuf::from("forjar.yaml"),
             machine: None,
             resource: None,
@@ -214,6 +215,7 @@ mod tests {
     #[test]
     fn test_fj450_apply_approval_required_flag() {
         let cmd = Commands::Apply(ApplyArgs {
+            format: None,
             file: PathBuf::from("forjar.yaml"),
             machine: None,
             resource: None,

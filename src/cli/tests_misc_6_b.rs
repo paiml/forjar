@@ -18,6 +18,7 @@ mod tests {
     #[test]
     fn test_fj347_sequential_flag_parse() {
         let cmd = Commands::Apply(ApplyArgs {
+            format: None,
             file: PathBuf::from("forjar.yaml"),
             state_dir: PathBuf::from("state"),
             machine: None,

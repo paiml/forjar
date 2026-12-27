@@ -18,6 +18,7 @@ mod tests {
     #[test]
     fn test_fj335_confirm_destructive_flag() {
         let cmd = Commands::Apply(ApplyArgs {
+            format: None,
             file: PathBuf::from("f.yaml"),
             state_dir: PathBuf::from("state"),
             machine: None,

@@ -18,6 +18,7 @@ mod tests {
     #[test]
     fn test_fj276_timing_default_off() {
         let cmd = Commands::Apply(ApplyArgs {
+            format: None,
             file: PathBuf::from("forjar.yaml"),
             machine: None,
             resource: None,

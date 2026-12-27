@@ -19,6 +19,7 @@ mod tests {
     #[test]
     fn test_fj396_apply_skip_flag() {
         let cmd = Commands::Apply(ApplyArgs {
+            format: None,
             file: PathBuf::from("forjar.yaml"),
             machine: None,
             resource: None,
@@ -214,6 +215,7 @@ mod tests {
     #[test]
     fn test_fj403_apply_snapshot_before_flag() {
         let cmd = Commands::Apply(ApplyArgs {
+            format: None,
             file: PathBuf::from("forjar.yaml"),
             machine: None,
             resource: None,

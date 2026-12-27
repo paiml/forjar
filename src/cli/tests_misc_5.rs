@@ -18,6 +18,7 @@ mod tests {
     #[test]
     fn test_fj313_max_parallel_flag_parse() {
         let cmd = Commands::Apply(ApplyArgs {
+            format: None,
             file: PathBuf::from("f.yaml"),
             state_dir: PathBuf::from("state"),
             machine: None,
@@ -213,6 +214,7 @@ mod tests {
     #[test]
     fn test_fj317_notify_flag_parse() {
         let cmd = Commands::Apply(ApplyArgs {
+            format: None,
             file: PathBuf::from("f.yaml"),
             state_dir: PathBuf::from("state"),
             machine: None,

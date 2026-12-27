@@ -19,6 +19,7 @@ mod tests {
     #[test]
     fn test_fj483_apply_notify_discord_flag() {
         let cmd = Commands::Apply(ApplyArgs {
+            format: None,
             file: PathBuf::from("forjar.yaml"),
             machine: None,
             resource: None,

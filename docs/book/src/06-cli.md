@@ -154,6 +154,7 @@ forjar apply -f <FILE> [-m MACHINE] [-r RESOURCE] [-t TAG] [--force] [--dry-run]
 | `-t, --tag` | all | Filter to resources with this tag |
 | `--force` | false | Re-apply all resources (ignore cache) |
 | `--dry-run` | false | Show plan without executing |
+| `--format FORMAT` | `text` | What to print: `text` or `json`, and with `--dry-run` also `graph`, `cost` or `check` |
 | `--no-tripwire` | false | Skip provenance event logging (faster) |
 | `-p, --param` | — | Override parameter: `-p env=production` |
 | `--auto-commit` | false | Git commit state after successful apply |

@@ -42,6 +42,7 @@ resources:
         // check: false runs normal apply
         let result = dispatch(
             Commands::Apply(ApplyArgs {
+            format: None,
                 file: config,
                 machine: None,
                 resource: None,

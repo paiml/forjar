@@ -19,6 +19,7 @@ mod tests {
     #[test]
     fn test_fj410_apply_webhook_before_flag() {
         let cmd = Commands::Apply(ApplyArgs {
+            format: None,
             file: PathBuf::from("forjar.yaml"),
             machine: None,
             resource: None,
@@ -217,6 +218,7 @@ mod tests {
     #[test]
     fn test_fj413_apply_rollback_snapshot_flag() {
         let cmd = Commands::Apply(ApplyArgs {
+            format: None,
             file: PathBuf::from("forjar.yaml"),
             machine: None,
             resource: None,

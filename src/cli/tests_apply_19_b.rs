@@ -20,6 +20,7 @@ mod tests {
     fn test_fj553_apply_change_window_already_exists() {
         // FJ-553 maps to existing change_window field (FJ-506)
         let cmd = Commands::Apply(ApplyArgs {
+            format: None,
             file: PathBuf::from("forjar.yaml"),
             machine: None,
             resource: None,

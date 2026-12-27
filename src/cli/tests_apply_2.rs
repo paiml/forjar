@@ -248,6 +248,7 @@ resources:
         // --check delegates to cmd_check (which runs check scripts)
         let result = dispatch(
             Commands::Apply(ApplyArgs {
+            format: None,
                 file: config,
                 machine: None,
                 resource: None,

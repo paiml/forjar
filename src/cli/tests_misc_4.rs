@@ -257,6 +257,7 @@ mod tests {
     #[test]
     fn test_fj304_resource_timeout_flag_parse() {
         let cmd = Commands::Apply(ApplyArgs {
+            format: None,
             file: PathBuf::from("f.yaml"),
             state_dir: PathBuf::from("state"),
             machine: None,

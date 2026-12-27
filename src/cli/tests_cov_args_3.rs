@@ -22,6 +22,7 @@ mod tests {
     #[test]
     fn test_cov_apply_args_construct_all_fields() {
         let args = ApplyArgs {
+            format: None,
             file: PathBuf::from("forjar.yaml"),
             machine: Some("m1".to_string()),
             resource: Some("web".to_string()),
@@ -217,6 +218,7 @@ mod tests {
     #[test]
     fn test_cov_apply_args_defaults() {
         let args = ApplyArgs {
+            format: None,
             file: PathBuf::from("forjar.yaml"),
             machine: None,
             resource: None,

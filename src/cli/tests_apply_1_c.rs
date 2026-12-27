@@ -44,6 +44,7 @@ resources:
         .unwrap();
         dispatch(
             Commands::Apply(ApplyArgs {
+            format: None,
                 file: config,
                 machine: None,
                 resource: None,
