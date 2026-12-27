@@ -14,6 +14,7 @@
 //!     before unlinking (TOCTOU guard), so it can never delete a concurrent
 //!     winner's freshly-acquired valid lock.
 
+use super::lock_folder::{make_folder, LockAcquireError};
 use super::lock_info::{is_pid_running, read_lock_info, Holder, LockInfo};
 use super::lock_remove::remove_if;
 use super::lock_wait;
@@ -43,6 +44,7 @@ pub(crate) fn acquire_at(lock_path: &Path, timeout: Duration) -> Result<LockInfo
     let info = LockInfo::current();
     let content = info.render();
     let deadline = Instant::now() + timeout;
+    let _ = make_folder(lock_path); // for the ticket; the lock makes it again
     let ticket = (!timeout.is_zero()).then(|| lock_wait::enqueue(lock_path, &info.id));
     let outcome = acquire_loop(lock_path, &content, deadline, ticket.as_deref());
     if let Some(t) = ticket {
@@ -69,7 +71,7 @@ fn acquire_loop(
         if my_turn {
             match try_create_lock(lock_path, content) {
                 Ok(()) => return Ok(()),
-                Err(LockAcquireError::Io(e)) => return Err(e),
+                Err(LockAcquireError::Io(e) | LockAcquireError::FolderGone(e)) => return Err(e),
                 Err(LockAcquireError::AlreadyExists) => {
                     match reap_or_reject_stale_lock(lock_path)? {
                         ReapOutcome::Retry => {
@@ -124,17 +126,18 @@ const LOCK_ACQUIRE_BACKOFF: Duration = Duration::from_millis(50);
 /// How often a waiting acquirer re-checks a live holder.
 const LOCK_WAIT_POLL: Duration = Duration::from_millis(50);
 
-/// Outcome of an atomic lock-file creation attempt.
-enum LockAcquireError {
-    /// The lock file already exists (lost the race or a held/stale lock).
-    AlreadyExists,
-    /// A non-recoverable I/O error (already formatted for the caller).
-    Io(String),
-}
-
-/// Atomically create the lock file with O_EXCL semantics.
+/// Atomically create the lock file with O_EXCL semantics. A folder that a
+/// restore removes in between is made again, a few times.
 fn try_create_lock(lock_path: &Path, content: &str) -> Result<(), LockAcquireError> {
-    try_create_lock_observed(lock_path, content, || {})
+    let mut last = try_create_lock_observed(lock_path, content, || {});
+    for _ in 1..MAX_LOCK_ACQUIRE_ATTEMPTS {
+        if !matches!(last, Err(LockAcquireError::FolderGone(_))) {
+            break;
+        }
+        std::thread::sleep(LOCK_ACQUIRE_BACKOFF);
+        last = try_create_lock_observed(lock_path, content, || {});
+    }
+    last
 }
 
 /// [`try_create_lock`] with `on_visible` run the moment the lock path exists.
@@ -150,9 +153,9 @@ fn try_create_lock_observed(
     content: &str,
     on_visible: impl FnOnce(),
 ) -> Result<(), LockAcquireError> {
+    make_folder(lock_path)?;
     let staging = staging_path(lock_path);
-    std::fs::write(&staging, content)
-        .map_err(|e| LockAcquireError::Io(format!("cannot write lock file: {e}")))?;
+    std::fs::write(&staging, content).map_err(|e| LockAcquireError::of("write lock file", e))?;
     let linked = std::fs::hard_link(&staging, lock_path);
     let _ = std::fs::remove_file(&staging);
     match linked {
@@ -163,9 +166,7 @@ fn try_create_lock_observed(
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
             Err(LockAcquireError::AlreadyExists)
         }
-        Err(e) => Err(LockAcquireError::Io(format!(
-            "cannot create lock file: {e}"
-        ))),
+        Err(e) => Err(LockAcquireError::of("create lock file", e)),
     }
 }
 

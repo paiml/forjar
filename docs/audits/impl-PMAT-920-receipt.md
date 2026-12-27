@@ -78,12 +78,12 @@ From the review of #2493:
 
 Falsifiers: `falsify_920_*` in `src/core/state/lock_scope/tests.rs` and `src/cli/tests_snapshot.rs`. With the four changes taken out, 4 of 5 fail; the fifth holds the order of locks that worked before. The order of the `undo` refusal has no test of its own.
 
-From the second review of #2493:
+From the second and third review of #2493:
 
-- `apply` made the folder of a new machine before it looked at the root lock. A restore that ended in between removed it, and the waiting `apply` failed. The folder is made at each try now, a folder that went away is a reason to try again, and a refused `apply` leaves none behind.
+- A restore can remove the folder of a machine just before an `apply` writes its lock there. The folder is made where the lock is written, and a folder that went away is a reason to try again, at most five times (`src/core/state/lock_folder.rs`). One such case was in `create_dir_all`: it says "File exists" when the folder goes away between its two looks.
 - `undo` holds everything and holds everything again for the restore. Who holds the root lock takes no machine lock a second time, so an `apply` that is about to step back can not stop it.
 
-Falsifiers: `falsify_920_restores_and_a_new_machine_do_not_break_each_other` (3000 restores beside a loop of applies), `falsify_920_a_refused_new_machine_leaves_no_folder`, `falsify_920_a_second_whole_hold_is_not_stopped_by_who_steps_back`. Each of the rules taken out turns one of them red.
+Falsifiers: `falsify_920_restores_and_a_new_machine_do_not_break_each_other` runs 3000 restores beside applies of one and of two machines, and holds that no two have the state at once and that nobody is refused for another reason than a live holder; it passed 60 times in a row alone and 60 times with eight at once. `falsify_920_a_second_whole_hold_is_not_stopped_by_who_steps_back`. Without the retry, without the second look at the root lock, or with a second hold of the machine locks, one of them is red.
 
 From the review of #2491, in the same file: refusals are checked for exit code 1 exactly; `a_destroy_refused_on_one_machine_gives_back_the_locks_of_the_others` runs `destroy` over two machines of which one is held; the `rm` stand-in finds the real `rm` through PATH. 6 of 6 pass.
 

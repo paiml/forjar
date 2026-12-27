@@ -2,6 +2,7 @@
 
 pub mod ephemeral;
 pub mod integrity;
+mod lock_folder;
 pub mod lock_info;
 mod lock_remove;
 pub mod lock_scope;
