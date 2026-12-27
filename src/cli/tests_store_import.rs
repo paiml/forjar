@@ -1,83 +1,91 @@
 //! Tests for `forjar store-import` CLI commands.
+//!
+//! No test here runs a provider. They used to: every `cargo test` tried a real `cargo install`,
+//! `uv pip install`, `apt-get install` and `docker create` on the machine it ran on, and passed
+//! whatever came of it. Each test now hands in a stand-in and checks what it was asked for.
 
 #[cfg(test)]
 mod tests {
     use crate::cli::store_import::*;
+    use crate::core::store::provider::{ImportConfig, ImportProvider, ImportResult};
+    use std::path::Path;
+
+    /// Run the command with a stand-in provider and return what the provider was asked to import.
+    fn asked(provider: &str, reference: &str, version: Option<&str>, json: bool) -> ImportConfig {
+        let mut seen = None;
+        store_import_with(
+            provider,
+            reference,
+            version,
+            Path::new("/nonexistent/store"),
+            json,
+            |config, ctx| {
+                assert_eq!(ctx.store_dir, Path::new("/nonexistent/store"));
+                seen = Some(config.clone());
+                Ok(ImportResult {
+                    store_hash: "blake3:00".into(),
+                    store_path: "/nonexistent/store/00".into(),
+                    file_count: 1,
+                    total_size: 1,
+                    provider: config.provider,
+                    origin_ref: "origin".into(),
+                    cli_command: "true".into(),
+                })
+            },
+        )
+        .expect("an import that worked is reported");
+        seen.expect("the provider was run")
+    }
 
     // ── cmd_store_import ───────────────────────────────────────────
 
     #[test]
-    fn import_apt_text_output() {
-        let r = cmd_store_import("apt", "nginx", Some("1.24.0"), "/tmp/store".as_ref(), false);
-        assert!(r.is_ok());
+    fn import_asks_the_named_provider_for_the_reference_and_version() {
+        let cases = [
+            ("apt", "nginx", Some("1.24.0"), ImportProvider::Apt),
+            ("cargo", "ripgrep", None, ImportProvider::Cargo),
+            ("docker", "ubuntu:24.04", None, ImportProvider::Docker),
+            ("nix", "nixpkgs#ripgrep", None, ImportProvider::Nix),
+            ("apr", "meta-llama/Llama-3", None, ImportProvider::Apr),
+            // aliases
+            ("pip", "requests", Some("2.31.0"), ImportProvider::Uv),
+            ("opentofu", "./infra/", None, ImportProvider::Tofu),
+            ("tf", "./infra/", None, ImportProvider::Terraform),
+            // upper and mixed case
+            ("APT", "nginx", None, ImportProvider::Apt),
+            ("Docker", "ubuntu:24.04", None, ImportProvider::Docker),
+        ];
+        for (name, reference, version, want) in cases {
+            for json in [false, true] {
+                let got = asked(name, reference, version, json);
+                assert_eq!(got.provider, want, "{name}");
+                assert_eq!(got.reference, reference, "{name}");
+                assert_eq!(got.version.as_deref(), version, "{name}");
+            }
+        }
+    }
+
+    /// What a failed import answers TODAY, in both formats: it is printed, and the command succeeds.
+    #[test]
+    fn a_failed_import_is_printed_and_not_returned() {
+        for json in [false, true] {
+            let r = store_import_with("apt", "nginx", None, Path::new("/x"), json, |_, _| {
+                Err("provider import returned exit code 1".into())
+            });
+            assert_eq!(r, Ok(()));
+        }
     }
 
     #[test]
-    fn import_apt_json_output() {
-        let r = cmd_store_import("apt", "nginx", Some("1.24.0"), "/tmp/store".as_ref(), true);
-        assert!(r.is_ok());
-    }
-
-    #[test]
-    fn import_cargo_no_version() {
-        let r = cmd_store_import("cargo", "ripgrep", None, "/tmp/store".as_ref(), false);
-        assert!(r.is_ok());
-    }
-
-    #[test]
-    fn import_docker_json() {
-        let r = cmd_store_import("docker", "ubuntu:24.04", None, "/tmp/store".as_ref(), true);
-        assert!(r.is_ok());
-    }
-
-    #[test]
-    fn import_nix_text() {
-        let r = cmd_store_import("nix", "nixpkgs#ripgrep", None, "/tmp/store".as_ref(), false);
-        assert!(r.is_ok());
-    }
-
-    #[test]
-    fn import_uv_alias_pip() {
-        // "pip" should resolve to Uv provider
-        let r = cmd_store_import(
-            "pip",
-            "requests",
-            Some("2.31.0"),
-            "/tmp/store".as_ref(),
-            false,
-        );
-        assert!(r.is_ok());
-    }
-
-    #[test]
-    fn import_tofu_alias_opentofu() {
-        let r = cmd_store_import("opentofu", "./infra/", None, "/tmp/store".as_ref(), false);
-        assert!(r.is_ok());
-    }
-
-    #[test]
-    fn import_terraform_alias_tf() {
-        let r = cmd_store_import("tf", "./infra/", None, "/tmp/store".as_ref(), false);
-        assert!(r.is_ok());
-    }
-
-    #[test]
-    fn import_apr_text() {
-        let r = cmd_store_import(
-            "apr",
-            "meta-llama/Llama-3",
-            None,
-            "/tmp/store".as_ref(),
-            false,
-        );
-        assert!(r.is_ok());
-    }
-
-    #[test]
-    fn import_unknown_provider_fails() {
-        let r = cmd_store_import("homebrew", "nginx", None, "/tmp/store".as_ref(), false);
-        assert!(r.is_err());
-        assert!(r.unwrap_err().contains("unknown provider"));
+    fn a_refused_import_never_runs_the_provider() {
+        let run = |provider: &str, reference: &str| {
+            store_import_with(provider, reference, None, Path::new("/x"), false, |_, _| {
+                panic!("the provider was run")
+            })
+            .unwrap_err()
+        };
+        assert!(run("homebrew", "nginx").contains("unknown provider"));
+        assert!(run("docker", "two words").contains("docker image name cannot contain spaces"));
     }
 
     // ── cmd_import_providers ───────────────────────────────────────
@@ -91,21 +99,6 @@ mod tests {
     #[test]
     fn list_providers_json() {
         let r = cmd_import_providers(true);
-        assert!(r.is_ok());
-    }
-
-    // ── provider parsing edge cases ────────────────────────────────
-
-    #[test]
-    fn import_case_insensitive_provider() {
-        // "APT" should work same as "apt"
-        let r = cmd_store_import("APT", "nginx", None, "/tmp/store".as_ref(), false);
-        assert!(r.is_ok());
-    }
-
-    #[test]
-    fn import_mixed_case_provider() {
-        let r = cmd_store_import("Docker", "ubuntu:24.04", None, "/tmp/store".as_ref(), true);
         assert!(r.is_ok());
     }
 }

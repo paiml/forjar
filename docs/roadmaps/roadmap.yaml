@@ -1019,6 +1019,25 @@ roadmap:
   estimated_effort: null
   labels: []
   notes: null
+- id: PMAT-1555
+  github_issue: 1555
+  item_type: task
+  title: 'forjar comply: every validate check flag as a rule, judged in one pass'
+  status: completed
+  priority: medium
+  assigned_to: null
+  created: 2026-12-27T16:00:00Z
+  updated: 2026-12-27T16:00:00Z
+  spec: null
+  acceptance_criteria:
+  - '[x] forjar comply reports every violation in one pass and its exit code is the verdict; the flags stay'
+  phases: []
+  subtasks: []
+  estimated_effort: null
+  labels:
+  - kind:code
+  - release:v1.39.0
+  notes: null
 - id: PMAT-060
   github_issue: null
   item_type: task
@@ -1743,6 +1762,25 @@ roadmap:
   - dogfood
   - docs
   notes: Dogfood found 2 false positives too (validate-pipe-exit, undo vs undo-destroy) — caught by the skill discipline, not filed.
+- id: PMAT-1556
+  github_issue: 1556
+  item_type: task
+  title: 'forjar disk comply'
+  status: completed
+  priority: medium
+  assigned_to: null
+  created: 2026-12-27T16:00:00Z
+  updated: 2026-12-27T16:00:00Z
+  spec: null
+  acceptance_criteria:
+  - '[x] forjar disk comply judges free space over the floor, TMPDIR set and a cleanup rule for every scratch root'
+  phases: []
+  subtasks: []
+  estimated_effort: null
+  labels:
+  - kind:code
+  - release:v1.39.0
+  notes: null
 - id: PMAT-130
   github_issue: null
   item_type: task
@@ -3816,6 +3854,25 @@ roadmap:
   - release:v1.30.0
   notes: 'The third PR of the release shape. Gate T was red on main after the booking for one reason it named precisely: PMAT-531 carried release:v1.29.0 and its PR merged after the tag.'
   release: 1.30.0
+- id: PMAT-1559
+  github_issue: 1559
+  item_type: task
+  title: 'forjar surface --format json'
+  status: completed
+  priority: medium
+  assigned_to: null
+  created: 2026-12-27T16:00:00Z
+  updated: 2026-12-27T16:00:00Z
+  spec: null
+  acceptance_criteria:
+  - '[x] forjar surface --format json lists every command of the binary, with its transports'
+  phases: []
+  subtasks: []
+  estimated_effort: null
+  labels:
+  - kind:code
+  - release:v1.39.0
+  notes: null
 - id: PMAT-534
   github_issue: 534
   item_type: task
@@ -4523,6 +4580,25 @@ roadmap:
   - release:v1.32.0
   notes: null
   release: 1.32.0
+- id: PMAT-1560
+  github_issue: 1560
+  item_type: task
+  title: 'every command declares its intent; host is the default noun'
+  status: completed
+  priority: medium
+  assigned_to: null
+  created: 2026-12-27T16:00:00Z
+  updated: 2026-12-27T16:00:00Z
+  spec: null
+  acceptance_criteria:
+  - '[x] forjar surface shows one declared intent for every command, and forjar host <command> is forjar <command>'
+  phases: []
+  subtasks: []
+  estimated_effort: null
+  labels:
+  - kind:code
+  - release:v1.39.0
+  notes: null
 - id: PMAT-579
   github_issue: 579
   item_type: task
@@ -9581,79 +9657,22 @@ roadmap:
   - kind:docs
   - release:v1.38.0
   notes: null
-- id: PMAT-1559
-  github_issue: 1559
+- id: PMAT-2489
+  github_issue: 2489
   item_type: task
-  title: 'forjar surface --format json'
-  status: completed
+  title: 'tests: store-import tests run real imports on the machine'
+  status: inprogress
   priority: medium
   assigned_to: null
-  created: 2026-12-27T16:00:00Z
-  updated: 2026-12-27T16:00:00Z
+  created: 2026-12-27T14:20:00Z
+  updated: 2026-12-27T14:30:00Z
   spec: null
   acceptance_criteria:
-  - '[x] forjar surface --format json lists every command of the binary, with its transports'
+  - '[x] the tests hand in a stand-in and check what the provider was asked for'
+  - '[ ] decided: whether store-import returns an error when the import failed'
   phases: []
   subtasks: []
   estimated_effort: null
   labels:
   - kind:code
-  - release:v1.39.0
-  notes: null
-- id: PMAT-1560
-  github_issue: 1560
-  item_type: task
-  title: 'every command declares its intent; host is the default noun'
-  status: completed
-  priority: medium
-  assigned_to: null
-  created: 2026-12-27T16:00:00Z
-  updated: 2026-12-27T16:00:00Z
-  spec: null
-  acceptance_criteria:
-  - '[x] forjar surface shows one declared intent for every command, and forjar host <command> is forjar <command>'
-  phases: []
-  subtasks: []
-  estimated_effort: null
-  labels:
-  - kind:code
-  - release:v1.39.0
-  notes: null
-- id: PMAT-1555
-  github_issue: 1555
-  item_type: task
-  title: 'forjar comply: every validate check flag as a rule, judged in one pass'
-  status: completed
-  priority: medium
-  assigned_to: null
-  created: 2026-12-27T16:00:00Z
-  updated: 2026-12-27T16:00:00Z
-  spec: null
-  acceptance_criteria:
-  - '[x] forjar comply reports every violation in one pass and its exit code is the verdict; the flags stay'
-  phases: []
-  subtasks: []
-  estimated_effort: null
-  labels:
-  - kind:code
-  - release:v1.39.0
-  notes: null
-- id: PMAT-1556
-  github_issue: 1556
-  item_type: task
-  title: 'forjar disk comply'
-  status: completed
-  priority: medium
-  assigned_to: null
-  created: 2026-12-27T16:00:00Z
-  updated: 2026-12-27T16:00:00Z
-  spec: null
-  acceptance_criteria:
-  - '[x] forjar disk comply judges free space over the floor, TMPDIR set and a cleanup rule for every scratch root'
-  phases: []
-  subtasks: []
-  estimated_effort: null
-  labels:
-  - kind:code
-  - release:v1.39.0
   notes: null
