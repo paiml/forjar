@@ -42,7 +42,7 @@ equations:
     codomain: "ResourceOutcome"
     invariants:
       - "A planned NoOp without force or trigger runs no apply script"
-      - "A planned Create or Update always reaches execute_resource"
+      - "A planned Create or Update reaches execute_wave_io, unless a selector, when:, arch: or an unchanged task cache settles it first"
 
 proof_obligations:
   - type: equivalence

@@ -2236,7 +2236,7 @@ forjar apply --post-script ./postflight.sh -f forjar.yaml
 Output dry-run results as structured JSON for CI pipelines:
 
 ```bash
-forjar apply --dry-run-json -f forjar.yaml --state-dir state
+forjar apply --dry-run --format json -f forjar.yaml --state-dir state
 ```
 
 ## Approval Required
@@ -2432,7 +2432,7 @@ forjar status --dependency-health --json --state-dir state
 Show a one-line summary of what would change per machine:
 
 ```bash
-forjar apply -f forjar.yaml --dry-run-summary
+forjar apply -f forjar.yaml --dry-run
 ```
 
 ## Validate Check Naming
@@ -2828,7 +2828,7 @@ forjar lock-verify-chain --state-dir state --presence-only   # signatures exist,
 Show estimated changes without applying:
 
 ```bash
-forjar apply -f forjar.yaml --dry-run-cost
+forjar apply -f forjar.yaml --dry-run --format cost
 ```
 
 ### Staleness Report
@@ -3124,7 +3124,7 @@ forjar apply -f forjar.yaml --notify-eventbridge custom-bus
 Show execution graph without applying:
 
 ```bash
-forjar apply -f forjar.yaml --dry-run-graph
+forjar apply -f forjar.yaml --dry-run --format graph
 ```
 
 ### Post-Check Script
