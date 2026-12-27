@@ -286,7 +286,7 @@ fn the_coverage_job_checks_out_the_whole_history() {
 }
 
 /// Both enforce the 95 % floor, so both have to measure the same thing. Without `--workspace` the
-/// lines of `forjar-contracts` counted as missed, because its own tests did not run: 94.33 % here,
+/// lines of `forjar-contracts` counted as missed, because its own tests did not run: 94.05 % here,
 /// 96.91 % in gate F. mutation: drop `--workspace` from either.
 #[test]
 fn the_coverage_job_measures_what_gate_f_measures() {

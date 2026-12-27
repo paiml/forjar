@@ -157,7 +157,7 @@ jobs:
           fi
 
       # Every test program runs, so one red run names all the failures, not the first.
-      # `--workspace` as in gate F: without it the lines of the member crates count, but their tests do not run.
+      # `--workspace` as in gate F: without it the member crates that forjar depends on count, but their tests do not run.
       - name: Generate coverage
         run: cargo llvm-cov --workspace --locked --no-fail-fast --summary-only --fail-under-lines 95
 
