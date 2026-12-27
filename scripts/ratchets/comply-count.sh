@@ -173,7 +173,8 @@ while IFS= read -r tok; do
       fi
       label=""
       if [ "$prev1" = ":" ] && [ "${prev2:0:1}" = '"' ]; then
-        label="${prev2:1:${#prev2}-2}"
+        label="${prev2#?}"
+        label="${label%?}"
       fi
       stk_kind+=("$tok")
       stk_label+=("$label")
@@ -194,7 +195,8 @@ while IFS= read -r tok; do
               echo "comply-count: ${want} reports a finding count too long to read: ${msg:0:40}" >&2
               exit 1
             fi
-            echo "$((10#$digits))"
+            digits="${digits#"${digits%%[!0]*}"}"
+            echo "${digits:-0}"
             exit 0
           fi
           echo "comply-count: ${want} reports ${status} but its message carries no finding count: ${msg:0:120}" >&2
@@ -207,8 +209,10 @@ while IFS= read -r tok; do
       ;;
     '"'*)
       if [ "$prev1" = ":" ] && [ "${prev2:0:1}" = '"' ] && in_check; then
-        key="${prev2:1:${#prev2}-2}"
-        val="${tok:1:${#tok}-2}"
+        key="${prev2#?}"
+        key="${key%?}"
+        val="${tok#?}"
+        val="${val%?}"
         if [[ "$prev2" == *\\* ]] || { [[ "$key" =~ ^(name|status)$ ]] && [[ "$tok" == *\\* ]]; }; then
           echo "comply-count: unsupported escape in a name or status" >&2
           exit 1

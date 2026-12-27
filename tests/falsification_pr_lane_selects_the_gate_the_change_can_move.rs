@@ -284,9 +284,8 @@ fn a_gate_the_lane_did_not_select_says_so_by_name() {
     }
 }
 
-/// `dogfood-surface` is main-only since the gate cut in #1592: it is not a PR
-/// blocker, but on every push to main it must run when the selection says so.
-/// Its job-level `if` must keep the main-only filter and must not be waived.
+/// On every push to main `dogfood-surface` must run when the selection says so; on a
+/// pull request when the change touches a path named for it. It must not be waived.
 #[test]
 fn a_surface_skip_is_refused_when_the_selection_says_it_should_have_run() {
     let ci = workflow(".github/workflows/ci.yml");
@@ -294,7 +293,9 @@ fn a_surface_skip_is_refused_when_the_selection_says_it_should_have_run() {
     let job = &doc["jobs"]["dogfood-surface"];
     let cond = job["if"].as_str().unwrap_or_default();
     assert!(
-        cond.starts_with("github.event_name != 'pull_request' &&"),
+        cond.ends_with(
+            "(github.event_name != 'pull_request' || needs.classify.outputs.surface_pr == 'true')"
+        ) && cond.matches("||").count() == 1,
         "PMAT-542: dogfood-surface must run on every push to main when the \
          selection says so: `if: {cond}`"
     );

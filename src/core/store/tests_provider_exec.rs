@@ -3,7 +3,9 @@
 use super::provider::{
     all_providers, import_command, validate_import, ImportConfig, ImportProvider,
 };
-use super::provider_exec::{build_staging_script, hash_staging_dir, ExecutionContext};
+use super::provider_exec::{
+    build_staging_script, execute_import, hash_staging_dir, ExecutionContext,
+};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
@@ -164,6 +166,58 @@ fn execution_context_fields() {
     };
     assert_eq!(ctx.store_dir.display().to_string(), "/var/lib/forjar/store");
     assert_eq!(ctx.timeout_secs, Some(300));
+}
+
+/// A machine whose container runtime is the stand-in in `tests/fixtures/fake-runtime`: scripts run
+/// here, but `cargo` is a fake that writes one file. Nothing is installed.
+fn stand_in(root: &std::path::Path) -> ExecutionContext {
+    let runtime = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/fake-runtime/docker"
+    );
+    let machine = serde_yaml_ng::from_str(&format!(
+        "hostname: t\naddr: container\ntransport: container\ncontainer:\n  runtime: {runtime}\n  name: t\n"
+    ))
+    .unwrap();
+    ExecutionContext {
+        store_dir: root.join("store"),
+        staging_dir: root.join("staging"),
+        machine,
+        timeout_secs: Some(60),
+    }
+}
+
+#[test]
+fn execute_import_stores_what_the_provider_installed() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = stand_in(dir.path());
+    let config = sample_config(ImportProvider::Cargo, "ripgrep");
+
+    let got = execute_import(&config, &ctx).unwrap();
+
+    assert_eq!(got.origin_ref, "cargo:ripgrep@1.0");
+    assert_eq!(got.file_count, 1);
+    let entry = ctx
+        .store_dir
+        .join(got.store_hash.strip_prefix("blake3:").unwrap());
+    assert_eq!(got.store_path, entry.display().to_string());
+    let installed = std::fs::read_to_string(entry.join("content/bin/ripgrep")).unwrap();
+    assert_eq!(installed, "1.0 ripgrep\n");
+    assert!(entry.join("meta.yaml").is_file());
+    assert!(!ctx.staging_dir.exists());
+}
+
+#[test]
+fn execute_import_of_a_failed_provider_stores_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = stand_in(dir.path());
+    let config = sample_config(ImportProvider::Cargo, "broken");
+
+    let err = execute_import(&config, &ctx).unwrap_err();
+
+    assert_eq!(err, "provider import returned exit code 7: no such crate");
+    assert!(!ctx.staging_dir.exists());
+    assert!(!ctx.store_dir.exists());
 }
 
 #[test]
