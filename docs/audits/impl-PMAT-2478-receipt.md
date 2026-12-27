@@ -13,7 +13,7 @@ verdict: PASS for the change as written; an independent review was not done when
 - The same tests with the fix: 21 passed, 0 failed.
 - As root with real mounts, on throwaway clones: kept with a bind mount inside (the files at its source stayed), kept when mounted in another mount namespace, kept when only the parent folder is mounted there and a process is in the clone, kept when edited, removed when clean.
 - Point 14, with the real binary: `drift --auto-remediate` removed the clone before the change and keeps it now. `agent --auto-apply` keeps it. `apply` still removes it.
-- The review of #2479, four tests on the head it reviewed plus point 14 (`daf05edb`): 22 passed, 4 failed. With the fix: 26 passed, 0 failed. Point 5: `a_bare_clone_inside_is_kept` failed for a bare clone called `my backup` before its fix.
+- The review of #2479, four tests on the head it reviewed plus point 14 (`daf05edb`): 22 passed, 4 failed. With the fix: 26 passed, 0 failed (25 tests of the two files and one other that the filter `named::` matches). Point 5: `a_bare_clone_inside_is_kept` failed for a bare clone called `my backup` before its fix.
 - As root in a process namespace where root sees every process: kept when a process uses the clone under the source path of a bind mount above it, removed when nothing does.
 
 ## Not measured
