@@ -19,7 +19,6 @@ mod tests {
     #[test]
     fn test_fj283_retry_flag_parse() {
         let cmd = Commands::Apply(ApplyArgs {
-            format: None,
             file: PathBuf::from("forjar.yaml"),
             machine: None,
             resource: None,
@@ -40,7 +39,7 @@ mod tests {
             check: false,
             report: false,
             lock: Default::default(),
-            output: None,
+            print: Default::default(),
             progress: false,
             retry: 3,
             yes: false,
@@ -213,7 +212,6 @@ mod tests {
     #[test]
     fn test_fj283_retry_default_zero() {
         let cmd = Commands::Apply(ApplyArgs {
-            format: None,
             file: PathBuf::from("forjar.yaml"),
             machine: None,
             resource: None,
@@ -234,7 +232,7 @@ mod tests {
             check: false,
             report: false,
             lock: Default::default(),
-            output: None,
+            print: Default::default(),
             progress: false,
             retry: 0,
             yes: false,

@@ -300,7 +300,6 @@ resources:
     #[test]
     fn test_fj350_diff_only_flag() {
         let cmd = Commands::Apply(ApplyArgs {
-            format: None,
             file: PathBuf::from("f.yaml"),
             state_dir: PathBuf::from("state"),
             machine: None,
@@ -321,7 +320,7 @@ resources:
             check: false,
             report: false,
             lock: Default::default(),
-            output: None,
+            print: Default::default(),
             progress: false,
             timing: false,
             retry: 0,

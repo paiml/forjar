@@ -19,7 +19,6 @@ mod tests {
     #[test]
     fn test_fj286_yes_default_false() {
         let cmd = Commands::Apply(ApplyArgs {
-            format: None,
             file: PathBuf::from("forjar.yaml"),
             machine: None,
             resource: None,
@@ -40,7 +39,7 @@ mod tests {
             check: false,
             report: false,
             lock: Default::default(),
-            output: None,
+            print: Default::default(),
             progress: false,
             retry: 0,
             yes: false,
@@ -230,7 +229,6 @@ mod tests {
     #[test]
     fn test_fj290_parallel_flag_parse() {
         let cmd = Commands::Apply(ApplyArgs {
-            format: None,
             file: PathBuf::from("forjar.yaml"),
             machine: None,
             resource: None,
@@ -251,7 +249,7 @@ mod tests {
             check: false,
             report: false,
             lock: Default::default(),
-            output: None,
+            print: Default::default(),
             progress: false,
             retry: 0,
             yes: false,

@@ -19,7 +19,6 @@ mod tests {
     #[test]
     fn test_fj566_apply_runbook_flag() {
         let cmd = Commands::Apply(ApplyArgs {
-            format: None,
             file: PathBuf::from("forjar.yaml"),
             machine: None,
             resource: None,
@@ -40,7 +39,7 @@ mod tests {
             check: false,
             report: false,
             lock: Default::default(),
-            output: None,
+            print: Default::default(),
             progress: false,
             timing: false,
             retry: 0,
@@ -218,7 +217,6 @@ mod tests {
     #[test]
     fn test_fj570_apply_notify_pubsub_flag() {
         let cmd = Commands::Apply(ApplyArgs {
-            format: None,
             file: PathBuf::from("forjar.yaml"),
             machine: None,
             resource: None,
@@ -239,7 +237,7 @@ mod tests {
             check: false,
             report: false,
             lock: Default::default(),
-            output: None,
+            print: Default::default(),
             progress: false,
             timing: false,
             retry: 0,

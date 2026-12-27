@@ -44,7 +44,6 @@ resources:
         .unwrap();
         dispatch(
             Commands::Apply(ApplyArgs {
-            format: None,
                 file: config,
                 machine: None,
                 resource: None,
@@ -65,7 +64,7 @@ resources:
                 check: false,
                 report: false,
                 lock: Default::default(),
-                output: None,
+                print: Default::default(),
                 progress: false,
                 retry: 0,
                 yes: false,

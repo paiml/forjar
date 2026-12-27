@@ -20,7 +20,6 @@ mod tests {
     #[test]
     fn test_fj586_apply_post_check_flag() {
         let cmd = Commands::Apply(ApplyArgs {
-            format: None,
             file: PathBuf::from("forjar.yaml"),
             machine: None,
             resource: None,
@@ -41,7 +40,7 @@ mod tests {
             check: false,
             report: false,
             lock: Default::default(),
-            output: None,
+            print: Default::default(),
             progress: false,
             timing: false,
             retry: 0,

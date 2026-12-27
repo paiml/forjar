@@ -19,7 +19,6 @@ mod tests {
     #[test]
     fn test_fj310_rollback_flag_parse() {
         let cmd = Commands::Apply(ApplyArgs {
-            format: None,
             file: PathBuf::from("f.yaml"),
             state_dir: PathBuf::from("state"),
             machine: None,
@@ -40,7 +39,7 @@ mod tests {
             check: false,
             report: false,
             lock: Default::default(),
-            output: None,
+            print: Default::default(),
             progress: false,
             timing: false,
             retry: 0,
