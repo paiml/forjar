@@ -39,8 +39,9 @@ const INTENTS: &[(Intent, &str)] = &[
     (
         Intent::Act,
         "agent apply bootstrap build cache/push canary check compliance destroy dogfood \
-         drift exec explain make plan plan-compact plugin/run promote prove retry-failed \
-         rollback rolling run show test trigger undo undo-destroy verify watch",
+         drift exec explain image/comply make plan plan-compact plugin/run promote prove \
+         retry-failed rollback rolling run show test trigger undo undo-destroy verify \
+         watch",
     ),
     (
         Intent::Write,

@@ -27,4 +27,5 @@ mod falsification_drift_is_not_blind_to_task_guards;
 mod falsification_drift_verdict_reaches_the_exit_code;
 #[allow(unused_imports)]
 mod falsification_e09_one_scheduler;
+mod image_comply;
 mod surface_intents;
