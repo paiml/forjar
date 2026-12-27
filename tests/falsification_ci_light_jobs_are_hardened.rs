@@ -27,9 +27,12 @@ use serde_yaml_ng::Value;
 
 const TARGET: &str = "falsification_ci_light_jobs_are_hardened";
 const CODE_IF: &str = "needs.classify.outputs.code == 'true'";
-/// Main's `if` on the two main-only jobs, pinned byte for byte (ORDER 222, #1592).
-const EXAMPLES_IF: &str =
+/// examples-validate runs on pull requests too (#1836), so its `if` is the class alone.
+const EXAMPLES_IF: &str = CODE_IF;
+/// Its `if` until #1836: main only, so a guard a change broke went red after the merge.
+const EXAMPLES_MAIN_ONLY_IF: &str =
     "github.event_name != 'pull_request' && (needs.classify.outputs.code == 'true')";
+/// The `if` of a main-only job, pinned byte for byte (ORDER 222, #1592).
 const ALIAS_IF: &str =
     "github.event_name != 'pull_request' && (needs.classify.outputs.roadmaps == 'true')";
 const GUARD_NAME: &str =
@@ -341,7 +344,7 @@ fn mutants() -> Vec<Mutant> {
     let ci_ok = "          ok \"ci\" \"${{ needs.ci.result }}\" || exit 1";
     let ex_if = format!("    if: {EXAMPLES_IF}\n    needs: classify\n    name: examples-validate");
     let al_if = format!("    if: {ALIAS_IF}\n");
-    let ci_if = "    if: needs.classify.outputs.code == 'true'\n";
+    let ci_if = "  ci:\n    if: needs.classify.outputs.code == 'true'\n";
     let gate_needs = "needs: [classify, ci, lockfile]";
     let classify = "          if [ \"${{ needs.classify.result }}\" != \"success\" ]; then";
     let m = |n, f, o: &str, w: String, all, v| -> Mutant { (n, f, o.to_string(), w, all, v) };
@@ -351,9 +354,10 @@ fn mutants() -> Vec<Mutant> {
         m("lockfile if: false (bool)", ci, lock_name, format!("{lock_name}    if: false\n"), false, "lockfile: if",),
         m("file-health if: 0 (number)", li, "  file-health:\n    timeout-minutes: 15\n", "  file-health:\n    timeout-minutes: 15\n    if: 0\n".into(), false, "file-health: if",),
         m("examples-validate if loosened to bool", ci, &ex_if, "    if: true\n    needs: classify\n    name: examples-validate".into(), false, "examples-validate: if",),
+        m("examples-validate main-only again (#1836)", ci, &ex_if, ex_if.replacen(EXAMPLES_IF, EXAMPLES_MAIN_ONLY_IF, 1), false, "examples-validate: if",),
         m("planted (b): examples-validate if: always()", ci, &ex_if, ex_if.replacen(&format!("    if: {EXAMPLES_IF}"), "    if: always()", 1), false, "examples-validate: if",),
         m("planted (a): gate-needed lockfile given an if", ci, lock_name, format!("{lock_name}    if: always()\n"), false, "lockfile: if",),
-        m("gate-needed ci if loosened to true", ci, ci_if, "    if: true\n".into(), false, "ci: if (gate-needed job)",),
+        m("gate-needed ci if loosened to true", ci, ci_if, "  ci:\n    if: true\n".into(), false, "ci: if (gate-needed job)",),
         m("mixed-case second checkout", ci, verify, format!("{ex}{verify}"), false, "checkout count 2",),
         m("file-health persist-credentials as string", li, "persist-credentials: false", "persist-credentials: \"false\"".into(), false, "file-health: persist-credentials",),
         m("lockfile persist-credentials true", ci, "        with:\n          persist-credentials: false\n      - name: Verify Cargo.lock", "        with:\n          persist-credentials: true\n      - name: Verify Cargo.lock" .into(), false, "lockfile: persist-credentials",),
