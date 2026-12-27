@@ -39,12 +39,16 @@ impl Handler for ValidateHandler {
     async fn handle(&self, input: Self::Input) -> pforge_runtime::Result<Self::Output> {
         let path = PathBuf::from(&input.path);
         match parser::parse_and_validate(&path) {
-            Ok(config) => Ok(ValidateOutput {
-                valid: true,
-                resource_count: config.resources.len(),
-                machine_count: config.machines.len(),
-                errors: vec![],
-            }),
+            Ok(config) => {
+                // The same question `forjar validate` asks, so both give one answer.
+                let errors = crate::core::purifier::validate_config_scripts_i8(&config);
+                Ok(ValidateOutput {
+                    valid: errors.is_empty(),
+                    resource_count: config.resources.len(),
+                    machine_count: config.machines.len(),
+                    errors,
+                })
+            }
             Err(e) => Ok(ValidateOutput {
                 valid: false,
                 resource_count: 0,

@@ -79,7 +79,7 @@ impl GateLevel {
 /// One thing the gate found.
 #[derive(Debug, Clone, PartialEq)]
 pub struct GateFinding {
-    /// `FJQ-CPX-001` | `FJQ-SEC-001` | `FJQ-SEC-002` | `FJQ-SH-<code>` | a policy id.
+    /// `FJQ-CPX-001` | `FJQ-SEC-001` | `FJQ-SEC-002` | `FJQ-SH-<code>` | `FJQ-SH-HOOK` | a policy id.
     pub rule_id: String,
     /// Blocking or not.
     pub level: GateLevel,
@@ -291,6 +291,7 @@ pub fn evaluate(
     checks::check_shell_complexity(&scripts, thresholds, &mut findings);
     checks::check_plaintext_secrets(config, &scripts, &mut findings);
     checks::check_shell_injection(&scripts, &mut findings);
+    checks::check_hooks(config, &mut findings);
     checks::check_compliance(config, thresholds, &mut findings);
     if let Some(text) = yaml_text {
         locate::annotate(text, &mut findings);

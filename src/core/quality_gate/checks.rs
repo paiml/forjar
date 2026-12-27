@@ -261,6 +261,19 @@ pub fn check_shell_injection(scripts: &[GeneratedScript], out: &mut Vec<GateFind
     }
 }
 
+/// A hook or check block `apply` would refuse. Generated scripts are the
+/// business of [`check_shell_injection`]; these commands are run as written.
+pub fn check_hooks(config: &ForjarConfig, out: &mut Vec<GateFinding>) {
+    for (id, message) in crate::core::hook_safety::hook_findings(config) {
+        out.push(GateFinding::new(
+            "FJQ-SH-HOOK",
+            GateLevel::Error,
+            id,
+            message,
+        ));
+    }
+}
+
 // ── CHECK 4: compliance ─────────────────────────────────────────────
 
 /// Project one in-config `policies:` violation onto a gate finding.

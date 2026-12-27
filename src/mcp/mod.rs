@@ -32,6 +32,8 @@ mod tests_handlers_more;
 mod tests_parity;
 #[cfg(test)]
 mod tests_registry;
+#[cfg(test)]
+mod tests_validate_i8;
 
 // Re-export public API
 pub use handlers::*;
