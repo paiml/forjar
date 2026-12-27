@@ -2,7 +2,7 @@
 //!
 //! A command has the strongest intent that any of its flags can give it.
 //! Writing a file that the caller names with a flag does not count.
-//! `tests/surface_intents.rs` runs the `read` commands and compares the files.
+//! `tests/falsification_group_09/surface_intents.rs` runs the `read` commands and compares the files.
 
 /// The strongest effect a command can have.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
