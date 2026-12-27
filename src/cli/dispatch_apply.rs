@@ -2,6 +2,7 @@
 
 use super::helpers::*;
 use super::helpers_state::*;
+use crate::core::error::ForjarError;
 #[allow(unused_imports)]
 use crate::core::types::ProvenanceEvent;
 #[allow(unused_imports)]
@@ -15,7 +16,9 @@ use std::path::Path;
 /// FJ-1240: Conditionally encrypt state files after successful apply.
 pub(super) fn maybe_encrypt_state(encrypt: bool, result: &Result<(), String>, state_dir: &Path) {
     if encrypt && result.is_ok() {
-        if let Err(e) = state::encrypt_state_files(state_dir) {
+        // #920: this rewrites the state of every machine, not only of ours.
+        let held = state::hold_every_machine(state_dir).map_err(ForjarError::into_message);
+        if let Err(e) = held.and_then(|_locks| state::encrypt_state_files(state_dir)) {
             eprintln!("warning: state encryption failed: {e}");
         }
     }

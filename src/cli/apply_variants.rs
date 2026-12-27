@@ -388,6 +388,14 @@ pub(crate) fn cmd_refresh_only_with(
     }
     inject_workspace_param(&mut config, workspace);
     resolver::resolve_data_sources(&mut config)?;
+    // #920: the locks of an `apply` of this config, before the selection.
+    let _locks = super::apply_lock_flags::hold_apply_locks(
+        &config,
+        state_dir,
+        machine_filter,
+        false,
+        false,
+    )?;
     select(&mut config)?;
 
     // Refuse BEFORE the first `save_lock`, not after: a refresh that re-seals a

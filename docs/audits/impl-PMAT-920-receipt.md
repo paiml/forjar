@@ -87,6 +87,16 @@ Falsifiers: `falsify_920_restores_and_a_new_machine_do_not_break_each_other` run
 
 From the review of #2491, in the same file: refusals are checked for exit code 1 exactly; `a_destroy_refused_on_one_machine_gives_back_the_locks_of_the_others` runs `destroy` over two machines of which one is held; the `rm` stand-in finds the real `rm` through PATH. 6 of 6 pass.
 
-Still open under this ticket: the commands that edit a state file; and the check of a stale lock followed by its removal, which are two steps.
+## Fifth part, for 1.39.0: the commands that rewrite state (2026-12-27)
+
+24 commands read a state file, change it and save it, and took no lock. `state_writer_lock::hold_for` now takes the locks for 23 of them where a command is dispatched; `apply --refresh-only` takes the ones of an `apply`.
+
+Falsifier: `a_state_writer_during_an_apply_is_refused` runs all 24 beside a real `apply`, and four readers and previews that must not be refused. Without the change under `src/`: it fails. With it: 7 of 7 in the file pass.
+
+From the review of #2494: `reseal --file` holds the state folder of that file, not the default one; `lock`, `lock-merge` and `lock-rebase` make the folder they write to first, so that they can hold it; a command on a folder that is not there makes none. Falsifier: `a_state_writer_holds_the_folder_it_writes_to`.
+
+`apply --encrypt-state` encrypts the whole folder after its own locks are released; it now takes them all for that, and leaves the state as it is, with a warning, while another forjar works. Falsifier: `encrypt_state_leaves_the_state_of_a_running_apply_alone`.
+
+Still open under this ticket: the check of a stale lock followed by its removal, which are two steps.
 
 IMPL-PMAT-920-RECEIPT-END

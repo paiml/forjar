@@ -262,6 +262,7 @@ mod state_encrypt;
 mod state_identity;
 mod state_import_brownfield;
 pub(crate) mod state_visibility;
+mod state_writer_lock;
 mod status_alerts;
 mod status_analytics;
 mod status_compliance;
