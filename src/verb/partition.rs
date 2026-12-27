@@ -255,6 +255,7 @@ static PARTITION: &[Leaf] = &[
     Leaf { path: &["store", "verify"], bucket: Bucket::Pending("paiml/forjar#288") },
     Leaf { path: &["store-import"], bucket: Bucket::Pending("paiml/forjar#288") },
     Leaf { path: &["suggest"], bucket: Bucket::Pending("paiml/forjar#288") },
+    Leaf { path: &["surface"], bucket: Bucket::CliOnly("lists the commands of the binary it runs in; a remote caller asks its own transport, with `tools/list` or `GET /v1/verbs`") },
     Leaf { path: &["template"], bucket: Bucket::Pending("paiml/forjar#288") },
     Leaf { path: &["test"], bucket: Bucket::Pending("paiml/forjar#288") },
     Leaf { path: &["trace"], bucket: Bucket::Unified },
