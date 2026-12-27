@@ -38,10 +38,9 @@ const INTENTS: &[(Intent, &str)] = &[
     ),
     (
         Intent::Act,
-        "agent apply bootstrap build cache/push canary check compliance comply destroy \
-         dogfood drift exec explain make plan plan-compact plugin/run promote prove \
-         retry-failed rollback rolling run show test trigger undo undo-destroy verify \
-         watch",
+        "agent apply bootstrap build cache/push canary check compliance destroy dogfood \
+         drift exec explain make plan plan-compact plugin/run promote prove retry-failed \
+         rollback rolling run show test trigger undo undo-destroy verify watch",
     ),
     (
         Intent::Write,
@@ -61,7 +60,7 @@ const INTENTS: &[(Intent, &str)] = &[
         Intent::Read,
         "agent-registry agent-sbom anomaly archive/inspect archive/verify audit bundle \
          cache/list cache/verify catalog-list cbom checkpoint codegen compare completion \
-         complexity config-merge contracts cost-estimate cross-deps data-freshness \
+         complexity comply config-merge contracts cost-estimate cross-deps data-freshness \
          data-validate dataset-lineage diff drift-predict env env-diff environments/diff \
          environments/history environments/list export extract facts fault-inject find \
          gate/comply gate/verify-proof generation/diff generation/list graph history \

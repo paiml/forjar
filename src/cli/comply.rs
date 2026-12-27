@@ -5,7 +5,7 @@
 //! found: see `comply_judge`.
 
 use super::commands::{ComplyConfigArgs, PrintFormat, ValidateArgs};
-use super::comply_judge::{judge, REPORTS};
+use crate::core::comply_judge::{judge, REPORTS};
 use crate::core::error::ForjarError;
 use crate::core::verdict::Verdict;
 use serde_json::{json, Value};
@@ -15,16 +15,11 @@ use std::process::{Command, Stdio};
 /// Flags without `check-` in the name that give a verdict on the config, too.
 const OTHER_RULES: &[&str] = &["exhaustive", "strict-deps"];
 
+/// A rule, and the flag of `validate` that runs it, with its value if it has one.
 struct Rule {
     name: String,
     flag: String,
     takes_value: bool,
-}
-
-/// One rule to run, with its value if it needs one.
-struct Job {
-    name: String,
-    flag: String,
 }
 
 struct Judged {
@@ -60,7 +55,7 @@ fn left_out(rule: &Rule) -> Option<&'static str> {
 }
 
 /// The rule somebody named, or why it can not be judged.
-fn asked(all: &[Rule], word: &str) -> Result<Job, ForjarError> {
+fn asked(all: &[Rule], word: &str) -> Result<Rule, ForjarError> {
     let (name, value) = word
         .split_once('=')
         .map_or((word, None), |(n, v)| (n, Some(v)));
@@ -74,50 +69,50 @@ fn asked(all: &[Rule], word: &str) -> Result<Job, ForjarError> {
     match (rule.takes_value, value) {
         (true, None) => no("needs a value: --rule NAME=VALUE"),
         (false, Some(_)) => no("takes no value"),
-        (_, value) => Ok(Job {
+        (takes_value, value) => Ok(Rule {
             name: name.to_string(),
             flag: value.map_or(rule.flag.clone(), |v| format!("{}={v}", rule.flag)),
+            takes_value,
         }),
     }
 }
 
-fn run(exe: &Path, file: &Path, job: &Job) -> Judged {
+fn run(exe: &Path, file: &Path, rule: &Rule) -> Judged {
+    // One argument, so that a name that starts with a hyphen is no flag.
+    let mut named = std::ffi::OsString::from("--file=");
+    named.push(file);
     let mut cmd = Command::new(exe);
-    cmd.args(["validate", "--json", &job.flag, "--file"])
-        .arg(file);
+    cmd.args(["validate", "--json", &rule.flag]).arg(named);
     let (verdict, findings) = match cmd.stdin(Stdio::null()).output() {
-        Ok(out) => judge(
-            &job.name,
-            out.status.code(),
-            &String::from_utf8_lossy(&out.stdout),
-        ),
+        Ok(out) => {
+            let printed = String::from_utf8_lossy(&out.stdout);
+            judge(&rule.name, out.status.code(), &printed)
+        }
         Err(e) => (Verdict::NoVerdict, vec![format!("did not start: {e}")]),
     };
+    let rule = rule.name.clone();
     Judged {
-        rule: job.name.clone(),
+        rule,
         verdict,
         findings,
     }
 }
 
-/// Run the jobs on up to eight threads and keep their order.
-fn run_all(exe: &Path, file: &Path, jobs: &[Job]) -> Vec<Judged> {
+/// Run the rules on up to eight threads and keep their order.
+fn run_all(exe: &Path, file: &Path, rules: &[Rule]) -> Vec<Judged> {
     let cores = std::thread::available_parallelism().map_or(1, usize::from);
-    let share = jobs.len().div_ceil(cores.min(8)).max(1);
+    let share = rules.len().div_ceil(cores.min(8)).max(1);
+    let some = |part: &[Rule]| -> Vec<_> { part.iter().map(|r| run(exe, file, r)).collect() };
     std::thread::scope(|s| {
-        let one = |part: &'_ [Job]| part.iter().map(|j| run(exe, file, j)).collect::<Vec<_>>();
-        let parts: Vec<_> = jobs
-            .chunks(share)
-            .map(|p| s.spawn(move || one(p)))
-            .collect();
-        let done = parts
-            .into_iter()
-            .flat_map(|p| p.join().expect("a rule thread panicked"));
-        done.collect()
+        let parts = rules.chunks(share).map(|p| s.spawn(move || some(p)));
+        let parts: Vec<_> = parts.collect();
+        let done = parts.into_iter().map(|p| p.join());
+        done.flat_map(|p| p.expect("a rule thread panicked"))
+            .collect()
     })
 }
 
-fn print_text(judged: &[Judged], skipped: &[&Rule], summary: &str) {
+fn print_text(judged: &[Judged], skipped: &[Rule], summary: &str) {
     for j in judged.iter().filter(|j| j.verdict != Verdict::Pass) {
         println!("{} {}", j.verdict.name().to_uppercase(), j.rule);
         for finding in &j.findings {
@@ -125,21 +120,18 @@ fn print_text(judged: &[Judged], skipped: &[&Rule], summary: &str) {
         }
     }
     for rule in skipped {
-        println!(
-            "not judged: {} ({})",
-            rule.name,
-            left_out(rule).unwrap_or("-")
-        );
+        let why = left_out(rule).unwrap_or("-");
+        println!("not judged: {} ({why})", rule.name);
     }
     println!("{summary}");
 }
 
-fn document(file: &Path, all: Verdict, judged: &[Judged], skipped: &[&Rule]) -> Value {
+fn document(file: &Path, all: Verdict, judged: &[Judged], skipped: &[Rule]) -> Value {
     let row =
         |j: &Judged| json!({"rule": j.rule, "verdict": j.verdict.name(), "findings": j.findings});
-    let skip = |r: &&Rule| json!({"rule": r.name, "why": left_out(r)});
+    let skip = |r: &Rule| json!({"rule": r.name, "why": left_out(r)});
     json!({
-        "file": file,
+        "file": file.display().to_string(),
         "verdict": all.name(),
         "rules": judged.iter().map(row).collect::<Vec<_>>(),
         "not_judged": skipped.iter().map(skip).collect::<Vec<_>>(),
@@ -151,21 +143,15 @@ pub(crate) fn cmd_comply(args: &ComplyConfigArgs) -> Result<(), ForjarError> {
     crate::core::parser::parse_and_validate(file)
         .map_err(|e| ForjarError::partial(format!("no verdict, the config is not valid: {e}")))?;
     let rules = rules();
-    let named: Result<Vec<Job>, _> = args.rule.iter().map(|w| asked(&rules, w)).collect();
-    let (mut jobs, mut skipped) = (named?, Vec::new());
+    let named: Result<Vec<Rule>, _> = args.rule.iter().map(|w| asked(&rules, w)).collect();
+    let (mut chosen, mut skipped) = (named?, Vec::new());
     if args.rule.is_empty() {
-        let (out, kept): (Vec<_>, Vec<_>) = rules.iter().partition(|r| left_out(r).is_some());
-        let job = |r: &&Rule| Job {
-            name: r.name.clone(),
-            flag: r.flag.clone(),
-        };
-        jobs = kept.iter().map(job).collect();
-        skipped = out;
+        (skipped, chosen) = rules.into_iter().partition(|r| left_out(r).is_some());
     }
     let exe = std::env::current_exe().map_err(|e| {
         ForjarError::partial(format!("no verdict, forjar can not find itself: {e}"))
     })?;
-    let judged = run_all(&exe, file, &jobs);
+    let judged = run_all(&exe, file, &chosen);
     let all = Verdict::of_all(judged.iter().map(|j| j.verdict));
     let count = |v| judged.iter().filter(|j| j.verdict == v).count();
     let summary = format!(
