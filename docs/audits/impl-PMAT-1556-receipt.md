@@ -13,7 +13,7 @@ verdict: COMPLETE
 
 ## Falsifier
 
-- `tests/disk_comply.rs` breaks each rule alone: a floor above the disk, no `TMPDIR`, a cleanup rule on another directory or of another kind. An unknown floor is no verdict, never a pass.
+- `tests/falsification_group_09/disk_comply.rs` breaks each rule alone: a floor above the disk, no `TMPDIR`, a cleanup rule on another directory or of another kind. An unknown floor is no verdict, never a pass.
 
 ## Not covered
 

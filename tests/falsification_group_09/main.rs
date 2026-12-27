@@ -1,6 +1,7 @@
 //! Consolidated falsification test group 09 (21 integration test binaries -> 1).
 
 mod comply;
+mod disk_comply;
 mod falsification_415_plan_refresh_consults_the_host;
 mod falsification_607_release_path_runs_no_python;
 mod falsification_ambient_inputs;
