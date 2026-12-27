@@ -7,6 +7,8 @@ pub enum ApplyFormat {
     Text,
     /// One JSON document
     Json,
+    /// One JSON event for each line, while the apply runs
+    Events,
     /// The order of execution (with --dry-run)
     Graph,
     /// How many resources are created, updated and destroyed (with --dry-run)
@@ -22,7 +24,7 @@ pub struct ApplyPrintArgs {
     #[arg(long, value_enum)]
     pub format: Option<ApplyFormat>,
 
-    /// FJ-270: Output mode — 'events' for newline-delimited JSON events
+    /// FJ-270: `--output events` is the older spelling of `--format events`; it takes no other value
     #[arg(long)]
     pub output: Option<String>,
 }
