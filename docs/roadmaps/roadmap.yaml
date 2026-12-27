@@ -5726,7 +5726,7 @@ roadmap:
   github_issue: 920
   item_type: task
   title: 'FJ-LOCK-001 master: per-machine atomic owner-checked state lock with bounded wait'
-  status: inprogress
+  status: completed
   priority: critical
   assigned_to: null
   created: 2026-11-09T14:21:24Z
@@ -5746,6 +5746,7 @@ roadmap:
   labels:
   - kind:code
   - release:v1.34.1
+  - release:v1.39.0
   notes: null
 - id: GH-414
   github_issue: 414
