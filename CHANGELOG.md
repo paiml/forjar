@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.37.0] - 2026-12-27
 
-Minor release after v1.36.0. `forjar validate` and `forjar lint` now fail on a script that `forjar apply` would refuse, so a config that passed them before can fail now.
+Minor release after v1.36.0. `forjar validate` and `forjar lint` now fail when `forjar apply` would refuse a script that forjar generates for a resource, so a config that passed them before can fail now.
 
 ### Added
 
@@ -17,11 +17,13 @@ Minor release after v1.36.0. `forjar validate` and `forjar lint` now fail on a s
 
 ### Changed
 
-**`forjar validate` and `forjar lint` fail on a script that `forjar apply` would refuse (#2457).** Before, `validate` said OK and `lint` gave a warning, and the apply then failed. Both now exit with code 3 and name the resource and the rule, for example SEC008 for `curl ... | sh`. To fix that one, download to a file and then run it.
+**`forjar validate` and `forjar lint` fail on a generated script that `forjar apply` would refuse (#2457).** Before, `validate` said OK and `lint` gave a warning, and the apply then failed. Both now exit with code 3 and name the resource and the rule, for example SEC008 for `curl ... | sh`. To fix that one, download to a file and then run it.
 
 - The check reads every resource, also one whose `when` is false on its machine and which `apply` would skip.
 - The word `eval` as an argument of another program, as in `tool eval --model x`, is reported as SEC001. `apply` already refused it.
-- `forjar verb call validate` does not make this check yet.
+- The check does not read the `pre_apply` and `post_apply` hooks of a resource yet. `apply` still refuses a bad one: a `pre_apply` hook before the resource is changed, a `post_apply` hook only after.
+- `forjar lint --sarif`, `forjar verb call validate`, and `forjar validate` with `--exhaustive`, `--deep`, `--policy-file` or a `--check-...` option do not make this check yet.
+- `forjar lint --json` has two new keys, `errors` and `i8_errors`.
 
 **In the `forjar` library, `DriftArgs.file` is now `Option<PathBuf>` (#2459).** It was `PathBuf`. Code that builds or reads `forjar::cli::commands::DriftArgs` no longer compiles until it handles `None`, which means that no `-f` was given.
 
@@ -29,9 +31,9 @@ Minor release after v1.36.0. `forjar validate` and `forjar lint` now fail on a s
 
 **`forjar drift -f FILE` fails when FILE does not exist (#2459).** Before, it left out the config without a word, compared the machine with the saved state alone and could exit 0. Without `-f`, `drift` still reads `./forjar.yaml` if it is there and uses the saved state alone if it is not.
 
-**A service that is not declared `running` is no longer started by `restart_on` (#2458).** `systemctl reload-or-restart` starts a unit that is stopped. A service with `state: stopped`, `disabled` or `enabled` and a `restart_on` list got that command at the end of its apply script. Now only `state: running` does.
+**A service that is not declared `running` is no longer started by `restart_on` (#2458).** `systemctl reload-or-restart` starts a unit that is stopped. A service with `state: stopped`, `disabled` or `enabled` and a `restart_on` list got that command at the end of its apply script. Now only `state: running` does. A service declared `enabled` or `disabled` that is running is therefore no longer reloaded when its `restart_on` resources change.
 
-**`forjar plan --machine NAME --out FILE` writes only that machine's resources in `execution_order` (#2456).** Before, the list in the plan file also named resources of the other machines. The changes in the file were already limited to the machine.
+**`forjar plan --machine NAME --out FILE` writes only that machine's resources in `execution_order` (#2456).** Before, the list in the plan file also named resources of the other machines. The changes in the file were already limited to the machine. The list of resources that were not probed, `unprobed`, is now limited in the same way.
 
 `forjar-contracts` 0.31.4 and `forjar-contracts-macros` 0.31.3 are unchanged. CI, release workflow and test changes are not listed.
 
