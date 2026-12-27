@@ -1,5 +1,7 @@
 //! Consolidated falsification test group 09 (21 integration test binaries -> 1).
 
+mod comply;
+mod disk_comply;
 mod falsification_415_plan_refresh_consults_the_host;
 mod falsification_607_release_path_runs_no_python;
 mod falsification_ambient_inputs;
@@ -25,3 +27,4 @@ mod falsification_drift_is_not_blind_to_task_guards;
 mod falsification_drift_verdict_reaches_the_exit_code;
 #[allow(unused_imports)]
 mod falsification_e09_one_scheduler;
+mod surface_intents;
