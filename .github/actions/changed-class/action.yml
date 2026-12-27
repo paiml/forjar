@@ -30,6 +30,11 @@ outputs:
       value cannot be told apart from a classifier that did not run, and the
       workflow gate refuses one (PMAT-542).
     value: ${{ steps.classify.outputs.gates }}
+  surface_pr:
+    description: >-
+      'true' when gates C and D are required on a pull request, because the
+      change touches a path that the classifier names for them.
+    value: ${{ steps.classify.outputs.surface_pr }}
   roadmaps:
     description: >-
       'true' when the change touches docs/roadmaps/releases.yaml or
@@ -97,4 +102,4 @@ runs:
         # tests/falsification_pr_lane_runs_what_the_change_can_break.rs does,
         # in both directions — rather than a YAML `if:` no test can reach.
         printf '%s\n' "$changed" | bash scripts/ci/changed-class.sh | sed "s/^roadmaps=false$/roadmaps=$FLOOR/" >> "$GITHUB_OUTPUT"
-        echo "class:"; tail -5 "$GITHUB_OUTPUT"
+        echo "class:"; tail -6 "$GITHUB_OUTPUT"

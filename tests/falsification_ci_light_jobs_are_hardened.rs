@@ -32,6 +32,8 @@ const EXAMPLES_IF: &str =
     "github.event_name != 'pull_request' && (needs.classify.outputs.code == 'true')";
 const ALIAS_IF: &str =
     "github.event_name != 'pull_request' && (needs.classify.outputs.roadmaps == 'true')";
+/// dogfood-surface: always on main, on a pull request only for the named paths.
+const SURFACE_IF: &str = "needs.classify.outputs.code == 'true' && needs.classify.outputs.gates != 'none' && (github.event_name != 'pull_request' || needs.classify.outputs.surface_pr == 'true')";
 const GUARD_NAME: &str =
     "Integration guards (examples, orphans, undo, quorum gates, nightly, version)";
 
@@ -122,6 +124,30 @@ if [ "${{ needs.lockfile.result }}" != "success" ]; then
   echo "lockfile preflight failed: ${{ needs.lockfile.result }}"
   exit 1
 fi
+if [ -z "$SURFACE_PR" ]; then
+  echo "::error::nothing measured whether this pull request needs the surface gates"
+  exit 1
+fi
+# Skipped is right only when the change is not about the surface. Failed
+# and cancelled are never right, whatever the change is.
+surface_due=false
+if [ "$GATES" != "none" ] && { [ "$EVENT" != "pull_request" ] || [ "$SURFACE_PR" = "true" ]; }; then
+  surface_due=true
+fi
+case "${{ needs.dogfood-surface.result }}" in
+  success) echo "dogfood-surface: success" ;;
+  skipped)
+    if [ "$surface_due" = true ]; then
+      echo "::error::dogfood-surface was skipped on a change that needs it"
+      exit 1
+    fi
+    echo "dogfood-surface: NOT-SELECTED, main runs it after the merge"
+    ;;
+  *)
+    echo "::error::dogfood-surface: ${{ needs.dogfood-surface.result }}"
+    exit 1
+    ;;
+esac
 echo "All required jobs passed"
 "####;
 
@@ -222,9 +248,9 @@ fn check_gate(gate: &Value, out: &mut Vec<String>) {
         .as_sequence()
         .map_or(vec![], |s| s.iter().filter_map(Value::as_str).collect());
     got.sort_unstable();
-    if got != ["ci", "classify", "lockfile"] {
+    if got != ["ci", "classify", "dogfood-surface", "lockfile"] {
         out.push(format!(
-            "gate: needs {got:?}, want exactly classify, ci, lockfile"
+            "gate: needs {got:?}, want exactly classify, ci, lockfile, dogfood-surface"
         ));
     }
     if gate.get("if") != Some(&Value::String("always()".into())) {
@@ -248,6 +274,11 @@ fn check_gate(gate: &Value, out: &mut Vec<String>) {
         "ROADMAPS".into(),
         "${{ needs.classify.outputs.roadmaps }}".into(),
     );
+    env.insert("EVENT".into(), "${{ github.event_name }}".into());
+    env.insert(
+        "SURFACE_PR".into(),
+        "${{ needs.classify.outputs.surface_pr }}".into(),
+    );
     if st[0]["env"] != Value::Mapping(env) {
         out.push("gate: step env".into());
     }
@@ -259,10 +290,11 @@ fn check_gate(gate: &Value, out: &mut Vec<String>) {
 /// The gate's needed jobs: `classify` and `lockfile` carry no `if`; `ci` carries
 /// exactly CODE_IF (the build is the gate's own input, so its skip rule stays).
 fn check_gate_needed_ifs(doc: &Value, out: &mut Vec<String>) {
-    let pins: [(&str, Option<&str>); 3] = [
+    let pins: [(&str, Option<&str>); 4] = [
         ("classify", None),
         ("ci", Some(CODE_IF)),
         ("lockfile", None),
+        ("dogfood-surface", Some(SURFACE_IF)),
     ];
     for (job, want) in pins {
         if doc["jobs"][job].get("if") != want.map(|s| Value::String(s.into())).as_ref() {
@@ -342,7 +374,7 @@ fn mutants() -> Vec<Mutant> {
     let ex_if = format!("    if: {EXAMPLES_IF}\n    needs: classify\n    name: examples-validate");
     let al_if = format!("    if: {ALIAS_IF}\n");
     let ci_if = "    if: needs.classify.outputs.code == 'true'\n";
-    let gate_needs = "needs: [classify, ci, lockfile]";
+    let gate_needs = "needs: [classify, ci, lockfile, dogfood-surface]";
     let classify = "          if [ \"${{ needs.classify.result }}\" != \"success\" ]; then";
     let m = |n, f, o: &str, w: String, all, v| -> Mutant { (n, f, o.to_string(), w, all, v) };
     let (ci, li) = ("ci", "lint");
@@ -365,8 +397,10 @@ fn mutants() -> Vec<Mutant> {
         m("alias-map-guard step continue-on-error", ci, "      - name: Alias map guard\n", "      - name: Alias map guard\n        continue-on-error: true\n".into(), false, "alias-map-guard: continue-on-error (step)",),
         m("alias-map-guard step if: false", ci, "      - name: Alias map guard\n", "      - name: Alias map guard\n        if: false\n".into(), false, "alias-map-guard: step shape",),
         m("alias-map-guard if loosened", ci, &al_if, "    if: true\n".into(), false, "alias-map-guard: if",),
-        m("gate drops lockfile from needs", ci, gate_needs, "needs: [classify, ci]".into(), false, "gate: needs",),
-        m("planted (c): gate needs spot-labels-guard added back", ci, gate_needs, "needs: [classify, ci, lockfile, spot-labels-guard]".into(), false, "gate: needs",),
+        m("gate drops lockfile from needs", ci, gate_needs, "needs: [classify, ci, dogfood-surface]".into(), false, "gate: needs",),
+        m("planted (c): gate needs spot-labels-guard added back", ci, gate_needs, "needs: [classify, ci, lockfile, dogfood-surface, spot-labels-guard]".into(), false, "gate: needs",),
+        m("gate drops dogfood-surface from needs", ci, gate_needs, "needs: [classify, ci, lockfile]".into(), false, "gate: needs",),
+        m("dogfood-surface main-only again", ci, SURFACE_IF, "github.event_name != 'pull_request'".into(), false, "dogfood-surface: if (gate-needed job)",),
         m("gate if: false", ci, "    if: always()\n", "    if: false\n".into(), false, "gate: if",),
         m("gate job continue-on-error", ci, "    if: always()\n", "    if: always()\n    continue-on-error: true\n".into(), false, "gate: continue-on-error",),
         m("gate step continue-on-error", ci, gate_step, format!("{gate_step}        continue-on-error: true\n"), false, "gate: step keys",),

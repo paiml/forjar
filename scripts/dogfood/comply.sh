@@ -488,7 +488,7 @@ if [ "$cb21xx_rc" -ne 0 ]; then
   fail "the CB-2110..CB-2115 ratchet (Arm 7): ${cb21xx}"
 fi
 
-echo "GATE B PASS comply clean; ruleset ${ruleset_id} requires [${contexts}]; ${#gates[@]} gate script(s) and ${n_others} other tracked script(s) at 0 bashrs errors; ratchet CB-200 held; ratchet ${cb21xx} held; required check(s) [${contexts}] reach a dogfood gate; legacy bashrs errors ${errors} <= ${BASHRS_ERROR_CEILING}"
+echo "GATE B PASS comply clean; ruleset ${ruleset_id} requires [${contexts}]; ${#gates[@]} gate script(s) and ${n_others} other tracked script(s) at 0 bashrs errors; ratchet CB-200 held; ratchet ${cb21xx} held; required check(s) [${contexts}] reach a dogfood gate (on a pull request: required on the paths that scripts/ci/changed-class.sh names as surface_pr); legacy bashrs errors ${errors} <= ${BASHRS_ERROR_CEILING}"
 
 # mutation: set BASHRS_ERROR_CEILING=0 — Arm 4 then reports the known
 # scripts/ledger-replay.sh SEC011 finding as a regression and the gate exits 1.
