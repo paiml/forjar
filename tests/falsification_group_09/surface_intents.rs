@@ -93,3 +93,73 @@ fn host_is_the_default_noun() {
     assert!(!leak.status.success());
     assert!(!String::from_utf8_lossy(&leak.stderr).contains("hunter2"));
 }
+
+/// A config can name commands of its own: a data source, an ambient input, an
+/// output comparison and the provider of its secrets. What runs one is no `read`.
+#[test]
+fn a_read_command_runs_no_command_of_the_config() {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let (out, fired) = (dir.join("out.txt"), dir.join("fired"));
+    std::fs::create_dir_all(dir.join("bin")).unwrap();
+    let sops = dir.join("bin/sops");
+    std::fs::write(
+        &sops,
+        format!("#!/bin/sh\necho sops >>{}\necho v\n", fired.display()),
+    )
+    .unwrap();
+    std::fs::set_permissions(&sops, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let config = r#"version: "1.0"
+name: fx
+secrets: {provider: sops, file: s.yaml}
+data:
+  d: {type: command, value: "echo data >>FIRED; echo v"}
+machines:
+  local: {hostname: localhost, addr: 127.0.0.1}
+resources:
+  a: {type: file, machine: local, path: OUT, content: "{{secrets.k}} {{data.d}}"}
+  b:
+    type: task
+    machine: local
+    command: "echo b >OUTb"
+    ambient_inputs: ["echo ambient >>FIRED; echo v"]
+    output_artifacts: [OUTb]
+    output_equivalence: {OUTb: !command "echo equal >>FIRED; cat \"$1\""}
+"#;
+    let config = config.replace("FIRED", &fired.display().to_string());
+    let config = config.replace("OUT", &out.display().to_string());
+    std::fs::write(dir.join("forjar.yaml"), &config).unwrap();
+    std::fs::write(dir.join("two.yaml"), &config).unwrap();
+    let path = format!(
+        "{}:{}",
+        dir.join("bin").display(),
+        std::env::var("PATH").unwrap()
+    );
+    let run = |args: &str| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_forjar"));
+        cmd.args(args.split_whitespace()).current_dir(dir);
+        cmd.env("HOME", dir).env("TMPDIR", dir).env("PATH", &path);
+        cmd.stdin(Stdio::null()).output().unwrap()
+    };
+    let applied = run("apply --yes");
+    assert!(applied.status.success(), "{applied:?}");
+    let ran = std::fs::read_to_string(&fired).unwrap();
+    for word in ["sops", "data", "ambient", "equal"] {
+        assert!(ran.contains(word), "the fixture never ran `{word}`: {ran}");
+    }
+    let doc: serde_json::Value =
+        serde_json::from_slice(&run("surface --format json").stdout).unwrap();
+    let mut ran_one = Vec::new();
+    for row in doc["commands"].as_array().unwrap() {
+        let command = row["command"].as_str().unwrap();
+        if row["intent"] == "read" {
+            let _ = std::fs::remove_file(&fired);
+            run(&format!("{command} {}", arguments(command)));
+            if let Ok(what) = std::fs::read_to_string(&fired) {
+                ran_one.push(format!("{command}: {}", what.replace('\n', " ")));
+            }
+        }
+    }
+    assert!(ran_one.is_empty(), "declared `read`: {ran_one:#?}");
+}

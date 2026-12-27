@@ -20,7 +20,7 @@ fn comply(resources: &str, args: &[&str]) -> (Option<i32>, String) {
     let list = "[ \"$1\" = install ] && printf 'tool v9.9.9:\\n    tool\\n'";
     script(&bin.join("cargo"), list);
     let config = format!(
-        "version: \"1.0\"\nname: fx\nparams: {{want: \"1.2.3\"}}\nmachines:\n  \
+        "version: \"1.0\"\nname: fx\nparams: {{want: \"1.2.3\", newest: latest}}\nmachines:\n  \
          m1: {{hostname: a, addr: 127.0.0.1}}\n  m2: {{hostname: b, addr: 10.0.0.2}}\n\
          resources:{}\n",
         resources.replace("DIR", bin.to_str().unwrap())
@@ -53,6 +53,7 @@ fn package(provider: &str, version: &str) -> String {
 
 #[test]
 fn the_version_that_the_program_prints_decides() {
+    let absent = release("a", "m1", "v1.2.3").replace("tag:", "state: absent, tag:");
     for (resources, want) in [
         (release("a", "m1", "v1.2.3"), 0),
         (release("a", "m1", "v{{params.want}}"), 0),
@@ -68,9 +69,20 @@ fn the_version_that_the_program_prints_decides() {
         (release("a", "m1", "nightly"), 2),
         (release("a", "m1", "latest"), 2),
         (" {}".to_string(), 2),
+        // From the review of #2513: what comes from params counts as well.
+        (release("a", "m1", "{{params.newest}}"), 2),
+        (package("cargo", "{{params.newest}}"), 2),
+        (package("cargo", "{{params.want}}"), 0),
+        (absent, 2),
     ] {
         let (code, out) = comply(&resources, &[]);
         assert_eq!(code, Some(want), "{resources}: {out}");
+        let (_, out) = comply(&resources, &["--format", "json"]);
+        let doc = out
+            .rsplit_once('}')
+            .map(|(doc, _)| format!("{doc}}}"))
+            .unwrap();
+        serde_json::from_str::<serde_json::Value>(&doc).expect(&out);
     }
     let (_, out) = comply(&release("a", "m1", "v1.2.4"), &[]);
     assert!(

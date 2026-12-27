@@ -7,20 +7,18 @@
 use super::check::localhost_machine;
 use super::commands::ImageComplyArgs;
 use super::comply::{config_of, on_this_computer, report, Judged};
+use crate::core::codegen;
 use crate::core::error::ForjarError;
-use crate::core::types::{ForjarConfig, Resource, ResourceType};
-use crate::core::verdict::Verdict;
-use crate::core::{codegen, resolver};
+use crate::core::types::{Resource, ResourceType};
 use crate::tripwire::drift::version_pin::{declared_pin, Pin};
 
 /// Does the config ask for a certain version of this program?
 fn is_pinned(r: &Resource) -> bool {
-    let pinned = match r.resource_type {
+    match r.resource_type {
         ResourceType::GithubRelease => declared_pin(r) != Pin::Latest,
         ResourceType::Package => r.version.as_deref().is_some_and(|v| v != "latest"),
         _ => false,
-    };
-    pinned && r.state.as_deref() != Some("absent")
+    }
 }
 
 /// Why running the program can not answer for this pin.
@@ -35,51 +33,40 @@ fn not_asked(r: &Resource) -> Option<String> {
     recorded.then(|| format!("provider {provider}: the version is not asked of the program"))
 }
 
-fn ask(config: &ForjarConfig, resource: &Resource) -> (Verdict, Vec<String>) {
-    let no = |why: String| (Verdict::NoVerdict, vec![why]);
-    let resolved = resolver::resolve_resource_templates(resource, &config.params, &config.machines);
-    let resolved = match resolved {
-        Ok(r) => r,
-        Err(e) => return no(e),
-    };
-    if let Some(why) = not_asked(&resolved) {
-        return no(why);
+fn ask(id: &str, resource: &Resource) -> Judged {
+    if let Some(why) = not_asked(resource) {
+        return Judged::unknown(id, why);
     }
-    let script = match codegen::check_script(&resolved) {
+    let script = match codegen::check_script(resource) {
         Ok(s) => s,
-        Err(e) => return no(e),
+        Err(e) => return Judged::unknown(id, e),
     };
     match crate::transport::exec_script(&localhost_machine(), &script) {
-        Ok(out) if out.exit_code == 0 => (Verdict::Pass, Vec::new()),
-        Ok(out) if out.exit_code == 1 => (Verdict::Fail, answer(resolved, &out.stdout)),
-        Ok(out) => no(format!("the check exited {}", out.exit_code)),
-        Err(e) => no(e),
+        Ok(out) if out.exit_code == 0 => Judged::found(id, Vec::new()),
+        Ok(out) if out.exit_code == 1 => Judged::found(id, answer(resource, &out.stdout)),
+        Ok(out) => Judged::unknown(id, format!("the check exited {}", out.exit_code)),
+        Err(e) => Judged::unknown(id, e),
     }
 }
 
 /// What was pinned, and the lines the check printed.
-fn answer(resource: Resource, stdout: &str) -> Vec<String> {
-    let pin = resource.version.or(resource.tag).unwrap_or_default();
+fn answer(resource: &Resource, stdout: &str) -> Vec<String> {
+    let pin = resource.version.as_deref().or(resource.tag.as_deref());
     let lines = stdout.lines().map(str::to_string);
-    std::iter::once(format!("pinned: {pin}"))
+    std::iter::once(format!("pinned: {}", pin.unwrap_or("-")))
         .chain(lines)
         .collect()
 }
 
 pub(crate) fn cmd_image_comply(args: &ImageComplyArgs) -> Result<(), ForjarError> {
     let config = config_of(&args.file)?;
-    let pinned = on_this_computer(&config, args.machine.as_deref(), is_pinned)?;
-    if pinned.is_empty() {
-        let why = "no verdict: the config pins no version for this computer";
-        return Err(ForjarError::partial(why));
-    }
-    let rows = pinned.into_iter().map(|(id, resource)| {
-        let (verdict, findings) = ask(&config, resource);
-        Judged {
-            rule: id.clone(),
-            verdict,
-            findings,
+    let rows = match on_this_computer(&config, args.machine.as_deref(), is_pinned) {
+        Err(no) => vec![no],
+        Ok(pinned) if pinned.is_empty() => {
+            let why = "the config pins no version for this computer".to_string();
+            vec![Judged::unknown("pins", why)]
         }
-    });
-    report(&args.file, args.format, &rows.collect::<Vec<_>>(), &[])
+        Ok(pinned) => pinned.iter().map(|(id, r)| ask(id, r)).collect(),
+    };
+    report(&args.file, args.format, &rows, &[])
 }

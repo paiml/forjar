@@ -100,6 +100,13 @@ pub fn hold_global_lock(state_dir: &Path) -> Result<ProcessLockGuard, String> {
     hold_paths(&[global_guard_path(state_dir)], false, GLOBAL_LOCK_WAIT)
 }
 
+/// Is `name` a lock, its queue or its staging file? These say who works on the
+/// state now. They are no part of it: never copied into a generation or a
+/// snapshot, never removed by a restore.
+pub fn is_lock_file(name: &str) -> bool {
+    name.starts_with(".forjar.lock") || name.starts_with(".forjar.global.lock")
+}
+
 /// Every lock file under a state dir: the root lock, the global lock and one
 /// per machine directory.
 fn all_lock_paths(state_dir: &Path) -> Vec<PathBuf> {
