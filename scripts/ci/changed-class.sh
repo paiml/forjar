@@ -13,6 +13,7 @@
 #                     `contains()` is a case-insensitive SUBSTRING test, and a
 #                     gate whose selection depends on which letters happen to
 #                     appear in a summary word is a gate waiting to be wrong.
+#   surface_pr=true|false   whether gates C and D are REQUIRED on a pull request
 #   gates=C,D|C|D|none  the same decision as one readable token, for the run
 #                     summary and for the workflow gate's own refusal of an
 #                     unmeasured selection. `none`, never the empty string.
@@ -73,6 +74,7 @@ set -euo pipefail
 code=false
 gate_c=false
 gate_d=false
+surface_pr=false
 roadmaps=false
 seen=false
 # `|| [ -n "$f" ]` — a final line with no trailing newline is still a file.
@@ -133,7 +135,7 @@ while IFS= read -r f || [ -n "$f" ]; do
     # 2, which is the other way to be wrong about this.
     scripts/dogfood/lib/*) gate_c=true; gate_d=true ;;
     scripts/dogfood/surface.sh) gate_c=true ;;
-    scripts/dogfood/docs.sh) gate_d=true ;;
+    scripts/dogfood/docs.sh|scripts/ci/cookbook*) gate_d=true ;;
     tests/fixtures/*) gate_c=true; gate_d=true ;;
     # Read by BOTH: gate C diffs the live surface against this file, and gate D
     # checks every verb the README names against it.
@@ -152,6 +154,21 @@ while IFS= read -r f || [ -n "$f" ]; do
     *) gate_c=true; gate_d=true ;;
   esac
 
+  # WHAT MAKES GATES C AND D REQUIRED ON A PULL REQUEST. Unlike the two lists
+  # above this one names the paths that DO count, because "whatever can move the
+  # binary" is nine changes in ten. Named here: where the commands, the MCP tools
+  # and the verbs are declared, and the files the two gates read themselves.
+  # WHAT IT MISSES: anything else that goes into the binary (the rest of src/,
+  # build.rs, Cargo.lock, crates/, contracts/) and breaks a documented call, and
+  # scripts/dogfood/release-check.sh, which a step of the same job reads. Main
+  # runs everything after every merge and goes red there.
+  case "$f" in
+    src/cli/*|src/mcp/*|src/verb/*|src/main.rs|Cargo.toml) surface_pr=true ;;
+    README.md|docs/audits/surface_audit.csv|tests/fixtures/dogfood/*) surface_pr=true ;;
+    scripts/dogfood/lib/*|scripts/dogfood/surface.sh|scripts/dogfood/docs.sh) surface_pr=true ;;
+    scripts/ci/cookbook*|.github/workflows/ci.yml) surface_pr=true ;;
+  esac
+
   case "$f" in
     docs/roadmaps/releases.yaml|docs/roadmaps/roadmap.yaml) roadmaps=true ;;
   esac
@@ -162,6 +179,7 @@ if [ "$seen" = false ]; then
   code=true
   gate_c=true
   gate_d=true
+  surface_pr=true
 fi
 
 # `none`, never the empty string. An empty value cannot be told apart from a
@@ -187,6 +205,7 @@ echo "code=${code}"
 echo "gate_c=${gate_c}"
 echo "gate_d=${gate_d}"
 echo "gates=${gates}"
+echo "surface_pr=${surface_pr}"
 echo "roadmaps=${roadmaps}"
 
 # mutation: change the `*) code=true ;;` arm to `*) ;;` — an unclassified path

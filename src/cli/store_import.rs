@@ -10,7 +10,7 @@
 
 use crate::core::store::provider::{
     all_providers, capture_method, import_command, origin_ref_string, validate_import,
-    ImportConfig, ImportProvider,
+    ImportConfig, ImportProvider, ImportResult,
 };
 use crate::core::store::provider_exec::{self, ExecutionContext};
 use crate::core::types::Machine;
@@ -24,6 +24,26 @@ pub(crate) fn cmd_store_import(
     version: Option<&str>,
     store_dir: &Path,
     json: bool,
+) -> Result<(), String> {
+    store_import_with(
+        provider,
+        reference,
+        version,
+        store_dir,
+        json,
+        provider_exec::execute_import,
+    )
+}
+
+/// [`cmd_store_import`] with the step that runs the provider passed in, so that a test can hand in a
+/// stand-in: a real one installs packages and creates containers on the machine that runs the tests.
+pub(crate) fn store_import_with(
+    provider: &str,
+    reference: &str,
+    version: Option<&str>,
+    store_dir: &Path,
+    json: bool,
+    run: impl FnOnce(&ImportConfig, &ExecutionContext) -> Result<ImportResult, String>,
 ) -> Result<(), String> {
     let import_provider = parse_provider(provider)?;
     let config = ImportConfig {
@@ -50,7 +70,7 @@ pub(crate) fn cmd_store_import(
         timeout_secs: Some(600),
     };
 
-    match provider_exec::execute_import(&config, &ctx) {
+    match run(&config, &ctx) {
         Ok(result) => {
             if json {
                 let j = serde_json::json!({

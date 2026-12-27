@@ -17,8 +17,8 @@ const GUARD_KEYS: [&str; 6] = [
 ];
 /// Main's job-level `if` on the guard (ORDER 222: main-only, not a PR blocker), pinned byte for byte.
 const SPOT_IF: &str = "github.event_name != 'pull_request'";
-/// The jobs `gate` needs on main (ORDER 222, #1592). The guard is not among them.
-const GATE_NEEDS: [&str; 3] = ["ci", "classify", "lockfile"];
+/// The jobs `gate` needs (ORDER 222, #1592; dogfood-surface since 2026-12-27). The guard is not among them.
+const GATE_NEEDS: [&str; 4] = ["ci", "classify", "dogfood-surface", "lockfile"];
 
 /// Exact wiring: the guard job's only `if` is SPOT_IF and it has no `continue-on-error` or extra keys;
 /// its steps are the checkout and ONE step whose whole command is the guard test (so no `||`, `;`,
@@ -155,8 +155,8 @@ fn mutants() -> Vec<(&'static str, String)> {
         (
             "planted (c): gate needs the guard added back",
             ci.replacen(
-                "needs: [classify, ci, lockfile]",
-                "needs: [classify, ci, lockfile, spot-labels-guard]",
+                "needs: [classify, ci, lockfile, dogfood-surface]",
+                "needs: [classify, ci, lockfile, dogfood-surface, spot-labels-guard]",
                 1,
             ),
         ),

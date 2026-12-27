@@ -4,7 +4,7 @@
 # mutation: delete the has_open check in do_remove and the open-file-hold fixture goes red.
 set -euo pipefail
 
-REAP_NOW=${REAP_NOW:-$(date +%s)}
+REAP_NOW=${REAP_NOW:-$EPOCHSECONDS}
 REAP_LEDGER=${REAP_LEDGER:-/mnt/nvme-raid0/reaper-ledger.tsv}
 REAP_STATE_DIR=${REAP_STATE_DIR:-/mnt/nvme-raid0/reaper-state}
 REAP_MAX_BYTES=${REAP_MAX_BYTES:-0} # per-pass cap; 0 = none
@@ -24,7 +24,7 @@ reap_init() {
   trap 'rm -f "${REAP_OPEN:?}"' EXIT
   # find prints symlink targets without a fork per fd; a process vanishing mid-scan makes find exit 1,
   # which is not a measurement failure, but an empty snapshot is (any live system holds files open).
-  find /proc/[0-9]*/fd /proc/[0-9]*/cwd -maxdepth 1 -type l -printf "%l\n" 2>/dev/null >"$REAP_OPEN" || [ -s "$REAP_OPEN" ]
+  find /proc/[0-9]*/fd /proc/[0-9]*/cwd -maxdepth 1 -type l -printf "%l\n" 2>/dev/null >"$REAP_OPEN" || true
   [ -s "$REAP_OPEN" ] || reap_fail "open-file snapshot empty"
 }
 
