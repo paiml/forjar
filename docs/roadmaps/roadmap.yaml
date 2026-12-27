@@ -2366,6 +2366,25 @@ roadmap:
   labels:
   - kind:code
   notes: 'Completed in 1.26.0 by #480.'
+- id: PMAT-1557
+  github_issue: 1557
+  item_type: task
+  title: 'one apply --dry-run, with --format'
+  status: completed
+  priority: medium
+  assigned_to: null
+  created: 2026-12-27T16:00:00Z
+  updated: 2026-12-27T16:00:00Z
+  spec: null
+  acceptance_criteria:
+  - '[x] apply --dry-run --format prints text, json, graph, cost or check; the older flags stay and mean the same'
+  phases: []
+  subtasks: []
+  estimated_effort: null
+  labels:
+  - kind:code
+  - release:v1.39.0
+  notes: null
 - id: PMAT-187
   github_issue: null
   item_type: task
@@ -9581,22 +9600,22 @@ roadmap:
   - kind:docs
   - release:v1.38.0
   notes: null
-- id: PMAT-1557
-  github_issue: 1557
+- id: PMAT-2489
+  github_issue: 2489
   item_type: task
-  title: 'one apply --dry-run, with --format'
-  status: completed
+  title: 'tests: store-import tests run real imports on the machine'
+  status: inprogress
   priority: medium
   assigned_to: null
-  created: 2026-12-27T16:00:00Z
-  updated: 2026-12-27T16:00:00Z
+  created: 2026-12-27T14:20:00Z
+  updated: 2026-12-27T14:30:00Z
   spec: null
   acceptance_criteria:
-  - '[x] apply --dry-run --format prints text, json, graph, cost or check; the older flags stay and mean the same'
+  - '[x] the tests hand in a stand-in and check what the provider was asked for'
+  - '[ ] decided: whether store-import returns an error when the import failed'
   phases: []
   subtasks: []
   estimated_effort: null
   labels:
   - kind:code
-  - release:v1.39.0
   notes: null

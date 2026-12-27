@@ -7,16 +7,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Added
-
-**One `apply --dry-run`, with `--format` for what it prints (PMAT-1557, #1557).**
-`text`, `json`, `graph`, `cost` and `check` are all the outputs there are. The
-`--dry-run-*` flags and `--check` stay and mean the same as before. Their help
-now says what they do: `--dry-run-diff`, `--dry-run-summary` and
-`--dry-run-shell` print what `--dry-run` prints, `--dry-run-verbose` what
-`--dry-run-graph` prints. `--format graph`, `cost` and `check` without
-`--dry-run` are refused, and nothing is applied.
-
 ## [1.38.0] - 2026-12-27
 
 Minor release after v1.37.0. `forjar apply` now refuses an unsafe command under `policy:`, so a config that applied before can be refused now. **A machine that repairs itself stops doing so** when its config holds such a command, until the command is changed: `drift --auto-remediate` and `agent --auto-apply` repair by way of `apply`. Run `forjar validate` of this version on your configs before you upgrade.

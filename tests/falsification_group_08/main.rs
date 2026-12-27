@@ -27,6 +27,7 @@ mod falsification_symlink_at_a_managed_path;
 #[cfg(unix)]
 mod falsification_undo_prune_per_machine;
 
+mod apply_format;
 #[path = "../common/budget_harness.rs"]
 mod budget_harness;
 #[path = "../common/canary_authz.rs"]
