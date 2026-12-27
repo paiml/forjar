@@ -15,6 +15,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 **A command that rewrites state is refused while another forjar works on it (#920).** This covers `lock`, `lock-prune`, `lock-gc`, `lock-compact`, `lock-compact-all`, `lock-sign`, `lock-rotate-keys`, `lock-defrag`, `lock-normalize`, `lock-repair`, `lock-rehash`, `lock-restore`, `lock-tag`, `lock-migrate`, `lock-merge` and `lock-rebase` into a state folder, `reseal`, `state-mv`, `state-rm`, `state-encrypt`, `state-decrypt`, `state-rekey` and `apply --refresh-only`. Before, such a command could save an older copy over what a running `apply` had recorded. Previews and commands that only read are not refused. Not covered: `apply --encrypt-state` encrypts the whole folder after its own locks are released.
 
+**A forjar that clears a stale lock can no longer remove a live one (#920).** It read the lock, found its owner dead and then removed the file. When a second forjar cleared the lock and took it in between, the first removed that new lock, and a third could start. The check and the removal are now one step, also for `--force-unlock`.
+
 ## [1.38.0] - 2026-12-27
 
 Minor release after v1.37.0. `forjar apply` now refuses an unsafe command under `policy:`, so a config that applied before can be refused now. **A machine that repairs itself stops doing so** when its config holds such a command, until the command is changed: `drift --auto-remediate` and `agent --auto-apply` repair by way of `apply`. Run `forjar validate` of this version on your configs before you upgrade.

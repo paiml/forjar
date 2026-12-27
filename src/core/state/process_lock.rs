@@ -246,15 +246,47 @@ fn reap_or_reject_stale_lock(lock_path: &Path) -> Result<ReapOutcome, String> {
 /// `remove_file`. A failed removal of a confirmed-stale lock is a hard error
 /// (#1) rather than a silently-ignored result that would loop forever.
 fn reap_stale_if_unchanged(lock_path: &Path, observed: &str) -> Result<ReapOutcome, String> {
+    reap_stale_observed(lock_path, observed, || {})
+}
+
+/// [`reap_stale_if_unchanged`] with `on_confirmed` run between the re-read and
+/// the removal, the moment in which another forjar could step in (#920).
+fn reap_stale_observed(
+    lock_path: &Path,
+    observed: &str,
+    on_confirmed: impl FnOnce(),
+) -> Result<ReapOutcome, String> {
+    // #920: every removal of a lock that is not ours holds the kernel's lock on
+    // that very file. So nobody else can remove it, and put a new one in its
+    // place, between the re-read and the removal. A crash lets it go.
+    let held = match open_to_reap(lock_path) {
+        Ok(file) => file,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(ReapOutcome::Retry),
+        Err(e) => return Err(format!("cannot re-read lock file: {e}")),
+    };
+    held.lock()
+        .map_err(|e| format!("cannot hold {} to remove it: {e}", lock_path.display()))?;
     match std::fs::read_to_string(lock_path) {
         // Byte-identical to what we classified as stale — safe to unlink.
-        Ok(current) if current == observed => unlink_confirmed_stale_lock(lock_path),
+        Ok(current) if current == observed => {
+            on_confirmed();
+            unlink_confirmed_stale_lock(lock_path)
+        }
         // Content changed (fresh valid lock) — leave it; re-evaluate next loop.
         Ok(_) => Ok(ReapOutcome::Retry),
         // Vanished — already handled by someone else.
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(ReapOutcome::Retry),
         Err(e) => Err(format!("cannot re-read lock file: {e}")),
     }
+}
+
+/// Writable where it can be: NFS gives an exclusive lock only on such a file.
+fn open_to_reap(lock_path: &Path) -> std::io::Result<std::fs::File> {
+    let writable = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(lock_path);
+    writable.or_else(|_| std::fs::File::open(lock_path))
 }
 
 /// Unlink a lock whose staleness the caller has just re-confirmed, and decide
@@ -428,9 +460,10 @@ pub fn force_unlock(state_dir: &Path) -> Result<(), String> {
 /// named a lock that has since been replaced). A remote holder cannot be
 /// verified from here, so the named id is the operator's attestation.
 pub(crate) fn force_unlock_path(lock_path: &Path, expected_id: Option<&str>) -> Result<(), String> {
-    let Some(info) = read_lock_info(lock_path) else {
+    let Ok(content) = std::fs::read_to_string(lock_path) else {
         return Ok(());
     };
+    let info = LockInfo::parse(&content);
     if let Some(id) = expected_id {
         if info.id != id {
             return Err(format!(
@@ -448,11 +481,8 @@ pub(crate) fn force_unlock_path(lock_path: &Path, expected_id: Option<&str>) -> 
             info.describe()
         ));
     }
-    match std::fs::remove_file(lock_path) {
-        Ok(()) => Ok(()),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(e) => Err(format!("cannot remove lock file: {e}")),
-    }
+    // Exactly the lock judged above: one that replaced it stays (#920).
+    reap_stale_if_unchanged(lock_path, &content).map(|_| ())
 }
 
 /// Parse PID from lock file content (kept for the legacy-format tests).

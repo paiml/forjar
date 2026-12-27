@@ -68,6 +68,14 @@ Falsifiers, in the same test file: `a_restore_during_an_apply_is_refused_and_lea
 
 Falsifier: `a_state_writer_during_an_apply_is_refused` runs all 24 beside a real `apply`, and four readers and previews that must not be refused. Without the change under `src/`: it fails. With it: 6 of 6 in the file pass.
 
-Still open under this ticket: `apply --encrypt-state`, which works on the whole folder after the locks are released; and the check of a stale lock followed by its removal, which are two steps.
+Still open under this ticket: `apply --encrypt-state`, which works on the whole folder after the locks are released.
+
+## Fifth part, for 1.39.0: the stale lock (2026-12-27)
+
+`reap_stale_if_unchanged` re-read the lock and then removed it, two steps. It now holds the kernel's lock (`File::lock`) on that very file for both, and `--force-unlock` goes the same way. A process that dies lets the kernel's lock go, and no extra file is left.
+
+Falsifiers: `falsify_920_a_reaper_never_removes_the_lock_that_replaced_the_stale_one` puts a second forjar between the two steps. Before: `the live lock is gone`. After: it passes. `of_six_applies_on_a_stale_lock_one_runs` starts six real applies on one stale lock: one works, five are refused. It passed before the change, too: the window is short.
+
+A forjar older than 1.39.0 on the same state does not take the kernel's lock.
 
 IMPL-PMAT-920-RECEIPT-END
