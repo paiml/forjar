@@ -1,11 +1,12 @@
 //! Apply lifecycle helpers (hooks, notify, params, git).
 
-use crate::core::types;
+use crate::core::{error::ForjarError, types};
 use std::path::Path;
 
 /// Run a local shell hook command. Returns Ok if the command succeeds, Err if it fails.
 pub(crate) fn run_hook(name: &str, command: &str, verbose: bool) -> Result<(), String> {
-    crate::core::hook_safety::refuse_unsafe_command(name, command)?;
+    crate::core::hook_safety::refuse_unsafe_command(name, command)
+        .map_err(ForjarError::into_untyped)?;
     if verbose {
         eprintln!("Running {name} hook: {command}");
     }

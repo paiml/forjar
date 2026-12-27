@@ -32,11 +32,11 @@ fn every_command_under_policy_is_judged() {
         ),
     ] {
         let bad = config(&yaml.replace("CMD", PIPED));
-        let err = refuse_unsafe_policy_hooks(&bad).unwrap_err();
+        let err = refuse_unsafe_policy_hooks(&bad).unwrap_err().to_string();
         assert!(err.contains(key) && err.contains("SEC008"), "{key}: {err}");
         assert!(err.contains(I8_VALIDATION_MARKER), "{key}: {err}");
         let good = config(&yaml.replace("CMD", "echo done"));
-        assert_eq!(refuse_unsafe_policy_hooks(&good), Ok(()), "{key}");
+        assert!(refuse_unsafe_policy_hooks(&good).is_ok(), "{key}");
     }
 }
 

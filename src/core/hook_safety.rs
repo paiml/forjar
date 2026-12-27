@@ -84,7 +84,7 @@ fn whole_config(reason: String) -> (String, String) {
 }
 
 /// Refuse an apply whose config declares a policy command that fails I8.
-pub fn refuse_unsafe_policy_hooks(config: &ForjarConfig) -> Result<(), String> {
+pub fn refuse_unsafe_policy_hooks(config: &ForjarConfig) -> Result<(), ForjarError> {
     let errors = policy_hook_errors(config);
     if errors.is_empty() {
         return Ok(());
@@ -93,12 +93,12 @@ pub fn refuse_unsafe_policy_hooks(config: &ForjarConfig) -> Result<(), String> {
 }
 
 /// Refuse the exact text a hook runner is about to give to `sh -c`.
-pub fn refuse_unsafe_command(label: &str, command: &str) -> Result<(), String> {
+pub fn refuse_unsafe_command(label: &str, command: &str) -> Result<(), ForjarError> {
     validate_script(command).map_err(|e| refusal(&format!("{label} hook: {e}")))
 }
 
-fn refusal(detail: &str) -> String {
-    ForjarError::validation(format!("{I8_VALIDATION_MARKER}: {detail}")).into_untyped()
+fn refusal(detail: &str) -> ForjarError {
+    ForjarError::validation(format!("{I8_VALIDATION_MARKER}: {detail}"))
 }
 
 #[cfg(test)]
