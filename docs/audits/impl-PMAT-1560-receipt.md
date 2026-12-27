@@ -14,7 +14,7 @@ verdict: COMPLETE
 ## Falsifier
 
 - `every_command_has_exactly_one_intent_and_no_row_is_stale` compares the table with the partition, which is held equal to the live commands.
-- `tests/surface_intents.rs` runs every command declared `read` and compares the files before and after. Moving `fmt` to `read` turns it red.
+- `tests/falsification_group_09/surface_intents.rs` runs every command declared `read` and compares the files before and after. Moving `fmt` to `read` turns it red.
 
 ## Not measured
 
