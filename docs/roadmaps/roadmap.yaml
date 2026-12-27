@@ -9483,6 +9483,7 @@ roadmap:
   estimated_effort: null
   labels:
   - kind:ci
+  - release:v1.38.0
   notes: null
 - id: PMAT-2330
   github_issue: 2330
@@ -9564,20 +9565,39 @@ roadmap:
   github_issue: 2485
   item_type: task
   title: 'release: cut v1.38.0'
-  status: inprogress
+  status: completed
   priority: high
   assigned_to: null
   created: 2026-12-27T12:50:00Z
   updated: 2026-12-27T13:00:00Z
   spec: null
   acceptance_criteria:
-  - '[ ] #2477 is merged with a REVIEW PASS for its head; the full CI run on the merged commit is green'
-  - '[ ] v1.38.0 is tagged and published by the owner'
-  - '[ ] docs/roadmaps/releases.yaml has the row'
+  - '[x] #2477 is merged with a REVIEW PASS for its head; the full CI run on the merged commit is green'
+  - '[x] v1.38.0 is tagged and published by the owner'
+  - '[x] docs/roadmaps/releases.yaml has the row'
   phases: []
   subtasks: []
   estimated_effort: null
   labels:
   - kind:docs
   - release:v1.38.0
+  notes: null
+- id: PMAT-1696
+  github_issue: 1696
+  item_type: task
+  title: 'gate T: the ledger has a row for every tag'
+  status: completed
+  priority: medium
+  assigned_to: null
+  created: 2026-12-27T15:50:00Z
+  updated: 2026-12-27T15:50:00Z
+  spec: null
+  acceptance_criteria:
+  - '[x] v1.34.3 to v1.38.0 have a row in releases.yaml that holds only measured fields'
+  phases: []
+  subtasks: []
+  estimated_effort: null
+  labels:
+  - kind:docs
+  - release:v1.39.0
   notes: null
