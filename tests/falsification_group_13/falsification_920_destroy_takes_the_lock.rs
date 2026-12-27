@@ -266,3 +266,112 @@ fn apply_during_the_replay_of_an_undo_is_refused() {
         "f"
     );
 }
+
+/// A command that rewrites state saves the copy it read, so beside an `apply`
+/// it would undo what that recorded. Readers and previews are not refused.
+#[test]
+fn a_state_writer_during_an_apply_is_refused() {
+    let fx = Fx::new();
+    let mut apply = fx.apply_in_progress();
+    let cfg = fx.path("forjar.yaml").display().to_string();
+    let state = fx.path("state").display().to_string();
+    let held = format!("locked by PID {}", apply.id());
+    let writers = format!(
+        "lock -f {cfg}|lock --restamp|lock-prune --yes -f {cfg}|lock-compact --yes|\
+         lock-gc --yes -f {cfg}|lock-compact-all --yes|lock-sign --key k|\
+         lock-rotate-keys --old-key a --new-key b|lock-defrag|lock-normalize|lock-repair|\
+         lock-rehash|lock-restore|lock-tag --name a --value b|lock-migrate --from-version 1|\
+         reseal --all|state-mv f g|state-rm f --force|state-encrypt|state-decrypt|\
+         state-rekey|apply --refresh-only -f {cfg}"
+    );
+    for line in writers.split('|') {
+        let out = words(&fx, &line.split_whitespace().collect::<Vec<_>>());
+        assert_eq!(out.status.code(), Some(1), "{line} ran: {}", text(&out));
+        assert!(text(&out).contains(&held), "{line}: {}", text(&out));
+    }
+    for verb in ["lock-merge X X", "lock-rebase X -f Y"] {
+        let line = verb.replace('X', &state).replace('Y', &cfg);
+        let mut c = Command::new(env!("CARGO_BIN_EXE_forjar"));
+        c.args(line.split_whitespace()).arg("--output").arg(&state);
+        let out = c.stdin(Stdio::null()).output().unwrap();
+        assert_eq!(out.status.code(), Some(1), "{line} ran: {}", text(&out));
+        assert!(text(&out).contains(&held), "{line}: {}", text(&out));
+    }
+    for line in [
+        "lock-info",
+        "state-list",
+        "reseal --all --dry-run",
+        "lock-compact",
+    ] {
+        let out = words(&fx, &line.split_whitespace().collect::<Vec<_>>());
+        assert!(!text(&out).contains("locked by"), "{line}: {}", text(&out));
+    }
+    fx.release();
+    assert!(apply.wait().unwrap().success());
+    assert!(fx.state().contains("  t:"), "state: {}", fx.state());
+}
+
+/// The folder is not always the one of `--state-dir`, and not always there. The
+/// holder is this process: it writes the root lock by hand.
+#[test]
+fn a_state_writer_holds_the_folder_it_writes_to() {
+    let fx = Fx::new();
+    fx.release();
+    assert!(fx.run("apply", "slow").status.success());
+    let run = |line: &str| {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_forjar"));
+        c.current_dir(fx.dir.path()).args(line.split_whitespace());
+        c.stdin(Stdio::null()).output().unwrap()
+    };
+    // `apply` of any machine and `reseal --file` in a folder held as a whole.
+    std::fs::rename(fx.path("state"), fx.path("else")).unwrap();
+    let root = fx.path("else/.forjar.lock");
+    std::fs::write(&root, format!("id: x\npid: {}\n", std::process::id())).unwrap();
+    let held = format!("locked by PID {}", std::process::id());
+    for line in [
+        "reseal --file else/slow/state.lock.yaml",
+        "state-decrypt --state-dir else",
+        "apply --yes -m other --state-dir else",
+        "destroy --yes -m other --state-dir else",
+    ] {
+        let out = run(line);
+        assert_eq!(out.status.code(), Some(1), "{line} ran: {}", text(&out));
+        assert!(text(&out).contains(&held), "{line}: {}", text(&out));
+    }
+    std::fs::remove_file(&root).unwrap();
+    let out = run("reseal --file else/slow/state.lock.yaml");
+    assert!(out.status.success(), "{}", text(&out));
+    let left = std::fs::read_dir(fx.path("else/slow")).unwrap().flatten();
+    assert!(!left.map(|e| e.file_name()).any(|n| n == ".forjar.lock"));
+    // No folder: `lock` makes one, `lock-sign` does not.
+    run("lock-sign --key k --state-dir none");
+    assert!(!fx.path("none").exists());
+    assert!(run("lock --state-dir made").status.success());
+    assert!(
+        fx.path("made/slow/state.lock.yaml").exists() && !fx.path("made/.forjar.lock").exists()
+    );
+}
+
+/// `apply --encrypt-state` encrypts every machine, also one that another
+/// `apply` writes to now.
+#[test]
+fn encrypt_state_leaves_the_state_of_a_running_apply_alone() {
+    let fx = Fx::new();
+    let mut apply = fx.apply_in_progress();
+    let encrypting = || {
+        let mut c = fx.forjar("apply", "other");
+        c.arg("--encrypt-state").env("FORJAR_AGE_KEY", "k");
+        c.output().unwrap()
+    };
+    let out = encrypting();
+    assert!(out.status.success(), "{}", text(&out));
+    let held = format!(
+        "state encryption failed: state directory is locked by PID {}",
+        apply.id()
+    );
+    assert!(text(&out).contains(&held), "no owner: {}", text(&out));
+    fx.release();
+    assert!(apply.wait().unwrap().success());
+    assert!(fx.state().contains("  f:"), "state: {}", fx.state());
+    assert!(!text(&encrypting()).contains("locked by"));
+}
