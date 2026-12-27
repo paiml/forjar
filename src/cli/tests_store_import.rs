@@ -1,7 +1,7 @@
 //! Tests for `forjar store-import` CLI commands.
 //!
 //! No test here runs a provider. They used to: every `cargo test` tried a real `cargo install`,
-//! `pip download`, `apt-get install` and `docker create` on the machine it ran on, and passed
+//! `uv pip install`, `apt-get install` and `docker create` on the machine it ran on, and passed
 //! whatever came of it. Each test now hands in a stand-in and checks what it was asked for.
 
 #[cfg(test)]
