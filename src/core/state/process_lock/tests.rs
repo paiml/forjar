@@ -409,7 +409,8 @@ fn falsify_920_a_reaper_never_removes_the_lock_that_replaced_the_stale_one() {
     let (tx, rx) = std::sync::mpsc::channel();
     let path = lock.clone();
     let mut second = None;
-    reap_stale_observed(&lock, stale, || {
+    let confirmed = |found: &str| found == stale;
+    super::super::lock_remove::remove_if_observed(&lock, confirmed, || {
         second = Some(std::thread::spawn(move || {
             let taken = acquire_at(&path, Duration::ZERO);
             let _ = tx.send(());
@@ -422,4 +423,47 @@ fn falsify_920_a_reaper_never_removes_the_lock_that_replaced_the_stale_one() {
     let taken = second.unwrap().join().unwrap().unwrap();
     let found = read_lock_info(&lock).map(|i| i.id);
     assert_eq!(found, Some(taken.id), "the live lock is gone");
+}
+
+/// Two reapers have the first stale lock open. The one that is late finds a
+/// second lock with the same content under that name: it is not the one it judged.
+#[test]
+fn falsify_920_a_lock_with_the_same_content_is_another_lock() {
+    let dir = tempfile::tempdir().unwrap();
+    let lock = process_lock_path(dir.path());
+    let stale = "pid: 999999999\n";
+    std::fs::write(&lock, stale).unwrap();
+    let first = std::fs::File::open(&lock).unwrap();
+    first.lock().unwrap();
+    let path = lock.clone();
+    let late = std::thread::spawn(move || remove_if(&path, |found| found == stale));
+    // It has opened the first lock by now and waits for its turn.
+    std::thread::sleep(Duration::from_millis(300));
+    std::fs::remove_file(&lock).unwrap();
+    std::fs::write(&lock, stale).unwrap();
+    drop(first);
+    assert!(!late.join().unwrap().unwrap());
+    assert!(lock.exists(), "the second lock is gone");
+}
+
+/// A release that is late meets the lock that replaced its own, and leaves it.
+#[test]
+fn falsify_920_a_release_waits_for_who_removes_the_lock() {
+    let dir = tempfile::tempdir().unwrap();
+    let lock = process_lock_path(dir.path());
+    let old = acquire_at(&lock, Duration::ZERO).unwrap();
+    let held = std::fs::File::open(&lock).unwrap();
+    held.lock().unwrap();
+    let path = lock.clone();
+    let release = std::thread::spawn(move || release_owned(&path, &old.id));
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(
+        !release.is_finished(),
+        "it removed a lock another one holds"
+    );
+    std::fs::remove_file(&lock).unwrap();
+    let new = acquire_at(&lock, Duration::ZERO).unwrap();
+    drop(held);
+    release.join().unwrap();
+    assert_eq!(read_lock_info(&lock).map(|i| i.id), Some(new.id));
 }

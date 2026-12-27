@@ -5,14 +5,37 @@
 use super::commands::*;
 use crate::core::error::ForjarError;
 use crate::core::state::{hold_every_machine, ProcessLockGuard};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// Takes the locks when `cmd` rewrites state; `None` for every other command.
 /// `apply`, `destroy`, `undo`, `rollback` and `snapshot restore` take their own.
 pub(super) fn hold_for(cmd: &Commands) -> Result<Option<ProcessLockGuard>, ForjarError> {
-    writes_state_in(cmd)
-        .map(|dir| hold_every_machine(&dir, &dir))
-        .transpose()
+    let Some(dir) = writes_state_in(cmd) else {
+        return Ok(None);
+    };
+    let makes_it = matches!(
+        cmd,
+        Commands::Lock(_) | Commands::LockMerge(_) | Commands::LockRebase(_)
+    );
+    if makes_it {
+        std::fs::create_dir_all(&dir)
+            .map_err(|e| ForjarError::other(format!("cannot create {}: {e}", dir.display())))?;
+    } else if !dir.is_dir() {
+        return Ok(None); // the command says itself what is not there
+    }
+    hold_every_machine(&dir).map(Some)
+}
+
+/// The state folder of one lock file: `<dir>/<machine>/state.lock.yaml`, or a
+/// file directly in `<dir>`.
+fn folder_of(file: &Path) -> Option<PathBuf> {
+    let file = file.canonicalize().ok()?;
+    let up = if file.ends_with("state.lock.yaml") {
+        2
+    } else {
+        1
+    };
+    file.ancestors().nth(up).map(Path::to_path_buf)
 }
 
 /// The state dir that `cmd` rewrites. A preview (`--dry-run`, or no `--yes`
@@ -33,7 +56,10 @@ fn writes_state_in(cmd: &Commands) -> Option<PathBuf> {
         {
             state_dir
         }
-        Commands::Reseal(a) if !a.dry_run => &a.state_dir,
+        Commands::Reseal(a) if !a.dry_run => match &a.file {
+            Some(file) => return folder_of(file),
+            None => &a.state_dir,
+        },
         Commands::LockMerge(LockMergeArgs { output, .. })
         | Commands::LockRebase(LockRebaseArgs { output, .. }) => output,
         Commands::LockSign(LockSignArgs { state_dir, .. })

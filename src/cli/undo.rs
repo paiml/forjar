@@ -1,7 +1,8 @@
 use super::helpers::*;
 use super::helpers_state::{load_generation_locks, load_generation_locks_strict};
+use crate::core::error::ForjarError;
+use crate::core::state::{hold_every_machine, ProcessLockGuard};
 use crate::core::types;
-use crate::core::{error::ForjarError, state::hold_every_machine};
 use std::path::Path;
 
 // Re-export cmd_undo_destroy from undo_helpers so callers using `undo::*` still find it.
@@ -271,7 +272,7 @@ pub(crate) fn cmd_undo(
     refuse_unsealed_target(&target_gen_dir, target).map_err(ForjarError::into_untyped)?;
 
     // #920: from the first read of the state to the last write of the replay.
-    let hold = || hold_every_machine(state_dir, &target_gen_dir).map_err(ForjarError::into_message);
+    let hold = || hold_for_undo(state_dir, current, target).map_err(ForjarError::into_message);
     let _locks = (yes && !dry_run).then(hold).transpose()?;
     print_undo_header(&target_gen_dir, current, target);
 
@@ -357,6 +358,26 @@ pub(crate) fn cmd_undo(
     // Mark progress completed or partial
     mark_undo_progress_final(state_dir, affected.iter(), result.is_ok());
     result
+}
+
+/// Refuses what can not be undone before it writes a lock, and asks again which
+/// generation is current once nobody else can change that.
+fn hold_for_undo(
+    state_dir: &Path,
+    current: u32,
+    target: u32,
+) -> Result<ProcessLockGuard, ForjarError> {
+    super::generation::restore::refuse_multi_stack_restore(state_dir, Some(target))
+        .map_err(ForjarError::from_untyped)?;
+    let locks = hold_every_machine(state_dir)?;
+    let now = super::generation::current_generation(&state_dir.join("generations"));
+    if now != Some(current) {
+        return Err(ForjarError::other(format!(
+            "generation {current} is not current any more: another forjar changed the state. \
+             Nothing was changed; please run `forjar undo` again"
+        )));
+    }
+    Ok(locks)
 }
 
 /// forjar#1590 defect 3: the replay's integrity gate refuses a target whose locks
@@ -448,8 +469,7 @@ pub(crate) fn cmd_undo_resume(
     }
 
     let target_gen_dir = state_dir.join("generations").join(target.to_string());
-    let _locks =
-        hold_every_machine(state_dir, &target_gen_dir).map_err(ForjarError::into_message)?;
+    let _locks = hold_every_machine(state_dir).map_err(ForjarError::into_message)?;
     let body = super::undo_replay::load_snapshot(&target_gen_dir)
         .ok_or_else(|| super::undo_replay::no_snapshot_error(target, &target_gen_dir))?;
     let (replay, _) = stage_target_config(file, target, &body)?;

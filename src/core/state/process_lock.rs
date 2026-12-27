@@ -15,6 +15,7 @@
 //!     winner's freshly-acquired valid lock.
 
 use super::lock_info::{is_pid_running, read_lock_info, Holder, LockInfo};
+use super::lock_remove::remove_if;
 use super::lock_wait;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -237,78 +238,20 @@ fn reap_or_reject_stale_lock(lock_path: &Path) -> Result<ReapOutcome, String> {
     reap_stale_if_unchanged(lock_path, &content)
 }
 
-/// #165 (#2): Remove a stale lock only if it still holds `observed` content.
+/// #165 (#2): Remove a stale lock only if it still is the one that was judged:
+/// a fresh lock that took its place stays (`Retry`, as when it is gone).
 ///
-/// Re-reads the file: if it vanished, a concurrent acquirer already handled it
-/// (`Retry`); if it now holds DIFFERENT content, a fresh valid lock was placed
-/// there and we must NOT delete it (`Retry`, leaving the winner's lock intact);
-/// only when the content is byte-identical to what we classified as stale do we
-/// `remove_file`. A failed removal of a confirmed-stale lock is a hard error
-/// (#1) rather than a silently-ignored result that would loop forever.
+/// A failed removal of a confirmed-stale lock (EROFS, cross-UID EPERM) is a hard
+/// error (#1) that names the way out: ignored, the acquire loop would spin.
 fn reap_stale_if_unchanged(lock_path: &Path, observed: &str) -> Result<ReapOutcome, String> {
-    reap_stale_observed(lock_path, observed, || {})
-}
-
-/// [`reap_stale_if_unchanged`] with `on_confirmed` run between the re-read and
-/// the removal, the moment in which another forjar could step in (#920).
-fn reap_stale_observed(
-    lock_path: &Path,
-    observed: &str,
-    on_confirmed: impl FnOnce(),
-) -> Result<ReapOutcome, String> {
-    // #920: every removal of a lock that is not ours holds the kernel's lock on
-    // that very file. So nobody else can remove it, and put a new one in its
-    // place, between the re-read and the removal. A crash lets it go.
-    let held = match open_to_reap(lock_path) {
-        Ok(file) => file,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(ReapOutcome::Retry),
-        Err(e) => return Err(format!("cannot re-read lock file: {e}")),
-    };
-    held.lock()
-        .map_err(|e| format!("cannot hold {} to remove it: {e}", lock_path.display()))?;
-    match std::fs::read_to_string(lock_path) {
-        // Byte-identical to what we classified as stale — safe to unlink.
-        Ok(current) if current == observed => {
-            on_confirmed();
-            unlink_confirmed_stale_lock(lock_path)
-        }
-        // Content changed (fresh valid lock) — leave it; re-evaluate next loop.
-        Ok(_) => Ok(ReapOutcome::Retry),
-        // Vanished — already handled by someone else.
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(ReapOutcome::Retry),
-        Err(e) => Err(format!("cannot re-read lock file: {e}")),
-    }
-}
-
-/// Writable where it can be: NFS gives an exclusive lock only on such a file.
-fn open_to_reap(lock_path: &Path) -> std::io::Result<std::fs::File> {
-    let writable = std::fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .open(lock_path);
-    writable.or_else(|_| std::fs::File::open(lock_path))
-}
-
-/// Unlink a lock whose staleness the caller has just re-confirmed, and decide
-/// what a failed removal means.
-///
-/// A concurrent reaper getting there first (`NotFound`) is success — the lock is
-/// gone either way, so the caller may `Retry`. Any other failure is the #165
-/// (#1) case: a confirmed-stale lock we cannot remove (EROFS, cross-UID EPERM)
-/// would make the acquire loop spin, so it is a hard error carrying the
-/// `--force-unlock` escape hatch. Exists to keep that removal policy in one
-/// place, separate from the TOCTOU re-read that authorises it.
-fn unlink_confirmed_stale_lock(lock_path: &Path) -> Result<ReapOutcome, String> {
-    match std::fs::remove_file(lock_path) {
-        Ok(()) => Ok(ReapOutcome::Retry),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(ReapOutcome::Retry),
-        Err(e) => Err(format!(
-            "cannot remove stale lock {}: {} \
-             (run: forjar apply --force-unlock)",
-            lock_path.display(),
-            e
-        )),
-    }
+    remove_if(lock_path, |current| current == observed)
+        .map(|_| ReapOutcome::Retry)
+        .map_err(|e| {
+            format!(
+                "cannot remove stale lock {}: {e} (run: forjar apply --force-unlock)",
+                lock_path.display()
+            )
+        })
 }
 
 /// Release the process lock.
@@ -343,14 +286,19 @@ fn unlink_confirmed_stale_lock(lock_path: &Path) -> Result<ReapOutcome, String> 
 /// It only ensures the LOSER has not written anything first.
 pub fn locked_by_other_live_pid(state_dir: &Path) -> Option<String> {
     let lock_path = process_lock_path(state_dir);
-    let content = std::fs::read_to_string(&lock_path).ok()?;
-    let info = LockInfo::parse(&content);
-    match classify_lock_owner(&content, is_pid_running) {
-        LockOwner::Live(pid) if !info.owned_by_this_process() => {
-            Some(held_message(pid, &lock_path, &info))
-        }
-        _ => None,
-    }
+    let ours = read_lock_info(&lock_path).is_some_and(|i| i.owned_by_this_process());
+    (!ours).then(|| live_holder(&lock_path)).flatten()
+}
+
+/// The refusal message when the lock at `lock_path` has a live holder.
+pub(super) fn live_holder(lock_path: &Path) -> Option<String> {
+    let info = read_lock_info(lock_path)?;
+    (info.holder() != Holder::Dead).then(|| held_message(info.pid, lock_path, &info))
+}
+
+/// Does this thread hold a lock that `which` accepts?
+pub(super) fn held_here(which: impl Fn(&Path) -> bool) -> bool {
+    HELD.with(|h| h.borrow().iter().any(|p| which(p)))
 }
 
 /// The refusal for a live holder: PID first (older readers match on it), then
@@ -367,17 +315,21 @@ fn held_message(pid: u32, lock_path: &Path, info: &LockInfo) -> String {
 /// Release the lock at `<state_dir>/.forjar.lock` if THIS process owns it.
 pub fn release_process_lock(state_dir: &Path) {
     let lock_path = process_lock_path(state_dir);
-    let ours = read_lock_info(&lock_path).is_some_and(|i| i.owned_by_this_process());
-    if ours {
-        let _ = std::fs::remove_file(&lock_path);
-    }
+    release_if(&lock_path, |i| i.owned_by_this_process());
 }
 
 /// FJ-LOCK-001 C3 (#923): remove the lock at `lock_path` only if it still
 /// carries `id`. A's late release can no longer delete the lock B acquired
 /// after A's was reaped or force-unlocked, which used to admit a third apply.
 pub(crate) fn release_owned(lock_path: &Path, id: &str) {
-    if read_lock_info(lock_path).is_some_and(|i| i.id == id) {
+    release_if(lock_path, |i| i.id == id);
+}
+
+/// Where the filesystem has no kernel locks, a lock that stayed would stop every
+/// later apply; there it is removed after a plain look, as before #920.
+fn release_if(lock_path: &Path, ours: impl Fn(&LockInfo) -> bool) {
+    let removed = remove_if(lock_path, |content| ours(&LockInfo::parse(content)));
+    if removed.is_err() && read_lock_info(lock_path).is_some_and(|i| ours(&i)) {
         let _ = std::fs::remove_file(lock_path);
     }
 }
@@ -440,6 +392,19 @@ pub(crate) fn hold_paths(
     Ok(guard)
 }
 
+impl ProcessLockGuard {
+    /// Releases the locks of `other` too, and before its own.
+    pub(super) fn join(&mut self, mut other: Self) {
+        self.held.append(&mut other.held);
+    }
+
+    /// Are its lock files still there and still its own?
+    pub(super) fn is_intact(&self) -> bool {
+        let own = |(p, id): &(PathBuf, String)| read_lock_info(p).is_some_and(|i| i.id == *id);
+        self.held.iter().all(own)
+    }
+}
+
 impl Drop for ProcessLockGuard {
     fn drop(&mut self) {
         for (path, id) in self.held.drain(..).rev() {
@@ -482,7 +447,15 @@ pub(crate) fn force_unlock_path(lock_path: &Path, expected_id: Option<&str>) -> 
         ));
     }
     // Exactly the lock judged above: one that replaced it stays (#920).
-    reap_stale_if_unchanged(lock_path, &content).map(|_| ())
+    let removed = remove_if(lock_path, |current| current == content)
+        .map_err(|e| format!("cannot remove lock file: {e}"))?;
+    match expected_id {
+        Some(id) if !removed && lock_path.exists() => Err(format!(
+            "--force-unlock {id}: {} was replaced by another lock, which stays",
+            lock_path.display()
+        )),
+        _ => Ok(()),
+    }
 }
 
 /// Parse PID from lock file content (kept for the legacy-format tests).

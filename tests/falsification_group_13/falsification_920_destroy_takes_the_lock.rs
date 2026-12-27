@@ -103,7 +103,7 @@ fn destroy_during_an_apply_is_refused_and_removes_nothing() {
     let mut apply = fx.apply_in_progress();
 
     let out = fx.run("destroy", "slow");
-    assert!(!out.status.success(), "destroy ran: {}", text(&out));
+    assert_eq!(out.status.code(), Some(1), "destroy ran: {}", text(&out));
     let held = format!("locked by PID {}", apply.id());
     assert!(text(&out).contains(&held), "no owner: {}", text(&out));
     assert!(fx.path("f.txt").exists(), "a refused destroy removed f");
@@ -120,6 +120,27 @@ fn destroy_during_an_apply_is_refused_and_removes_nothing() {
     let out = fx.run("destroy", "slow");
     assert!(out.status.success(), "{}", text(&out));
     assert!(!fx.path("f.txt").exists() && fx.state().is_empty());
+}
+
+/// `other` is locked before `slow` is refused; that lock must be given back.
+#[test]
+fn a_destroy_refused_on_one_machine_gives_back_the_locks_of_the_others() {
+    let fx = Fx::new();
+    assert!(fx.run("apply", "other").status.success());
+    let mut apply = fx.apply_in_progress();
+
+    let mut all = Command::new(env!("CARGO_BIN_EXE_forjar"));
+    all.args(["destroy", "--yes", "-f"])
+        .arg(fx.path("forjar.yaml"));
+    all.arg("--state-dir").arg(fx.path("state"));
+    let out = all.stdin(Stdio::null()).output().unwrap();
+    assert_eq!(out.status.code(), Some(1), "destroy ran: {}", text(&out));
+    assert!(fx.path("f.txt").exists() && fx.path("o.txt").exists());
+    assert!(!fx.path("state/other/.forjar.lock").exists());
+    assert!(fx.path("state/slow/.forjar.lock").exists());
+
+    fx.release();
+    assert!(apply.wait().unwrap().success());
 }
 
 #[test]
@@ -147,7 +168,7 @@ fn apply_during_a_destroy_is_refused() {
     let rm = fx.path("bin/rm");
     std::fs::create_dir(fx.path("bin")).unwrap();
     let shim = format!(
-        "#!/bin/sh\ntouch {d}/started\nwhile [ -e {d}/started ] && [ ! -e {d}/go ]; do sleep 0.05; done\nexec /bin/rm \"$@\"\n"
+        "#!/bin/sh\ntouch '{d}/started'\nwhile [ -e '{d}/started' ] && [ ! -e '{d}/go' ]; do sleep 0.05; done\nPATH=\"${{PATH#*:}}\"\nexec rm \"$@\"\n"
     );
     std::fs::write(&rm, shim).unwrap();
     std::fs::set_permissions(&rm, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -165,7 +186,7 @@ fn apply_during_a_destroy_is_refused() {
 
     let out = fx.run("apply", "other");
     let held = format!("locked by PID {}", destroy.id());
-    assert!(!out.status.success(), "apply ran: {}", text(&out));
+    assert_eq!(out.status.code(), Some(1), "apply ran: {}", text(&out));
     assert!(text(&out).contains(&held), "no owner: {}", text(&out));
     fx.release();
     assert!(destroy.wait().unwrap().success());
@@ -192,11 +213,12 @@ fn a_restore_during_an_apply_is_refused_and_leaves_its_lock() {
     let before = std::fs::read_to_string(&lock).unwrap();
     for out in [
         fx.run("undo", "slow"),
+        fx.run("undo", "other"),
         words(&fx, &["rollback", "--yes", "--generation", "0"]),
         words(&fx, &["snapshot", "restore", "s", "--yes"]),
     ] {
         let held = format!("locked by PID {}", apply.id());
-        assert!(!out.status.success(), "it ran: {}", text(&out));
+        assert_eq!(out.status.code(), Some(1), "it ran: {}", text(&out));
         assert!(text(&out).contains(&held), "no owner: {}", text(&out));
         assert_eq!(std::fs::read_to_string(&lock).unwrap(), before);
     }
@@ -229,9 +251,14 @@ fn apply_during_the_replay_of_an_undo_is_refused() {
         .spawn()
         .unwrap();
     wait_for(&fx.path("started"), &mut undo);
-    let out = fx.run("destroy", "slow");
-    let held = format!("locked by PID {}", undo.id());
-    assert!(text(&out).contains(&held), "no owner: {}", text(&out));
+    // `other` has no state here, so there is no lock of its own to meet.
+    assert!(!fx.path("state/other").exists());
+    for out in [fx.run("destroy", "slow"), fx.run("apply", "other")] {
+        let held = format!("locked by PID {}", undo.id());
+        assert_eq!(out.status.code(), Some(1), "it ran: {}", text(&out));
+        assert!(text(&out).contains(&held), "no owner: {}", text(&out));
+    }
+    assert!(!fx.path("o.txt").exists(), "a refused apply wrote o");
     fx.release();
     assert!(undo.wait().unwrap().success());
     assert_eq!(
@@ -259,7 +286,7 @@ fn a_state_writer_during_an_apply_is_refused() {
     );
     for line in writers.split('|') {
         let out = words(&fx, &line.split_whitespace().collect::<Vec<_>>());
-        assert!(!out.status.success(), "{line} ran: {}", text(&out));
+        assert_eq!(out.status.code(), Some(1), "{line} ran: {}", text(&out));
         assert!(text(&out).contains(&held), "{line}: {}", text(&out));
     }
     for verb in ["lock-merge X X", "lock-rebase X -f Y"] {
@@ -267,6 +294,7 @@ fn a_state_writer_during_an_apply_is_refused() {
         let mut c = Command::new(env!("CARGO_BIN_EXE_forjar"));
         c.args(line.split_whitespace()).arg("--output").arg(&state);
         let out = c.stdin(Stdio::null()).output().unwrap();
+        assert_eq!(out.status.code(), Some(1), "{line} ran: {}", text(&out));
         assert!(text(&out).contains(&held), "{line}: {}", text(&out));
     }
     for line in [
@@ -311,4 +339,45 @@ fn of_six_applies_on_a_stale_lock_one_runs() {
     fx.release();
     let won = all.iter_mut().map(|c| c.wait().unwrap().success());
     assert_eq!(won.filter(|ok| *ok).count(), 1);
+}
+
+/// The folder is not always the one of `--state-dir`, and not always there. The
+/// holder is this process: it writes the root lock by hand.
+#[test]
+fn a_state_writer_holds_the_folder_it_writes_to() {
+    let fx = Fx::new();
+    fx.release();
+    assert!(fx.run("apply", "slow").status.success());
+    let run = |line: &str| {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_forjar"));
+        c.current_dir(fx.dir.path()).args(line.split_whitespace());
+        c.stdin(Stdio::null()).output().unwrap()
+    };
+    // `apply` of any machine and `reseal --file` in a folder held as a whole.
+    std::fs::rename(fx.path("state"), fx.path("else")).unwrap();
+    let root = fx.path("else/.forjar.lock");
+    std::fs::write(&root, format!("id: x\npid: {}\n", std::process::id())).unwrap();
+    let held = format!("locked by PID {}", std::process::id());
+    for line in [
+        "reseal --file else/slow/state.lock.yaml",
+        "state-decrypt --state-dir else",
+        "apply --yes -m other --state-dir else",
+        "destroy --yes -m other --state-dir else",
+    ] {
+        let out = run(line);
+        assert_eq!(out.status.code(), Some(1), "{line} ran: {}", text(&out));
+        assert!(text(&out).contains(&held), "{line}: {}", text(&out));
+    }
+    std::fs::remove_file(&root).unwrap();
+    let out = run("reseal --file else/slow/state.lock.yaml");
+    assert!(out.status.success(), "{}", text(&out));
+    let left = std::fs::read_dir(fx.path("else/slow")).unwrap().flatten();
+    assert!(!left.map(|e| e.file_name()).any(|n| n == ".forjar.lock"));
+    // No folder: `lock` makes one, `lock-sign` does not.
+    run("lock-sign --key k --state-dir none");
+    assert!(!fx.path("none").exists());
+    assert!(run("lock --state-dir made").status.success());
+    assert!(
+        fx.path("made/slow/state.lock.yaml").exists() && !fx.path("made/.forjar.lock").exists()
+    );
 }

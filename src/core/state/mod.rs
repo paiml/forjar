@@ -3,6 +3,7 @@
 pub mod ephemeral;
 pub mod integrity;
 pub mod lock_info;
+mod lock_remove;
 pub mod lock_scope;
 mod lock_wait;
 pub mod process_lock;
