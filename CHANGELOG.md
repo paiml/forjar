@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.39.0] - 2026-12-28
+
+Minor release after v1.38.0. A command that changes state is now refused while another forjar works on the same state, where it used to run and could lose what the other had recorded. **Three things can break a script or a config that worked:** such a refusal exits 1; `apply --output` with a word other than `events` is refused; and a cargo package that is not at its pinned version now fails `forjar check`. A forjar older than 1.39.0 on the same state folder does not take part in the new check of a stale lock, so upgrade all machines that share one.
+
 ### Added
 
 **`forjar image comply` asks every pinned program for its version (PMAT-1556, #1556).**
@@ -69,7 +73,7 @@ word has to drop it. `--output events` stays.
 1.2.30 or 11.2.3 passed for `version: "1.2.3"`. It fails now, and `apply`
 installs the pinned version.
 
-**A `pepita` resource with `state: absent` can converge (#901).** `apply` removed the isolation and then checked that it was still there, so it exited 1 every time, and `check` failed as well. Now the check asks that the cgroup, the chroot directory, the overlay mount and the network namespace are gone. If one is left, it still fails.
+**A `pepita` resource with `state: absent` can converge (#901).** This holds for a resource that names what to remove; one that names no part still fails, because nothing can be shown. `apply` removed the isolation and then checked that it was still there, so it exited 1 every time, and `check` failed as well. Now the check asks that the cgroup, the chroot directory, the overlay mount and the network namespace are gone. If one is left, it still fails.
 
 ## [1.38.0] - 2026-12-27
 
