@@ -158,7 +158,7 @@ jobs:
 
       # Every test program runs, so one red run names all the failures, not the first.
       - name: Generate coverage
-        run: cargo llvm-cov --no-fail-fast --summary-only --fail-under-lines 95
+        run: cargo llvm-cov --workspace --locked --no-fail-fast --summary-only --fail-under-lines 95
 
       # The measurement that makes the budget above auditable instead of a
       # guess. Runs even when coverage fails, because a failure caused by disk

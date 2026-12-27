@@ -284,3 +284,23 @@ fn the_coverage_job_checks_out_the_whole_history() {
         .is_some_and(|u| u.starts_with("actions/checkout@")));
     assert_eq!(checkout["with"]["fetch-depth"].as_u64(), Some(0));
 }
+
+/// The report counts the lines of every crate of the workspace, so the job runs the
+/// tests of every crate, as gate F does. mutation: drop `--workspace` in coverage.yml.
+#[test]
+fn the_coverage_job_runs_the_tests_of_every_crate_it_counts() {
+    let doc = workflow("coverage.yml");
+    let steps = doc["jobs"]["coverage"]["steps"].as_sequence();
+    let runs: Vec<&str> = steps
+        .expect("coverage has steps")
+        .iter()
+        .filter_map(|s| s["run"].as_str())
+        .filter(|r| r.starts_with("cargo llvm-cov "))
+        .collect();
+    let [run] = runs[..] else {
+        panic!("want one measuring step, found {runs:?}");
+    };
+    for flag in ["--workspace", "--locked", "--fail-under-lines 95"] {
+        assert!(run.contains(flag), "{flag} is missing: {run}");
+    }
+}
