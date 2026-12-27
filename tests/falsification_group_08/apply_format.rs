@@ -48,6 +48,26 @@ fn each_format_is_its_older_spelling() {
 }
 
 #[test]
+fn output_is_events_or_refused_and_never_ignored() {
+    for word in ["plan.json", "json", "text"] {
+        let fx = fixture();
+        let (code, _, err) = apply(fx.path(), &format!("--yes --output {word}"));
+        assert_eq!(code, Some(1), "{word}: {err}");
+        assert!(err.contains("--format"), "{word}: {err}");
+        assert!(!fx.path().join("a.txt").exists(), "--output {word} applied");
+    }
+    for flags in ["--yes --output events", "--yes --format events"] {
+        let fx = fixture();
+        let (code, out, err) = apply(fx.path(), flags);
+        assert_eq!(code, Some(0), "{flags}: {err}");
+        let events = out.lines().filter(|l| l.starts_with('{'));
+        let read = events.map(|l| serde_json::from_str::<serde_json::Value>(l).unwrap());
+        assert!(read.count() > 0, "{flags} printed no event: {out}");
+        assert!(fx.path().join("a.txt").exists(), "{flags} applied nothing");
+    }
+}
+
+#[test]
 fn a_format_that_only_looks_is_refused_without_dry_run() {
     let fx = fixture();
     for flags in [
@@ -64,6 +84,8 @@ fn a_format_that_only_looks_is_refused_without_dry_run() {
         "--dry-run-summary --format graph",
         "--dry-run-shell --format cost --dry-run",
         "--output events --format json --yes",
+        "--json --output events --format json --yes",
+        "--dry-run --dry-run-graph --output events --format graph",
         "--dry-run --output events --format graph",
     ] {
         let (code, _, err) = apply(fx.path(), flags);
