@@ -14,12 +14,8 @@ verdict: COMPLETE
 
 ## Falsifier
 
-<<<<<<< HEAD
-- `tests/disk_comply.rs` breaks each rule alone: a floor above the disk, no `TMPDIR`, a cleanup rule on another directory or of another kind. An unknown floor is no verdict, never a pass.
-- `tests/image_comply.rs`: another version, a missing program, a record that names another version than the program, a pin that can not be asked.
-=======
 - `tests/falsification_group_09/disk_comply.rs` breaks each rule alone: a floor above the disk, no `TMPDIR`, a cleanup rule on another directory or of another kind. An unknown floor is no verdict, never a pass.
->>>>>>> claude/PMAT-1556-disk-image-comply
+- `tests/falsification_group_09/image_comply.rs`: another version, a missing program, a record that names another version than the program, a pin that can not be asked.
 
 ## Not covered
 
