@@ -2,8 +2,8 @@
 
 pub mod ephemeral;
 pub mod integrity;
-pub mod lock_folder;
-mod lock_info;
+mod lock_folder;
+pub mod lock_info;
 pub mod lock_scope;
 mod lock_wait;
 pub mod process_lock;
