@@ -9600,3 +9600,22 @@ roadmap:
   - kind:code
   - release:v1.39.0
   notes: null
+- id: PMAT-1558
+  github_issue: 1558
+  item_type: task
+  title: 'apply --output is events or refused; formats are in --format'
+  status: completed
+  priority: medium
+  assigned_to: null
+  created: 2026-12-27T16:00:00Z
+  updated: 2026-12-27T16:00:00Z
+  spec: null
+  acceptance_criteria:
+  - '[x] a verdict exits 0 pass, 1 fail, 2 no verdict, 3 contract broken; --output means a file and formats are in --format'
+  phases: []
+  subtasks: []
+  estimated_effort: null
+  labels:
+  - kind:code
+  - release:v1.39.0
+  notes: null

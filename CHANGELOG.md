@@ -17,6 +17,13 @@ now says what they do: `--dry-run-diff`, `--dry-run-summary` and
 `--dry-run-graph` prints. `--format graph`, `cost` and `check` without
 `--dry-run` are refused, and nothing is applied.
 
+### Changed
+
+**`apply --output` takes only `events`, and `--format events` replaces it (PMAT-1558, #1558).**
+Everywhere else `--output` names a file. In `apply` any other word was ignored
+and the apply ran: `apply --output plan.json` wrote no file and changed the
+machine. It is refused now. `--output events` stays.
+
 ## [1.38.0] - 2026-12-27
 
 Minor release after v1.37.0. `forjar apply` now refuses an unsafe command under `policy:`, so a config that applied before can be refused now. **A machine that repairs itself stops doing so** when its config holds such a command, until the command is changed: `drift --auto-remediate` and `agent --auto-apply` repair by way of `apply`. Run `forjar validate` of this version on your configs before you upgrade.

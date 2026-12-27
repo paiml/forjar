@@ -17,6 +17,7 @@ fn older_spelling(args: &ApplyArgs) -> Option<ApplyFormat> {
         (args.dry_run_cost, ApplyFormat::Cost),
         (args.check, ApplyFormat::Check),
         (args.json || args.dry_run_json, ApplyFormat::Json),
+        (args.output.is_some(), ApplyFormat::Events),
     ];
     spelled
         .iter()
@@ -26,6 +27,11 @@ fn older_spelling(args: &ApplyArgs) -> Option<ApplyFormat> {
 
 /// Check `--format` against the other flags, then set the flags it stands for.
 pub(super) fn settle(args: &mut ApplyArgs) -> Result<(), ForjarError> {
+    if args.output.as_deref().is_some_and(|word| word != "events") {
+        let why =
+            "--output takes only `events`; it names no file and no other format: see --format";
+        return Err(ForjarError::validation(why));
+    }
     let Some(format) = args.format else {
         return Ok(());
     };
@@ -41,6 +47,7 @@ pub(super) fn settle(args: &mut ApplyArgs) -> Result<(), ForjarError> {
     match format {
         ApplyFormat::Text => {}
         ApplyFormat::Json => args.json = true,
+        ApplyFormat::Events => args.output = Some("events".to_string()),
         ApplyFormat::Graph => args.dry_run_graph = true,
         ApplyFormat::Cost => args.dry_run_cost = true,
         ApplyFormat::Check => args.check = true,
