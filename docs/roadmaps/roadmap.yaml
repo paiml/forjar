@@ -1762,6 +1762,25 @@ roadmap:
   - dogfood
   - docs
   notes: Dogfood found 2 false positives too (validate-pipe-exit, undo vs undo-destroy) — caught by the skill discipline, not filed.
+- id: PMAT-1556
+  github_issue: 1556
+  item_type: task
+  title: 'forjar disk comply'
+  status: inprogress
+  priority: medium
+  assigned_to: null
+  created: 2026-12-27T16:00:00Z
+  updated: 2026-12-27T16:00:00Z
+  spec: null
+  acceptance_criteria:
+  - '[ ] (#2509, #2513) forjar disk comply judges free space over the floor, TMPDIR set and a cleanup rule for every scratch root'
+  phases: []
+  subtasks: []
+  estimated_effort: null
+  labels:
+  - kind:code
+  - release:v1.39.0
+  notes: null
 - id: PMAT-130
   github_issue: null
   item_type: task
