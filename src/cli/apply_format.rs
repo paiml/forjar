@@ -4,7 +4,7 @@
 //! and its `--format` can not come to differ. A format that only a dry run can
 //! print is refused without `--dry-run`: asking to look must never apply.
 
-use super::commands::{ApplyArgs, ApplyFormat};
+use super::commands::{ApplyArgs, ApplyFormat, ApplyPrintArgs};
 use crate::core::error::ForjarError;
 
 /// The format an older spelling stands for.
@@ -24,9 +24,18 @@ fn older_spelling(args: &ApplyArgs) -> Option<ApplyFormat> {
         .map(|(_, format)| *format)
 }
 
+fn format_of(print: &ApplyPrintArgs) -> Option<ApplyFormat> {
+    print.format
+}
+
+/// The word of `--output`, which `apply` compares with `events`.
+pub(super) fn output_of(print: &ApplyPrintArgs) -> Option<&str> {
+    print.output.as_deref()
+}
+
 /// Check `--format` against the other flags, then set the flags it stands for.
 pub(super) fn settle(args: &mut ApplyArgs) -> Result<(), ForjarError> {
-    let Some(format) = args.format else {
+    let Some(format) = format_of(&args.print) else {
         return Ok(());
     };
     if older_spelling(args).is_some_and(|older| older != format) {

@@ -2,21 +2,6 @@
 
 use std::path::PathBuf;
 
-/// What `apply` prints.
-#[derive(clap::ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ApplyFormat {
-    /// Lines for a reader
-    Text,
-    /// One JSON document
-    Json,
-    /// The order of execution (with --dry-run)
-    Graph,
-    /// How many resources are created, updated and destroyed (with --dry-run)
-    Cost,
-    /// The result of every check script (with --dry-run); exits 1 when changes are needed
-    Check,
-}
-
 /// CLI arguments for the `apply` command.
 #[derive(clap::Args, Debug, Default)]
 pub struct ApplyArgs {
@@ -55,10 +40,6 @@ pub struct ApplyArgs {
     /// Show what would be executed without running — lists exactly the resolved selection (-r/-g's depends_on closure included), never the whole config (#466)
     #[arg(long)]
     pub dry_run: bool,
-
-    /// What to print; graph, cost and check need --dry-run
-    #[arg(long, value_enum)]
-    pub format: Option<ApplyFormat>,
 
     /// Skip provenance tracing (faster, less safe)
     #[arg(long)]
@@ -104,9 +85,9 @@ pub struct ApplyArgs {
     #[command(flatten)]
     pub lock: super::ApplyLockArgs,
 
-    /// FJ-270: Output mode — 'events' for newline-delimited JSON events
-    #[arg(long)]
-    pub output: Option<String>,
+    /// PMAT-1557: `--format` and its older spelling `--output events`
+    #[command(flatten)]
+    pub print: super::ApplyPrintArgs,
 
     /// FJ-272: Show progress counter [N/total] during apply
     #[arg(long)]

@@ -251,7 +251,6 @@ resources:
     #[test]
     fn test_fj272_progress_flag_parse() {
         let cmd = Commands::Apply(ApplyArgs {
-            format: None,
             file: PathBuf::from("forjar.yaml"),
             machine: None,
             resource: None,
@@ -272,7 +271,7 @@ resources:
             check: false,
             report: false,
             lock: Default::default(),
-            output: None,
+            print: Default::default(),
             progress: true,
             retry: 0,
             yes: false,

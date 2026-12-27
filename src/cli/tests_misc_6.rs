@@ -18,7 +18,6 @@ mod tests {
     #[test]
     fn test_fj342_backup_flag_parse() {
         let cmd = Commands::Apply(ApplyArgs {
-            format: None,
             file: PathBuf::from("forjar.yaml"),
             state_dir: PathBuf::from("state"),
             machine: None,
@@ -39,7 +38,7 @@ mod tests {
             workspace: None,
             report: false,
             lock: Default::default(),
-            output: None,
+            print: Default::default(),
             progress: false,
             timing: false,
             retry: 0,
@@ -212,7 +211,6 @@ mod tests {
     #[test]
     fn test_fj345_exclude_flag_parse() {
         let cmd = Commands::Apply(ApplyArgs {
-            format: None,
             file: PathBuf::from("forjar.yaml"),
             state_dir: PathBuf::from("state"),
             machine: None,
@@ -233,7 +231,7 @@ mod tests {
             workspace: None,
             report: false,
             lock: Default::default(),
-            output: None,
+            print: Default::default(),
             progress: false,
             timing: false,
             retry: 0,

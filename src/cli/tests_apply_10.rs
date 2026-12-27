@@ -19,7 +19,6 @@ mod tests {
     #[test]
     fn test_fj456_apply_schedule_flag() {
         let cmd = Commands::Apply(ApplyArgs {
-            format: None,
             file: PathBuf::from("forjar.yaml"),
             machine: None,
             resource: None,
@@ -40,7 +39,7 @@ mod tests {
             check: false,
             report: false,
             lock: Default::default(),
-            output: None,
+            print: Default::default(),
             progress: false,
             timing: false,
             retry: 0,
@@ -215,7 +214,6 @@ mod tests {
     #[test]
     fn test_fj460_apply_env_name_flag() {
         let cmd = Commands::Apply(ApplyArgs {
-            format: None,
             file: PathBuf::from("forjar.yaml"),
             machine: None,
             resource: None,
@@ -236,7 +234,7 @@ mod tests {
             check: false,
             report: false,
             lock: Default::default(),
-            output: None,
+            print: Default::default(),
             progress: false,
             timing: false,
             retry: 0,

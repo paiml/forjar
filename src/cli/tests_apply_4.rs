@@ -19,7 +19,6 @@ mod tests {
     #[test]
     fn test_fj281_apply_group_flag() {
         let cmd = Commands::Apply(ApplyArgs {
-            format: None,
             file: PathBuf::from("forjar.yaml"),
             machine: None,
             resource: None,
@@ -40,7 +39,7 @@ mod tests {
             check: false,
             report: false,
             lock: Default::default(),
-            output: None,
+            print: Default::default(),
             progress: false,
             retry: 0,
             yes: false,
@@ -215,7 +214,6 @@ mod tests {
     #[test]
     fn test_fj331_apply_subset_flag() {
         let cmd = Commands::Apply(ApplyArgs {
-            format: None,
             file: PathBuf::from("f.yaml"),
             state_dir: PathBuf::from("state"),
             machine: None,
@@ -236,7 +234,7 @@ mod tests {
             check: false,
             report: false,
             lock: Default::default(),
-            output: None,
+            print: Default::default(),
             progress: false,
             timing: false,
             retry: 0,

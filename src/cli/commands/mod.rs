@@ -1,5 +1,6 @@
 mod apply_args;
 mod apply_lock_args;
+mod apply_print_args;
 mod dist_args;
 mod find_args;
 mod gate_args;
@@ -27,6 +28,7 @@ mod validate_args;
 mod verify_args;
 pub use apply_args::*;
 pub use apply_lock_args::*;
+pub use apply_print_args::*;
 use clap::Subcommand;
 pub use dist_args::*;
 pub use find_args::*;

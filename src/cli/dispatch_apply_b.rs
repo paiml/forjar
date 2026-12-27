@@ -456,7 +456,7 @@ fn apply_execute(args: &ApplyArgs, verbose: bool) -> Result<(), String> {
         args.workspace.as_deref(),
         args.report,
         args.lock.force_unlock.is_some(),
-        args.output.as_deref(),
+        super::apply_format::output_of(&args.print),
         args.progress,
         args.timing,
         args.retry,
