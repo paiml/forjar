@@ -73,7 +73,7 @@ pub struct ApplyArgs {
     #[arg(short = 'w', long)]
     pub workspace: Option<String>,
 
-    /// FJ-226: Run check scripts instead of apply scripts (exit 1 = changes needed, exit 4 = a host could not be reached) — honours every apply selector (--subset, --exclude, -g, --skip, -m) and exits 0 when only an unselected resource fails (#467)
+    /// FJ-226: Same as --dry-run --format check. Run check scripts instead of apply scripts (exit 1 = changes needed, exit 4 = a host could not be reached) — honours every apply selector (--subset, --exclude, -g, --skip, -m) and exits 0 when only an unselected resource fails (#467)
     #[arg(long)]
     pub check: bool,
 
@@ -85,9 +85,9 @@ pub struct ApplyArgs {
     #[command(flatten)]
     pub lock: super::ApplyLockArgs,
 
-    /// FJ-270: Output mode — 'events' for newline-delimited JSON events
-    #[arg(long)]
-    pub output: Option<String>,
+    /// PMAT-1557: `--format` and its older spelling `--output events`
+    #[command(flatten)]
+    pub print: super::ApplyPrintArgs,
 
     /// FJ-272: Show progress counter [N/total] during apply
     #[arg(long)]
@@ -245,7 +245,7 @@ pub struct ApplyArgs {
     #[arg(long)]
     pub pre_script: Option<PathBuf>,
 
-    /// FJ-440: Output dry-run results as structured JSON
+    /// FJ-440: Same as --dry-run --format json
     #[arg(long)]
     pub dry_run_json: bool,
 
@@ -273,7 +273,7 @@ pub struct ApplyArgs {
     #[arg(long, name = "env-name")]
     pub env_name: Option<String>,
 
-    /// FJ-463: Show unified diff of what would change
+    /// FJ-463: Same as --dry-run; it prints no diff
     #[arg(long)]
     pub dry_run_diff: bool,
 
@@ -293,7 +293,7 @@ pub struct ApplyArgs {
     #[arg(long)]
     pub abort_on_drift: bool,
 
-    /// FJ-480: Show one-line summary of what would change per machine
+    /// FJ-480: Same as --dry-run, which ends with the summary
     #[arg(long)]
     pub dry_run_summary: bool,
 
@@ -361,7 +361,7 @@ pub struct ApplyArgs {
     #[arg(long)]
     pub blue_green: Option<String>,
 
-    /// FJ-536: Show estimated cost without applying
+    /// FJ-536: Same as --dry-run --format cost
     #[arg(long)]
     pub dry_run_cost: bool,
 
@@ -413,7 +413,7 @@ pub struct ApplyArgs {
     #[arg(long)]
     pub notify_eventbridge: Option<String>,
 
-    /// FJ-583: Show execution graph without applying
+    /// FJ-583: Same as --dry-run --format graph
     #[arg(long)]
     pub dry_run_graph: bool,
 
@@ -469,7 +469,7 @@ pub struct ApplyArgs {
     #[arg(long)]
     pub notify_nats: Option<String>,
 
-    /// FJ-633: Verbose dry-run showing all planned commands
+    /// FJ-633: Same as --dry-run --format graph; it prints no commands
     #[arg(long)]
     pub dry_run_verbose: bool,
 
@@ -513,7 +513,7 @@ pub struct ApplyArgs {
     #[arg(long)]
     pub post_apply_hook: Option<String>,
 
-    /// FJ-676: Output shell scripts instead of executing
+    /// FJ-676: Same as --dry-run; --output-scripts writes the shell scripts
     #[arg(long)]
     pub dry_run_shell: bool,
 
