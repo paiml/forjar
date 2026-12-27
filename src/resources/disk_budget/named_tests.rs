@@ -40,6 +40,11 @@ fn git(dir: &Path, args: &[&str]) {
     );
 }
 
+/// Whether this process can look at every other one, as root on a host can.
+fn sees_every_process() -> bool {
+    std::fs::read_link("/proc/1/cwd").is_ok()
+}
+
 /// A pushed, clean clone in its own temp dir, and a `bin` with stubs that go first on PATH.
 struct Fixture {
     _tmp: tempfile::TempDir,
@@ -97,6 +102,10 @@ impl Fixture {
         let proc = self.root.join("proc");
         if proc.exists() {
             text = text.replace("/proc/", &format!("{}/", proc.display()));
+        }
+        if !sees_every_process() {
+            // Not as in production: there such a process keeps the clone.
+            text = text.replace("(No such file", "(Permission denied|No such file");
         }
         if proc.join("7").exists() {
             // The shell has to find itself in its /proc.

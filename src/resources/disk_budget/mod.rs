@@ -58,6 +58,9 @@
 //! process may use it, and no mount may be on it, in it or of it. Otherwise, or when one of these
 //! cannot be checked, it is kept and `apply` fails. Files that git ignores are removed with the
 //! rest, and so are tags. "Pushed" means what the clone last saw of its remote.
+//! Not seen: a bare clone in an ignored folder under a name without `.git`, a clone that is a
+//! layer of an overlay mount, a clone made from this one with `--shared` or `--reference` (it
+//! breaks), an old graft file, and what starts after the last check.
 //! Take the entry out of the config when it is done.
 
 use crate::core::shell_escape::sh_squote;

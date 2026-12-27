@@ -117,16 +117,40 @@ fd_git() {
   set -- timeout 900 git -c core.fsmonitor=false -c core.untrackedCache=false -C "$FD_DIR" "$@"
   if [ "$(id -u)" = "$FD_UID" ]; then "$@"; else runuser -u "$FD_USER" -- "$@"; fi
 }
+# Runs a scan of /proc and prints the lines it found. $1 is the exit code of the tool for "nothing
+# found". Fails unless all it could not read are processes that ended: a zombie has no mount table.
+fd_scan() {
+  FD_NONE="$1"; shift
+  FD_RAW=$(LC_ALL=C timeout 300 "$@" 2>&1)
+  FD_RC=$?
+  [ "$FD_RC" -le 2 ] || return 1
+  printf '%s\n' "$FD_RAW" | awk -v over="$((FD_RC - FD_NONE))" '
+    index($0, "/proc/") == 1 { print; next }
+    /: (No such file or directory|No such process|Invalid argument)$/ { ended = 1; next }
+    NF && !bad { bad = 1; print "forjar: remove_dirs: cannot look at everything: " $0 | "cat >&2" }
+    END { exit (bad || (over > 0 && !ended)) }'
+}
+# 0 when no line of $1 matches $2. Only exit code 1 of grep means "not found".
+fd_none() {
+  printf '%s\n' "$1" | grep -c "$2" >/dev/null
+  case $? in 1) return 0 ;; 0) fd_keep "$FD_DIR" "$3" ;; *) fd_keep "$FD_DIR" "grep failed" ;; esac
+  return 1
+}
 # Every mount table on the machine, one "file:line" each, held against the tree. Prints "mount FILE:LINE"
 # for a mount on, in or of the tree (rm would empty the source of a bind mount inside it), and
 # "view PATH" where a process has a parent folder mounted, so that it sees the tree under PATH.
 fd_mounts() {
-  FD_TOP=$(stat -c %m "$FD_DIR") && FD_SELF=$(awk -v t="$FD_TOP" '$5 == t { r = $3 " " $4 } END { print r }' /proc/self/mountinfo) || return 1
+  # The mount that holds the tree: the last one with the longest path. stat %m walks past a bind
+  # mount from the same filesystem. Through ENVIRON, because awk -v would decode the \040 of a space.
+  FD_SELF=$(FD_D="$FD_DIR" awk '
+    { m = ($5 == "/") ? "" : $5 }
+    index(ENVIRON["FD_D"], m "/") == 1 && length(m) >= n { n = length(m); r = $3 " " n " " $4 }
+    END { print r }' /proc/self/mountinfo) || return 1
   [ -n "$FD_SELF" ] || return 1
-  FD_TABLES=$(timeout 300 grep -s '^' /proc/[0-9]*/mountinfo)
-  [ "$?" -le 2 ] && [ -n "$FD_TABLES" ] || return 1
-  printf '%s\n' "$FD_TABLES" | awk -v d="$FD_DIR" -v top="${FD_TOP%/}" -v self="$FD_SELF" '
-    BEGIN { split(self, own, " "); if (own[2] == "/") own[2] = ""; s = own[2] substr(d, length(top) + 1) }
+  FD_TABLES=$(fd_scan 1 grep -H '^' /proc/[0-9]*/mountinfo) || return 1
+  [ -n "$FD_TABLES" ] || return 1
+  printf '%s\n' "$FD_TABLES" | FD_D="$FD_DIR" FD_S="$FD_SELF" awk '
+    BEGIN { d = ENVIRON["FD_D"]; split(ENVIRON["FD_S"], own, " "); if (own[3] == "/") own[3] = ""; s = own[3] substr(d, own[2] + 1) }
     $5 == d || index($5, d "/") == 1 { print "mount", $1; exit }
     $3 != own[1] { next }
     $4 == s || index($4, s "/") == 1 { print "mount", $1; exit }
@@ -136,18 +160,16 @@ fd_mounts() {
       if (v != d && !(v in seen)) { seen[v] = 1; print "view", v } }'
 }
 # 0 only when a full look at /proc found no process with its cwd, root, program, an open
-# file, a mapped file or an argument in $1. grep: 0 found, 1 not found.
+# file, a mapped file or an argument in $1.
 fd_unused_as() {
-  FD_HIT=$(timeout 300 find /proc/[0-9]*/cwd /proc/[0-9]*/root /proc/[0-9]*/exe /proc/[0-9]*/fd -maxdepth 1 -type l \( -lname "$1" -o -lname "$1/*" \) -print -quit 2>/dev/null)
+  FD_HIT=$(fd_scan 0 find /proc/[0-9]*/cwd /proc/[0-9]*/root /proc/[0-9]*/exe /proc/[0-9]*/fd -maxdepth 1 -type l \( -lname "$1" -o -lname "$1/*" \) -print -quit)
   FD_RC=$?
   [ -z "$FD_HIT" ] || { fd_keep "$FD_DIR" "in use: $FD_HIT"; return 1; }
-  # 1 is normal here: processes end during the scan.
-  [ "$FD_RC" -le 1 ] || { fd_keep "$FD_DIR" "the look at /proc did not finish"; return 1; }
-  FD_HIT=$(printf '%s\n' "$1" | timeout 300 grep -lsF -f - /proc/[0-9]*/maps /proc/[0-9]*/cmdline)
+  [ "$FD_RC" -eq 0 ] || { fd_keep "$FD_DIR" "the look at /proc did not finish"; return 1; }
+  FD_HIT=$(printf '%s\n' "$1" | fd_scan 1 grep -lF -f - /proc/[0-9]*/maps /proc/[0-9]*/cmdline)
   FD_RC=$?
   [ -z "$FD_HIT" ] || { fd_keep "$FD_DIR" "in use: $(printf '%s' "$FD_HIT" | tr '\n' ' ')"; return 1; }
-  # 2 is normal here: a process that ended cannot be read.
-  [ "$FD_RC" -le 2 ] || { fd_keep "$FD_DIR" "the look at /proc did not finish"; return 1; }
+  [ "$FD_RC" -eq 0 ] || { fd_keep "$FD_DIR" "the look at /proc did not finish"; return 1; }
 }
 fd_unused() {
   # This shell must find itself, or /proc is empty or belongs to another set of processes.
@@ -157,7 +179,8 @@ fd_unused() {
     *"mount "*) fd_keep "$FD_DIR" "it is mounted elsewhere, or a mount is on it or inside: see ${FD_MOUNTS##*mount }"; return 1 ;;
     *[\\*?[]*) fd_keep "$FD_DIR" "a mount table names a path that cannot be checked"; return 1 ;;
   esac
-  for fd_view in "$FD_DIR" $(printf '%s\n' "$FD_MOUNTS" | sed -n 's/^view //p'); do
+  FD_VIEWS=$(printf '%s\n' "$FD_MOUNTS" | sed 's/^view //') || { fd_keep "$FD_DIR" "the mount tables cannot be read"; return 1; }
+  for fd_view in "$FD_DIR" $FD_VIEWS; do
     fd_unused_as "$fd_view" || return 1
   done
 }
@@ -165,7 +188,7 @@ fd_pushed_and_clean() {
   FD_OUT=$(fd_git rev-parse --show-toplevel 2>&1) || { fd_keep "$FD_DIR" "git cannot read it: $FD_OUT"; return 1; }
   [ "$FD_OUT" = "$FD_DIR" ] || { fd_keep "$FD_DIR" "it is not the top of its git tree ($FD_OUT)"; return 1; }
   # A paused operation can hold changes that status and the stash list do not show.
-  for fd_op in rebase-merge rebase-apply MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD BISECT_LOG sequencer; do
+  for fd_op in MERGE_AUTOSTASH rebase-merge rebase-apply MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD BISECT_LOG sequencer; do
     [ ! -e "$FD_DIR/.git/$fd_op" ] || { fd_keep "$FD_DIR" "a git operation is not finished: $fd_op"; return 1; }
   done
   FD_OUT=$(fd_git worktree list --porcelain 2>&1) || { fd_keep "$FD_DIR" "git worktree list failed"; return 1; }
@@ -174,10 +197,11 @@ fd_pushed_and_clean() {
   [ -z "$FD_OUT" ] || { fd_keep "$FD_DIR" "it has changes that are not committed"; return 1; }
   # What status is silent on: files that git was told not to look at, and the folder of a submodule.
   FD_OUT=$(fd_git ls-files -v -s 2>&1) || { fd_keep "$FD_DIR" "git ls-files failed"; return 1; }
-  if printf '%s\n' "$FD_OUT" | grep -q '^[a-zS] '; then fd_keep "$FD_DIR" "it has files that git was told not to check"; return 1; fi
-  if printf '%s\n' "$FD_OUT" | grep -q '^. 160000 '; then fd_keep "$FD_DIR" "it has submodules, which are not checked"; return 1; fi
-  # A clone in an ignored folder, bare or not: status is silent on that too.
-  FD_OUT=$(timeout 900 find "$FD_DIR" -xdev -mindepth 1 -path "$FD_DIR/.git" -prune -o -name '*.git' -print -quit 2>/dev/null) || { fd_keep "$FD_DIR" "the look for clones inside it did not finish"; return 1; }
+  fd_none "$FD_OUT" '^[a-zS] ' "it has files that git was told not to check" || return 1
+  fd_none "$FD_OUT" '^. 160000 ' "it has submodules, which are not checked" || return 1
+  # A clone in an ignored folder or in .git, bare or not: status is silent on that too. A branch
+  # may be called x.git, so there only the name .git counts.
+  FD_OUT=$(timeout 900 find "$FD_DIR" -xdev ! -path "$FD_DIR/.git" ! -path "$FD_DIR" -name '*.git' \( -name .git -o ! -path "$FD_DIR/.git/refs/*" ! -path "$FD_DIR/.git/logs/*" \) -print -quit 2>/dev/null) || { fd_keep "$FD_DIR" "the look for clones inside it did not finish"; return 1; }
   [ -z "$FD_OUT" ] || { fd_keep "$FD_DIR" "another clone is inside it: $FD_OUT"; return 1; }
   FD_OUT=$(fd_git for-each-ref refs/stash 2>&1) || { fd_keep "$FD_DIR" "git cannot list its stash"; return 1; }
   [ -z "$FD_OUT" ] || { fd_keep "$FD_DIR" "it has a stash"; return 1; }

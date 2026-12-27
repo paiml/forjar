@@ -1,4 +1,4 @@
-//! `budget_remove_dirs`: the cases of the review of #2477 (points 1 to 9 but 8).
+//! `budget_remove_dirs`: the cases of the review of #2477 (points 1 to 9 but 8), and of #2479.
 
 use super::*;
 
@@ -48,6 +48,83 @@ fn a_clone_that_a_mount_table_names_is_kept() {
         let (ok, text) = f.run_on(&f.clone);
         assert!(ok && !f.clone.exists(), "{line}: {text}");
     }
+}
+
+/// Review of #2479, 2: `stat %m` walks past a bind mount from the same filesystem, so the place of
+/// the clone in the filesystem has to come from the mount table.
+#[test]
+fn a_clone_below_a_bind_mount_is_still_found_in_the_mount_tables() {
+    for (ws, work, kept) in [
+        ("my\\040ws", "clone", true),
+        ("ws", "clone", true),
+        ("ws", "other", false),
+    ] {
+        let f = Fixture::new();
+        fake_proc(&f, "");
+        let bind = format!(
+            "40 22 8:1 /data/{ws} {} rw - ext4 /dev/x rw\n",
+            f.root.display()
+        );
+        for (pid, more) in [
+            ("self", String::new()),
+            (
+                "7",
+                format!("83 57 8:1 /data/{ws}/{work} /work rw - ext4 /dev/x rw\n"),
+            ),
+        ] {
+            let table = f.root.join("proc").join(pid).join("mountinfo");
+            let own = std::fs::read_to_string(&table).unwrap();
+            std::fs::write(&table, format!("{own}{bind}{more}")).unwrap();
+        }
+        if kept {
+            f.assert_kept("mounted elsewhere, or a mount is on it or inside");
+        } else {
+            let (ok, text) = f.run_on(&f.clone);
+            assert!(ok && !f.clone.exists(), "{text}");
+        }
+    }
+}
+
+/// Review of #2479, 3: a tool that fails is not a tool that found nothing.
+#[test]
+fn a_tool_that_fails_keeps_the_clone() {
+    let real = "PATH=${PATH#*:}; exec";
+    for pattern in ["a-zS", "160000"] {
+        let f = Fixture::new();
+        f.stub(
+            "grep",
+            &format!("case \"$*\" in *{pattern}*) exit 2;; esac\n{real} grep \"$@\""),
+        );
+        f.assert_kept("grep failed");
+    }
+    let f = Fixture::new();
+    fake_proc(&f, "83 57 8:1 PARENT /builds rw - ext4 /dev/x rw");
+    symlink("/builds/clone/src", f.root.join("proc/7/cwd")).unwrap();
+    f.stub("sed", "exit 1");
+    f.assert_kept("the mount tables cannot be read");
+    // A table that is there and cannot be read.
+    let f = Fixture::new();
+    fake_proc(&f, "");
+    std::fs::create_dir_all(f.root.join("proc/8/mountinfo")).unwrap();
+    f.assert_kept("the mount tables cannot be read");
+    let f = Fixture::new();
+    fake_proc(&f, "");
+    std::fs::create_dir_all(f.root.join("proc/8/maps")).unwrap();
+    f.assert_kept("the look at /proc did not finish");
+}
+
+/// Review of #2479, 4: a repository in .git is a repository; a branch called `x.git` is none.
+#[test]
+fn a_clone_inside_the_git_folder_is_kept() {
+    for inner in [".git/inner", ".git/refs/inner"] {
+        let f = Fixture::new();
+        git(&f.clone, &["init", "-q", inner]);
+        f.assert_kept("another clone is inside it");
+    }
+    let f = Fixture::new();
+    git(&f.clone, &["branch", "x.git"]);
+    let (ok, text) = f.run_on(&f.clone);
+    assert!(ok && !f.clone.exists(), "{text}");
 }
 
 /// A container that has the folder above the clone: only a process in the clone keeps it.
@@ -109,6 +186,7 @@ fn a_paused_git_operation_keeps_the_clone() {
     assert_eq!(now, "a", "the edit must be in the autostash");
     f.assert_kept("a git operation is not finished: rebase-merge");
     for op in [
+        "MERGE_AUTOSTASH",
         "rebase-apply",
         "MERGE_HEAD",
         "CHERRY_PICK_HEAD",

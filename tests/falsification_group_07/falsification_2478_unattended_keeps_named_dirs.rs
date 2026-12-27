@@ -85,9 +85,18 @@ fn drift_auto_remediate_and_agent_auto_apply_keep_a_named_clone() {
     }
 }
 
-/// The control: the same machine, and a person who runs `apply`.
+/// The control: the same machine, and a person who runs `apply`. Who cannot look at every process,
+/// as an ordinary user cannot, gets a refusal for that reason and not for the other one.
 #[test]
 fn apply_removes_the_same_clone() {
     let (text, there) = run_after_drift(&["apply", "--yes", "--force"]);
-    assert!(!there, "{text}");
+    if std::fs::read_link("/proc/1/cwd").is_ok() {
+        assert!(!there, "{text}");
+    } else {
+        assert!(
+            there && text.contains("the look at /proc did not finish"),
+            "{text}"
+        );
+    }
+    assert!(!text.contains("nobody started this run"), "{text}");
 }
