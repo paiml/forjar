@@ -1,3 +1,6 @@
+---
+status: historical
+---
 # Phase G: FAR Archive (FJ-1346–FJ-1349)
 
 **Status**: ✅ Complete

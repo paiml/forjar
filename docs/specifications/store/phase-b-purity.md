@@ -1,3 +1,6 @@
+---
+status: historical
+---
 # Phase B: Purity Model (FJ-1305–FJ-1309)
 
 **Status**: ✅ Complete

@@ -1,3 +1,6 @@
+---
+status: historical
+---
 # Phase C: Closures & Locking (FJ-1310–FJ-1314)
 
 **Status**: ✅ Complete

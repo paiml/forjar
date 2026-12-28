@@ -1,3 +1,6 @@
+---
+status: historical
+---
 # Ephemeral Values and State Encryption
 
 > Secrets used during apply but never persisted. At-rest encryption for state files.

@@ -1,3 +1,6 @@
+---
+status: historical
+---
 # Phase E: Cache & GC (FJ-1320–FJ-1329)
 
 **Status**: ✅ Complete — types + SSH execution + CLI wiring

@@ -1,3 +1,6 @@
+---
+status: historical
+---
 # 25: Distribution Artifact Generation
 
 > Generate install scripts, package manifests, and registry metadata for any forjar-managed binary.

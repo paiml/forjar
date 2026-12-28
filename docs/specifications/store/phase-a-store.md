@@ -1,3 +1,6 @@
+---
+status: historical
+---
 # Phase A: Store Model (FJ-1300–FJ-1304)
 
 **Status**: ✅ Complete
