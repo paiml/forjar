@@ -51,9 +51,7 @@ pub(crate) fn dispatch_apply_cmd(cmd: Commands, verbose: bool) -> Result<(), Str
         return r;
     }
     apply_pre_checks(&args)?;
-    // GH-210: --preview shows the scripts and then the apply RUNS. It used to
-    // print a plan and return Ok(()) having converged nothing and written no
-    // state, while exiting 0.
+    // GH-210: --preview shows the scripts and then the apply RUNS.
     if args.preview && !effective_dry_run(&args) {
         super::apply_preview::print_generated_scripts(&args)?;
     }
@@ -388,11 +386,13 @@ pub(super) fn knobs_from(args: &ApplyArgs) -> ApplyKnobs {
 
 /// Create pre-apply backup snapshots if requested.
 fn apply_backups(args: &ApplyArgs) {
-    if args.backup {
+    // #2554: a dry run writes no snapshot either.
+    let writes = !effective_dry_run(args);
+    if args.backup && writes {
         let sd = resolve_state_dir(&args.state_dir, args.workspace.as_deref());
         let _ = cmd_snapshot_save(&format!("pre-apply-{}", chrono_now_compact()), &sd);
     }
-    if let Some(ref snap_name) = args.snapshot_before {
+    if let Some(snap_name) = args.snapshot_before.as_ref().filter(|_| writes) {
         let sd = resolve_state_dir(&args.state_dir, args.workspace.as_deref());
         let _ = cmd_snapshot_save(snap_name, &sd);
     }
