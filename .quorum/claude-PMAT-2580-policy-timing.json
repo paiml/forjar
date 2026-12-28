@@ -1,0 +1,67 @@
+{
+  "kind": "code",
+  "issue": "PMAT-2580 — test(policy): the timing test takes the best of up to 20 runs (PMAT-2580)",
+  "branch": "claude/PMAT-2580-policy-timing",
+  "base": "main",
+  "base_commit": "c4696b6be6c364c2fac51bed10bcb00794215ca0",
+  "pull_request": 2581,
+  "reviewed_head": "0b22264036f86233746c803df98b06d648d9efe1",
+  "recorded_at": "after round 11, before the merge",
+  "quorum": {
+    "rounds": 1,
+    "lanes": [
+      "round 11, view correctness, head 0b2226403: PASS",
+      "round 11, view evidence, head 0b2226403: PASS",
+      "round 11, view scope, head 0b2226403: PASS"
+    ],
+    "lane_errors": 0,
+    "judges": 3,
+    "judges_note": "Three separate review lanes with three views, started by the session that wrote the change and working without seeing each other. Each was told to refute every claim, so each counts as a refuter and as a judge of each claim. They are of the same model family as the author. The review by a comment on the pull request is another one and is not counted here.",
+    "kill_rule": "A claim is refuted when one lane shows a case against it. Every one was repaired in the change or in its text, or the text names it as not changed.",
+    "refuters_per_claim": 3,
+    "claims_in_last_round": 0,
+    "claims_refuted": 0,
+    "refuted_claims": [],
+    "not_reviewed_by_the_lanes": "The merge of main and this record, if they follow."
+  },
+  "evidence": {
+    "files": [
+      {
+        "path": ".quorum/evidence/v1.40.0-round-11-claims.md",
+        "roles": [
+          "claims"
+        ],
+        "blob": "2e91b7539538280beea65fa11838db15f3d0974d",
+        "sha256": "c09bb0da5bccb6fc82b2e24ce5f2917c6701a8f3442444732e70565d27c3225e",
+        "bytes": 1222
+      },
+      {
+        "path": ".quorum/evidence/v1.40.0-round-11-correctness.md",
+        "roles": [
+          "lanes"
+        ],
+        "blob": "780b2a5573d57fbd49a08a248831039da8484b76",
+        "sha256": "86bbbd948dc26c291ff074b59e5e244cba4b26e0fb07fed4533ce9e551eef939",
+        "bytes": 4471
+      },
+      {
+        "path": ".quorum/evidence/v1.40.0-round-11-evidence.md",
+        "roles": [
+          "lanes"
+        ],
+        "blob": "bfeac2f294b28060d3682636a8b913b9f2ff2451",
+        "sha256": "69a18875a74d1f84bd579554f20935b14e766ae8d9a980bfad4111212f18aad2",
+        "bytes": 3423
+      },
+      {
+        "path": ".quorum/evidence/v1.40.0-round-11-scope.md",
+        "roles": [
+          "lanes"
+        ],
+        "blob": "75eb7b177d8664e755c416cd49e5f17204fa66cc",
+        "sha256": "d4c43194120e6c320fb250388c0223304f1168732f379262aac820a400ff8395",
+        "bytes": 3512
+      }
+    ]
+  }
+}
