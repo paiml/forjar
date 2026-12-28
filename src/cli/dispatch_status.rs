@@ -1,3 +1,4 @@
+use super::dispatch_status_b::first_enabled_report;
 use super::status_counts::*;
 use super::status_diagnostics::*;
 use super::status_fleet_detail::*;
@@ -11,26 +12,6 @@ use super::status_resource_detail::*;
 #[allow(unused_imports)]
 use crate::core::{state, types};
 use std::path::Path;
-
-/// One `status --*` report. Almost every flag-selected report has the same
-/// shape: it reads the state directory, optionally narrowed to a single
-/// machine, and prints its findings honouring `--json`.
-type StatusReport = fn(&Path, Option<&str>, bool) -> Result<(), String>;
-
-/// Run the first report whose flag is set, in table order, and return its
-/// result; `None` when none of the flags in the table is set. Table order is
-/// the precedence order, and only the selected report is called.
-fn first_enabled_report(
-    sd: &Path,
-    machine: Option<&str>,
-    json: bool,
-    reports: &[(bool, StatusReport)],
-) -> Option<Result<(), String>> {
-    reports
-        .iter()
-        .find(|(enabled, _)| *enabled)
-        .map(|(_, report)| report(sd, machine, json))
-}
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn try_status_phase59a(
@@ -46,31 +27,21 @@ pub(super) fn try_status_phase59a(
     drift_count: bool,
     resource_duration: bool,
 ) -> Option<Result<(), String>> {
-    if resource_health {
-        return Some(cmd_status_resource_health(sd, machine, json));
-    }
-    if machine_health_summary {
-        return Some(cmd_status_machine_health_summary(sd, machine, json));
-    }
-    if last_apply_status {
-        return Some(cmd_status_last_apply_status(sd, machine, json));
-    }
-    if resource_staleness {
-        return Some(cmd_status_resource_staleness(sd, machine, json));
-    }
-    if convergence_percentage {
-        return Some(cmd_status_convergence_percentage(sd, machine, json));
-    }
-    if failed_count {
-        return Some(cmd_status_failed_count(sd, machine, json));
-    }
-    if drift_count {
-        return Some(cmd_status_drift_count(sd, machine, json));
-    }
-    if resource_duration {
-        return Some(cmd_status_resource_duration(sd, machine, json));
-    }
-    None
+    first_enabled_report(
+        sd,
+        machine,
+        json,
+        &[
+            (resource_health, cmd_status_resource_health),
+            (machine_health_summary, cmd_status_machine_health_summary),
+            (last_apply_status, cmd_status_last_apply_status),
+            (resource_staleness, cmd_status_resource_staleness),
+            (convergence_percentage, cmd_status_convergence_percentage),
+            (failed_count, cmd_status_failed_count),
+            (drift_count, cmd_status_drift_count),
+            (resource_duration, cmd_status_resource_duration),
+        ],
+    )
 }
 #[allow(clippy::too_many_arguments)]
 pub(super) fn try_status_phase62(
