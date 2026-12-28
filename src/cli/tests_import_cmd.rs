@@ -255,10 +255,11 @@ fn import_file_ids_unique() {
 }
 
 /// #1410: a removed package with leftover config files (`rc`) is not imported.
+/// A package on hold (`hi`) is installed and is.
 #[test]
 fn import_packages_keeps_installed_only() {
-    let out = "ii  curl\nrc  gone\n";
-    assert_eq!(installed_package_names(out), vec!["curl".to_string()]);
+    let out = "ii  curl\nrc  gone\nhi  jre\n";
+    assert_eq!(installed_package_names(out), ["curl", "jre"]);
 }
 
 /// #1407: cron fields split on any run of spaces or tabs; the rest is the command.

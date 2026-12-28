@@ -226,8 +226,8 @@ fn mutant_pin_query_without_guard_is_detected() {
 
 #[test]
 fn mutant_postcondition_without_named_diagnostic_is_detected() {
-    let from = "if ! dpkg -l \"$pkg\" 2>/dev/null | grep '^ii ' >/dev/null; then echo \"forjar: $pkg is not installed\" >&2; exit 1; fi";
-    let to = "dpkg -l \"$pkg\" 2>/dev/null | grep '^ii ' >/dev/null";
+    let from = "if ! dpkg -l \"$pkg\" 2>/dev/null | grep '^[hi]i ' >/dev/null; then echo \"forjar: $pkg is not installed\" >&2; exit 1; fi";
+    let to = "dpkg -l \"$pkg\" 2>/dev/null | grep '^[hi]i ' >/dev/null";
     for (name, script) in [
         ("m-post-present", min_script()),
         ("m-post-latest", latest_script()),
