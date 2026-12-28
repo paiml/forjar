@@ -11,8 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 **`forjar store-import` fails when the import failed (PMAT-2540, #2540).** It
 printed "dry-run — transport unavailable" and exited 0, so a script could not
-see that nothing was imported. It now exits 1 and names the provider and the
-cause. With `--json` the status is `failed`, where it was `dry-run`. **This can
+see that nothing was imported. It now exits 1, whatever the package is called
+(PMAT-2575, #2575), and names the provider and the cause. With `--json` the status is `failed`, where it was `dry-run`. **This can
 break a script** that relied on the exit code 0. An import that worked prints
 and exits as before.
 **This shows that five providers never stored anything:** apt, nix, tofu,

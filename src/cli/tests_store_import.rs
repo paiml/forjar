@@ -74,10 +74,36 @@ mod tests {
             })
             .unwrap_err();
             assert_eq!(
-                e,
+                e.message(),
                 "store-import apt nginx failed: provider import returned exit code 1"
             );
         }
+    }
+
+    /// The exit code does not depend on words in the name of the package or in what the provider says.
+    #[test]
+    fn a_failed_import_exits_1_whatever_its_error_says() {
+        for name in ["ripgrep", "connection-pool", "transport-core", "partial-borrow"] {
+            for cause in ["exit code 7", "SSH", "drift detected", "YAML parse error"] {
+                let e = store_import_with("cargo", name, None, Path::new("/x"), true, |_, _| {
+                    Err(cause.into())
+                })
+                .unwrap_err();
+                assert_eq!(e.exit_code(), 1, "{name}: {cause}");
+            }
+        }
+    }
+
+    /// A refused argument keeps its own code: 3 for a bad reference, 1 for an unknown provider.
+    #[test]
+    fn a_refused_import_keeps_its_exit_code() {
+        let code = |provider: &str, reference: &str| {
+            cmd_store_import(provider, reference, None, Path::new("/x"), false)
+                .unwrap_err()
+                .exit_code()
+        };
+        assert_eq!(code("docker", "two words"), 3);
+        assert_eq!(code("homebrew", "nginx"), 1);
     }
 
     /// The JSON of a failed import says so: it was never a dry run.
@@ -96,6 +122,7 @@ mod tests {
                 panic!("the provider was run")
             })
             .unwrap_err()
+            .into_message()
         };
         assert!(run("homebrew", "nginx").contains("unknown provider"));
         assert!(run("docker", "two words").contains("docker image name cannot contain spaces"));
