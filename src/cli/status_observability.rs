@@ -1,6 +1,7 @@
 //! Observability exports.
 
 use super::helpers::*;
+use super::status_tally::StatusTally;
 use crate::core::{state, types};
 use std::path::Path;
 
@@ -12,33 +13,21 @@ pub(crate) fn cmd_status_prometheus(
     let entries =
         std::fs::read_dir(state_dir).map_err(|e| format!("cannot read state dir: {e}"))?;
 
-    let mut converged = 0u64;
-    let mut failed = 0u64;
-    let mut drifted = 0u64;
-    let mut total = 0u64;
-
+    let mut locks = Vec::new();
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().to_string();
-        if let Some(filter) = machine_filter {
-            if name != filter {
-                continue;
-            }
-        }
-        if !entry.path().is_dir() {
+        if machine_filter.is_some_and(|filter| name != filter) || !entry.path().is_dir() {
             continue;
         }
-        if let Some(lock) = state::load_lock(state_dir, &name)? {
-            for (_, rl) in &lock.resources {
-                total += 1;
-                match rl.status {
-                    types::ResourceStatus::Converged => converged += 1,
-                    types::ResourceStatus::Failed => failed += 1,
-                    types::ResourceStatus::Drifted => drifted += 1,
-                    types::ResourceStatus::Unknown => {}
-                }
-            }
-        }
+        locks.extend(state::load_lock(state_dir, &name)?);
     }
+    let StatusTally {
+        total,
+        converged,
+        failed,
+        drifted,
+        ..
+    } = StatusTally::of_locks(&locks);
 
     println!("# HELP forjar_resources_total Total managed resources");
     println!("# TYPE forjar_resources_total gauge");

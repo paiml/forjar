@@ -2,6 +2,7 @@
 
 use super::helpers::*;
 use super::helpers_time::*;
+use super::status_tally::StatusTally;
 use crate::core::{state, types};
 use std::path::Path;
 
@@ -20,12 +21,10 @@ fn is_matching_machine(entry: &std::fs::DirEntry, machine_filter: Option<&str>) 
 fn tally_health_resources(
     state_dir: &Path,
     machine_filter: Option<&str>,
-) -> Result<(u32, u32, u32), String> {
+) -> Result<StatusTally, String> {
     let entries = std::fs::read_dir(state_dir)
         .map_err(|e| format!("cannot read state dir {}: {}", state_dir.display(), e))?;
-    let mut total_resources = 0u32;
-    let mut converged = 0u32;
-    let mut failed = 0u32;
+    let mut locks: Vec<types::StateLock> = Vec::new();
     for entry in entries.flatten() {
         if !is_matching_machine(&entry, machine_filter) {
             continue;
@@ -36,18 +35,9 @@ fn tally_health_resources(
         }
         let content = std::fs::read_to_string(&lock_path)
             .map_err(|e| format!("cannot read {}: {}", lock_path.display(), e))?;
-        if let Ok(lock) = serde_yaml_ng::from_str::<types::StateLock>(&content) {
-            for (_id, resource) in &lock.resources {
-                total_resources += 1;
-                match resource.status {
-                    types::ResourceStatus::Converged => converged += 1,
-                    types::ResourceStatus::Failed => failed += 1,
-                    _ => {}
-                }
-            }
-        }
+        locks.extend(serde_yaml_ng::from_str(&content));
     }
-    Ok((total_resources, converged, failed))
+    Ok(StatusTally::of_locks(&locks))
 }
 
 pub(crate) fn cmd_status_health(
@@ -55,7 +45,12 @@ pub(crate) fn cmd_status_health(
     machine_filter: Option<&str>,
     json: bool,
 ) -> Result<(), String> {
-    let (total_resources, converged, failed) = tally_health_resources(state_dir, machine_filter)?;
+    let StatusTally {
+        total: total_resources,
+        converged,
+        failed,
+        ..
+    } = tally_health_resources(state_dir, machine_filter)?;
     let score = if total_resources == 0 {
         100u32
     } else {
@@ -409,44 +404,11 @@ pub(crate) fn cmd_status_health_threshold(
     }
 }
 
-/// Resource status counts behind the composite health score.
-#[derive(Default)]
-struct HealthTally {
-    total_resources: u64,
-    converged: u64,
-    failed: u64,
-    drifted: u64,
-}
-
-/// Walk each machine's state lock and count converged/failed/drifted resources.
-/// A missing or unparsable lock is skipped, as it was inline.
-fn tally_health(state_dir: &Path, machines: &[String]) -> HealthTally {
-    let mut tally = HealthTally::default();
-
-    for m in machines {
-        let Some(lock) = read_lock(state_dir, m) else {
-            continue;
-        };
-
-        for rl in lock.resources.values() {
-            tally.total_resources += 1;
-            match rl.status {
-                types::ResourceStatus::Converged => tally.converged += 1,
-                types::ResourceStatus::Failed => tally.failed += 1,
-                types::ResourceStatus::Drifted => tally.drifted += 1,
-                _ => {}
-            }
-        }
-    }
-
-    tally
-}
-
-fn health_score_value(t: &HealthTally) -> f64 {
-    if t.total_resources > 0 {
-        ((t.converged as f64 / t.total_resources as f64) * 100.0
-            - (t.failed as f64 / t.total_resources as f64) * 50.0
-            - (t.drifted as f64 / t.total_resources as f64) * 25.0)
+fn health_score_value(t: &StatusTally) -> f64 {
+    if t.total > 0 {
+        ((t.converged as f64 / t.total as f64) * 100.0
+            - (t.failed as f64 / t.total as f64) * 50.0
+            - (t.drifted as f64 / t.total as f64) * 25.0)
             .clamp(0.0, 100.0)
     } else {
         100.0
@@ -471,13 +433,14 @@ pub(crate) fn cmd_status_health_score(
 ) -> Result<(), String> {
     let machines = asked_machines(state_dir, machine);
 
-    let tally = tally_health(state_dir, &machines);
+    let tally = StatusTally::of_machines(state_dir, &machines);
     let score = health_score_value(&tally);
-    let HealthTally {
-        total_resources,
+    let StatusTally {
+        total: total_resources,
         converged,
         failed,
         drifted,
+        ..
     } = tally;
 
     if json {

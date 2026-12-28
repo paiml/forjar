@@ -1,5 +1,6 @@
 //! Core status command.
 
+use super::status_tally::StatusTally;
 use crate::core::{parser, state, types};
 use std::path::Path;
 
@@ -196,22 +197,6 @@ fn print_status_text(
     }
 }
 
-/// Converged / failed / drifted resource counts over a set of machine locks.
-fn count_statuses<'a>(locks: impl Iterator<Item = &'a types::StateLock>) -> (u32, u32, u32) {
-    let (mut converged, mut failed, mut drifted) = (0u32, 0u32, 0u32);
-    for lock in locks {
-        for (_, rl) in &lock.resources {
-            match rl.status {
-                types::ResourceStatus::Converged => converged += 1,
-                types::ResourceStatus::Failed => failed += 1,
-                types::ResourceStatus::Drifted => drifted += 1,
-                types::ResourceStatus::Unknown => {}
-            }
-        }
-    }
-    (converged, failed, drifted)
-}
-
 /// Print summary mode output (FJ-303).
 ///
 /// forjar#469: a dir with several stacks gets ONE LINE PER STACK, counting only
@@ -224,17 +209,17 @@ fn print_status_summary(global: &Option<types::GlobalLock>, machines: &[types::S
             let owned = machines
                 .iter()
                 .filter(|lock| stamp.machines.contains(&lock.machine));
-            let (converged, failed, drifted) = count_statuses(owned);
-            println!("{stack}: {converged} converged, {failed} failed, {drifted} drifted");
+            let t = StatusTally::of_locks(owned);
+            println!("{stack}: {}", t.in_words());
         }
         return;
     }
-    let (converged, failed, drifted) = count_statuses(machines.iter());
+    let t = StatusTally::of_locks(machines.iter());
     let name = global
         .as_ref()
         .map(|g| g.name.as_str())
         .unwrap_or("unknown");
-    println!("{name}: {converged} converged, {failed} failed, {drifted} drifted");
+    println!("{name}: {}", t.in_words());
 }
 
 pub(crate) fn cmd_status(

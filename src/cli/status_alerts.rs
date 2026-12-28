@@ -1,6 +1,7 @@
 //! Alerts and uptime.
 
 use super::helpers::*;
+use super::status_tally::StatusTally;
 use crate::core::{state, types};
 use std::path::Path;
 
@@ -147,38 +148,13 @@ fn collect_diagnostic_stats(
     state_dir: &Path,
     machines: &[String],
     machine: Option<&str>,
-) -> (u64, u64, u64, u64, u64) {
-    let mut total_resources = 0u64;
-    let mut converged = 0u64;
-    let mut failed = 0u64;
-    let mut drifted = 0u64;
-    let mut machine_count = 0u64;
-
-    for m in machines {
-        if let Some(filter) = machine {
-            if m != filter {
-                continue;
-            }
-        }
-        let lock_path = state_dir.join(m).join("state.lock.yaml");
-        if !lock_path.exists() {
-            continue;
-        }
-        machine_count += 1;
-        let content = std::fs::read_to_string(&lock_path).unwrap_or_default();
-        if let Ok(lock) = serde_yaml_ng::from_str::<crate::core::types::StateLock>(&content) {
-            for (_, rlock) in &lock.resources {
-                total_resources += 1;
-                match rlock.status {
-                    crate::core::types::ResourceStatus::Converged => converged += 1,
-                    crate::core::types::ResourceStatus::Failed => failed += 1,
-                    crate::core::types::ResourceStatus::Drifted => drifted += 1,
-                    _ => {}
-                }
-            }
-        }
-    }
-    (machine_count, total_resources, converged, failed, drifted)
+) -> (usize, usize, usize, usize, usize) {
+    let mut asked = machines.to_vec();
+    asked.retain(|m| machine.is_none_or(|filter| m == filter));
+    // A lock that can not be read counts as a machine without resources.
+    asked.retain(|m| state_dir.join(m).join("state.lock.yaml").exists());
+    let t = StatusTally::of_machines(state_dir, &asked);
+    (asked.len(), t.total, t.converged, t.failed, t.drifted)
 }
 
 pub(crate) fn cmd_status_diagnostic(
@@ -282,6 +258,15 @@ pub(crate) fn cmd_status_sla_report(
     Ok(())
 }
 
+fn base_score(status: &types::ResourceStatus) -> f64 {
+    match status {
+        types::ResourceStatus::Converged => 100.0,
+        types::ResourceStatus::Unknown => 50.0,
+        types::ResourceStatus::Drifted => 25.0,
+        types::ResourceStatus::Failed => 0.0,
+    }
+}
+
 // ── FJ-477: status --dependency-health ──
 
 fn compute_dependency_scores(
@@ -294,12 +279,7 @@ fn compute_dependency_scores(
             let total = lock.resources.len() as f64;
             for (idx, (rname, rl)) in lock.resources.iter().enumerate() {
                 let position_weight = 1.0 + ((total - idx as f64) / total.max(1.0));
-                let base_score = match rl.status {
-                    types::ResourceStatus::Converged => 100.0,
-                    types::ResourceStatus::Unknown => 50.0,
-                    types::ResourceStatus::Drifted => 25.0,
-                    types::ResourceStatus::Failed => 0.0,
-                };
+                let base_score = base_score(&rl.status);
                 let weighted = base_score * position_weight / 2.0;
                 all_resources.push((m.clone(), rname.clone(), weighted));
             }

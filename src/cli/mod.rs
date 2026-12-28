@@ -313,6 +313,7 @@ mod status_resource_intel_b;
 mod status_resources;
 mod status_security;
 mod status_security_b;
+mod status_tally;
 mod status_transport;
 mod status_trends;
 mod store_archive;

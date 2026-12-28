@@ -1,6 +1,7 @@
 //! Failure analysis.
 
 use super::helpers::*;
+use super::status_tally::StatusTally;
 use crate::core::{state, types};
 use std::path::Path;
 
@@ -352,27 +353,9 @@ pub(crate) fn cmd_status_recommendations(
     machine: Option<&str>,
     json: bool,
 ) -> Result<(), String> {
-    let machines = discover_machines(state_dir);
-    let targets = filter_machines(&machines, machine);
-
-    let mut total_resources = 0u64;
-    let mut failed_count = 0u64;
-    let mut drifted_count = 0u64;
-
-    for m in &targets {
-        if let Some(lock) = load_lock_from_yaml(state_dir, m) {
-            for (_rname, rlock) in &lock.resources {
-                total_resources += 1;
-                match rlock.status {
-                    crate::core::types::ResourceStatus::Failed => failed_count += 1,
-                    crate::core::types::ResourceStatus::Drifted => drifted_count += 1,
-                    _ => {}
-                }
-            }
-        }
-    }
-
-    let recommendations = build_recommendations(total_resources, failed_count, drifted_count);
+    let targets = asked_machines(state_dir, machine);
+    let t = StatusTally::of_machines(state_dir, &targets);
+    let recommendations = build_recommendations(t.total as u64, t.failed as u64, t.drifted as u64);
     print_recommendations(&recommendations, json);
     Ok(())
 }

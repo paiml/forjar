@@ -2,6 +2,7 @@
 
 use super::helpers::*;
 use super::status_core::*;
+use super::status_tally::StatusTally;
 use crate::core::{state, types};
 use std::path::Path;
 
@@ -47,24 +48,15 @@ pub(crate) fn cmd_status_count(
     machine: Option<&str>,
     json: bool,
 ) -> Result<(), String> {
-    let mut converged = 0usize;
-    let mut failed = 0usize;
-    let mut drifted = 0usize;
-    let mut unknown = 0usize;
-
     let machines = collect_resources(state_dir, machine)?;
-    for (_m_name, resources) in &machines {
-        for (_name, rl) in resources {
-            match rl.status {
-                types::ResourceStatus::Converged => converged += 1,
-                types::ResourceStatus::Failed => failed += 1,
-                types::ResourceStatus::Drifted => drifted += 1,
-                types::ResourceStatus::Unknown => unknown += 1,
-            }
-        }
-    }
+    let StatusTally {
+        total,
+        converged,
+        failed,
+        drifted,
+        unknown,
+    } = StatusTally::of(machines.iter().flat_map(|(_, r)| r).map(|(_, rl)| rl));
 
-    let total = converged + failed + drifted + unknown;
     if json {
         println!(
             "{{\"total\":{total},\"converged\":{converged},\"failed\":{failed},\"drifted\":{drifted},\"unknown\":{unknown}}}"
@@ -257,18 +249,8 @@ fn gather_machine_stats(
             }
         }
         if let Ok(Some(lock)) = state::load_lock(state_dir, &m_name) {
-            let total = lock.resources.len();
-            let converged = lock
-                .resources
-                .values()
-                .filter(|r| r.status == types::ResourceStatus::Converged)
-                .count();
-            let failed = lock
-                .resources
-                .values()
-                .filter(|r| r.status == types::ResourceStatus::Failed)
-                .count();
-            machines.push((m_name, total, converged, failed));
+            let t = StatusTally::of(lock.resources.values());
+            machines.push((m_name, t.total, t.converged, t.failed));
         }
     }
     Ok(machines)

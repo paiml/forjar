@@ -1,5 +1,6 @@
 use super::helpers::*;
 use super::status_recovery::*;
+use super::status_tally::StatusTally;
 use crate::core::types;
 use std::path::Path;
 
@@ -197,22 +198,13 @@ fn collect_health_trends(sd: &Path, targets: &[String]) -> Vec<(String, String)>
                 continue;
             }
         };
-        let total = lock.resources.len();
-        let converged = lock
-            .resources
-            .values()
-            .filter(|r| matches!(r.status, types::ResourceStatus::Converged))
-            .count();
-        let failed = lock
-            .resources
-            .values()
-            .filter(|r| matches!(r.status, types::ResourceStatus::Failed))
-            .count();
-        let drifted = lock
-            .resources
-            .values()
-            .filter(|r| matches!(r.status, types::ResourceStatus::Drifted))
-            .count();
+        let StatusTally {
+            total,
+            converged,
+            failed,
+            drifted,
+            ..
+        } = StatusTally::of(lock.resources.values());
         let rate = if total > 0 {
             (converged as f64 / total as f64) * 100.0
         } else {

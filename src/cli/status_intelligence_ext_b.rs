@@ -1,4 +1,5 @@
 use super::helpers::*;
+use super::status_tally::StatusTally;
 use crate::core::types;
 use std::path::Path;
 
@@ -270,22 +271,8 @@ pub(crate) fn cmd_status_fleet_resource_health_score(
 }
 
 fn collect_fleet_totals(sd: &Path, targets: &[String]) -> (usize, usize, usize, usize) {
-    let (mut total, mut converged, mut drifted, mut failed) = (0, 0, 0, 0);
-    for m in targets {
-        let Some(lock) = read_lock(sd, m) else {
-            continue;
-        };
-        for r in lock.resources.values() {
-            total += 1;
-            match r.status {
-                types::ResourceStatus::Converged => converged += 1,
-                types::ResourceStatus::Drifted => drifted += 1,
-                types::ResourceStatus::Failed => failed += 1,
-                _ => {}
-            }
-        }
-    }
-    (total, converged, drifted, failed)
+    let t = StatusTally::of_machines(sd, targets);
+    (t.total, t.converged, t.drifted, t.failed)
 }
 
 fn compute_health_score(total: usize, converged: usize, drifted: usize, failed: usize) -> f64 {

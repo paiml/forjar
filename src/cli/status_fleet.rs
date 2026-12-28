@@ -1,32 +1,25 @@
 //! Fleet status.
 
 use super::helpers::*;
+use super::status_tally::StatusTally;
 use crate::core::types;
 use std::path::Path;
 
 /// FJ-572: Aggregated fleet summary across all machines.
 pub(crate) fn cmd_status_fleet_overview(state_dir: &Path, json: bool) -> Result<(), String> {
     let machines = discover_machines(state_dir);
-    let mut total_resources = 0usize;
-    let mut total_converged = 0usize;
-    let mut total_failed = 0usize;
-    let mut total_drifted = 0usize;
-    let mut machine_count = 0usize;
-
-    for m in &machines {
-        if let Some(lock) = read_lock(state_dir, m) {
-            machine_count += 1;
-            for (_rname, rlock) in &lock.resources {
-                total_resources += 1;
-                match rlock.status {
-                    crate::core::types::ResourceStatus::Converged => total_converged += 1,
-                    crate::core::types::ResourceStatus::Failed => total_failed += 1,
-                    crate::core::types::ResourceStatus::Drifted => total_drifted += 1,
-                    _ => {}
-                }
-            }
-        }
-    }
+    let locks: Vec<_> = machines
+        .iter()
+        .filter_map(|m| read_lock(state_dir, m))
+        .collect();
+    let machine_count = locks.len();
+    let StatusTally {
+        total: total_resources,
+        converged: total_converged,
+        failed: total_failed,
+        drifted: total_drifted,
+        ..
+    } = StatusTally::of_locks(&locks);
 
     if json {
         println!(
@@ -48,21 +41,6 @@ pub(crate) fn cmd_status_fleet_overview(state_dir: &Path, json: bool) -> Result<
 }
 
 /// FJ-577: Per-machine health details with resource breakdown.
-fn tally_machine_lock(lock: &crate::core::types::StateLock) -> (usize, usize, usize, usize) {
-    let mut converged = 0usize;
-    let mut failed = 0usize;
-    let mut drifted = 0usize;
-    for rlock in lock.resources.values() {
-        match rlock.status {
-            crate::core::types::ResourceStatus::Converged => converged += 1,
-            crate::core::types::ResourceStatus::Failed => failed += 1,
-            crate::core::types::ResourceStatus::Drifted => drifted += 1,
-            _ => {}
-        }
-    }
-    (lock.resources.len(), converged, failed, drifted)
-}
-
 fn collect_machine_health_reports(
     state_dir: &Path,
     machines: &[String],
@@ -82,8 +60,8 @@ fn collect_machine_health_reports(
         }
         let content = std::fs::read_to_string(&lock_path).unwrap_or_default();
         if let Ok(lock) = serde_yaml_ng::from_str::<crate::core::types::StateLock>(&content) {
-            let (total, converged, failed, drifted) = tally_machine_lock(&lock);
-            reports.push((m.clone(), total, converged, failed, drifted));
+            let t = StatusTally::of(lock.resources.values());
+            reports.push((m.clone(), t.total, t.converged, t.failed, t.drifted));
         }
     }
     reports
@@ -142,22 +120,13 @@ pub(crate) fn cmd_status_machine_summary(
             continue;
         };
 
-        let total = lock.resources.len();
-        let converged = lock
-            .resources
-            .values()
-            .filter(|r| matches!(r.status, crate::core::types::ResourceStatus::Converged))
-            .count();
-        let failed = lock
-            .resources
-            .values()
-            .filter(|r| matches!(r.status, crate::core::types::ResourceStatus::Failed))
-            .count();
-        let drifted = lock
-            .resources
-            .values()
-            .filter(|r| matches!(r.status, crate::core::types::ResourceStatus::Drifted))
-            .count();
+        let StatusTally {
+            total,
+            converged,
+            failed,
+            drifted,
+            ..
+        } = StatusTally::of(lock.resources.values());
 
         if json {
             if !first {
