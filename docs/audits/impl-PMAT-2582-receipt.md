@@ -6,12 +6,13 @@ verdict: PASS for the change as written; the reviews are on the pull request.
 
 - ticket PMAT-2582 (forjar#2582); kind: code, security, low severity. In 1.39.0 too.
 - `src/core/store/provider.rs`: `import_command` puts the reference and the version into the command as one quoted word. A name of plain characters gets no quotes, so its command is as before.
-- `validate_import` refuses a reference or a version that begins with `-`: the provider would read it as an option, and quotes do not help against that.
+- `validate_import` refuses a reference or a version that begins with `-`: the provider would read it as an option, and quotes do not help against that. Control characters are refused too: the quoting leaves them out, so a `-` behind one would come first.
 
 ## Falsifier
 
 - `a_hostile_name_or_version_reaches_the_provider_as_text`: six texts, all eight providers, run by bash with stand-ins for the providers. Red without the change.
 - `a_name_or_version_like_an_option_is_refused`: red without the change.
+- `a_control_character_cannot_hide_an_option`: a line break before the `-` is refused as well. Found by the review of this change.
 - `an_ordinary_name_gets_no_quotes`: green before and after.
 - The built program with a stand-in `uv`:
 
@@ -25,7 +26,7 @@ verdict: PASS for the change as written; the reviews are on the pull request.
 ## Limits
 
 - No real provider was run.
-- Whoever put more than the name into the name, such as `store-import cargo "ripgrep --locked"`, used the missing quotes. That was not documented and does not work any more.
+- Whoever put more than one name into the name, with options (`store-import cargo "ripgrep --locked"`) or more packages (`store-import uv "flask requests"`), used the missing quotes. That was not documented and does not work any more.
 - What a provider does with a name it is given is not changed: a name can still point to any package.
 - The path of the temp folder is put between single quotes as before; a `TMPDIR` that holds a single quote is not handled.
 

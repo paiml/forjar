@@ -68,6 +68,16 @@ fn a_name_or_version_like_an_option_is_refused() {
 }
 
 #[test]
+fn a_control_character_cannot_hide_an_option() {
+    for text in ["\n-oX=y", "\u{7}-x", "a\nb"] {
+        for config in [configs(text, None), configs("name", Some(text))].concat() {
+            let errors = validate_import(&config).join("; ");
+            assert!(errors.contains("control characters"), "{text:?}: {errors}");
+        }
+    }
+}
+
+#[test]
 fn an_ordinary_name_gets_no_quotes() {
     for name in ["libssl3", "nixpkgs#ripgrep", "ghcr.io/org/app", "./infra"] {
         for config in configs(name, Some("1.0-2+b1")) {

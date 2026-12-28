@@ -153,6 +153,17 @@ pub fn origin_ref_string(config: &ImportConfig) -> String {
     }
 }
 
+/// Why `text` cannot be a reference or a version, if so. A provider would read a leading `-` as
+/// an option, and quotes do not help against that. Control characters are refused and not left
+/// out, because a `-` behind one would then come first.
+fn not_a_name(text: &str) -> Option<String> {
+    if text.starts_with('-') {
+        return Some("import reference and version cannot begin with '-'".to_string());
+    }
+    let control = text.chars().any(char::is_control);
+    control.then(|| "import reference and version cannot hold control characters".to_string())
+}
+
 /// Validate an import configuration.
 pub fn validate_import(config: &ImportConfig) -> Vec<String> {
     let mut errors = Vec::new();
@@ -164,11 +175,12 @@ pub fn validate_import(config: &ImportConfig) -> Vec<String> {
         errors.push("arch cannot be empty".to_string());
     }
 
-    // A provider would read these as options. Quotes do not help against that.
     let version = config.version.as_deref().unwrap_or_default();
-    if config.reference.starts_with('-') || version.starts_with('-') {
-        errors.push("import reference and version cannot begin with '-'".to_string());
-    }
+    errors.extend(
+        [config.reference.as_str(), version]
+            .into_iter()
+            .filter_map(not_a_name),
+    );
 
     // Provider-specific validation
     match config.provider {
