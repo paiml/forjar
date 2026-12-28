@@ -24,6 +24,7 @@
 
 use super::apply_selection::{resolve_selection, Selectors};
 use super::commands::ApplyArgs;
+use crate::core::error::ForjarError;
 use std::path::Path;
 
 /// The `ApplyScope` half of the operator's selectors (GH-211).
@@ -94,6 +95,7 @@ pub(super) fn cmd_apply_refresh_only(
     state_dir: &Path,
     verbose: bool,
 ) -> Result<(), String> {
+    refuse_a_look(args, "--refresh-only").map_err(ForjarError::into_untyped)?;
     let scope = scope_of(args);
     let selectors = selectors_of(args, &scope);
     super::apply_variants::cmd_refresh_only_with(
@@ -109,6 +111,21 @@ pub(super) fn cmd_apply_refresh_only(
         args.operator.as_deref(),
         |config| select_for_refresh(config, &selectors, args.tag.as_deref(), verbose),
     )
+}
+
+/// #2554: `mode` writes, so it is refused beside a flag that asks only to look.
+pub(super) fn refuse_a_look(args: &ApplyArgs, mode: &str) -> Result<(), ForjarError> {
+    let looks = super::dispatch_apply_b::effective_dry_run(args)
+        || args.check
+        || args.diff_only
+        || args.output_scripts.is_some();
+    if looks {
+        return Err(ForjarError::from_untyped(format!(
+            "{mode} writes, and has no dry run: nothing was changed. \
+             To look first, use `forjar apply --dry-run` with -m, without {mode}"
+        )));
+    }
+    Ok(())
 }
 
 /// The resources a `--refresh-only` run may re-read: the selector closure

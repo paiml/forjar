@@ -3,6 +3,7 @@ use super::apply_from_plan::{cmd_apply_from_plan, ApplyKnobs, PlanApplyRequest};
 use super::apply_variants::*;
 use super::commands::*;
 use super::dispatch_apply::*;
+use super::dispatch_apply_check::refuse_a_look;
 use super::dispatch_apply_notify_opts::notify_opts_from_args;
 use super::dispatch_notify::send_apply_notifications;
 use super::drift::*;
@@ -50,9 +51,7 @@ pub(crate) fn dispatch_apply_cmd(cmd: Commands, verbose: bool) -> Result<(), Str
         return r;
     }
     apply_pre_checks(&args)?;
-    // GH-210: --preview shows the scripts and then the apply RUNS. It used to
-    // print a plan and return Ok(()) having converged nothing and written no
-    // state, while exiting 0.
+    // GH-210: --preview shows the scripts and then the apply RUNS.
     if args.preview && !effective_dry_run(&args) {
         super::apply_preview::print_generated_scripts(&args)?;
     }
@@ -121,7 +120,7 @@ pub(super) fn effective_dry_run(args: &ApplyArgs) -> bool {
 ///
 /// The order below MIRRORS the dispatch order in `apply_early_exits` and
 /// `apply_mode_exits`, because only the FIRST matching flag decides what runs:
-/// `--canary-machine --check` converges the fleet, so it must not read as a
+/// `--canary-machine` converges the fleet, so it must not read as a
 /// read. Anything not named here — `--refresh-only`, `--plan-file`, `--dry-run`,
 /// a plain apply, and any mode added later — is gated. Fail-safe by default:
 /// forgetting to add a new read here can only over-refuse, never over-apply.
@@ -179,7 +178,8 @@ fn apply_early_exits(args: &ApplyArgs) -> Option<Result<(), String>> {
         // `--pre-script`, `--pre-flight`, `--webhook-before` and
         // `--abort-on-drift` parsed, converged the canary AND the fleet, and
         // never ran. Run them once for the invocation, before anything converges.
-        if let Err(e) = apply_pre_checks(args) {
+        let ready = refuse_a_look(args, "--canary-machine").map_err(|e| e.into_untyped());
+        if let Err(e) = ready.and_then(|()| apply_pre_checks(args)) {
             return Some(Err(e));
         }
         let sd = resolve_state_dir(&args.state_dir, args.workspace.as_deref());
@@ -189,8 +189,7 @@ fn apply_early_exits(args: &ApplyArgs) -> Option<Result<(), String>> {
             cm,
             &args.params,
             args.timeout,
-            // forjar#374: what the operator actually typed. This used to be
-            // hard-coded `true` two frames down.
+            // forjar#374: what the operator actually typed, not `true`.
             args.yes,
         ));
     }
@@ -338,7 +337,7 @@ fn apply_from_plan(
         args.force_tag.as_deref(),
     )?;
     let sd = resolve_state_dir(&args.state_dir, args.workspace.as_deref());
-    super::apply_lock_flags::prepare_state_lock(&args.lock, &sd)?;
+    super::apply_lock_flags::prepare_state_lock(&args.lock, &sd, effective_dry_run(args))?;
     cmd_apply_from_plan(&PlanApplyRequest {
         file: &args.file,
         state_dir: &sd,
@@ -387,11 +386,13 @@ pub(super) fn knobs_from(args: &ApplyArgs) -> ApplyKnobs {
 
 /// Create pre-apply backup snapshots if requested.
 fn apply_backups(args: &ApplyArgs) {
-    if args.backup {
+    // #2554: a dry run writes no snapshot either.
+    let writes = !effective_dry_run(args);
+    if args.backup && writes {
         let sd = resolve_state_dir(&args.state_dir, args.workspace.as_deref());
         let _ = cmd_snapshot_save(&format!("pre-apply-{}", chrono_now_compact()), &sd);
     }
-    if let Some(ref snap_name) = args.snapshot_before {
+    if let Some(snap_name) = args.snapshot_before.as_ref().filter(|_| writes) {
         let sd = resolve_state_dir(&args.state_dir, args.workspace.as_deref());
         let _ = cmd_snapshot_save(snap_name, &sd);
     }
@@ -435,7 +436,7 @@ fn apply_execute(args: &ApplyArgs, verbose: bool) -> Result<(), String> {
         super::apply_quality_gate::check_quality_gate(&args.file, &args.policy_dir, verbose)?;
     }
 
-    super::apply_lock_flags::prepare_state_lock(&args.lock, &sd)?;
+    super::apply_lock_flags::prepare_state_lock(&args.lock, &sd, effective_dry_run(args))?;
 
     let result = cmd_apply_scoped(
         &args.file,
@@ -479,7 +480,7 @@ fn apply_execute(args: &ApplyArgs, verbose: bool) -> Result<(), String> {
     );
 
     // FJ-1240: Encrypt state files after apply
-    maybe_encrypt_state(args.encrypt_state, &result, &sd);
+    maybe_encrypt_state(args.encrypt_state && !effective_dry_run(args), &result, &sd);
 
     let opts = notify_opts_from_args(args);
     send_apply_notifications(&opts, &result, &args.file);
