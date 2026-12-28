@@ -4,7 +4,7 @@
 
 # THE START VERSION, in this one place: releases from here on are judged, older
 # ones are printed as history. Reason: hundreds of their PRs name no ticket and
-# their dogfood receipts were never made; neither can be written truthfully now
+# v1.34.2 to v1.38.0 have no dogfood receipt; neither can be written truthfully now
 # (docs/audits/impl-PMAT-1696-receipt.md). No environment variable moves it.
 DOGFOOD_JUDGED_FROM="v1.39.0"
 DOGFOOD_HISTORY=0 DOGFOOD_HISTORY_FAULTY=0
