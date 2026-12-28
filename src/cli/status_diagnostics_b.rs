@@ -45,11 +45,7 @@ pub(crate) fn cmd_status_resource_apply_age(
     machine: Option<&str>,
     json: bool,
 ) -> Result<(), String> {
-    let machines = discover_machines(state_dir);
-    let targets: Vec<&String> = match machine {
-        Some(m) => machines.iter().filter(|x| x.as_str() == m).collect(),
-        None => machines.iter().collect(),
-    };
+    let targets = asked_machines(state_dir, machine);
     let entries = collect_apply_ages(state_dir, &targets);
     if json {
         let items: Vec<String> = entries
@@ -71,7 +67,7 @@ pub(crate) fn cmd_status_resource_apply_age(
 }
 
 /// Collect age strings from lock file applied_at timestamps.
-fn collect_apply_ages(sd: &Path, targets: &[&String]) -> Vec<(String, String, String)> {
+fn collect_apply_ages(sd: &Path, targets: &[String]) -> Vec<(String, String, String)> {
     let now = std::time::SystemTime::now();
     let mut entries = Vec::new();
     for m in targets {
@@ -176,11 +172,7 @@ pub(crate) fn cmd_status_machine_uptime(
     machine: Option<&str>,
     json: bool,
 ) -> Result<(), String> {
-    let machines = discover_machines(state_dir);
-    let targets: Vec<&String> = match machine {
-        Some(m) => machines.iter().filter(|x| x.as_str() == m).collect(),
-        None => machines.iter().collect(),
-    };
+    let targets = asked_machines(state_dir, machine);
     let now = std::time::SystemTime::now();
     let data: Vec<_> = targets
         .iter()
@@ -234,11 +226,7 @@ pub(crate) fn cmd_status_resource_churn(
     machine: Option<&str>,
     json: bool,
 ) -> Result<(), String> {
-    let machines = discover_machines(state_dir);
-    let targets: Vec<&String> = match machine {
-        Some(m) => machines.iter().filter(|x| x.as_str() == m).collect(),
-        None => machines.iter().collect(),
-    };
+    let targets = asked_machines(state_dir, machine);
     let data = collect_resource_churn(state_dir, &targets);
     if json {
         let items: Vec<String> = data
@@ -260,7 +248,7 @@ pub(crate) fn cmd_status_resource_churn(
 }
 
 /// Count per-resource apply events from event logs.
-fn collect_resource_churn(sd: &Path, targets: &[&String]) -> Vec<(String, String, usize)> {
+fn collect_resource_churn(sd: &Path, targets: &[String]) -> Vec<(String, String, usize)> {
     let mut counts: std::collections::HashMap<(String, String), usize> =
         std::collections::HashMap::new();
     for m in targets {

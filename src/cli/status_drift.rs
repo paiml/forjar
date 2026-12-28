@@ -219,12 +219,7 @@ fn collect_drift_forecasts(
                 continue;
             }
         }
-        let lock_path = state_dir.join(m).join("state.lock.yaml");
-        if !lock_path.exists() {
-            continue;
-        }
-        let content = std::fs::read_to_string(&lock_path).unwrap_or_default();
-        if let Ok(lock) = serde_yaml_ng::from_str::<crate::core::types::StateLock>(&content) {
+        if let Some(lock) = read_lock(state_dir, m) {
             for (rname, rlock) in &lock.resources {
                 let risk = assess_drift_risk(&rlock.resource_type);
                 if risk != "low" {
@@ -273,14 +268,8 @@ pub(crate) fn cmd_status_drift_details_all(state_dir: &Path, json: bool) -> Resu
     let mut drifted = Vec::new();
 
     for m in &machines {
-        let lock_path = state_dir.join(m).join("state.lock.yaml");
-        if !lock_path.exists() {
+        let Some(lock) = read_lock(state_dir, m) else {
             continue;
-        }
-        let content = std::fs::read_to_string(&lock_path).unwrap_or_default();
-        let lock: crate::core::types::StateLock = match serde_yaml_ng::from_str(&content) {
-            Ok(l) => l,
-            Err(_) => continue,
         };
 
         for (rname, rlock) in &lock.resources {
@@ -335,7 +324,7 @@ fn compute_drift_stats(lock: &types::StateLock) -> (usize, usize, f64) {
     (total, drifted, rate)
 }
 
-fn load_drift_trend(state_dir: &Path, targets: &[&String]) -> Vec<(String, usize, usize, f64)> {
+fn load_drift_trend(state_dir: &Path, targets: &[String]) -> Vec<(String, usize, usize, f64)> {
     let mut results = Vec::new();
     for m in targets {
         let lock_path = state_dir.join(m).join("state.lock.yaml");
@@ -355,11 +344,7 @@ pub(crate) fn cmd_status_drift_trend(
     machine: Option<&str>,
     json: bool,
 ) -> Result<(), String> {
-    let machines = discover_machines(state_dir);
-    let targets: Vec<&String> = match machine {
-        Some(m) => machines.iter().filter(|x| x.as_str() == m).collect(),
-        None => machines.iter().collect(),
-    };
+    let targets = asked_machines(state_dir, machine);
     let trend = load_drift_trend(state_dir, &targets);
     if json {
         let entries: Vec<String> = trend
@@ -393,12 +378,7 @@ fn collect_config_drift(
                 continue;
             }
         }
-        let lock_path = state_dir.join(m).join("state.lock.yaml");
-        if !lock_path.exists() {
-            continue;
-        }
-        let content = std::fs::read_to_string(&lock_path).unwrap_or_default();
-        if let Ok(lock) = serde_yaml_ng::from_str::<crate::core::types::StateLock>(&content) {
+        if let Some(lock) = read_lock(state_dir, m) {
             for (rname, rlock) in &lock.resources {
                 if matches!(
                     rlock.status,

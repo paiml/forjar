@@ -14,12 +14,7 @@ pub(crate) fn cmd_status_fleet_overview(state_dir: &Path, json: bool) -> Result<
     let mut machine_count = 0usize;
 
     for m in &machines {
-        let lock_path = state_dir.join(m).join("state.lock.yaml");
-        if !lock_path.exists() {
-            continue;
-        }
-        let content = std::fs::read_to_string(&lock_path).unwrap_or_default();
-        if let Ok(lock) = serde_yaml_ng::from_str::<crate::core::types::StateLock>(&content) {
+        if let Some(lock) = read_lock(state_dir, m) {
             machine_count += 1;
             for (_rname, rlock) in &lock.resources {
                 total_resources += 1;
@@ -136,26 +131,15 @@ pub(crate) fn cmd_status_machine_summary(
     machine: Option<&str>,
     json: bool,
 ) -> Result<(), String> {
-    let machines = discover_machines(state_dir);
-    let targets: Vec<&String> = if let Some(m) = machine {
-        machines.iter().filter(|x| x.as_str() == m).collect()
-    } else {
-        machines.iter().collect()
-    };
+    let targets = asked_machines(state_dir, machine);
 
     if json {
         print!("{{\"machines\":[");
     }
     let mut first = true;
     for m in &targets {
-        let lock_path = state_dir.join(m).join("state.lock.yaml");
-        if !lock_path.exists() {
+        let Some(lock) = read_lock(state_dir, m) else {
             continue;
-        }
-        let content = std::fs::read_to_string(&lock_path).unwrap_or_default();
-        let lock: crate::core::types::StateLock = match serde_yaml_ng::from_str(&content) {
-            Ok(l) => l,
-            Err(_) => continue,
         };
 
         let total = lock.resources.len();
@@ -208,14 +192,8 @@ pub(crate) fn cmd_status_executive_summary(state_dir: &Path, json: bool) -> Resu
     let mut summaries: Vec<(String, usize, usize, usize, usize)> = Vec::new();
 
     for m in &machines {
-        let lock_path = state_dir.join(m).join("state.lock.yaml");
-        if !lock_path.exists() {
+        let Some(lock) = read_lock(state_dir, m) else {
             continue;
-        }
-        let content = std::fs::read_to_string(&lock_path).unwrap_or_default();
-        let lock: types::StateLock = match serde_yaml_ng::from_str(&content) {
-            Ok(l) => l,
-            Err(_) => continue,
         };
 
         let total = lock.resources.len();
@@ -280,12 +258,7 @@ pub(crate) fn cmd_status_pipeline_status(
                 continue;
             }
         }
-        let lock_path = state_dir.join(m).join("state.lock.yaml");
-        if !lock_path.exists() {
-            continue;
-        }
-        let content = std::fs::read_to_string(&lock_path).unwrap_or_default();
-        if let Ok(lock) = serde_yaml_ng::from_str::<crate::core::types::StateLock>(&content) {
+        if let Some(lock) = read_lock(state_dir, m) {
             let total = lock.resources.len();
             let converged = lock
                 .resources
