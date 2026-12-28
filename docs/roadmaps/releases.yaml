@@ -316,6 +316,13 @@ releases:
     crux: docs/audits/crux-1.38.0.md
     cookbook: 4be6afa9391e64e91851d419b0540daf479a1977
     # PMAT-2484 (bashrs 8) went in with #2474 and out again with #2481, so it did not ship
+  - tag: v1.39.0
+    cut: 2026-12-28T08:42:05Z
+    prs: [2471, 2473, 2475, 2487, 2490, 2491, 2493, 2494, 2495, 2497, 2498, 2499, 2500, 2501, 2502, 2503, 2504, 2505, 2506, 2507, 2508, 2509, 2512, 2513, 2516, 2520, 2522, 2523]
+    tickets: [PMAT-901, PMAT-920, PMAT-1082, PMAT-1555, PMAT-1556, PMAT-1557, PMAT-1558, PMAT-1559, PMAT-1560, PMAT-1696, PMAT-1836, PMAT-2482, PMAT-2488, PMAT-2489, PMAT-2510, PMAT-2514]
+    dogfood: docs/audits/dogfood-1.39.0-receipt.md
+    crux: docs/audits/crux-1.39.0.md
+    cookbook: 4be6afa9391e64e91851d419b0540daf479a1977
 next:
-  tag: v1.39.0
-  due: 2026-12-29T13:29:47Z
+  tag: v1.40.0
+  due: 2026-12-30T08:42:05Z

@@ -6071,15 +6071,15 @@ roadmap:
   github_issue: 2514
   item_type: task
   title: 'release: cut v1.39.0'
-  status: inprogress
+  status: completed
   priority: high
   assigned_to: null
   created: 2026-12-27T18:00:00Z
-  updated: 2026-12-27T22:40:00Z
+  updated: 2026-12-28T11:30:00Z
   spec: null
   acceptance_criteria:
-  - '[ ] the release pull request is merged with a REVIEW PASS for its head, and the full CI run on the merged commit is green'
-  - '[ ] v1.39.0 is tagged and published by the owner'
+  - '[x] the release pull request is merged with a REVIEW PASS for its head, and the full CI run on the merged commit is green'
+  - '[x] v1.39.0 is tagged and published by the owner'
   phases: []
   subtasks: []
   estimated_effort: null
