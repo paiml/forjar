@@ -9,8 +9,8 @@
   "ceiling": {
     "CB-2110": 49,
     "CB-2111": 49,
-    "CB-2112": 35,
-    "CB-2114": 34,
+    "CB-2112": 21,
+    "CB-2114": 29,
     "CB-2115": 43
   },
   "reproduce": "bash scripts/ratchets/comply-count.sh CB-2110 (and each other id) \u2014 one integer per check, and a non-zero exit for every unmeasurable outcome",
