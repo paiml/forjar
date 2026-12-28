@@ -88,18 +88,12 @@ pub(crate) fn cmd_status_alerts(
 /// FJ-642: Show resource uptime based on convergence history
 fn collect_uptime_entries(
     state_dir: &Path,
-    targets: &[&String],
+    targets: &[String],
 ) -> Vec<(String, String, String, String)> {
     let mut entries = Vec::new();
     for m in targets {
-        let lock_path = state_dir.join(m).join("state.lock.yaml");
-        if !lock_path.exists() {
+        let Some(lock) = read_lock(state_dir, m) else {
             continue;
-        }
-        let content = std::fs::read_to_string(&lock_path).unwrap_or_default();
-        let lock: crate::core::types::StateLock = match serde_yaml_ng::from_str(&content) {
-            Ok(l) => l,
-            Err(_) => continue,
         };
         for (rname, rlock) in &lock.resources {
             let status_str = format!("{:?}", rlock.status);
@@ -115,12 +109,7 @@ pub(crate) fn cmd_status_uptime(
     machine: Option<&str>,
     json: bool,
 ) -> Result<(), String> {
-    let machines = discover_machines(state_dir);
-    let targets: Vec<&String> = if let Some(m) = machine {
-        machines.iter().filter(|x| x.as_str() == m).collect()
-    } else {
-        machines.iter().collect()
-    };
+    let targets = asked_machines(state_dir, machine);
 
     let entries = collect_uptime_entries(state_dir, &targets);
 

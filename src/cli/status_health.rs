@@ -424,14 +424,8 @@ fn tally_health(state_dir: &Path, machines: &[String]) -> HealthTally {
     let mut tally = HealthTally::default();
 
     for m in machines {
-        let lock_path = state_dir.join(m).join("state.lock.yaml");
-        if !lock_path.exists() {
+        let Some(lock) = read_lock(state_dir, m) else {
             continue;
-        }
-        let content = std::fs::read_to_string(&lock_path).unwrap_or_default();
-        let lock: types::StateLock = match serde_yaml_ng::from_str(&content) {
-            Ok(l) => l,
-            Err(_) => continue,
         };
 
         for rl in lock.resources.values() {
@@ -475,12 +469,7 @@ pub(crate) fn cmd_status_health_score(
     machine: Option<&str>,
     json: bool,
 ) -> Result<(), String> {
-    let machines = discover_machines(state_dir);
-    let machines: Vec<String> = if let Some(m) = machine {
-        machines.into_iter().filter(|n| n == m).collect()
-    } else {
-        machines
-    };
+    let machines = asked_machines(state_dir, machine);
 
     let tally = tally_health(state_dir, &machines);
     let score = health_score_value(&tally);
