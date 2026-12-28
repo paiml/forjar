@@ -23,18 +23,22 @@ pub(super) fn remove_if_observed(
     is_it: impl FnOnce(&str) -> bool,
     on_confirmed: impl FnOnce(),
 ) -> Result<bool> {
-    let file = match open(path) {
-        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(false),
-        other => other?,
+    let Some(file) = if_there(open(path))? else {
+        return Ok(false);
     };
     file.lock()?;
     if !leads_to(path, &file)? || !is_it(&std::io::read_to_string(&file)?) {
         return Ok(false);
     }
     on_confirmed();
-    match std::fs::remove_file(path) {
-        Err(e) if e.kind() == ErrorKind::NotFound => Ok(false),
-        other => other.map(|()| true),
+    Ok(if_there(std::fs::remove_file(path))?.is_some())
+}
+
+/// `None` where there is no such file.
+fn if_there<T>(done: Result<T>) -> Result<Option<T>> {
+    match done {
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
+        other => other.map(Some),
     }
 }
 

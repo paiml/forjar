@@ -207,16 +207,12 @@ pub(super) fn on_this_computer(
     machine: Option<&str>,
     wanted: impl Fn(&Resource) -> bool,
 ) -> Result<Vec<(String, Resource)>, Judged> {
-    let no = |why: String| Err(Judged::unknown("this-computer", why));
-    if let Some(name) = machine.filter(|m| !config.machines.contains_key(*m)) {
-        return no(format!("the config has no machine `{name}`"));
-    }
+    known(config, machine)?;
     let (mut mine, mut on) = (Vec::new(), std::collections::BTreeSet::new());
     for (id, raw) in &config.resources {
         let ready = resolve_resource_templates(raw, &config.params, &config.machines);
         let r = ready.as_ref().unwrap_or(raw);
-        let here = machine.is_none_or(|m| r.machine.iter().any(|x| x == m));
-        if !here || r.state.as_deref() == Some("absent") || !wanted(r) {
+        if !declared_for(r, machine) || !wanted(r) {
             continue;
         }
         on.extend(r.machine.iter().map(str::to_string));
@@ -226,9 +222,27 @@ pub(super) fn on_this_computer(
         }
     }
     if machine.is_none() && on.len() > 1 {
-        return no("the config asks this of several machines; name this one with -m".to_string());
+        let why = "the config asks this of several machines; name this one with -m";
+        return Err(no_computer(why.to_string()));
     }
     Ok(mine)
+}
+
+fn no_computer(why: String) -> Judged {
+    Judged::unknown("this-computer", why)
+}
+
+/// A machine that is named has to be in the config.
+fn known(config: &ForjarConfig, machine: Option<&str>) -> Result<(), Judged> {
+    match machine.filter(|m| !config.machines.contains_key(*m)) {
+        Some(name) => Err(no_computer(format!("the config has no machine `{name}`"))),
+        None => Ok(()),
+    }
+}
+
+/// Is `r` to be there, on `machine` where one is named?
+fn declared_for(r: &Resource, machine: Option<&str>) -> bool {
+    r.state.as_deref() != Some("absent") && machine.is_none_or(|m| r.machine.iter().any(|x| x == m))
 }
 
 pub(crate) fn cmd_comply(args: &ComplyConfigArgs) -> Result<(), ForjarError> {
