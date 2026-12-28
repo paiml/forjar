@@ -11,11 +11,7 @@ pub(crate) fn cmd_status_last_drift_time(
     machine: Option<&str>,
     json: bool,
 ) -> Result<(), String> {
-    let machines = discover_machines(state_dir);
-    let targets: Vec<&String> = match machine {
-        Some(m) => machines.iter().filter(|x| x.as_str() == m).collect(),
-        None => machines.iter().collect(),
-    };
+    let targets = asked_machines(state_dir, machine);
     let entries = collect_drift_times(state_dir, &targets);
     if json {
         let items: Vec<String> = entries
@@ -37,7 +33,7 @@ pub(crate) fn cmd_status_last_drift_time(
 }
 
 /// Collect last drift timestamps from lock files.
-fn collect_drift_times(sd: &Path, targets: &[&String]) -> Vec<(String, String, String)> {
+fn collect_drift_times(sd: &Path, targets: &[String]) -> Vec<(String, String, String)> {
     let mut entries = Vec::new();
     for m in targets {
         let lock_path = sd.join(m).join("state.lock.yaml");
@@ -131,11 +127,7 @@ pub(crate) fn cmd_status_apply_success_rate(
     machine: Option<&str>,
     json: bool,
 ) -> Result<(), String> {
-    let machines = discover_machines(state_dir);
-    let targets: Vec<&String> = match machine {
-        Some(m) => machines.iter().filter(|x| x.as_str() == m).collect(),
-        None => machines.iter().collect(),
-    };
+    let targets = asked_machines(state_dir, machine);
     let rates = compute_success_rates(state_dir, &targets);
     if json {
         let items: Vec<String> = rates
@@ -172,7 +164,7 @@ pub(crate) fn cmd_status_apply_success_rate(
 }
 
 /// Compute success/total per machine from lock file resource statuses.
-fn compute_success_rates(sd: &Path, targets: &[&String]) -> Vec<(String, usize, usize)> {
+fn compute_success_rates(sd: &Path, targets: &[String]) -> Vec<(String, usize, usize)> {
     let mut rates = Vec::new();
     for m in targets {
         let lock_path = sd.join(m).join("state.lock.yaml");
@@ -197,11 +189,7 @@ pub(crate) fn cmd_status_error_rate(
     machine: Option<&str>,
     json: bool,
 ) -> Result<(), String> {
-    let machines = discover_machines(state_dir);
-    let targets: Vec<&String> = match machine {
-        Some(m) => machines.iter().filter(|x| x.as_str() == m).collect(),
-        None => machines.iter().collect(),
-    };
+    let targets = asked_machines(state_dir, machine);
     let rates = compute_error_rates(state_dir, &targets);
     if json {
         let items: Vec<String> = rates
@@ -238,7 +226,7 @@ pub(crate) fn cmd_status_error_rate(
 }
 
 /// Compute error/total per machine from lock file resource statuses.
-fn compute_error_rates(sd: &Path, targets: &[&String]) -> Vec<(String, usize, usize)> {
+fn compute_error_rates(sd: &Path, targets: &[String]) -> Vec<(String, usize, usize)> {
     let mut rates = Vec::new();
     for m in targets {
         let lock_path = sd.join(m).join("state.lock.yaml");
@@ -287,7 +275,7 @@ pub(crate) fn cmd_status_fleet_health_summary(state_dir: &Path, json: bool) -> R
 }
 
 /// Collect convergence history data from lock files.
-fn collect_convergence_history(sd: &Path, targets: &[&String]) -> Vec<(String, String, f64)> {
+fn collect_convergence_history(sd: &Path, targets: &[String]) -> Vec<(String, String, f64)> {
     let mut history = Vec::new();
     for m in targets {
         let lock_path = sd.join(m).join("state.lock.yaml");
@@ -323,11 +311,7 @@ pub(crate) fn cmd_status_machine_convergence_history(
     machine: Option<&str>,
     json: bool,
 ) -> Result<(), String> {
-    let machines = discover_machines(state_dir);
-    let targets: Vec<&String> = match machine {
-        Some(m) => machines.iter().filter(|x| x.as_str() == m).collect(),
-        None => machines.iter().collect(),
-    };
+    let targets = asked_machines(state_dir, machine);
     let history = collect_convergence_history(state_dir, &targets);
     if json {
         let items: Vec<String> = history
@@ -349,7 +333,7 @@ pub(crate) fn cmd_status_machine_convergence_history(
 }
 
 /// Collect drift events from lock files.
-fn collect_drift_events(sd: &Path, targets: &[&String]) -> Vec<(String, String, String)> {
+fn collect_drift_events(sd: &Path, targets: &[String]) -> Vec<(String, String, String)> {
     let mut events = Vec::new();
     for m in targets {
         let lock_path = sd.join(m).join("state.lock.yaml");
@@ -377,11 +361,7 @@ pub(crate) fn cmd_status_drift_history(
     machine: Option<&str>,
     json: bool,
 ) -> Result<(), String> {
-    let machines = discover_machines(state_dir);
-    let targets: Vec<&String> = match machine {
-        Some(m) => machines.iter().filter(|x| x.as_str() == m).collect(),
-        None => machines.iter().collect(),
-    };
+    let targets = asked_machines(state_dir, machine);
     let events = collect_drift_events(state_dir, &targets);
     if json {
         let items: Vec<String> = events
@@ -403,7 +383,7 @@ pub(crate) fn cmd_status_drift_history(
 }
 
 /// Collect per-resource failure stats from lock files.
-fn collect_failure_stats(sd: &Path, targets: &[&String]) -> Vec<(String, usize, usize, f64)> {
+fn collect_failure_stats(sd: &Path, targets: &[String]) -> Vec<(String, usize, usize, f64)> {
     let mut stats: std::collections::HashMap<String, (usize, usize)> =
         std::collections::HashMap::new();
     for m in targets {
@@ -445,11 +425,7 @@ pub(crate) fn cmd_status_resource_failure_rate(
     machine: Option<&str>,
     json: bool,
 ) -> Result<(), String> {
-    let machines = discover_machines(state_dir);
-    let targets: Vec<&String> = match machine {
-        Some(m) => machines.iter().filter(|x| x.as_str() == m).collect(),
-        None => machines.iter().collect(),
-    };
+    let targets = asked_machines(state_dir, machine);
     let rates = collect_failure_stats(state_dir, &targets);
     if json {
         let items: Vec<String> = rates
