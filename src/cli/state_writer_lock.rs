@@ -41,13 +41,24 @@ fn folder_of(file: &Path) -> Option<PathBuf> {
 /// The state dir that `cmd` rewrites. A preview (`--dry-run`, or no `--yes`
 /// where one is asked for) writes nothing.
 fn writes_state_in(cmd: &Commands) -> Option<PathBuf> {
-    let dir = match cmd {
-        Commands::Lock(a) if !a.verify && !a.dry_run => {
-            return Some(super::workspace::resolve_state_dir(
-                &a.state_dir,
-                a.workspace.as_deref(),
-            ))
+    match cmd {
+        Commands::Lock(a) if !(a.verify | a.dry_run) => {
+            let workspace = a.workspace.as_deref();
+            Some(super::workspace::resolve_state_dir(&a.state_dir, workspace))
         }
+        Commands::Reseal(a) if !a.dry_run => resealed_in(a.file.as_deref(), &a.state_dir),
+        _ => written_dir(cmd),
+    }
+}
+
+/// `reseal` works on the state dir of the file that is named, else on `state_dir`.
+fn resealed_in(file: Option<&Path>, state_dir: &Path) -> Option<PathBuf> {
+    file.map_or(Some(state_dir.to_path_buf()), folder_of)
+}
+
+/// [`writes_state_in`] for a command that knows no `--dry-run`.
+fn written_dir(cmd: &Commands) -> Option<PathBuf> {
+    let dir = match cmd {
         Commands::LockPrune(LockPruneArgs { state_dir, yes, .. })
         | Commands::LockCompact(LockCompactArgs { state_dir, yes, .. })
         | Commands::LockGc(LockGcArgs { state_dir, yes, .. })
@@ -56,10 +67,6 @@ fn writes_state_in(cmd: &Commands) -> Option<PathBuf> {
         {
             state_dir
         }
-        Commands::Reseal(a) if !a.dry_run => match &a.file {
-            Some(file) => return folder_of(file),
-            None => &a.state_dir,
-        },
         Commands::LockMerge(LockMergeArgs { output, .. })
         | Commands::LockRebase(LockRebaseArgs { output, .. }) => output,
         Commands::LockSign(LockSignArgs { state_dir, .. })

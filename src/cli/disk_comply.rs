@@ -40,12 +40,17 @@ fn free_space(budget: &Resource) -> Judged {
     let path = budget.path.as_deref().unwrap_or("/");
     match free_bytes(Path::new(path)) {
         Err(e) => Judged::unknown(rule, e.into_message()),
-        Ok(free) if free >= floor.saturating_mul(GIB) => Judged::found(rule, Vec::new()),
-        Ok(free) => {
-            let short = format!("{path}: {} GiB free, the floor is {floor} GiB", free / GIB);
-            Judged::found(rule, vec![short])
-        }
+        Ok(free) => Judged::found(rule, below_floor(path, free, floor)),
     }
+}
+
+/// The finding when `free` bytes are less than `floor` GiB.
+fn below_floor(path: &str, free: u64, floor: u64) -> Vec<String> {
+    if free >= floor.saturating_mul(GIB) {
+        return Vec::new();
+    }
+    let free = free / GIB;
+    vec![format!("{path}: {free} GiB free, the floor is {floor} GiB")]
 }
 
 fn tmpdir(value: Option<&Path>) -> Judged {
