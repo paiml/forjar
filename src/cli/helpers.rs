@@ -87,6 +87,19 @@ pub(crate) fn discover_machines(state_dir: &Path) -> Vec<String> {
     machines
 }
 
+/// A command of `graph` or `validate`: the config and `--json`.
+type OnFile = fn(&Path, bool) -> Result<(), String>;
+
+/// What the first flag that is on asks for; `None` when none is.
+pub(crate) fn first_on_file(
+    asked: &[(bool, OnFile)],
+    file: &Path,
+    json: bool,
+) -> Option<Result<(), String>> {
+    let (_, run) = asked.iter().find(|(on, _)| *on)?;
+    Some(run(file, json))
+}
+
 #[cfg(test)]
 mod tests_sidecar_machine_name {
     use super::*;
