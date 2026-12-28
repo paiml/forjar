@@ -13,7 +13,6 @@ use crate::core::neutral::model_github::{CheckConclusion, ModelGitHub, ModelGitH
 use crate::core::neutral::model_github_ops::CasUpdate;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
-use std::fmt;
 
 /// Immutable record of a batch merge commit built on top of `base_sha`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -28,37 +27,46 @@ pub struct BatchCommit {
 }
 
 /// Typed errors for M04 batch build and App-token fast-forward operations.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum BatchBuilderError {
+    #[error("cannot build merge-queue batch with zero PRs")]
     EmptyBatch,
+    #[error("duplicate PR #{0} in merge-queue batch")]
     DuplicatePr(u64),
+    #[error("inconsistent batch record: {0}")]
     InconsistentBatch(String),
+    #[error("fast-forward requires at least one required check")]
     NoRequiredChecks,
+    #[error("invalid required check name '{0}'")]
     InvalidCheckName(String),
+    #[error("duplicate required check '{0}'")]
     DuplicateCheck(String),
-    PrNotOpen {
-        pr: u64,
-        state: PrState,
-    },
+    #[error("PR #{pr} is {state:?}, expected Open")]
+    PrNotOpen { pr: u64, state: PrState },
+    #[error("PR #{pr} base_ref '{actual}' != '{expected}'")]
     BaseRefMismatch {
         pr: u64,
         expected: String,
         actual: String,
     },
+    #[error("PR #{pr} head moved (C-18): expected {expected}, live {actual}")]
     HeadMoved {
         pr: u64,
         expected: String,
         actual: String,
     },
+    #[error("commit {sha} check '{check}' is {conclusion:?}, expected Success")]
     RequiredCheckNotGreen {
         sha: String,
         check: String,
         conclusion: Option<CheckConclusion>,
     },
+    #[error("C-14 violation: tested SHA {tested_sha} != batch SHA {batch_sha}")]
     TestedShaMismatch {
         batch_sha: String,
         tested_sha: String,
     },
+    #[error("github model error: {0}")]
     GitHub(ModelGitHubError),
 }
 
@@ -67,57 +75,6 @@ impl From<ModelGitHubError> for BatchBuilderError {
         Self::GitHub(err)
     }
 }
-
-impl fmt::Display for BatchBuilderError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::EmptyBatch => write!(f, "cannot build merge-queue batch with zero PRs"),
-            Self::DuplicatePr(pr) => write!(f, "duplicate PR #{pr} in merge-queue batch"),
-            Self::InconsistentBatch(msg) => write!(f, "inconsistent batch record: {msg}"),
-            Self::NoRequiredChecks => {
-                write!(f, "fast-forward requires at least one required check")
-            }
-            Self::InvalidCheckName(name) => {
-                write!(f, "invalid required check name '{name}'")
-            }
-            Self::DuplicateCheck(name) => {
-                write!(f, "duplicate required check '{name}'")
-            }
-            Self::PrNotOpen { pr, state } => write!(f, "PR #{pr} is {state:?}, expected Open"),
-            Self::BaseRefMismatch {
-                pr,
-                expected,
-                actual,
-            } => write!(f, "PR #{pr} base_ref '{actual}' != '{expected}'"),
-            Self::HeadMoved {
-                pr,
-                expected,
-                actual,
-            } => write!(
-                f,
-                "PR #{pr} head moved (C-18): expected {expected}, live {actual}"
-            ),
-            Self::RequiredCheckNotGreen {
-                sha,
-                check,
-                conclusion,
-            } => write!(
-                f,
-                "commit {sha} check '{check}' is {conclusion:?}, expected Success"
-            ),
-            Self::TestedShaMismatch {
-                batch_sha,
-                tested_sha,
-            } => write!(
-                f,
-                "C-14 violation: tested SHA {tested_sha} != batch SHA {batch_sha}"
-            ),
-            Self::GitHub(err) => write!(f, "github model error: {err}"),
-        }
-    }
-}
-
-impl std::error::Error for BatchBuilderError {}
 
 /// Canonical message of the batch merge commit for `pr` at `head`. Compared by exact string
 /// equality, never parsed, so `#01` or `#+1` can never stand in for `#1`.
