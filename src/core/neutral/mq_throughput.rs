@@ -2,7 +2,6 @@
 //! failure probability `f` plus merge-queue throughput modeling (binary vs parallel-prefix bisect).
 
 use serde::{Deserialize, Serialize};
-use std::fmt;
 
 /// Target per-repository merge rate from FJ-SERVERLESS-001 §8.2 (merges/hour/repo).
 pub const TARGET_MERGES_PER_HOUR_PER_REPO: f64 = 20.0;
@@ -65,43 +64,23 @@ pub struct ThroughputEstimate {
 }
 
 /// Typed errors for M01 CI metric measurement and §8.2 throughput estimation.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, thiserror::Error)]
 pub enum ThroughputError {
+    #[error("repository name must not be blank")]
     BlankRepo,
+    #[error("at least one CI run sample is required")]
     EmptySamples,
+    #[error("CI run sample at index {index} has duration_secs == 0")]
     ZeroDurationSample { index: usize },
+    #[error("wall_time_min must be finite and > 0, got {0}")]
     InvalidWallTime(f64),
+    #[error("failure_rate must be finite in [0.0, 1.0), got {0}")]
     InvalidFailureRate(f64),
+    #[error("batch_size {0} must be in 1..={MAX_BATCH_SIZE}")]
     InvalidBatchSize(u32),
+    #[error("speculation_depth {0} must be in 1..={MAX_SPECULATION_DEPTH}")]
     InvalidSpeculationDepth(u32),
 }
-
-impl fmt::Display for ThroughputError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::BlankRepo => f.write_str("repository name must not be blank"),
-            Self::EmptySamples => f.write_str("at least one CI run sample is required"),
-            Self::ZeroDurationSample { index } => {
-                write!(f, "CI run sample at index {index} has duration_secs == 0")
-            }
-            Self::InvalidWallTime(t) => write!(f, "wall_time_min must be finite and > 0, got {t}"),
-            Self::InvalidFailureRate(r) => {
-                write!(f, "failure_rate must be finite in [0.0, 1.0), got {r}")
-            }
-            Self::InvalidBatchSize(b) => {
-                write!(f, "batch_size {b} must be in 1..={MAX_BATCH_SIZE}")
-            }
-            Self::InvalidSpeculationDepth(d) => {
-                write!(
-                    f,
-                    "speculation_depth {d} must be in 1..={MAX_SPECULATION_DEPTH}"
-                )
-            }
-        }
-    }
-}
-
-impl std::error::Error for ThroughputError {}
 
 /// Measure empirical `T` (mean/p50/p95 wall time in minutes) and `f` (failure fraction)
 /// for `repo` from historical CI run samples.

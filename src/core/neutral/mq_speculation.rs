@@ -22,7 +22,6 @@
 
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
-use std::fmt;
 
 /// Maximum speculation depth allowed by N19.
 pub const MAX_SPECULATION_DEPTH: usize = 4;
@@ -74,77 +73,39 @@ pub enum TrainAction {
 }
 
 /// Typed errors for M07 speculative train scheduling.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum SpeculationError {
+    #[error("speculation_depth {0} must be in 1..={MAX_SPECULATION_DEPTH}")]
     InvalidDepth(usize),
-    DepthCapReached {
-        cap: usize,
-    },
+    #[error("speculation depth cap ({cap}) reached")]
+    DepthCapReached { cap: usize },
+    #[error("cannot schedule empty speculative batch")]
     EmptyBatch,
+    #[error("parent_sha and PR head SHAs must be non-blank")]
     BlankSha,
+    #[error("duplicate or already-active PR #{0}")]
     DuplicatePr(u64),
+    #[error("PR #{0} already completed in a retained batch")]
     PrAlreadyCompleted(u64),
-    LiveHeadsCapReached {
-        cap: usize,
-    },
+    #[error("live_heads capacity ({cap}) reached; retire closed PRs")]
+    LiveHeadsCapReached { cap: usize },
+    #[error("speculative batch_id sequence exhausted")]
     BatchIdExhausted,
+    #[error("PR #{pr} stale head '{submitted}' != live '{live}' (C-18)")]
     StaleHead {
         pr: u64,
         submitted: String,
         live: String,
     },
+    #[error("speculative batch #{0} not found")]
     BatchNotFound(u64),
+    #[error("speculative batch #{0} was invalidated (C-18)")]
     BatchInvalidated(u64),
+    #[error("speculative batch #{0} already completed")]
     BatchCompleted(u64),
+    #[error("speculative batch #{0} is not the front ReadyToPush batch")]
     NotPushable(u64),
 }
-
-impl fmt::Display for SpeculationError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::InvalidDepth(d) => {
-                write!(
-                    f,
-                    "speculation_depth {d} must be in 1..={MAX_SPECULATION_DEPTH}"
-                )
-            }
-            Self::DepthCapReached { cap } => write!(f, "speculation depth cap ({cap}) reached"),
-            Self::EmptyBatch => write!(f, "cannot schedule empty speculative batch"),
-            Self::BlankSha => write!(f, "parent_sha and PR head SHAs must be non-blank"),
-            Self::DuplicatePr(pr) => write!(f, "duplicate or already-active PR #{pr}"),
-            Self::PrAlreadyCompleted(pr) => {
-                write!(f, "PR #{pr} already completed in a retained batch")
-            }
-            Self::LiveHeadsCapReached { cap } => {
-                write!(f, "live_heads capacity ({cap}) reached; retire closed PRs")
-            }
-            Self::BatchIdExhausted => write!(f, "speculative batch_id sequence exhausted"),
-            Self::StaleHead {
-                pr,
-                submitted,
-                live,
-            } => {
-                write!(
-                    f,
-                    "PR #{pr} stale head '{submitted}' != live '{live}' (C-18)"
-                )
-            }
-            Self::BatchNotFound(id) => write!(f, "speculative batch #{id} not found"),
-            Self::BatchInvalidated(id) => {
-                write!(f, "speculative batch #{id} was invalidated (C-18)")
-            }
-            Self::BatchCompleted(id) => write!(f, "speculative batch #{id} already completed"),
-            Self::NotPushable(id) => {
-                write!(
-                    f,
-                    "speculative batch #{id} is not the front ReadyToPush batch"
-                )
-            }
-        }
-    }
-}
-
-impl std::error::Error for SpeculationError {}
 
 /// Speculative merge-train scheduler enforcing N19 depth caps, bounded flake retries,
 /// and cascading C-18 invalidation whenever a tracked PR head moves, a PR closes,
