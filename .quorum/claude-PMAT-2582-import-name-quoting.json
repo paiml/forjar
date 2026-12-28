@@ -1,0 +1,107 @@
+{
+  "kind": "code",
+  "issue": "PMAT-2582 — fix(store): the package name and version of store-import are quoted (PMAT-2582)",
+  "branch": "claude/PMAT-2582-import-name-quoting",
+  "base": "main",
+  "base_commit": "c4696b6be6c364c2fac51bed10bcb00794215ca0",
+  "pull_request": 2583,
+  "reviewed_head": "e636654da002f7fdc157584fa14a27c6647403e1",
+  "recorded_at": "after round 15, before the merge",
+  "quorum": {
+    "rounds": 2,
+    "lanes": [
+      "round 15, view correctness, head e636654da: FAIL",
+      "round 15, view evidence, head e636654da: PASS",
+      "round 15, view scope, head e636654da: FAIL"
+    ],
+    "lane_errors": 0,
+    "judges": 3,
+    "judges_note": "Three separate review lanes with three views, started by the session that wrote the change and working without seeing each other. Each was told to refute every claim, so each counts as a refuter and as a judge of each claim. They are of the same model family as the author. The review by a comment on the pull request is another one and is not counted here.",
+    "kill_rule": "A claim is refuted when one lane shows a case against it. Every one was repaired in the change or in its text, or the text names it as not changed.",
+    "refuters_per_claim": 3,
+    "claims_in_last_round": 3,
+    "claims_refuted": 3,
+    "refuted_claims": [
+      "round 14, claim 3: a line break before - got past the refusal of options. Control characters are refused now.",
+      "round 14, claim 6: the list of what can break was too short, and the text of the pull request was ahead of its commit. Repaired.",
+      "round 15, claim 3: names with their own quotes, ~ and $VAR break too, and the quoting keeps a tab. The texts say so now."
+    ],
+    "not_reviewed_by_the_lanes": "The commits after e636654da: the repairs of what round 15 found, a merge of main and this record."
+  },
+  "evidence": {
+    "files": [
+      {
+        "path": ".quorum/evidence/v1.40.0-round-14-claims.md",
+        "roles": [
+          "claims"
+        ],
+        "blob": "e366bca1ca36fd921b48ab67374427719bcd3f45",
+        "sha256": "fb95383c28673ac99491c75b86d181771f094a5151f537949c03aa42299cb690",
+        "bytes": 871
+      },
+      {
+        "path": ".quorum/evidence/v1.40.0-round-14-correctness.md",
+        "roles": [
+          "lanes"
+        ],
+        "blob": "d8339ca3955ca95c3935b5687c7126c8d5d07fe0",
+        "sha256": "a2067cb160a91ca1eaf37017d3c7fea6b617720ebdf3d4228f0988fe1e2f9067",
+        "bytes": 3366
+      },
+      {
+        "path": ".quorum/evidence/v1.40.0-round-14-evidence.md",
+        "roles": [
+          "lanes"
+        ],
+        "blob": "a5e28f11d3ad67a427a07e896c714553676c907a",
+        "sha256": "6391e187a553e34149ab98492bdf16342fcbb3d5f9212f0fdfff8fa66fa5182c",
+        "bytes": 4578
+      },
+      {
+        "path": ".quorum/evidence/v1.40.0-round-14-scope.md",
+        "roles": [
+          "lanes"
+        ],
+        "blob": "d49a026306ce4662e0929b21400f984b7fa88777",
+        "sha256": "0f5d4bc4fb5847480f1973428dccbc160305d168f4fe5d63f4afdbd96aad496f",
+        "bytes": 4067
+      },
+      {
+        "path": ".quorum/evidence/v1.40.0-round-15-claims.md",
+        "roles": [
+          "claims"
+        ],
+        "blob": "1a6bf63dec1a47246a9c3bdbb9d744b7f4517be5",
+        "sha256": "044c3b9b9e5b6eb75d88ff6691d560b07d261f40a041027cafb68105b1f74273",
+        "bytes": 618
+      },
+      {
+        "path": ".quorum/evidence/v1.40.0-round-15-correctness.md",
+        "roles": [
+          "lanes"
+        ],
+        "blob": "35c705ddb61b953637e8a0034e84da64bc0674d4",
+        "sha256": "7fba54da36c4deda96f85647a71b2d4bb3d854b3fc0af85a5c7c255b92525bde",
+        "bytes": 3463
+      },
+      {
+        "path": ".quorum/evidence/v1.40.0-round-15-evidence.md",
+        "roles": [
+          "lanes"
+        ],
+        "blob": "74c80f35dc1f388d0b0f8e79d12b0093c10ba84a",
+        "sha256": "2d8a2fc0bf3ea8cde71432cc54852f8a7c725bda5cdc3edbf88a348f0ac62047",
+        "bytes": 3138
+      },
+      {
+        "path": ".quorum/evidence/v1.40.0-round-15-scope.md",
+        "roles": [
+          "lanes"
+        ],
+        "blob": "c40fa3b6302af7e2f856e9c817e841d9a78633c1",
+        "sha256": "0af8221f58f01c9c1063d510cd5c966fe1a815a28433187bb7cc57178c6bfb11",
+        "bytes": 3038
+      }
+    ]
+  }
+}
