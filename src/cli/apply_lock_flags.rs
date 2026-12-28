@@ -15,17 +15,21 @@ pub(super) fn prepare_state_lock(
     if let Some(t) = lock.lock_timeout.as_deref() {
         state::set_lock_timeout(state::parse_lock_timeout(t)?);
     }
-    match lock.force_unlock.as_deref() {
-        Some(id) if dry_run && !id.is_empty() => {
-            eprintln!("--force-unlock {id}: no lock is removed in a dry run");
-        }
-        Some(id) if !id.is_empty() => {
-            let path = state::force_unlock_by_id(state_dir, id)?;
-            eprintln!("force-unlocked {} (id {id})", path.display());
-        }
-        _ => {}
+    if let Some(id) = lock_to_remove(lock, dry_run) {
+        let path = state::force_unlock_by_id(state_dir, id)?;
+        eprintln!("force-unlocked {} (id {id})", path.display());
     }
     Ok(())
+}
+
+/// The `<ID>` of `--force-unlock`; a dry run removes no lock and says so.
+fn lock_to_remove(lock: &ApplyLockArgs, dry_run: bool) -> Option<&str> {
+    let id = lock.force_unlock.as_deref().filter(|id| !id.is_empty())?;
+    if dry_run {
+        eprintln!("--force-unlock {id}: no lock is removed in a dry run");
+        return None;
+    }
+    Some(id)
 }
 
 /// FJ-LOCK-001 C2: hold the state lock of every machine the apply targets.
