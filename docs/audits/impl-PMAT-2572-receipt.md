@@ -20,7 +20,7 @@ verdict: PASS for the change as written; the reviews are on the pull request.
 
 - No real provider was run.
 - A program that is stopped during the copy leaves a folder `content.part-*` in the entry, which has no `content` yet. The next import of the same package is not hindered by it, and nothing removes it but the removal of the entry.
-- An import that fails at the move leaves the empty folder of the entry, as before this change; `store list` shows it as `unknown`. To remove it could take it away from another import of the same package that runs at the same time.
+- An import that fails at the move leaves the empty folder of the entry, as before this change; `store list --show-provider` shows it as `unknown`. To remove it could take it away from another import of the same package that runs at the same time.
 - The copy needs the space twice for a moment and the program `cp`.
 
 IMPL-PMAT-2572-RECEIPT-END
