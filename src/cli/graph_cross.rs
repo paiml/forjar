@@ -213,6 +213,11 @@ pub(crate) fn cmd_graph_change_impact(
 
     let (direct, indirect) = compute_change_impact(resource, &dependents);
 
+    print_change_impact(&direct, &indirect, resource, json);
+    Ok(())
+}
+
+fn print_change_impact(direct: &[String], indirect: &[String], resource: &str, json: bool) {
     if json {
         let d: Vec<String> = direct.iter().map(|d| format!(r#""{d}""#)).collect();
         let i: Vec<String> = indirect.iter().map(|i| format!(r#""{i}""#)).collect();
@@ -230,19 +235,18 @@ pub(crate) fn cmd_graph_change_impact(
         } else {
             if !direct.is_empty() {
                 println!("  Direct ({}):", direct.len());
-                for d in &direct {
+                for d in direct {
                     println!("    → {d}");
                 }
             }
             if !indirect.is_empty() {
                 println!("  Indirect ({}):", indirect.len());
-                for i in &indirect {
+                for i in indirect {
                     println!("    →→ {i}");
                 }
             }
         }
     }
-    Ok(())
 }
 
 /// FJ-604: Highlight resources crossing security boundaries.

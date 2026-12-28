@@ -91,6 +91,11 @@ pub(crate) fn cmd_graph_resource_dependency_weak_links(
         }
     }
     weak_links.sort_by(|a, b| b.2.cmp(&a.2).then(a.0.cmp(&b.0)));
+    print_resource_dependency_weak_links(&weak_links, json);
+    Ok(())
+}
+
+fn print_resource_dependency_weak_links(weak_links: &[(String, String, usize)], json: bool) {
     if json {
         let items: Vec<String> = weak_links
             .iter()
@@ -103,11 +108,10 @@ pub(crate) fn cmd_graph_resource_dependency_weak_links(
         println!("No weak links found (no shared dependencies).");
     } else {
         println!("Weak links (shared dependencies, cascading risk):");
-        for (from, to, d) in &weak_links {
+        for (from, to, d) in weak_links {
             println!("  {from} → {to} ({d} dependents)");
         }
     }
-    Ok(())
 }
 
 /// FJ-975: Find minimum edge cut set that disconnects the dependency graph.
