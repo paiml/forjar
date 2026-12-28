@@ -52,6 +52,8 @@ External tools seed the store via the **provider import** bridge
 
 1. **Validate** import config (reference, arch, provider-specific rules)
 2. **Generate** CLI command via `provider::import_command()`
+   — the reference and the version are quoted, each is one word; one that begins
+   with `-` is refused in step 1
 3. **I8 gate** — validate script via bashrs (`purifier::validate_script()`)
 4. **Create** staging directory
 5. **Execute** via transport layer (`transport::exec_script_timeout()`)
