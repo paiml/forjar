@@ -1,4 +1,5 @@
 //! Graph command dispatch — routes graph sub-flags to handlers.
+use super::dispatch_graph_b::first_enabled_analysis;
 use super::graph_advanced::*;
 use super::graph_analysis::*;
 use super::graph_core::*;
@@ -27,31 +28,20 @@ pub(super) fn try_traversal(
     cross_machine_deps: bool,
     orphan_detection: bool,
 ) -> Option<Result<(), String>> {
-    if depth_first {
-        return Some(cmd_graph_depth_first(file, json));
-    }
-    if reverse_deps {
-        return Some(cmd_graph_reverse_deps(file, json));
-    }
-    if leaf_resources {
-        return Some(cmd_graph_leaf_resources(file, json));
-    }
-    if fan_out {
-        return Some(cmd_graph_fan_out(file, json));
-    }
-    if resource_clusters {
-        return Some(cmd_graph_resource_clusters(file, json));
-    }
-    if machine_groups {
-        return Some(cmd_graph_machine_groups(file, json));
-    }
-    if cross_machine_deps {
-        return Some(cmd_graph_cross_machine_deps(file, json));
-    }
-    if orphan_detection {
-        return Some(cmd_graph_orphan_detection(file, json));
-    }
-    None
+    first_enabled_analysis(
+        file,
+        json,
+        &[
+            (depth_first, cmd_graph_depth_first),
+            (reverse_deps, cmd_graph_reverse_deps),
+            (leaf_resources, cmd_graph_leaf_resources),
+            (fan_out, cmd_graph_fan_out),
+            (resource_clusters, cmd_graph_resource_clusters),
+            (machine_groups, cmd_graph_machine_groups),
+            (cross_machine_deps, cmd_graph_cross_machine_deps),
+            (orphan_detection, cmd_graph_orphan_detection),
+        ],
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -67,31 +57,20 @@ pub(super) fn try_topology(
     topological_levels: bool,
     resource_types: bool,
 ) -> Option<Result<(), String>> {
-    if dependency_depth {
-        return Some(cmd_graph_dependency_depth(file, json));
-    }
-    if critical_chain {
-        return Some(cmd_graph_critical_chain(file, json));
-    }
-    if parallel_groups {
-        return Some(cmd_graph_parallel_groups(file, json));
-    }
-    if resource_age {
-        return Some(cmd_graph_resource_age(file, json));
-    }
-    if security_boundaries {
-        return Some(cmd_graph_security_boundaries(file, json));
-    }
-    if execution_order {
-        return Some(cmd_graph_execution_order(file, json));
-    }
-    if topological_levels {
-        return Some(cmd_graph_topological_levels(file, json));
-    }
-    if resource_types {
-        return Some(cmd_graph_resource_types(file, json));
-    }
-    None
+    first_enabled_analysis(
+        file,
+        json,
+        &[
+            (dependency_depth, cmd_graph_dependency_depth),
+            (critical_chain, cmd_graph_critical_chain),
+            (parallel_groups, cmd_graph_parallel_groups),
+            (resource_age, cmd_graph_resource_age),
+            (security_boundaries, cmd_graph_security_boundaries),
+            (execution_order, cmd_graph_execution_order),
+            (topological_levels, cmd_graph_topological_levels),
+            (resource_types, cmd_graph_resource_types),
+        ],
+    )
 }
 
 /// The three "what happens if this one resource changes" questions. Each names
@@ -318,31 +297,23 @@ pub(super) fn try_graph_analysis(
     bipartite_check: bool,
     sink_resources: bool,
 ) -> Option<Result<(), String>> {
-    if resource_weight {
-        return Some(cmd_graph_resource_weight(file, json));
-    }
-    if dependency_depth_per_resource {
-        return Some(cmd_graph_dependency_depth_per_resource(file, json));
-    }
-    if resource_fanin {
-        return Some(cmd_graph_resource_fanin(file, json));
-    }
-    if isolated_subgraphs {
-        return Some(cmd_graph_isolated_subgraphs(file, json));
-    }
-    if dependency_matrix_csv {
-        return Some(cmd_graph_dependency_matrix_csv(file, json));
-    }
-    if strongly_connected {
-        return Some(cmd_graph_strongly_connected(file, json));
-    }
-    if bipartite_check {
-        return Some(cmd_graph_bipartite_check(file, json));
-    }
-    if sink_resources {
-        return Some(cmd_graph_sink_resources(file, json));
-    }
-    None
+    first_enabled_analysis(
+        file,
+        json,
+        &[
+            (resource_weight, cmd_graph_resource_weight),
+            (
+                dependency_depth_per_resource,
+                cmd_graph_dependency_depth_per_resource,
+            ),
+            (resource_fanin, cmd_graph_resource_fanin),
+            (isolated_subgraphs, cmd_graph_isolated_subgraphs),
+            (dependency_matrix_csv, cmd_graph_dependency_matrix_csv),
+            (strongly_connected, cmd_graph_strongly_connected),
+            (bipartite_check, cmd_graph_bipartite_check),
+            (sink_resources, cmd_graph_sink_resources),
+        ],
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -357,28 +328,19 @@ pub(super) fn try_graph_export_a(
     connected_components: bool,
     adjacency_matrix: bool,
 ) -> Option<Result<(), String>> {
-    if breadth_first {
-        return Some(cmd_graph_breadth_first(file, json));
-    }
-    if subgraph_stats {
-        return Some(cmd_graph_subgraph_stats(file, json));
-    }
-    if graph_dependency_count {
-        return Some(cmd_graph_dependency_count(file, json));
-    }
-    if root_resources {
-        return Some(cmd_graph_root_resources(file, json));
-    }
-    if edge_list {
-        return Some(cmd_graph_edge_list(file, json));
-    }
-    if connected_components {
-        return Some(cmd_graph_connected_components(file, json));
-    }
-    if adjacency_matrix {
-        return Some(cmd_graph_adjacency_matrix(file, json));
-    }
-    None
+    first_enabled_analysis(
+        file,
+        json,
+        &[
+            (breadth_first, cmd_graph_breadth_first),
+            (subgraph_stats, cmd_graph_subgraph_stats),
+            (graph_dependency_count, cmd_graph_dependency_count),
+            (root_resources, cmd_graph_root_resources),
+            (edge_list, cmd_graph_edge_list),
+            (connected_components, cmd_graph_connected_components),
+            (adjacency_matrix, cmd_graph_adjacency_matrix),
+        ],
+    )
 }
 #[allow(clippy::too_many_arguments)]
 pub(super) fn try_graph_export_b(
