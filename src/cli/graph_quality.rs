@@ -90,6 +90,7 @@ pub(crate) fn cmd_graph_resource_dependency_critical_path_highlight(
     let txt = std::fs::read_to_string(file).map_err(|e| e.to_string())?;
     let cfg: crate::core::types::ForjarConfig =
         serde_yaml_ng::from_str(&txt).map_err(|e| e.to_string())?;
+    crate::core::resolver::build_execution_order(&cfg)?;
     if cfg.resources.is_empty() {
         if json {
             println!("{{\"critical_path\":[],\"length\":0}}");
@@ -233,6 +234,7 @@ pub(crate) fn cmd_graph_resource_dependency_critical_path(
     let raw = std::fs::read_to_string(file).map_err(|e| format!("read: {e}"))?;
     let config: types::ForjarConfig =
         serde_yaml_ng::from_str(&raw).map_err(|e| format!("parse: {e}"))?;
+    crate::core::resolver::build_execution_order(&config)?;
     let path = find_critical_path(&config);
     if json {
         print_critical_path_p107_json(&path);

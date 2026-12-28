@@ -9,6 +9,7 @@ pub(crate) fn cmd_graph_resource_dependency_topological_depth(
     let content = std::fs::read_to_string(file).map_err(|e| e.to_string())?;
     let config: types::ForjarConfig =
         serde_yaml_ng::from_str(&content).map_err(|e| e.to_string())?;
+    crate::core::resolver::build_execution_order(&config)?;
     let mut depths: Vec<(String, usize)> = config
         .resources
         .keys()

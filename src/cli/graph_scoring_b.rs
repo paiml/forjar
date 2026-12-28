@@ -132,6 +132,7 @@ pub(crate) fn cmd_graph_resource_dependency_depth_analysis(
 ) -> Result<(), String> {
     let raw = std::fs::read_to_string(file).map_err(|e| e.to_string())?;
     let config: types::ForjarConfig = serde_yaml_ng::from_str(&raw).map_err(|e| e.to_string())?;
+    crate::core::resolver::build_execution_order(&config)?;
     let depths = compute_dependency_depths(&config);
     if json {
         let items: Vec<String> = depths

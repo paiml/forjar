@@ -225,6 +225,7 @@ pub(crate) fn cmd_graph_resource_dependency_longest_path(
     let content = std::fs::read_to_string(file).map_err(|e| e.to_string())?;
     let config: types::ForjarConfig =
         serde_yaml_ng::from_str(&content).map_err(|e| e.to_string())?;
+    crate::core::resolver::build_execution_order(&config)?;
     let names: Vec<String> = config.resources.keys().cloned().collect();
     let mut longest = 0usize;
     let mut longest_path: Vec<String> = Vec::new();
