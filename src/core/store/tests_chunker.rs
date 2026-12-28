@@ -168,3 +168,21 @@ fn a_packed_program_can_still_be_run() {
     let modes: Vec<u32> = entries.map(|e| e.header().mode().unwrap()).collect();
     assert_eq!(modes, [0o755, 0o644]);
 }
+
+/// A file with holes reads as zeros, so it packs as zeros. Where the disk
+/// keeps no holes this can not fail.
+#[test]
+fn the_tree_hash_does_not_know_the_holes() {
+    let of = |holes: bool| {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.bin");
+        let size = 1 << 20;
+        if holes {
+            std::fs::File::create(&path).unwrap().set_len(size).unwrap();
+        } else {
+            std::fs::write(&path, vec![0u8; size as usize]).unwrap();
+        }
+        tree_hash(&chunk_directory(dir.path()).unwrap().0)
+    };
+    assert_eq!(of(true), of(false));
+}

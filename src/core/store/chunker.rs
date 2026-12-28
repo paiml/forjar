@@ -133,8 +133,9 @@ fn walk_files(
 
 fn tar_directory(base: &Path, entries: &[(String, u64, String)]) -> Result<Vec<u8>, String> {
     let mut builder = tar::Builder::new(Vec::new());
-    // The same content has the same hash: no time, no owner (#2511).
+    // The same content has the same hash: no time, no owner, no holes (#2511).
     builder.mode(tar::HeaderMode::Deterministic);
+    builder.sparse(false);
     for (rel, _, _) in entries {
         let full = base.join(rel);
         builder
