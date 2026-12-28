@@ -2,7 +2,7 @@
 
 #[allow(unused_imports)]
 use crate::core::{codegen, executor, migrate, parser, planner, resolver, secrets, state, types};
-use std::collections::HashSet;
+use std::collections::BTreeSet;
 use std::path::Path;
 
 /// FJ-797: Detect resources not referenced by any depends_on chain.
@@ -30,8 +30,8 @@ pub(crate) fn cmd_validate_check_orphan_resources(file: &Path, json: bool) -> Re
 
 /// Find resources that neither depend on anything nor are depended upon.
 fn find_orphan_resources(config: &types::ForjarConfig) -> Vec<String> {
-    let mut depended_on: HashSet<&str> = HashSet::new();
-    let mut has_deps: HashSet<&str> = HashSet::new();
+    let mut depended_on: BTreeSet<&str> = BTreeSet::new();
+    let mut has_deps: BTreeSet<&str> = BTreeSet::new();
     for (name, resource) in &config.resources {
         if !resource.depends_on.is_empty() {
             has_deps.insert(name.as_str());

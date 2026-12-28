@@ -76,8 +76,8 @@ pub(crate) fn cmd_validate_check_resource_cross_machine_consistency(
 }
 
 fn find_cross_machine_inconsistencies(config: &types::ForjarConfig) -> Vec<(String, String)> {
-    let mut type_by_name: std::collections::HashMap<String, Vec<String>> =
-        std::collections::HashMap::new();
+    let mut type_by_name: std::collections::BTreeMap<String, Vec<String>> =
+        std::collections::BTreeMap::new();
     for (name, res) in &config.resources {
         let t = res.resource_type.to_string();
         type_by_name.entry(name.clone()).or_default().push(t);
@@ -85,7 +85,7 @@ fn find_cross_machine_inconsistencies(config: &types::ForjarConfig) -> Vec<(Stri
     let mut issues = Vec::new();
     for (name, types_list) in &type_by_name {
         if types_list.len() > 1 {
-            let unique: std::collections::HashSet<&String> = types_list.iter().collect();
+            let unique: std::collections::BTreeSet<&String> = types_list.iter().collect();
             if unique.len() > 1 {
                 issues.push((
                     name.clone(),

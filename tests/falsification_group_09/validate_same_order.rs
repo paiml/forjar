@@ -1,0 +1,80 @@
+//! PMAT-2521: a `validate --check-*` that ran twice printed its findings in two
+//! orders, so two outputs could not be compared.
+
+use std::process::Command;
+
+const CONFIG: &str = r#"
+version: "1.0"
+name: order
+params: {alpha: a, beta: b, gamma: g, delta: d, epsilon: e}
+machines:
+  m1: {hostname: m1, addr: 10.0.0.1}
+  m2: {hostname: m2, addr: 10.0.0.2}
+  m3: {hostname: m3, addr: 10.0.0.3}
+resources:
+  a: {type: file, machine: m1, path: /etc/a, content: "x {{params.none}}", owner: root, mode: "0777", tags: [web, db]}
+  b: {type: file, machine: m2, path: /etc/a, content: y, group: web, depends_on: [a], tags: [db]}
+  c: {type: file, machine: [m1, m2, m3], path: /etc/c, source: /nowhere, owner: app, depends_on: [a, b], tags: [cache, web]}
+  d: {type: service, machine: m1, name: nginx, depends_on: [c], resource_group: g1}
+  e: {type: package, machine: m3, provider: apt, packages: [curl, git], depends_on: [a], resource_group: g2}
+  f: {type: service, machine: m2, name: redis}
+  g: {type: package, machine: m2, provider: cargo, packages: [ripgrep], depends_on: [d, e]}
+"#;
+
+fn forjar(args: &[&str]) -> String {
+    let out = Command::new(env!("CARGO_BIN_EXE_forjar"))
+        .args(args)
+        .output()
+        .expect("forjar runs");
+    format!(
+        "{:?}\n{}\n{}",
+        out.status.code(),
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    )
+}
+
+/// Every `--check-*` flag of `validate`, with whether it takes a value.
+fn flags() -> Vec<(String, bool)> {
+    let help = forjar(&["validate", "--help"]);
+    let lines = help.lines().map(str::trim);
+    lines
+        .filter(|l| l.starts_with("--check-") || l.starts_with("--exhaustive"))
+        .map(|l| {
+            let word = l.split_whitespace().next().unwrap_or(l);
+            (word.to_string(), l.contains('<'))
+        })
+        .collect()
+}
+
+#[test]
+fn every_check_prints_the_same_twice() {
+    let dir = tempfile::tempdir().expect("a folder");
+    let file = dir.path().join("forjar.yaml");
+    std::fs::write(&file, CONFIG).expect("config");
+    let file = file.to_str().expect("utf-8");
+    let flags: Vec<_> = flags().into_iter().filter(|(_, value)| !value).collect();
+    assert!(flags.len() > 100, "only {} checks found", flags.len());
+
+    let differs = |flag: &str| {
+        let run = || forjar(&["validate", "-f", file, flag]);
+        let first = run();
+        (0..5).any(|_| run() != first)
+    };
+    let threads = 8;
+    let found: Vec<String> = std::thread::scope(|s| {
+        let parts = flags.chunks(flags.len().div_ceil(threads));
+        let work: Vec<_> = parts
+            .map(|part| {
+                s.spawn(move || {
+                    let bad = part.iter().filter(|(f, _)| differs(f));
+                    bad.map(|(f, _)| f.clone()).collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        work.into_iter()
+            .flat_map(|w| w.join().expect("a thread"))
+            .collect()
+    });
+    assert!(found.is_empty(), "another order at another run: {found:?}");
+}
