@@ -1,6 +1,6 @@
 # Implementation receipt — PMAT-1082 — speed and correctness of the gates
 
-verdict: PASS for the parts listed here; the ticket itself stays open for its other parts.
+verdict: PASS for the parts listed here; the ticket was closed on 2026-12-27, its other parts were done or closed as not planned.
 
 ## Identity
 

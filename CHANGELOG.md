@@ -7,6 +7,74 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.39.0] - 2026-12-28
+
+Minor release after v1.38.0. A command that changes state is now refused while another forjar works on the same state, where it used to run and could lose what the other had recorded. **Three things can break a script or a config that worked:** such a refusal exits 1; `apply --output` with a word other than `events` is refused; and a cargo package that is not at its pinned version now fails `forjar check`. A forjar older than 1.39.0 on the same state folder does not take part in the new check of a stale lock, so upgrade all machines that share one.
+
+### Added
+
+**`forjar image comply` asks every pinned program for its version (PMAT-1556, #1556).**
+It runs each `github_release` and cargo binary that the config pins with
+`--version` and fails when the answer is not the pin. A pin that can not be
+asked that way, or a config without a pin, has no verdict (exit 2). `forjar image`
+works as before.
+
+**`forjar disk comply` judges the disk of the computer it runs on (PMAT-1556, #1556).**
+Free space over the floor of each `disk_budget`, `TMPDIR` set, and a `ttl_tree`
+rule for every scratch directory. Without a `disk_budget` there is no verdict. It
+changes nothing and has the exit codes of `forjar comply`.
+
+**`forjar comply` judges a config by every `validate --check-*` rule in one pass (PMAT-1555, #1555).**
+It exits 0 for a pass, 1 for findings, 2 when there is no verdict and 3 when a
+rule broke its contract. Most `--check-*` flags exit 0 even when they print
+findings: on a bad config on which 39 of them find something, 8 exit 1, and
+with `--json` 3. Their exit codes do not change here; `comply` reads what they
+found instead. Flags that need a value are judged with `--rule NAME=VALUE`.
+
+**`forjar surface` lists every command and where it can be reached (PMAT-1559, #1559).**
+`--format json` prints one document with the version and, for each command, its
+transports, its status and the reason or ticket when it is not on all of them.
+
+**Every command declares its intent, and `host` is the default noun (PMAT-1560, #1560).**
+`forjar surface` shows for each command whether it can `read`, `write` files on
+this computer, `act` on machines, or `serve`. `forjar host apply` is the same as
+`forjar apply`. No command changes what it does.
+
+**One `apply --dry-run`, with `--format` for what it prints (PMAT-1557, #1557).**
+`text`, `json`, `graph`, `cost` and `check` are all the outputs there are. The
+`--dry-run-*` flags and `--check` stay and mean the same as before. Their help
+now says what they do: `--dry-run-diff`, `--dry-run-summary` and
+`--dry-run-shell` print what `--dry-run` prints, `--dry-run-verbose` what
+`--dry-run-graph` prints. `--format graph`, `cost` and `check` without
+`--dry-run` are refused, and nothing is applied.
+
+### Changed
+
+**`apply --output` takes only `events`, and `--format events` replaces it (PMAT-1558, #1558).**
+Everywhere else `--output` names a file. In `apply` any other word was ignored
+and the apply ran: `apply --output plan.json` wrote no file and changed the
+machine. It is refused now, before anything runs, so a script that passes such a
+word has to drop it. `--output events` stays.
+
+### Fixed
+
+**`forjar destroy` is refused while another forjar works on the machine (#920).** It now takes the state lock of each machine it works on, the one `forjar apply` takes. While another forjar holds that lock, `destroy` is refused before it removes anything, names the owner and exits 1; an `apply` during a `destroy` is refused the same way. Before, a `destroy` during an `apply` removed the resources, both exited 0, and the state still listed them. A lock left by a process that died is cleared.
+
+**`undo`, `rollback --generation` and `snapshot restore` are refused while another forjar works on the state (#920).** They replace the state of every machine, so they now take the lock of every machine, also of those outside `-m`. Before, they ran beside an `apply` and deleted its lock, so a third forjar could start as well. Generations and snapshots no longer hold a copy of a lock file, and a copy in an old one is not restored. `apply --rollback-on-failure` meets the same rule: while another machine is worked on, it prints a warning and does not roll back.
+
+**A command that rewrites state is refused while another forjar works on it (#920).** This covers `lock`, `lock-prune`, `lock-gc`, `lock-compact`, `lock-compact-all`, `lock-sign`, `lock-rotate-keys`, `lock-defrag`, `lock-normalize`, `lock-repair`, `lock-rehash`, `lock-restore`, `lock-tag`, `lock-migrate`, `lock-merge` and `lock-rebase` into a state folder, `reseal`, `state-mv`, `state-rm`, `state-encrypt`, `state-decrypt`, `state-rekey` and `apply --refresh-only`. Before, such a command could save an older copy over what a running `apply` had recorded. Previews and commands that only read are not refused. `apply --encrypt-state` encrypts the state of every machine at the end: while another forjar works, it leaves the state unencrypted, prints a warning and still exits 0.
+
+**A forjar that clears a stale lock can no longer remove a live one (#920).** It read the lock, found its owner dead and then removed the file. When a second forjar cleared the lock and took it in between, the first removed that new lock, and a third could start. The check and the removal are now one step, also for `--force-unlock`.
+
+**An unsafe notify command no longer stops self-repair (#2488).** Since 1.38.0 `drift --auto-remediate` and `agent --auto-apply` repaired nothing when `policy.notify` held a command that fails the shell check. Now they repair, do not run that command and print a warning that names it. The exit codes are those of 1.37.0. An unsafe `policy.pre_apply` or `policy.post_apply` still refuses the whole repair, and `forjar apply`, `watch --apply`, `validate` and `lint` still refuse every unsafe command.
+
+**A pinned cargo package at another version no longer passes (PMAT-2510, #2510).**
+`forjar check` looked for the pin anywhere in what `--version` prints, so a live
+1.2.30 or 11.2.3 passed for `version: "1.2.3"`. It fails now, and `apply`
+installs the pinned version.
+
+**A `pepita` resource with `state: absent` can converge (#901).** This holds for a resource that names what to remove; one that names no part still fails, because nothing can be shown. `apply` removed the isolation and then checked that it was still there, so it exited 1 every time, and `check` failed as well. Now the check asks that the cgroup, the chroot directory, the overlay mount and the network namespace are gone. If one is left, it still fails.
+
 ## [1.38.0] - 2026-12-27
 
 Minor release after v1.37.0. `forjar apply` now refuses an unsafe command under `policy:`, so a config that applied before can be refused now. **A machine that repairs itself stops doing so** when its config holds such a command, until the command is changed: `drift --auto-remediate` and `agent --auto-apply` repair by way of `apply`. Run `forjar validate` of this version on your configs before you upgrade.
