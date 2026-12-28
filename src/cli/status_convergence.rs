@@ -381,12 +381,7 @@ fn collect_convergence_times(
                 continue;
             }
         }
-        let lock_path = state_dir.join(m).join("state.lock.yaml");
-        if !lock_path.exists() {
-            continue;
-        }
-        let content = std::fs::read_to_string(&lock_path).unwrap_or_default();
-        if let Ok(lock) = serde_yaml_ng::from_str::<crate::core::types::StateLock>(&content) {
+        if let Some(lock) = read_lock(state_dir, m) {
             for (rname, rlock) in &lock.resources {
                 if let Some(duration) = rlock.duration_seconds {
                     times.push((m.clone(), rname.clone(), duration));
@@ -452,7 +447,7 @@ fn compute_convergence_stats(lock: &types::StateLock) -> (usize, usize, f64) {
 /// Load convergence stats for each target machine.
 fn load_convergence_history(
     state_dir: &Path,
-    targets: &[&String],
+    targets: &[String],
 ) -> Vec<(String, usize, usize, f64)> {
     let mut results = Vec::new();
     for m in targets {
@@ -473,11 +468,7 @@ pub(crate) fn cmd_status_convergence_history(
     machine: Option<&str>,
     json: bool,
 ) -> Result<(), String> {
-    let machines = discover_machines(state_dir);
-    let targets: Vec<&String> = match machine {
-        Some(m) => machines.iter().filter(|x| x.as_str() == m).collect(),
-        None => machines.iter().collect(),
-    };
+    let targets = asked_machines(state_dir, machine);
     let history = load_convergence_history(state_dir, &targets);
     if json {
         let entries: Vec<String> = history
