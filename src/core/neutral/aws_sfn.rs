@@ -8,33 +8,23 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
-use std::fmt;
 
 /// Typed error taxonomy for Step Functions rendering and apply operations.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum SfnError {
+    #[error("invalid workflow: {0}")]
     InvalidWorkflow(String),
+    #[error("sfn resource '{0}' not found")]
     NotFound(String),
+    #[error("cannot change machine_type from {existing} to {desired}")]
     ImmutableTypeChange { existing: String, desired: String },
+    #[error("sfn api error: {0}")]
     ApiError(String),
+    #[error("pre-promotion check failed: {0}")]
     CheckFailed(String),
+    #[error("asl serialization error: {0}")]
     Serialization(String),
 }
-impl fmt::Display for SfnError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::InvalidWorkflow(m) => write!(f, "invalid workflow: {m}"),
-            Self::NotFound(id) => write!(f, "sfn resource '{id}' not found"),
-            Self::ImmutableTypeChange { existing, desired } => {
-                write!(f, "cannot change machine_type from {existing} to {desired}")
-            }
-            Self::ApiError(m) => write!(f, "sfn api error: {m}"),
-            Self::CheckFailed(m) => write!(f, "pre-promotion check failed: {m}"),
-            Self::Serialization(m) => write!(f, "asl serialization error: {m}"),
-        }
-    }
-}
-impl std::error::Error for SfnError {}
 impl From<WorkflowModelError> for SfnError {
     fn from(e: WorkflowModelError) -> Self {
         Self::InvalidWorkflow(e.to_string())

@@ -78,71 +78,39 @@ impl JitRunnerConfig {
 }
 
 /// Why a request was refused. Token source variants carry no value.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum JitConfigError {
+    #[error("token lifetime is zero")]
     ZeroTtl,
+    #[error("token lifetime {secs}s exceeds {MAX_TOKEN_TTL_SECS}s")]
     TtlTooLong { secs: u64 },
+    #[error("label set is empty")]
     EmptyLabelSet,
+    #[error("a label is blank")]
     BlankLabel,
+    #[error("label '{label}' contains a comma")]
     LabelHasComma { label: String },
+    #[error("label '{label}' contains whitespace or a control character")]
     LabelHasWhitespaceOrControl { label: String },
+    #[error("label '{label}' contains a character outside [A-Za-z0-9-_.:]")]
     LabelForbiddenChar { label: String },
+    #[error("a label is {len} bytes, over {MAX_LABEL_LEN}")]
     LabelTooLong { len: usize },
+    #[error("label '{label}' starts with a dash")]
     LabelLeadingDash { label: String },
+    #[error("label '{label}' is repeated")]
     DuplicateLabel { label: String },
+    #[error("runner is not ephemeral")]
     NotEphemeral,
+    #[error("token source name is empty")]
     MissingTokenSource,
+    #[error("token source names a path on disk")]
     TokenSourceIsPath,
+    #[error("token source is {len} bytes, over {MAX_TOKEN_SOURCE_LEN}")]
     TokenSourceTooLong { len: usize },
+    #[error("token source is not an environment variable name")]
     TokenSourceNotEnvName,
 }
-
-impl fmt::Display for JitConfigError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::ZeroTtl => write!(f, "token lifetime is zero"),
-            Self::TtlTooLong { secs } => {
-                write!(f, "token lifetime {secs}s exceeds {MAX_TOKEN_TTL_SECS}s")
-            }
-            Self::EmptyLabelSet => write!(f, "label set is empty"),
-            Self::BlankLabel => write!(f, "a label is blank"),
-            Self::LabelHasComma { label } => write!(f, "label '{label}' contains a comma"),
-            Self::LabelHasWhitespaceOrControl { label } => {
-                write!(
-                    f,
-                    "label '{label}' contains whitespace or a control character"
-                )
-            }
-            Self::LabelForbiddenChar { label } => {
-                write!(
-                    f,
-                    "label '{label}' contains a character outside [A-Za-z0-9-_.:]"
-                )
-            }
-            Self::LabelTooLong { len } => {
-                write!(f, "a label is {len} bytes, over {MAX_LABEL_LEN}")
-            }
-            Self::LabelLeadingDash { label } => {
-                write!(f, "label '{label}' starts with a dash")
-            }
-            Self::DuplicateLabel { label } => write!(f, "label '{label}' is repeated"),
-            Self::NotEphemeral => write!(f, "runner is not ephemeral"),
-            Self::MissingTokenSource => write!(f, "token source name is empty"),
-            Self::TokenSourceIsPath => write!(f, "token source names a path on disk"),
-            Self::TokenSourceTooLong { len } => {
-                write!(
-                    f,
-                    "token source is {len} bytes, over {MAX_TOKEN_SOURCE_LEN}"
-                )
-            }
-            Self::TokenSourceNotEnvName => {
-                write!(f, "token source is not an environment variable name")
-            }
-        }
-    }
-}
-
-impl std::error::Error for JitConfigError {}
 
 /// A token source names a path when it holds a separator, starts with `.` or
 /// `~`, or carries a `file:` scheme.
