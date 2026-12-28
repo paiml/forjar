@@ -255,7 +255,8 @@ fn create_staging(base: &Path) -> Result<PathBuf, String> {
 /// Remove the staging folder of an import. After a successful move there is none.
 /// A provider may leave folders without write permission; they get it back first.
 fn remove_staging(staging: &Path) {
-    if !staging.exists() || std::fs::remove_dir_all(staging).is_ok() {
+    // `symlink_metadata`: a provider may have put a link in its place; then only the link goes.
+    if staging.symlink_metadata().is_err() || std::fs::remove_dir_all(staging).is_ok() {
         return;
     }
     make_folders_writable(staging);
@@ -264,14 +265,16 @@ fn remove_staging(staging: &Path) {
     }
 }
 
-/// Give the owner full access to `dir` and every folder below it. Links are not followed.
+/// Give the owner full access to `dir` and every folder below it. Links are not followed,
+/// neither below `dir` nor when `dir` itself is one.
 fn make_folders_writable(dir: &Path) {
     use std::os::unix::fs::PermissionsExt;
+    if !dir.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+        return;
+    }
     let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
     for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
-        if entry.file_type().is_ok_and(|t| t.is_dir()) {
-            make_folders_writable(&entry.path());
-        }
+        make_folders_writable(&entry.path());
     }
 }
 

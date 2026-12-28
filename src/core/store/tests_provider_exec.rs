@@ -295,6 +295,28 @@ fn an_import_never_uses_or_removes_a_staging_folder_it_did_not_make() {
 }
 
 #[test]
+fn cleaning_up_never_follows_a_link_out_of_the_staging_folder() {
+    use std::os::unix::fs::PermissionsExt;
+    for name in ["link-inside", "link-instead"] {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = stand_in(dir.path());
+        let outside = dir.path().join("outside");
+        std::fs::create_dir(&outside).unwrap();
+        std::fs::write(outside.join("file"), "x").unwrap();
+        std::fs::set_permissions(&outside, std::fs::Permissions::from_mode(0o555)).unwrap();
+
+        let got = execute_import(&sample_config(ImportProvider::Cargo, name), &ctx);
+
+        assert!(got.unwrap_err().contains("exit code 8"), "{name}");
+        assert_eq!(staging_left(&dir), 0, "{name}");
+        assert!(outside.join("file").is_file(), "{name}");
+        let mode = outside.metadata().unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o555, "{name}");
+        std::fs::set_permissions(&outside, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+}
+
+#[test]
 fn all_eight_providers_covered() {
     let providers = all_providers();
     assert_eq!(providers.len(), 8);

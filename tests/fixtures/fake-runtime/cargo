@@ -5,4 +5,7 @@
 [ "$6" != empty ] || exit 0
 # leaves a folder without write permission behind, with a file in it, and fails
 [ "$6" != locked ] || { mkdir -p "$5/lib" && echo x > "$5/lib/left" && chmod 555 "$5/lib"; exit 8; }
+# the same with a link to the folder `outside` in it, and with that link in place of the staging folder
+[ "$6" != link-inside ] || { mkdir -p "$5/lib" && ln -s "$5/../outside" "$5/lib/link" && chmod 555 "$5/lib"; exit 8; }
+[ "$6" != link-instead ] || { rmdir "$5" && ln -s "$(dirname "$5")/outside" "$5"; exit 8; }
 mkdir -p "$5/bin" && echo "$3 $6" > "$5/bin/$6"
