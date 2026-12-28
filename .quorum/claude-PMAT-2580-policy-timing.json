@@ -19,10 +19,10 @@
     "judges_note": "Three separate review lanes with three views, started by the session that wrote the change and working without seeing each other. Each was told to refute every claim, so each counts as a refuter and as a judge of each claim. They are of the same model family as the author. The review by a comment on the pull request is another one and is not counted here.",
     "kill_rule": "A claim is refuted when one lane shows a case against it. Every one was repaired in the change or in its text, or the text names it as not changed.",
     "refuters_per_claim": 3,
-    "claims_in_last_round": 0,
+    "claims_in_last_round": 3,
     "claims_refuted": 0,
     "refuted_claims": [],
-    "not_reviewed_by_the_lanes": "The merge of main and this record, if they follow."
+    "not_reviewed_by_the_lanes": "The commits after 0b2226403: the repairs of what round 11 found, a merge of main and this record."
   },
   "evidence": {
     "files": [
@@ -31,9 +31,9 @@
         "roles": [
           "claims"
         ],
-        "blob": "2e91b7539538280beea65fa11838db15f3d0974d",
-        "sha256": "c09bb0da5bccb6fc82b2e24ce5f2917c6701a8f3442444732e70565d27c3225e",
-        "bytes": 1222
+        "blob": "b9f05bf67ed8bc82e29a0f8e1b4e7cf88ad62770",
+        "sha256": "3c07f5dfb26cfdba559e13f387ca9c843e456ad1b0cca8bfe106a181579a7f96",
+        "bytes": 1305
       },
       {
         "path": ".quorum/evidence/v1.40.0-round-11-correctness.md",
