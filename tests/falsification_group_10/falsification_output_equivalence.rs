@@ -167,6 +167,16 @@ fn a_normaliser_command_absorbs_an_irrelevant_difference() {
     );
 }
 
+/// #2515: a debug build aborted here.
+#[test]
+fn a_normaliser_that_prints_nothing_has_a_hash() {
+    let dir = tempfile::tempdir().unwrap();
+    write(dir.path(), "o", "x\n");
+    let silent = rules(&[("o", OutputEquivalence::Command("true".to_string()))]);
+    let hash = hash_outputs_with(&["o".to_string()], dir.path(), &silent).unwrap();
+    assert!(hash.is_some());
+}
+
 #[test]
 fn a_failing_normaliser_is_an_error_not_a_silent_fallback() {
     // Falling back to byte-comparison would reintroduce exactly the spurious

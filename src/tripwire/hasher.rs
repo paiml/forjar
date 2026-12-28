@@ -53,6 +53,18 @@ pub fn hash_string(s: &str) -> String {
     result
 }
 
+/// Hash what a command printed, which may be nothing (#2515).
+///
+/// Nothing hashes as no bytes. That is what a release build, which does not
+/// check the precondition of [`hash_string`], has always written into locks, so
+/// the sentinel of [`hash_string_or_sentinel`] would make those locks stale.
+pub fn hash_output(stdout: &[u8]) -> String {
+    match String::from_utf8_lossy(stdout) {
+        text if text.is_empty() => format!("blake3:{}", blake3::hash(b"").to_hex()),
+        text => hash_string(&text),
+    }
+}
+
 /// Hash a string, or return a deterministic "empty" sentinel hash if the
 /// input is empty.
 ///
