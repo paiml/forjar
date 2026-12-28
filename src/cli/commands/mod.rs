@@ -196,6 +196,8 @@ pub enum Commands {
     Facts(FactsArgs),
     /// Scan one filesystem for files that match every given term
     Find(FindArgs),
+    /// Save the list of one filesystem to a file
+    FindIndex(FindIndexArgs),
     /// Read this machine once and print one JSON line per value
     Observe(ObserveArgs),
     /// Refuse a Claude Code permission request for the Bash tool (event on stdin)

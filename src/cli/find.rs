@@ -1,6 +1,6 @@
 //! `forjar find`: a live scan of one filesystem for files that match every given term.
 
-use super::commands::FindArgs;
+use super::commands::{FindArgs, FindIndexArgs};
 use crate::core::error::ForjarError;
 use crate::core::find_exclude::is_excluded_secret_path;
 use crate::core::find_query::{kind_name, Query};
@@ -17,8 +17,14 @@ pub(crate) fn cmd_find(args: &FindArgs) -> Result<(), ForjarError> {
     }
     let query = Query::parse(&args.terms.join(" "))
         .map_err(|e| ForjarError::other(format!("find: {e}")))?;
-    let shown = args.root.display();
-    let root = std::fs::canonicalize(&args.root)
+    let names = names_at(&args.root)?;
+    scan(&mut std::io::stdout().lock(), &names, &query, args.json)
+}
+
+/// The scanned folder and its other names. A root that is a secret path is refused.
+fn names_at(given: &Path) -> Result<Names, ForjarError> {
+    let shown = given.display();
+    let root = std::fs::canonicalize(given)
         .map_err(|e| ForjarError::other(format!("find: cannot read root {shown}: {e}")))?;
     let (mount, table) = mount_table(&root)
         .map_err(|e| ForjarError::other(format!("find: cannot read the mounts at {shown}: {e}")))?;
@@ -27,12 +33,44 @@ pub(crate) fn cmd_find(args: &FindArgs) -> Result<(), ForjarError> {
             "find: the mount that holds {shown} is not in the mount table"
         ))
     })?;
-    if is_excluded_secret_path(&args.root) || names.is_secret(&root) {
+    if is_excluded_secret_path(given) || names.is_secret(&root) {
         return Err(ForjarError::other(format!(
             "find: {shown} is excluded: it is a secret path"
         )));
     }
-    scan(&mut std::io::stdout().lock(), &names, &query, args.json)
+    Ok(names)
+}
+
+/// `forjar find-index`: saves what one scan sees, so that later searches need no scan.
+#[cfg(unix)]
+pub(crate) fn cmd_find_index(args: &FindIndexArgs) -> Result<(), ForjarError> {
+    let entries = save(&names_at(&args.root)?, &args.db)?;
+    // The list is already in place, so a closed stdout does not fail the build.
+    let _ = writeln!(std::io::stdout(), "indexed {entries} entries");
+    let list = crate::core::find_store::List::open(&args.db)?;
+    let lost = list.not_read();
+    if !lost.is_empty() {
+        let mut out = std::io::stdout().lock();
+        let _ = writeln!(out, "incomplete: {} paths could not be read:", lost.len());
+        for path in lost.iter().take(20) {
+            let _ = writeln!(out, "  {}", one_line(path));
+        }
+    }
+    Ok(())
+}
+
+/// Saves the entries of `names.root`, without second copies and secret paths.
+#[cfg(unix)]
+fn save(names: &Names, db: &Path) -> Result<u64, ForjarError> {
+    crate::core::find_store::build(&names.root, db, &|p| names.is_hidden(p))
+}
+
+/// A list needs Unix file metadata.
+#[cfg(not(unix))]
+pub(crate) fn cmd_find_index(_args: &FindIndexArgs) -> Result<(), ForjarError> {
+    Err(ForjarError::other(
+        "find-index: not supported on this platform",
+    ))
 }
 
 /// Prints each entry that matches the query as it is found.

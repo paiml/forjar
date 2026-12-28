@@ -46,7 +46,7 @@ const INTENTS: &[(Intent, &str)] = &[
     (
         Intent::Write,
         "archive/pack archive/unpack bench cache/pull convert digest dist doctor \
-         environments/rollback fmt generation/gc image import import-makefile init \
+         environments/rollback find-index fmt generation/gc image import import-makefile init \
          iso-export lint lock lock-archive lock-backup lock-compact lock-compact-all \
          lock-compress lock-defrag lock-gc lock-merge lock-migrate lock-normalize \
          lock-prune lock-rebase lock-rehash lock-repair lock-restore lock-rotate-keys \

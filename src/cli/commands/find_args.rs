@@ -13,3 +13,14 @@ pub struct FindArgs {
     #[arg(long)]
     pub json: bool,
 }
+
+/// CLI arguments for the `find-index` command.
+#[derive(clap::Args, Debug)]
+pub struct FindIndexArgs {
+    /// Directory to scan, by the same rules as `find`
+    #[arg(long)]
+    pub root: PathBuf,
+    /// List file; the old one stays in use until the new one is complete
+    #[arg(long, value_name = "FILE")]
+    pub db: PathBuf,
+}

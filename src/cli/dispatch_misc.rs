@@ -83,6 +83,9 @@ pub(crate) fn dispatch_misc_cmd(cmd: Commands, verbose: bool) -> Result<(), Stri
             super::disk_comply::dispatch_disk(&a).map_err(ForjarError::into_message)
         }
         Commands::Surface(a) => super::surface::cmd_surface(&a).map_err(ForjarError::into_message),
+        Commands::FindIndex(a) => {
+            super::find::cmd_find_index(&a).map_err(ForjarError::into_message)
+        }
         Commands::Observe(a) => {
             super::host_observe::cmd_observe(&a).map_err(ForjarError::into_message)
         }

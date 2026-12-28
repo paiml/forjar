@@ -172,3 +172,134 @@ fn find_exits_1_whatever_words_the_refused_input_holds() {
         );
     }
 }
+
+/// The command `forjar find-index --root ROOT --db DB`.
+fn index(root: &Path, db: &Path) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_forjar"))
+        .arg("find-index")
+        .arg("--root")
+        .arg(root)
+        .arg("--db")
+        .arg(db)
+        .output()
+        .expect("run forjar find-index")
+}
+
+#[test]
+fn find_index_saves_the_list_and_keeps_every_kind_of_secret_out() {
+    let dir = tempfile::tempdir().unwrap();
+    let (root, db) = (dir.path().join("root"), dir.path().join("index.db"));
+    touch(&root, "a/notes.txt", b"hello");
+    let secrets = [
+        ".ssh/zz01",
+        ".gnupg/zz02",
+        ".aws/zz03",
+        ".kube/zz04",
+        ".config/gh/zz05",
+        ".docker/config.json",
+        ".cargo/credentials.toml",
+        ".claude/.credentials.json",
+        ".claude/zz06-auth.json",
+        ".mozilla/zz07",
+        ".config/google-chrome/zz08",
+        "a/.netrc",
+        "a/.git-credentials",
+        "a/zz09.pem",
+        "a/zz10.key",
+        "a/zz11.p12",
+        "a/.env",
+        "a/.env.local",
+        "a/zz12-secret.txt",
+        "a/zz13-credentials.json",
+        "a/zz14_token",
+        "a/id_rsa",
+        "a/id_ed25519.pub",
+    ];
+    for secret in secrets {
+        touch(&root, secret, b"x");
+    }
+    let o = index(&root, &db);
+    assert!(o.status.success(), "{}", stderr(&o));
+    let raw = fs::read(&db).unwrap();
+    let holds = |text: &str| raw.windows(text.len()).any(|w| w == text.as_bytes());
+    assert!(holds("a/notes.txt"));
+    for secret in secrets {
+        let name = secret.rsplit('/').next().unwrap();
+        assert!(!holds(name), "{secret} is in the list");
+    }
+    // `a`, `a/notes.txt` and the plain parent folders `.config`, `.docker`, `.cargo`, `.claude`.
+    assert_eq!(stdout(&o), "indexed 6 entries\n");
+    touch(dir.path(), ".ssh/config", b"x");
+    let o = index(&dir.path().join(".ssh"), &db);
+    assert_eq!(o.status.code(), Some(1));
+    assert!(stderr(&o).contains("it is a secret path"), "{}", stderr(&o));
+    assert_eq!(fs::read(&db).unwrap(), raw, "the old list stays");
+}
+
+#[test]
+fn find_index_refuses_without_leaving_a_file_and_keeps_a_list_an_empty_scan_would_replace() {
+    let dir = tempfile::tempdir().unwrap();
+    let (root, db) = (dir.path().join("root"), dir.path().join("index.db"));
+    touch(&root, "notes.txt", b"x");
+    let other = dir.path().join("other.db");
+    fs::write(&other, b"of another program").unwrap();
+    fs::create_dir_all(dir.path().join("repo/.git")).unwrap();
+    let slashed = format!("{}/", dir.path().join("repo").display());
+    for refused in [other.as_path(), Path::new(&slashed)] {
+        let o = index(&root, refused);
+        assert_eq!(o.status.code(), Some(1), "{}", stderr(&o));
+    }
+    assert!(!dir.path().join("other.db.lock").exists());
+    assert!(!dir.path().join("repo/.lock").exists());
+
+    assert!(index(&root, &db).status.success());
+    let good = fs::read(&db).unwrap();
+    // The disk is gone: its folder is there and empty.
+    fs::remove_file(root.join("notes.txt")).unwrap();
+    let o = index(&root, &db);
+    assert_eq!(o.status.code(), Some(1), "{}", stdout(&o));
+    assert!(stderr(&o).contains("holds nothing"), "{}", stderr(&o));
+    assert_eq!(fs::read(&db).unwrap(), good);
+}
+
+#[test]
+fn find_index_takes_a_name_like_a_uri_as_a_name_and_names_an_unreadable_list() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("root");
+    touch(&root, "notes.txt", b"x");
+    let o = Command::new(env!("CARGO_BIN_EXE_forjar"))
+        .current_dir(dir.path())
+        .args(["find-index", "--root", "root", "--db", "file:app.db"])
+        .output()
+        .unwrap();
+    assert!(o.status.success(), "{}", stderr(&o));
+    let db = dir.path().join("file:app.db");
+    assert!(fs::read(&db).unwrap().starts_with(b"SQLite format 3"));
+    fs::set_permissions(&db, fs::Permissions::from_mode(0o000)).unwrap();
+    // Root reads every file, and then there is nothing to tell.
+    if fs::File::open(&db).is_ok() {
+        return;
+    }
+    let o = index(&root, &db);
+    assert!(stderr(&o).contains("Permission denied"), "{}", stderr(&o));
+}
+
+#[test]
+fn find_index_says_that_a_tree_could_not_be_read_in_full() {
+    let dir = tempfile::tempdir().unwrap();
+    let (root, db) = (dir.path().join("root"), dir.path().join("index.db"));
+    touch(&root, "notes.txt", b"x");
+    // Two chains of folders of 200 bytes, the second moved below the first: the full path then
+    // passes 4096 bytes, which no single call could have made.
+    let name = "n".repeat(200);
+    let chain = |from: &Path| (0..13).fold(from.to_path_buf(), |p, _| p.join(&name));
+    let side = root.with_file_name("side");
+    std::fs::create_dir_all(chain(&root)).unwrap();
+    std::fs::create_dir_all(chain(&side)).unwrap();
+    std::fs::rename(side.join(&name), chain(&root).join("more")).unwrap();
+    let o = index(&root, &db);
+    assert!(o.status.success(), "{}", stderr(&o));
+    let said = "incomplete: 1 paths could not be read";
+    assert!(stdout(&o).contains(said), "{}", stdout(&o));
+}

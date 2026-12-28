@@ -53,6 +53,43 @@ is skipped unless `--root` names it or a folder below it. Entries that look secr
 are left out, also when a mount shows them under another name. Folders this user cannot
 read are skipped without a message, so run it as a user who can read the tree.
 
+### forjar find-index
+
+```bash
+forjar find-index --root /srv --db /var/lib/forjar/srv.db
+```
+
+Scans one filesystem by the same rules as `forjar find` and saves every entry the scan could
+read to a SQLite file: one `entry` row per path (path, kind, disk and file size, mtime, uid,
+link count, device, inode), one `lost` row per path it could not read, and one `snapshot` row
+with the root, a mark of its folder and file system, the start time and both numbers. A store
+(such as `target`) has one row, with the size of the folder entry itself, not of its contents;
+the files inside it have no rows. A folder that went away while the scan ran is looked at once
+more at the end. A list with paths that could not be read is incomplete: `find-index` says how
+many and names the first 20. Three rules decide whether the new list takes the place of the old one:
+
+- a folder this user may not read, or a path longer than the system allows, is named in the
+  list, which is put in place;
+- a folder still gone at the end (renamed or removed) keeps the old list, when that one has
+  entries; a first list is written and names it;
+- any other read error, such as a disk that fails, ends the build and keeps the old list.
+
+A file renamed while the scan runs, or a folder renamed while its parent is being read, can be
+missing without a count. Do not delete anything by the list alone: look at the disk again
+first.
+
+The new list is built in `FILE.new` and renamed into place when it is complete: a reader sees
+the old list or the new one, and a failed or killed build leaves the old one as it was. Only the
+user who ran the build can read the file (mode 0600). `FILE.lock` stops a second build of the
+same file and stays after the build; an empty `FILE.new` is taken as a leftover and replaced.
+The command refuses, and creates nothing, when `FILE` or `FILE.new` is not a list or cannot be
+read, when the folder of `FILE` is in a git work tree, when a link in that folder path leads to
+another file system, and when the root is a secret path. A scan that finds nothing does not
+replace a list that has entries, because an unmounted disk leaves an empty folder; a mount
+folder that holds files of its own is not noticed, so check that the disk is mounted before a
+scheduled build. The caller chooses where the list goes: nothing refuses the `/` file system.
+Give a folder that nobody else can write.
+
 ### forjar import-makefile
 
 Import a single-makefile, non-recursive build into a forjar config.

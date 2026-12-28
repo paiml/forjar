@@ -45,6 +45,7 @@ pub fn dispatch_classified(cmd: Commands, verbose: u8, no_color: bool) -> Result
             ..
         }) => super::image_comply::cmd_image_comply(&args),
         Commands::Surface(args) => super::surface::cmd_surface(&args),
+        Commands::FindIndex(args) => super::find::cmd_find_index(&args),
         Commands::Observe(args) => super::host_observe::cmd_observe(&args),
         Commands::PermissionDeny(args) => super::permission_deny::cmd_permission_deny(&args),
         cmd => dispatch(cmd, verbose, no_color).map_err(ForjarError::from_untyped),
