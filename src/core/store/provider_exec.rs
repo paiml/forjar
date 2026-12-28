@@ -46,8 +46,9 @@ pub fn execute_import(
     ctx: &ExecutionContext,
 ) -> Result<ImportResult, String> {
     let staging = create_staging(&ctx.staging_dir)?;
+    let made = folder_id(&staging);
     let result = import_through(config, ctx, &staging);
-    remove_staging(&staging);
+    remove_staging(&staging, made);
     result
 }
 
@@ -252,11 +253,18 @@ fn create_staging(base: &Path) -> Result<PathBuf, String> {
     Ok(staging)
 }
 
-/// Remove the staging folder of an import. After a successful move there is none.
+/// Device and inode of the folder at `path`; `None` when there is none, or a link in its place.
+pub(super) fn folder_id(path: &Path) -> Option<(u64, u64)> {
+    use std::os::unix::fs::MetadataExt;
+    let meta = path.symlink_metadata().ok().filter(|m| m.is_dir())?;
+    Some((meta.dev(), meta.ino()))
+}
+
+/// Remove the staging folder of an import, but only the very folder it made. After the move to
+/// the store the name is free, and what somebody else puts there is not ours.
 /// A provider may leave folders without write permission; they get it back first.
-fn remove_staging(staging: &Path) {
-    // `symlink_metadata`: a provider may have put a link in its place; then only the link goes.
-    if staging.symlink_metadata().is_err() || std::fs::remove_dir_all(staging).is_ok() {
+pub(super) fn remove_staging(staging: &Path, made: Option<(u64, u64)>) {
+    if made.is_none() || folder_id(staging) != made || std::fs::remove_dir_all(staging).is_ok() {
         return;
     }
     make_folders_writable(staging);

@@ -4,7 +4,8 @@ use super::provider::{
     all_providers, import_command, validate_import, ImportConfig, ImportProvider,
 };
 use super::provider_exec::{
-    build_staging_script, execute_import, hash_staging_dir, ExecutionContext,
+    build_staging_script, execute_import, folder_id, hash_staging_dir, remove_staging,
+    ExecutionContext,
 };
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -297,7 +298,7 @@ fn an_import_never_uses_or_removes_a_staging_folder_it_did_not_make() {
 #[test]
 fn cleaning_up_never_follows_a_link_out_of_the_staging_folder() {
     use std::os::unix::fs::PermissionsExt;
-    for name in ["link-inside", "link-instead"] {
+    for (name, left) in [("link-inside", 0), ("link-instead", 1)] {
         let dir = tempfile::tempdir().unwrap();
         let ctx = stand_in(dir.path());
         let outside = dir.path().join("outside");
@@ -308,12 +309,40 @@ fn cleaning_up_never_follows_a_link_out_of_the_staging_folder() {
         let got = execute_import(&sample_config(ImportProvider::Cargo, name), &ctx);
 
         assert!(got.unwrap_err().contains("exit code 8"), "{name}");
-        assert_eq!(staging_left(&dir), 0, "{name}");
+        assert_eq!(staging_left(&dir), left, "{name}");
         assert!(outside.join("file").is_file(), "{name}");
         let mode = outside.metadata().unwrap().permissions().mode() & 0o777;
         assert_eq!(mode, 0o555, "{name}");
         std::fs::set_permissions(&outside, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
+}
+
+/// After the move to the store the name of the staging folder is free. A folder, or a link, that
+/// somebody else puts there keeps its content and its mode.
+#[test]
+fn only_the_very_folder_the_import_made_is_removed() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let (staging, moved) = (dir.path().join("staging"), dir.path().join("moved"));
+    std::fs::create_dir(&staging).unwrap();
+    let made = folder_id(&staging);
+    std::fs::rename(&staging, &moved).unwrap();
+    std::fs::create_dir(&staging).unwrap();
+    std::fs::write(staging.join("theirs"), "x").unwrap();
+    std::fs::set_permissions(&staging, std::fs::Permissions::from_mode(0o555)).unwrap();
+
+    remove_staging(&staging, made);
+
+    let mode = staging.metadata().unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode, 0o555);
+    assert!(staging.join("theirs").is_file());
+    std::fs::set_permissions(&staging, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::remove_dir_all(&staging).unwrap();
+    std::os::unix::fs::symlink(&moved, &staging).unwrap();
+    remove_staging(&staging, made);
+    assert!(staging.is_symlink() && moved.is_dir());
+    remove_staging(&moved, made);
+    assert!(!moved.exists());
 }
 
 #[test]
