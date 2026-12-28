@@ -7,6 +7,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+**`forjar store-import` fails when the import failed (PMAT-2540, #2540).** It
+printed "dry-run — transport unavailable" and exited 0, so a script could not
+see that nothing was imported. It now exits 1 and names the provider and the
+cause. With `--json` the status is `failed`, where it was `dry-run`. **This can
+break a script** that relied on the exit code 0. An import that worked prints
+and exits as before.
+**This shows that five providers never stored anything:** apt, nix, tofu,
+terraform and apr put nothing into the store, whatever their command did, and
+their import now fails with "staging directory is empty" (#2543).
+
+### Fixed
+
+**Importing the same thing twice works (PMAT-2540, #2540).** The second import
+failed because its place in the store was taken. An entry with the same content
+is now left as it is and the import succeeds. One whose content no longer
+matches its address is refused. The re-imports of `store sync --apply` follow
+the same rule.
+
+**Every import has a staging folder of its own (PMAT-2540, #2540).** All imports
+shared one. What a failed import left there, or a second one wrote at the same
+time, could end up in the store as part of another package.
+
 ## [1.39.0] - 2026-12-28
 
 Minor release after v1.38.0. A command that changes state is now refused while another forjar works on the same state, where it used to run and could lose what the other had recorded. **Three things can break a script or a config that worked:** such a refusal exits 1; `apply --output` with a word other than `events` is refused; and a cargo package that is not at its pinned version now fails `forjar check`. A forjar older than 1.39.0 on the same state folder does not take part in the new check of a stale lock, so upgrade all machines that share one.
