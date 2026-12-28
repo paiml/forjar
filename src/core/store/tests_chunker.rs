@@ -134,3 +134,37 @@ fn test_fj1347_chunk_directory_file_hashes() {
     assert_eq!(entries[0].blake3, expected);
     assert_eq!(entries[0].size, content.len() as u64);
 }
+
+/// #2511: the archive held the time each file was written, so the same content
+/// had another hash when it was unpacked in another second.
+#[test]
+fn the_tree_hash_does_not_know_the_time() {
+    let of = |seconds: u64| {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.txt");
+        std::fs::write(&path, "same").unwrap();
+        let time = std::time::UNIX_EPOCH + std::time::Duration::from_secs(seconds);
+        let file = std::fs::File::options().write(true).open(&path).unwrap();
+        file.set_modified(time).unwrap();
+        tree_hash(&chunk_directory(dir.path()).unwrap().0)
+    };
+    assert_eq!(of(1_000_000_000), of(1_000_000_001));
+}
+
+/// A program that was packed is still one after it is unpacked.
+#[cfg(unix)]
+#[test]
+fn a_packed_program_can_still_be_run() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    for (name, mode) in [("run", 0o755), ("text", 0o644)] {
+        let path = dir.path().join(name);
+        std::fs::write(&path, name).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).unwrap();
+    }
+    let tar = reassemble(&chunk_directory(dir.path()).unwrap().0);
+    let mut archive = tar::Archive::new(tar.as_slice());
+    let entries = archive.entries().unwrap().map(Result::unwrap);
+    let modes: Vec<u32> = entries.map(|e| e.header().mode().unwrap()).collect();
+    assert_eq!(modes, [0o755, 0o644]);
+}
