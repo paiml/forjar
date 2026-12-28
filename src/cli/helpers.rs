@@ -87,6 +87,19 @@ pub(crate) fn discover_machines(state_dir: &Path) -> Vec<String> {
     machines
 }
 
+/// The machines of a state dir, or only `machine` where one is asked for.
+pub(crate) fn asked_machines(state_dir: &Path, machine: Option<&str>) -> Vec<String> {
+    let mut machines = discover_machines(state_dir);
+    machines.retain(|m| machine.is_none_or(|asked| m == asked));
+    machines
+}
+
+/// The lock of `machine`; `None` when there is none that can be read.
+pub(crate) fn read_lock(state_dir: &Path, machine: &str) -> Option<types::StateLock> {
+    let path = state_dir.join(machine).join("state.lock.yaml");
+    serde_yaml_ng::from_str(&std::fs::read_to_string(path).ok()?).ok()
+}
+
 #[cfg(test)]
 mod tests_sidecar_machine_name {
     use super::*;
@@ -94,6 +107,16 @@ mod tests_sidecar_machine_name {
     use std::path::PathBuf;
 
     const STATE: &str = "/srv/media/state";
+
+    #[test]
+    fn a_lock_that_cannot_be_read_is_none() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("bad")).unwrap();
+        std::fs::write(dir.path().join("bad/state.lock.yaml"), "[").unwrap();
+        assert_eq!(asked_machines(dir.path(), Some("bad")), ["bad"]);
+        assert!(asked_machines(dir.path(), Some("no")).is_empty());
+        assert!(read_lock(dir.path(), "bad").is_none() && read_lock(dir.path(), "no").is_none());
+    }
 
     #[test]
     fn lock_in_a_machine_directory_is_named_by_that_directory() {
