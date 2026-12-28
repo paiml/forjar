@@ -264,6 +264,9 @@ mod tests {
         for json in [false, true] {
             assert!(cmd_status_config_hash(d.path(), None, json).is_ok());
         }
+        use crate::cli::{lock_merge::cmd_lock_sign, lock_security::cmd_lock_verify_sig};
+        cmd_lock_sign(d.path(), "", false).unwrap();
+        cmd_lock_verify_sig(d.path(), "", false).unwrap();
     }
     #[test]
     fn config_hash_plain() {

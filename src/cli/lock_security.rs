@@ -19,7 +19,7 @@ fn verify_machine_sig(
         return Ok(None);
     }
     let content = std::fs::read_to_string(&lock_path).map_err(|e| format!("read lock: {e}"))?;
-    let expected_sig = hasher::hash_string(&format!("{content}{key}"));
+    let expected_sig = hasher::hash_output(format!("{content}{key}").as_bytes());
     let sig_path = state_dir.join(m).join("lock.sig");
     let actual_sig = std::fs::read_to_string(&sig_path).unwrap_or_default();
     let valid = actual_sig.trim() == expected_sig;
@@ -126,13 +126,13 @@ pub(crate) fn cmd_lock_rotate_keys(
         let content = std::fs::read_to_string(&lock_path).map_err(|e| format!("read lock: {e}"))?;
         let sig_path = state_dir.join(m).join("lock.sig");
         let old_sig = std::fs::read_to_string(&sig_path).unwrap_or_default();
-        let expected_old = hasher::hash_string(&format!("{content}{old_key}"));
+        let expected_old = hasher::hash_output(format!("{content}{old_key}").as_bytes());
         if !old_sig.is_empty() && old_sig.trim() != expected_old {
             return Err(format!(
                 "{m}: old key does not match existing signature — rotation aborted"
             ));
         }
-        let new_sig = hasher::hash_string(&format!("{content}{new_key}"));
+        let new_sig = hasher::hash_output(format!("{content}{new_key}").as_bytes());
         std::fs::write(&sig_path, &new_sig).map_err(|e| format!("Failed to write sig: {e}"))?;
         rotated += 1;
     }
