@@ -9875,17 +9875,17 @@ roadmap:
   github_issue: 2540
   item_type: task
   title: 'store-import: a failed import exits with an error'
-  status: planned
+  status: completed
   priority: medium
   assigned_to: null
   created: 2026-12-28T12:48:20Z
-  updated: 2026-12-28T12:48:20Z
+  updated: 2026-12-28T13:29:14Z
   spec: null
   acceptance_criteria:
-  - '[ ] when the provider fails, store-import exits 1 and names the provider and its error'
-  - '[ ] an import that worked still exits 0, with the same output as before'
-  - '[ ] a test with a stand-in provider that fails is red without the change'
-  - '[ ] the changelog of 1.40.0 names it under the things that can break a script'
+  - '[x] when the provider fails, store-import exits 1 and names the provider and its error'
+  - '[x] an import that worked still exits 0, with the same output as before'
+  - '[x] a test with a stand-in provider that fails is red without the change'
+  - '[x] the changelog of 1.40.0 names it under the things that can break a script'
   phases: []
   subtasks: []
   estimated_effort: null
