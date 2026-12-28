@@ -1,0 +1,105 @@
+{
+  "kind": "code",
+  "issue": "PMAT-2526 — refactor(validate): the flags are a table (PMAT-2526)",
+  "branch": "claude/PMAT-2526-table-validate",
+  "base": "main",
+  "base_commit": "9da787a1e358beb043f3fe297115af99798897c7",
+  "pull_request": 2564,
+  "reviewed_head": "5f5700400092ba567d07386ffd1b2f04945a89ab",
+  "recorded_at": "after round 5, before the merge",
+  "quorum": {
+    "rounds": 2,
+    "lanes": [
+      "round 5, view correctness, head 5f5700400: PASS",
+      "round 5, view evidence, head 5f5700400: PASS",
+      "round 5, view scope, head 5f5700400: PASS"
+    ],
+    "lane_errors": 0,
+    "judges": 3,
+    "judges_note": "Three separate review lanes with three views, started by the session that wrote the change and working without seeing each other. Each was told to refute every claim, so each counts as a refuter and as a judge of each claim. They are of the same model family as the author. The review by a comment on the pull request is another one and is not counted here.",
+    "kill_rule": "A claim is refuted when one lane shows a case against it. Every one was repaired in the change or in its text, or the text names it as not changed.",
+    "refuters_per_claim": 3,
+    "claims_in_last_round": 2,
+    "claims_refuted": 1,
+    "refuted_claims": [
+      "The text says eight flags in a row: one function has seven (round 4, one lane). Corrected."
+    ],
+    "not_reviewed_by_the_lanes": "The merge of main and this record, if they follow."
+  },
+  "evidence": {
+    "files": [
+      {
+        "path": ".quorum/evidence/v1.40.0-round-4-claims.md",
+        "roles": [
+          "claims"
+        ],
+        "blob": "31d57ebd538738826c5c49c6c78d4c79b2b030c0",
+        "sha256": "f7431c9a184179b210b818342a90c5bab39976656cabe62a4c01d7b6cda66c07",
+        "bytes": 2017
+      },
+      {
+        "path": ".quorum/evidence/v1.40.0-round-4-correctness.md",
+        "roles": [
+          "lanes"
+        ],
+        "blob": "58fc7b39fa2a3c5c91ba12b379158bd19a5f2166",
+        "sha256": "457cc2cad0ad5b23ffc51e500b76eb8fd106e2e06cd94ea41875f3a2e448b39b",
+        "bytes": 9533
+      },
+      {
+        "path": ".quorum/evidence/v1.40.0-round-4-evidence.md",
+        "roles": [
+          "lanes"
+        ],
+        "blob": "1bdfae77efab0f01e9b8e044a9110b18c647dc8c",
+        "sha256": "4a26e228741aa906b96cb7a539a864e5c8558f0981e9b6abea48274f5ba2321a",
+        "bytes": 8862
+      },
+      {
+        "path": ".quorum/evidence/v1.40.0-round-4-scope.md",
+        "roles": [
+          "lanes"
+        ],
+        "blob": "4c2bbd0c5e2711b6d6aa5b9f0a2f5f37243d836f",
+        "sha256": "68996a8e02b355ad777c881e44f429cfda4dd78f84b4b0ce5ce77809588f2642",
+        "bytes": 8198
+      },
+      {
+        "path": ".quorum/evidence/v1.40.0-round-5-claims.md",
+        "roles": [
+          "claims"
+        ],
+        "blob": "1c110a6bda49b026232f1ddb18451cdd658c6586",
+        "sha256": "9a295c46cf62d5c90c521968a35f2a5ed1cd493c0115cd1a113016bbf30bd9d4",
+        "bytes": 1006
+      },
+      {
+        "path": ".quorum/evidence/v1.40.0-round-5-correctness.md",
+        "roles": [
+          "lanes"
+        ],
+        "blob": "06c971475574fbb3feb6cca504484e6a42f2d41b",
+        "sha256": "d3d9031341b7f656b91b2e9fea03c2ee796bf375df4fcc3cdb3511dd72c2d553",
+        "bytes": 5523
+      },
+      {
+        "path": ".quorum/evidence/v1.40.0-round-5-evidence.md",
+        "roles": [
+          "lanes"
+        ],
+        "blob": "527846a11e595b14791cabefcacc7526672485bf",
+        "sha256": "fcd9e707d089d55ca94ec04b0dacf2e7757294f1b19866201404139089592c66",
+        "bytes": 8518
+      },
+      {
+        "path": ".quorum/evidence/v1.40.0-round-5-scope.md",
+        "roles": [
+          "lanes"
+        ],
+        "blob": "032cbaa71375ed21dfb27cd802673f1f41a21bbe",
+        "sha256": "e84c36b120fab9af41c76be4d998994afdf2f123d9f923818dadfff25a3de8f5",
+        "bytes": 6097
+      }
+    ]
+  }
+}
