@@ -6,7 +6,7 @@ verdict: PASS for the change as written; the reviews are on the pull request.
 
 - ticket PMAT-2582 (forjar#2582); kind: code, security, low severity. In 1.39.0 too.
 - `src/core/store/provider.rs`: `import_command` puts the reference and the version into the command as one quoted word. A name of plain characters gets no quotes, so its command is as before.
-- `validate_import` refuses a reference or a version that begins with `-`: the provider would read it as an option, and quotes do not help against that. Control characters are refused too: the quoting leaves them out, so a `-` behind one would come first.
+- `validate_import` refuses a reference or a version that begins with `-`: the provider would read it as an option, and quotes do not help against that. Control characters are refused too: the quoting leaves out all of them but the tab, so a `-` behind one would come first.
 
 ## Falsifier
 
