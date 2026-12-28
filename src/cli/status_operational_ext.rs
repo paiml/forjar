@@ -1,7 +1,6 @@
 //! Status operational extensions (Phase 95) — apply success rate, drift recurrence, type drift heatmap.
 
-use super::helpers::discover_machines;
-use super::status_intelligence_ext::filter_targets;
+use super::helpers::*;
 #[allow(unused_imports)]
 use crate::core::{codegen, executor, migrate, parser, planner, resolver, secrets, state, types};
 use std::collections::HashMap;
@@ -38,8 +37,7 @@ pub(crate) fn cmd_status_fleet_apply_success_rate_trend(
     machine: Option<&str>,
     json: bool,
 ) -> Result<(), String> {
-    let machines = discover_machines(sd);
-    let targets = filter_targets(&machines, machine);
+    let targets = asked_machines(sd, machine);
     let mut rates: Vec<(String, f64, usize, usize)> = Vec::new();
     for m in &targets {
         let (ok, fail) = count_apply_results(sd, m);
@@ -88,24 +86,17 @@ pub(crate) fn cmd_status_machine_resource_drift_flapping(
     machine: Option<&str>,
     json: bool,
 ) -> Result<(), String> {
-    let machines = discover_machines(sd);
-    let targets = filter_targets(&machines, machine);
+    let targets = asked_machines(sd, machine);
     let drifted = collect_drifted_resources(sd, &targets);
     print_drift_recurrence(&drifted, json);
     Ok(())
 }
 
-fn collect_drifted_resources(sd: &Path, targets: &[&String]) -> Vec<(String, String, String)> {
+fn collect_drifted_resources(sd: &Path, targets: &[String]) -> Vec<(String, String, String)> {
     let mut results: Vec<(String, String, String)> = Vec::new();
     for m in targets {
-        let path = sd.join(m).join("state.lock.yaml");
-        let content = match std::fs::read_to_string(&path) {
-            Ok(c) => c,
-            Err(_) => continue,
-        };
-        let lock: types::StateLock = match serde_yaml_ng::from_str(&content) {
-            Ok(l) => l,
-            Err(_) => continue,
+        let Some(lock) = read_lock(sd, m) else {
+            continue;
         };
         for (name, res) in &lock.resources {
             if res.status == types::ResourceStatus::Drifted {
@@ -146,26 +137,19 @@ pub(crate) fn cmd_status_fleet_resource_type_drift_heatmap(
     machine: Option<&str>,
     json: bool,
 ) -> Result<(), String> {
-    let machines = discover_machines(sd);
-    let targets = filter_targets(&machines, machine);
+    let targets = asked_machines(sd, machine);
     let heatmap = collect_type_drift_heatmap(sd, &targets);
     print_type_drift_heatmap(&heatmap, json);
     Ok(())
 }
 
 /// Collect drift counts grouped by resource type, tracking which machines contribute.
-fn collect_type_drift_heatmap(sd: &Path, targets: &[&String]) -> Vec<(String, usize, usize)> {
+fn collect_type_drift_heatmap(sd: &Path, targets: &[String]) -> Vec<(String, usize, usize)> {
     let mut type_counts: HashMap<String, usize> = HashMap::new();
     let mut type_machines: HashMap<String, std::collections::HashSet<String>> = HashMap::new();
     for m in targets {
-        let path = sd.join(m).join("state.lock.yaml");
-        let content = match std::fs::read_to_string(&path) {
-            Ok(c) => c,
-            Err(_) => continue,
-        };
-        let lock: types::StateLock = match serde_yaml_ng::from_str(&content) {
-            Ok(l) => l,
-            Err(_) => continue,
+        let Some(lock) = read_lock(sd, m) else {
+            continue;
         };
         for res in lock.resources.values() {
             if res.status == types::ResourceStatus::Drifted {
