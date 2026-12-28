@@ -13,11 +13,7 @@ pub(crate) fn cmd_status_machine_uptime_estimate(
     machine: Option<&str>,
     json: bool,
 ) -> Result<(), String> {
-    let machines = discover_machines(state_dir);
-    let targets: Vec<&String> = match machine {
-        Some(m) => machines.iter().filter(|x| x.as_str() == m).collect(),
-        None => machines.iter().collect(),
-    };
+    let targets = asked_machines(state_dir, machine);
     let estimates = collect_uptime_estimates(state_dir, &targets);
     if json {
         let items: Vec<String> = estimates
@@ -36,17 +32,11 @@ pub(crate) fn cmd_status_machine_uptime_estimate(
     Ok(())
 }
 
-fn collect_uptime_estimates(state_dir: &Path, targets: &[&String]) -> Vec<(String, usize)> {
+fn collect_uptime_estimates(state_dir: &Path, targets: &[String]) -> Vec<(String, usize)> {
     let mut results = Vec::new();
     for m in targets {
-        let lock_path = state_dir.join(m).join("state.lock.yaml");
-        let content = match std::fs::read_to_string(&lock_path) {
-            Ok(c) => c,
-            Err(_) => continue,
-        };
-        let lock: types::StateLock = match serde_yaml_ng::from_str(&content) {
-            Ok(l) => l,
-            Err(_) => continue,
+        let Some(lock) = read_lock(state_dir, m) else {
+            continue;
         };
         let with_history = lock
             .resources
@@ -65,11 +55,7 @@ pub(crate) fn cmd_status_fleet_resource_type_breakdown(
     machine: Option<&str>,
     json: bool,
 ) -> Result<(), String> {
-    let machines = discover_machines(state_dir);
-    let targets: Vec<&String> = match machine {
-        Some(m) => machines.iter().filter(|x| x.as_str() == m).collect(),
-        None => machines.iter().collect(),
-    };
+    let targets = asked_machines(state_dir, machine);
     let breakdown = collect_type_breakdown(state_dir, &targets);
     if json {
         let items: Vec<String> = breakdown
@@ -91,17 +77,11 @@ pub(crate) fn cmd_status_fleet_resource_type_breakdown(
     Ok(())
 }
 
-fn collect_type_breakdown(state_dir: &Path, targets: &[&String]) -> Vec<(String, usize)> {
+fn collect_type_breakdown(state_dir: &Path, targets: &[String]) -> Vec<(String, usize)> {
     let mut counts: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
     for m in targets {
-        let lock_path = state_dir.join(m).join("state.lock.yaml");
-        let content = match std::fs::read_to_string(&lock_path) {
-            Ok(c) => c,
-            Err(_) => continue,
-        };
-        let lock: types::StateLock = match serde_yaml_ng::from_str(&content) {
-            Ok(l) => l,
-            Err(_) => continue,
+        let Some(lock) = read_lock(state_dir, m) else {
+            continue;
         };
         for rs in lock.resources.values() {
             let rtype = rs.resource_type.to_string();
@@ -119,11 +99,7 @@ pub(crate) fn cmd_status_resource_convergence_time(
     machine: Option<&str>,
     json: bool,
 ) -> Result<(), String> {
-    let machines = discover_machines(state_dir);
-    let targets: Vec<&String> = match machine {
-        Some(m) => machines.iter().filter(|x| x.as_str() == m).collect(),
-        None => machines.iter().collect(),
-    };
+    let targets = asked_machines(state_dir, machine);
     let times = collect_convergence_times(state_dir, &targets);
     if json {
         let items: Vec<String> = times
@@ -142,18 +118,12 @@ pub(crate) fn cmd_status_resource_convergence_time(
     Ok(())
 }
 
-fn collect_convergence_times(state_dir: &Path, targets: &[&String]) -> Vec<(String, f64)> {
+fn collect_convergence_times(state_dir: &Path, targets: &[String]) -> Vec<(String, f64)> {
     let mut durations: std::collections::HashMap<String, Vec<f64>> =
         std::collections::HashMap::new();
     for m in targets {
-        let lock_path = state_dir.join(m).join("state.lock.yaml");
-        let content = match std::fs::read_to_string(&lock_path) {
-            Ok(c) => c,
-            Err(_) => continue,
-        };
-        let lock: types::StateLock = match serde_yaml_ng::from_str(&content) {
-            Ok(l) => l,
-            Err(_) => continue,
+        let Some(lock) = read_lock(state_dir, m) else {
+            continue;
         };
         for (name, rs) in &lock.resources {
             if rs.status == types::ResourceStatus::Converged {
@@ -180,11 +150,7 @@ pub(crate) fn cmd_status_machine_drift_age(
     machine: Option<&str>,
     json: bool,
 ) -> Result<(), String> {
-    let machines = discover_machines(state_dir);
-    let targets: Vec<&String> = match machine {
-        Some(m) => machines.iter().filter(|x| x.as_str() == m).collect(),
-        None => machines.iter().collect(),
-    };
+    let targets = asked_machines(state_dir, machine);
     let ages = collect_drift_ages(state_dir, &targets);
     if json {
         let items: Vec<String> = ages
@@ -203,17 +169,11 @@ pub(crate) fn cmd_status_machine_drift_age(
     Ok(())
 }
 
-fn collect_drift_ages(state_dir: &Path, targets: &[&String]) -> Vec<(String, usize)> {
+fn collect_drift_ages(state_dir: &Path, targets: &[String]) -> Vec<(String, usize)> {
     let mut results = Vec::new();
     for m in targets {
-        let lock_path = state_dir.join(m).join("state.lock.yaml");
-        let content = match std::fs::read_to_string(&lock_path) {
-            Ok(c) => c,
-            Err(_) => continue,
-        };
-        let lock: types::StateLock = match serde_yaml_ng::from_str(&content) {
-            Ok(l) => l,
-            Err(_) => continue,
+        let Some(lock) = read_lock(state_dir, m) else {
+            continue;
         };
         let drifted = lock
             .resources
@@ -234,11 +194,7 @@ pub(crate) fn cmd_status_fleet_failed_resources(
     machine: Option<&str>,
     json: bool,
 ) -> Result<(), String> {
-    let machines = discover_machines(state_dir);
-    let targets: Vec<&String> = match machine {
-        Some(m) => machines.iter().filter(|x| x.as_str() == m).collect(),
-        None => machines.iter().collect(),
-    };
+    let targets = asked_machines(state_dir, machine);
     let failed = collect_failed_resources(state_dir, &targets);
     if json {
         let items: Vec<String> = failed
@@ -257,17 +213,11 @@ pub(crate) fn cmd_status_fleet_failed_resources(
     Ok(())
 }
 
-fn collect_failed_resources(state_dir: &Path, targets: &[&String]) -> Vec<(String, String)> {
+fn collect_failed_resources(state_dir: &Path, targets: &[String]) -> Vec<(String, String)> {
     let mut results = Vec::new();
     for m in targets {
-        let lock_path = state_dir.join(m).join("state.lock.yaml");
-        let content = match std::fs::read_to_string(&lock_path) {
-            Ok(c) => c,
-            Err(_) => continue,
-        };
-        let lock: types::StateLock = match serde_yaml_ng::from_str(&content) {
-            Ok(l) => l,
-            Err(_) => continue,
+        let Some(lock) = read_lock(state_dir, m) else {
+            continue;
         };
         for (name, rs) in &lock.resources {
             if rs.status == types::ResourceStatus::Failed {
@@ -285,11 +235,7 @@ pub(crate) fn cmd_status_resource_dependency_health(
     machine: Option<&str>,
     json: bool,
 ) -> Result<(), String> {
-    let machines = discover_machines(state_dir);
-    let targets: Vec<&String> = match machine {
-        Some(m) => machines.iter().filter(|x| x.as_str() == m).collect(),
-        None => machines.iter().collect(),
-    };
+    let targets = asked_machines(state_dir, machine);
     let health = collect_dependency_health(state_dir, &targets);
     if json {
         let items: Vec<String> = health
@@ -310,20 +256,11 @@ pub(crate) fn cmd_status_resource_dependency_health(
     Ok(())
 }
 
-fn collect_dependency_health(
-    state_dir: &Path,
-    targets: &[&String],
-) -> Vec<(String, String, usize)> {
+fn collect_dependency_health(state_dir: &Path, targets: &[String]) -> Vec<(String, String, usize)> {
     let mut results = Vec::new();
     for m in targets {
-        let lock_path = state_dir.join(m).join("state.lock.yaml");
-        let content = match std::fs::read_to_string(&lock_path) {
-            Ok(c) => c,
-            Err(_) => continue,
-        };
-        let lock: types::StateLock = match serde_yaml_ng::from_str(&content) {
-            Ok(l) => l,
-            Err(_) => continue,
+        let Some(lock) = read_lock(state_dir, m) else {
+            continue;
         };
         let total = lock.resources.len();
         let converged = lock
