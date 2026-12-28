@@ -1,5 +1,5 @@
 //! Status intelligence extensions (Phase 90+) — drift recurrence, heatmap, convergence trend, latency, security posture.
-use super::helpers::discover_machines;
+use super::helpers::*;
 use super::status_intelligence_ext::filter_targets;
 #[allow(unused_imports)]
 use crate::core::{codegen, executor, migrate, parser, planner, resolver, secrets, state, types};
@@ -15,14 +15,8 @@ pub(crate) fn cmd_status_machine_resource_drift_recurrence(
     let targets = filter_targets(&machines, machine);
     let mut recurrences: Vec<(String, String, usize)> = Vec::new();
     for m in &targets {
-        let path = sd.join(m).join("state.lock.yaml");
-        let content = match std::fs::read_to_string(&path) {
-            Ok(c) => c,
-            Err(_) => continue,
-        };
-        let lock: types::StateLock = match serde_yaml_ng::from_str(&content) {
-            Ok(l) => l,
-            Err(_) => continue,
+        let Some(lock) = read_lock(sd, m) else {
+            continue;
         };
         for (name, res) in &lock.resources {
             if res.status == types::ResourceStatus::Drifted {
@@ -56,18 +50,11 @@ pub(crate) fn cmd_status_fleet_resource_drift_heatmap(
     machine: Option<&str>,
     json: bool,
 ) -> Result<(), String> {
-    let machines = discover_machines(sd);
-    let targets = filter_targets(&machines, machine);
+    let targets = asked_machines(sd, machine);
     let mut heatmap: Vec<(String, usize, usize)> = Vec::new();
     for m in &targets {
-        let path = sd.join(m).join("state.lock.yaml");
-        let content = match std::fs::read_to_string(&path) {
-            Ok(c) => c,
-            Err(_) => continue,
-        };
-        let lock: types::StateLock = match serde_yaml_ng::from_str(&content) {
-            Ok(l) => l,
-            Err(_) => continue,
+        let Some(lock) = read_lock(sd, m) else {
+            continue;
         };
         let total = lock.resources.len();
         let drifted = lock
@@ -113,18 +100,11 @@ pub(crate) fn cmd_status_machine_resource_convergence_trend_p90(
     machine: Option<&str>,
     json: bool,
 ) -> Result<(), String> {
-    let machines = discover_machines(sd);
-    let targets = filter_targets(&machines, machine);
+    let targets = asked_machines(sd, machine);
     let mut trends: Vec<(String, f64, usize)> = Vec::new();
     for m in &targets {
-        let path = sd.join(m).join("state.lock.yaml");
-        let content = match std::fs::read_to_string(&path) {
-            Ok(c) => c,
-            Err(_) => continue,
-        };
-        let lock: types::StateLock = match serde_yaml_ng::from_str(&content) {
-            Ok(l) => l,
-            Err(_) => continue,
+        let Some(lock) = read_lock(sd, m) else {
+            continue;
         };
         let total = lock.resources.len();
         if total == 0 {
@@ -163,18 +143,11 @@ pub(crate) fn cmd_status_machine_resource_drift_age_hours(
     machine: Option<&str>,
     json: bool,
 ) -> Result<(), String> {
-    let machines = discover_machines(sd);
-    let targets = filter_targets(&machines, machine);
+    let targets = asked_machines(sd, machine);
     let mut ages: Vec<(String, String, f64)> = Vec::new();
     for m in &targets {
-        let path = sd.join(m).join("state.lock.yaml");
-        let content = match std::fs::read_to_string(&path) {
-            Ok(c) => c,
-            Err(_) => continue,
-        };
-        let lock: types::StateLock = match serde_yaml_ng::from_str(&content) {
-            Ok(l) => l,
-            Err(_) => continue,
+        let Some(lock) = read_lock(sd, m) else {
+            continue;
         };
         for (name, res) in &lock.resources {
             if res.status == types::ResourceStatus::Drifted {
@@ -211,18 +184,11 @@ pub(crate) fn cmd_status_fleet_resource_convergence_percentile(
     machine: Option<&str>,
     json: bool,
 ) -> Result<(), String> {
-    let machines = discover_machines(sd);
-    let targets = filter_targets(&machines, machine);
+    let targets = asked_machines(sd, machine);
     let mut rates: Vec<f64> = Vec::new();
     for m in &targets {
-        let path = sd.join(m).join("state.lock.yaml");
-        let content = match std::fs::read_to_string(&path) {
-            Ok(c) => c,
-            Err(_) => continue,
-        };
-        let lock: types::StateLock = match serde_yaml_ng::from_str(&content) {
-            Ok(l) => l,
-            Err(_) => continue,
+        let Some(lock) = read_lock(sd, m) else {
+            continue;
         };
         let total = lock.resources.len();
         if total == 0 {
@@ -267,18 +233,11 @@ pub(crate) fn cmd_status_machine_resource_error_rate(
     machine: Option<&str>,
     json: bool,
 ) -> Result<(), String> {
-    let machines = discover_machines(sd);
-    let targets = filter_targets(&machines, machine);
+    let targets = asked_machines(sd, machine);
     let mut error_rates: Vec<(String, f64, usize, usize)> = Vec::new();
     for m in &targets {
-        let path = sd.join(m).join("state.lock.yaml");
-        let content = match std::fs::read_to_string(&path) {
-            Ok(c) => c,
-            Err(_) => continue,
-        };
-        let lock: types::StateLock = match serde_yaml_ng::from_str(&content) {
-            Ok(l) => l,
-            Err(_) => continue,
+        let Some(lock) = read_lock(sd, m) else {
+            continue;
         };
         let total = lock.resources.len();
         if total == 0 {
