@@ -131,10 +131,32 @@ struct Walk<'a> {
     on_entry: &'a mut dyn FnMut(WalkEntry) -> ControlFlow<()>,
     lost: &'a mut dyn FnMut(&Path, std::io::Error),
     stack: Vec<PathBuf>,
-    /// Folders that went away, each with true when its entry was handed out already.
-    later: Vec<(PathBuf, bool)>,
-    /// True once the folders that went away are looked at for the second time.
+    /// What went away under the walk, to be looked at once more at the end.
+    later: Vec<(PathBuf, Away)>,
+    /// True once what went away is looked at for the second time.
     again: bool,
+}
+
+/// What is known of a path that went away.
+#[cfg(unix)]
+#[derive(Clone, Copy)]
+enum Away {
+    /// A folder whose entry was handed out already.
+    Listed,
+    /// A folder, or a path of unknown kind, not handed out yet.
+    New,
+    /// No folder; with the folder it was read from.
+    File(FolderId),
+}
+
+/// Device and inode of a folder, if it could be asked.
+#[cfg(unix)]
+type FolderId = Option<(u64, u64)>;
+
+#[cfg(unix)]
+fn folder_id(dir: &Path) -> FolderId {
+    use std::os::unix::fs::MetadataExt;
+    std::fs::metadata(dir).ok().map(|m| (m.dev(), m.ino()))
 }
 
 #[cfg(unix)]
@@ -150,8 +172,8 @@ impl Walk<'_> {
                 return Ok(ControlFlow::Continue(()));
             }
             self.again = true;
-            for (path, listed) in std::mem::take(&mut self.later) {
-                if self.second_look(path, listed).is_break() {
+            for (path, away) in std::mem::take(&mut self.later) {
+                if self.second_look(path, away).is_break() {
                     return Ok(ControlFlow::Break(()));
                 }
             }
@@ -160,6 +182,8 @@ impl Walk<'_> {
 
     /// Reads one folder. Only a `root` that cannot be read is an error.
     fn folder(&mut self, dir: &Path) -> Result<ControlFlow<()>, ForjarError> {
+        // Taken before the folder is opened: if another one takes its place, the two differ.
+        let id = folder_id(dir);
         let rd = match std::fs::read_dir(dir) {
             Ok(rd) => rd,
             Err(e) if dir == self.root => {
@@ -167,14 +191,14 @@ impl Walk<'_> {
                 return Err(ForjarError::other(format!("read {shown}: {e}")));
             }
             Err(e) => {
-                self.missed(dir, true, e);
+                self.missed(dir, Away::Listed, e);
                 return Ok(ControlFlow::Continue(()));
             }
         };
         for item in rd {
             match item {
                 Ok(item) => {
-                    if self.child(dir, &item).is_break() {
+                    if self.child(dir, id, &item).is_break() {
                         return Ok(ControlFlow::Break(()));
                     }
                 }
@@ -184,25 +208,30 @@ impl Walk<'_> {
         Ok(ControlFlow::Continue(()))
     }
 
-    fn child(&mut self, dir: &Path, item: &std::fs::DirEntry) -> ControlFlow<()> {
+    fn child(&mut self, dir: &Path, id: FolderId, item: &std::fs::DirEntry) -> ControlFlow<()> {
         let path = item.path();
         match visit(&path, self.skip, self.root_dev, name_of(dir)) {
             Ok(Some((m, kind))) => return self.hand_out(path, dir, &m, kind, false),
             Ok(None) => {}
-            // A deleted file is gone. A folder may only have been renamed, and so may the one that
-            // is being read: then `item` still answers, as it asks the open folder.
-            Err(e) if gone(&e) && is_deleted_file(item) => {}
-            Err(e) => self.missed(&path, false, e),
+            Err(e) => {
+                let file = item.file_type().is_ok_and(|t| !t.is_dir());
+                self.missed(&path, if file { Away::File(id) } else { Away::New }, e);
+            }
         }
         ControlFlow::Continue(())
     }
 
-    fn second_look(&mut self, path: PathBuf, listed: bool) -> ControlFlow<()> {
+    fn second_look(&mut self, path: PathBuf, away: Away) -> ControlFlow<()> {
         let parent = path.parent().unwrap_or(self.root).to_path_buf();
+        let listed = matches!(away, Away::Listed);
         match visit(&path, self.skip, self.root_dev, name_of(&parent)) {
+            // Something else has the name now; what the folder held was never read.
+            Ok(Some((_, kind))) if listed && kind != EntryKind::Dir => {
+                (self.lost)(&path, std::io::ErrorKind::NotADirectory.into());
+            }
             Ok(Some((m, kind))) => return self.hand_out(path, &parent, &m, kind, listed),
             Ok(None) => {}
-            Err(e) => (self.lost)(&path, e),
+            Err(e) => self.missed(&path, away, e),
         }
         ControlFlow::Continue(())
     }
@@ -225,11 +254,12 @@ impl Walk<'_> {
         ControlFlow::Continue(())
     }
 
-    /// Keeps a folder that went away for the end; anything else is lost.
-    fn missed(&mut self, path: &Path, listed: bool, e: std::io::Error) {
+    /// Keeps what went away for the end. Then a file is taken for deleted when the folder it was
+    /// read from is still in its place; anything else is lost.
+    fn missed(&mut self, path: &Path, away: Away, e: std::io::Error) {
         if gone(&e) && !self.again {
-            self.later.push((path.to_path_buf(), listed));
-        } else {
+            self.later.push((path.to_path_buf(), away));
+        } else if !(gone(&e) && is_deleted_file(path, away)) {
             (self.lost)(path, e);
         }
     }
@@ -295,8 +325,11 @@ fn visit(
 }
 
 #[cfg(unix)]
-fn is_deleted_file(item: &std::fs::DirEntry) -> bool {
-    item.file_type().is_ok_and(|t| !t.is_dir()) && item.metadata().is_err()
+fn is_deleted_file(path: &Path, away: Away) -> bool {
+    match (away, path.parent()) {
+        (Away::File(id), Some(dir)) => id.is_some() && folder_id(dir) == id,
+        _ => false,
+    }
 }
 
 /// Builds the index record for one entry from its metadata.

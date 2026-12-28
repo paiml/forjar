@@ -76,7 +76,7 @@ fn a_file_that_went_away_is_not_counted() {
     let (_d, root, a) = tree();
     let f = a.join("f");
     let skip = |p: &Path| {
-        if p == f {
+        if p == f && f.exists() {
             std::fs::remove_file(&f).unwrap();
         }
         false
@@ -154,4 +154,57 @@ fn a_file_in_a_folder_renamed_while_it_is_read_is_found_or_named() {
             assert_eq!(lost, std::slice::from_ref(&f));
         }
     }
+}
+
+#[test]
+fn a_file_of_a_folder_replaced_while_it_is_read_is_named() {
+    let (d, root, a) = tree();
+    let (away, f) = (d.path().join("away"), a.join("f"));
+    // The new `a` has no `f`; the old one still does.
+    let skip = |p: &Path| {
+        if p == f && !away.exists() {
+            std::fs::rename(&a, &away).unwrap();
+            std::fs::create_dir(&a).unwrap();
+        }
+        false
+    };
+    let (found, lost) = walk(&root, &skip, &|_| {});
+    assert_eq!(found, [a]);
+    assert_eq!(lost, [f]);
+}
+
+#[test]
+fn a_file_is_named_when_a_folder_above_or_the_root_is_renamed() {
+    for of_root in [false, true] {
+        let (d, root, a) = tree();
+        let b = a.join("b");
+        std::fs::remove_file(a.join("f")).unwrap();
+        std::fs::create_dir(&b).unwrap();
+        let (away, f) = (d.path().join("away"), b.join("f"));
+        std::fs::write(&f, b"x").unwrap();
+        let moved = if of_root { root.clone() } else { a.clone() };
+        let skip = |p: &Path| {
+            if p == f && !away.exists() {
+                std::fs::rename(&moved, &away).unwrap();
+            }
+            false
+        };
+        let (found, lost) = walk(&root, &skip, &|_| {});
+        assert_eq!(found, [a, b], "{of_root}");
+        assert_eq!(lost, [f], "{of_root}");
+    }
+}
+
+#[test]
+fn a_listed_folder_whose_name_a_file_took_is_named() {
+    let (d, root, a) = tree();
+    let away = d.path().join("away");
+    let (found, lost) = walk(&root, &|_| false, &|p| {
+        if p == a {
+            std::fs::rename(&a, &away).unwrap();
+            std::fs::write(&a, b"x").unwrap();
+        }
+    });
+    assert_eq!(found, std::slice::from_ref(&a));
+    assert_eq!(lost, [a]);
 }
