@@ -433,3 +433,7 @@ mod tests {
         assert_eq!(decode_mount_path("/srv/media"), PathBuf::from("/srv/media"));
     }
 }
+
+#[cfg(all(test, unix))]
+#[path = "find_walker_lost_tests.rs"]
+mod lost_tests;
