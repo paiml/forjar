@@ -9,11 +9,7 @@ pub(crate) fn cmd_status_machine_resource_config_drift_rate(
     machine: Option<&str>,
     json: bool,
 ) -> Result<(), String> {
-    let machines = discover_machines(sd);
-    let targets: Vec<&String> = match machine {
-        Some(m) => machines.iter().filter(|x| x.as_str() == m).collect(),
-        None => machines.iter().collect(),
-    };
+    let targets = asked_machines(sd, machine);
     let rates = collect_config_drift_rates(sd, &targets);
     if json {
         let items: Vec<String> = rates
@@ -40,17 +36,11 @@ pub(crate) fn cmd_status_machine_resource_config_drift_rate(
     Ok(())
 }
 
-fn collect_config_drift_rates(sd: &Path, targets: &[&String]) -> Vec<(String, usize, usize)> {
+fn collect_config_drift_rates(sd: &Path, targets: &[String]) -> Vec<(String, usize, usize)> {
     let mut rates = Vec::new();
     for m in targets {
-        let path = sd.join(m).join("state.lock.yaml");
-        let content = match std::fs::read_to_string(&path) {
-            Ok(c) => c,
-            Err(_) => continue,
-        };
-        let lock: types::StateLock = match serde_yaml_ng::from_str(&content) {
-            Ok(l) => l,
-            Err(_) => continue,
+        let Some(lock) = read_lock(sd, m) else {
+            continue;
         };
         let total = lock.resources.len();
         let drifted = lock
@@ -70,11 +60,7 @@ pub(crate) fn cmd_status_machine_resource_convergence_lag(
     machine: Option<&str>,
     json: bool,
 ) -> Result<(), String> {
-    let machines = discover_machines(sd);
-    let targets: Vec<&String> = match machine {
-        Some(m) => machines.iter().filter(|x| x.as_str() == m).collect(),
-        None => machines.iter().collect(),
-    };
+    let targets = asked_machines(sd, machine);
     let lags = collect_convergence_lag(sd, &targets);
     if json {
         let items: Vec<String> = lags
@@ -95,17 +81,11 @@ pub(crate) fn cmd_status_machine_resource_convergence_lag(
     Ok(())
 }
 
-fn collect_convergence_lag(sd: &Path, targets: &[&String]) -> Vec<(String, String, String)> {
+fn collect_convergence_lag(sd: &Path, targets: &[String]) -> Vec<(String, String, String)> {
     let mut lags = Vec::new();
     for m in targets {
-        let path = sd.join(m).join("state.lock.yaml");
-        let content = match std::fs::read_to_string(&path) {
-            Ok(c) => c,
-            Err(_) => continue,
-        };
-        let lock: types::StateLock = match serde_yaml_ng::from_str(&content) {
-            Ok(l) => l,
-            Err(_) => continue,
+        let Some(lock) = read_lock(sd, m) else {
+            continue;
         };
         for (name, res) in &lock.resources {
             if !matches!(res.status, types::ResourceStatus::Converged) {
@@ -124,11 +104,7 @@ pub(crate) fn cmd_status_fleet_resource_convergence_lag(
     machine: Option<&str>,
     json: bool,
 ) -> Result<(), String> {
-    let machines = discover_machines(sd);
-    let targets: Vec<&String> = match machine {
-        Some(m) => machines.iter().filter(|x| x.as_str() == m).collect(),
-        None => machines.iter().collect(),
-    };
+    let targets = asked_machines(sd, machine);
     let lags = collect_convergence_lag(sd, &targets);
     let total_lagging = lags.len();
     if json {
@@ -145,11 +121,7 @@ pub(crate) fn cmd_status_machine_resource_dependency_depth(
     machine: Option<&str>,
     json: bool,
 ) -> Result<(), String> {
-    let machines = discover_machines(sd);
-    let targets: Vec<&String> = match machine {
-        Some(m) => machines.iter().filter(|x| x.as_str() == m).collect(),
-        None => machines.iter().collect(),
-    };
+    let targets = asked_machines(sd, machine);
     let depths = collect_dependency_depths(sd, &targets);
     if json {
         let items: Vec<String> = depths
@@ -168,17 +140,11 @@ pub(crate) fn cmd_status_machine_resource_dependency_depth(
     Ok(())
 }
 
-fn collect_dependency_depths(sd: &Path, targets: &[&String]) -> Vec<(String, usize)> {
+fn collect_dependency_depths(sd: &Path, targets: &[String]) -> Vec<(String, usize)> {
     let mut depths = Vec::new();
     for m in targets {
-        let path = sd.join(m).join("state.lock.yaml");
-        let content = match std::fs::read_to_string(&path) {
-            Ok(c) => c,
-            Err(_) => continue,
-        };
-        let lock: types::StateLock = match serde_yaml_ng::from_str(&content) {
-            Ok(l) => l,
-            Err(_) => continue,
+        let Some(lock) = read_lock(sd, m) else {
+            continue;
         };
         depths.push(((*m).clone(), lock.resources.len()));
     }
@@ -192,11 +158,7 @@ pub(crate) fn cmd_status_machine_resource_convergence_velocity(
     machine: Option<&str>,
     json: bool,
 ) -> Result<(), String> {
-    let machines = discover_machines(sd);
-    let targets: Vec<&String> = match machine {
-        Some(m) => machines.iter().filter(|n| n.as_str() == m).collect(),
-        None => machines.iter().collect(),
-    };
+    let targets = asked_machines(sd, machine);
     let velocities = collect_convergence_velocities(sd, &targets);
     if json {
         let items: Vec<String> = velocities
@@ -215,17 +177,11 @@ pub(crate) fn cmd_status_machine_resource_convergence_velocity(
     Ok(())
 }
 
-fn collect_convergence_velocities(sd: &Path, targets: &[&String]) -> Vec<(String, f64)> {
+fn collect_convergence_velocities(sd: &Path, targets: &[String]) -> Vec<(String, f64)> {
     let mut velocities = Vec::new();
     for m in targets {
-        let path = sd.join(m).join("state.lock.yaml");
-        let content = match std::fs::read_to_string(&path) {
-            Ok(c) => c,
-            Err(_) => continue,
-        };
-        let lock: types::StateLock = match serde_yaml_ng::from_str(&content) {
-            Ok(l) => l,
-            Err(_) => continue,
+        let Some(lock) = read_lock(sd, m) else {
+            continue;
         };
         let total = lock.resources.len();
         let converged = lock
@@ -250,11 +206,7 @@ pub(crate) fn cmd_status_fleet_resource_convergence_velocity(
     machine: Option<&str>,
     json: bool,
 ) -> Result<(), String> {
-    let machines = discover_machines(sd);
-    let targets: Vec<&String> = match machine {
-        Some(m) => machines.iter().filter(|n| n.as_str() == m).collect(),
-        None => machines.iter().collect(),
-    };
+    let targets = asked_machines(sd, machine);
     let velocities = collect_convergence_velocities(sd, &targets);
     let total: f64 = velocities.iter().map(|(_, v)| v).sum();
     let avg = if !velocities.is_empty() {
@@ -284,11 +236,7 @@ pub(crate) fn cmd_status_machine_resource_failure_recurrence(
     machine: Option<&str>,
     json: bool,
 ) -> Result<(), String> {
-    let machines = discover_machines(sd);
-    let targets: Vec<&String> = match machine {
-        Some(m) => machines.iter().filter(|n| n.as_str() == m).collect(),
-        None => machines.iter().collect(),
-    };
+    let targets = asked_machines(sd, machine);
     let recurrences = collect_failure_recurrences(sd, &targets);
     if json {
         let items: Vec<String> = recurrences
@@ -307,17 +255,11 @@ pub(crate) fn cmd_status_machine_resource_failure_recurrence(
     Ok(())
 }
 
-fn collect_failure_recurrences(sd: &Path, targets: &[&String]) -> Vec<(String, usize)> {
+fn collect_failure_recurrences(sd: &Path, targets: &[String]) -> Vec<(String, usize)> {
     let mut recurrences = Vec::new();
     for m in targets {
-        let path = sd.join(m).join("state.lock.yaml");
-        let content = match std::fs::read_to_string(&path) {
-            Ok(c) => c,
-            Err(_) => continue,
-        };
-        let lock: types::StateLock = match serde_yaml_ng::from_str(&content) {
-            Ok(l) => l,
-            Err(_) => continue,
+        let Some(lock) = read_lock(sd, m) else {
+            continue;
         };
         let failed = lock
             .resources
