@@ -9,10 +9,15 @@
 # request repair one function and add another.
 #
 # A function is known by file and name. One that was below A already and only
-# moved to another file is not new: it left the list under its old file.
+# moved to another file is not new: a function of the same name, signature,
+# complexity and length left the list under its old file.
 #
-# UNMEASURED IS FAIL: no pmat, no base, or an answer without functions exits 1.
+# NOT SEEN: files that pmat does not list, here and in CB-200: everything under
+# tests/, and names such as x_test.rs and x_tests.rs, whatever they hold.
+#
+# UNMEASURED IS FAIL: no pmat, no base, or an answer without functions or grades exits 1.
 set -euo pipefail
+export LC_ALL=C
 
 fail() {
   echo "GRADES FAIL $1"
@@ -39,15 +44,21 @@ lost() {
 }
 
 # below TREE OUT: one "file<TAB>name" line for each function of TREE below A.
+# OUT.raw has its signature, complexity and length as well.
 below() {
   local all
   (cd "$1" && pmat query resource --rebuild-index --limit 1 >/dev/null 2>"$2.err") || lost "$2" "pmat did not index $1"
   (cd "$1" && pmat query --regex . --limit 1000000 --format json) >"$2.json" 2>"$2.err" || lost "$2" "pmat did not list the functions of $1"
   all="$(jq -r 'length' "$2.json")" || fail "the answer of pmat for $1 is not JSON: UNMEASURED"
   [ "$all" -gt 0 ] || fail "pmat found no function in $1: UNMEASURED"
-  jq -r '.[] | select(.tdg_grade != "A" and .tdg_grade != "A+") | "\(.file_path)\t\(.function_name)"' "$2.json" >"$2.raw" \
+  jq -r '.[] | (.tdg_grade // error("no grade")) as $g | select($g != "A" and $g != "A+") | [.file_path, .function_name, .signature, .complexity, .loc] | @tsv' "$2.json" >"$2.raw" \
     || fail "the answer of pmat for $1 has no grades: UNMEASURED"
-  sort "$2.raw" >"$2"
+  cut -f1,2 "$2.raw" | sort >"$2"
+}
+
+# shapes LIST RAW: name, signature, complexity and length of the functions in LIST.
+shapes() {
+  awk -F'\t' 'NR == FNR { want[$1 FS $2]; next } ($1 FS $2) in want { print $2 FS $3 FS $4 FS $5 }' "$1" "$2"
 }
 
 git worktree add -q --detach "$work/base" "$base" || fail "the base commit can not be checked out: UNMEASURED"
@@ -55,16 +66,19 @@ below "$work/base" "$work/was"
 below "$PWD" "$work/now"
 
 comm -13 "$work/was" "$work/now" >"$work/came"
-comm -23 "$work/was" "$work/now" | cut -f2 | sort >"$work/left"
+comm -23 "$work/was" "$work/now" >"$work/went"
+shapes "$work/went" "$work/was.raw" >"$work/left"
 
 new=0
-while IFS=$'\t' read -r file name; do
-  line="$(grep -nxF -m 1 -- "$name" "$work/left" | cut -d: -f1)" || line=""
+while read -r pair; do
+  printf '%s\n' "$pair" >"$work/one"
+  shapes "$work/one" "$work/now.raw" >"$work/shape"
+  line="$(grep -nxF -m 1 -f "$work/shape" "$work/left" | cut -d: -f1)" || line=""
   if [ -n "$line" ]; then
     sed -i "${line}d" "$work/left"
     continue
   fi
-  echo "below grade A and not so at the base: ${file} ${name}"
+  echo "below grade A and not so at the base: ${pair}"
   new=$((new + 1))
 done <"$work/came"
 

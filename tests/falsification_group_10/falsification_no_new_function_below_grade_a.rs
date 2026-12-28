@@ -23,10 +23,13 @@ fn git(dir: &Path, args: &[&str]) {
     assert!(out.status.success(), "git {args:?}: {out:?}");
 }
 
-/// `file name grade` words, as pmat's JSON.
+/// `file name grade` words, as pmat's JSON. A function is as long as its grade says.
 fn grades(list: &[[&str; 3]]) -> String {
     let one = |[f, n, g]: &[&str; 3]| {
-        format!(r#"{{"file_path":"{f}","function_name":"{n}","tdg_grade":"{g}"}}"#)
+        format!(
+            r#"{{"file_path":"{f}","function_name":"{n}","tdg_grade":"{g}","loc":{}}}"#,
+            g.as_bytes()[0]
+        )
     };
     format!("[{}]", list.iter().map(one).collect::<Vec<_>>().join(","))
 }
@@ -67,14 +70,23 @@ fn a_new_function_below_a_is_refused_by_name() {
         &grades(&[OLD, ["b.rs", "fresh", "A-"]]),
         true,
     );
-    assert!(!ok && said.contains("b.rs fresh"), "{said}");
+    assert!(!ok && said.contains("b.rs\tfresh"), "{said}");
 }
 
 #[test]
 fn one_repaired_and_one_added_is_refused() {
     let now = grades(&[["a.rs", "old", "A"], ["a.rs", "fresh", "B+"]]);
     let (ok, said) = run(&grades(&[OLD]), &now, true);
-    assert!(!ok && said.contains("a.rs fresh"), "{said}");
+    assert!(!ok && said.contains("a.rs\tfresh"), "{said}");
+}
+
+/// The review of #2532 found this one: the same name is not the same function.
+#[test]
+fn a_repair_does_not_pay_for_another_function_of_that_name() {
+    let was = grades(&[["a.rs", "new", "B"], ["b.rs", "x", "A"]]);
+    let now = grades(&[["a.rs", "new", "A"], ["b.rs", "new", "C"]]);
+    let (ok, said) = run(&was, &now, true);
+    assert!(!ok && said.contains("b.rs\tnew"), "{said}");
 }
 
 #[test]
@@ -84,7 +96,7 @@ fn a_function_that_got_worse_is_refused() {
         &grades(&[["a.rs", "f", "A-"]]),
         true,
     );
-    assert!(!ok && said.contains("a.rs f"), "{said}");
+    assert!(!ok && said.contains("a.rs\tf"), "{said}");
 }
 
 #[test]
@@ -97,7 +109,12 @@ fn old_and_moved_functions_pass() {
 
 #[test]
 fn what_can_not_be_measured_fails() {
-    for (now, with_pmat) in [("[]", true), ("no json", true), ("[{}]", false)] {
+    for (now, with_pmat) in [
+        ("[]", true),
+        ("no json", true),
+        ("[{}]", true),
+        ("[{}]", false),
+    ] {
         let (ok, said) = run(&grades(&[OLD]), now, with_pmat);
         assert!(!ok && said.contains("UNMEASURED"), "{now}: {said}");
     }
