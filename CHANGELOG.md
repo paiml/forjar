@@ -21,6 +21,10 @@ their import now fails with "staging directory is empty" (#2543).
 
 ### Fixed
 
+**`forjar find` looks twice at a folder renamed while it runs (#2071).** If the
+folder is back at the end, its content is in the answer. The library function
+`find_walker::walk_all` also names what it could not read or what moved under it.
+
 **Importing the same thing twice works (PMAT-2540, #2540).** The second import
 failed because its place in the store was taken. An entry with the same content
 is now left as it is and the import succeeds. One whose content no longer

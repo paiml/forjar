@@ -82,40 +82,195 @@ pub fn walk_root(
     Ok(entries)
 }
 
-/// Hands each entry of `root` on one device to `on_entry` as it is found, without the paths
-/// `skip` names, secret paths, and opaque subtrees. A `Break` from `on_entry` stops the walk.
-///
-/// A `root` that is skipped or is a secret path yields no entries, whether it is given as is
-/// or is a symlink to a skipped or secret directory. A dangling or unreadable `root` is an
-/// error; unreadable subdirectories are skipped.
+/// Like `walk_all`, without a word about what could not be read.
 #[cfg(unix)]
 pub fn walk_each(
     root: &Path,
     skip: &dyn Fn(&Path) -> bool,
     on_entry: &mut dyn FnMut(WalkEntry) -> ControlFlow<()>,
 ) -> Result<(), ForjarError> {
+    walk_all(root, skip, on_entry, &mut |_, _| {})
+}
+
+/// Hands each entry of `root` on one device to `on_entry` as it is found, without the paths
+/// `skip` names, secret paths, and opaque subtrees. A `Break` from `on_entry` stops the walk.
+///
+/// A `root` that is skipped or is a secret path yields no entries, whether it is given as is
+/// or is a symlink to a skipped or secret directory. A dangling or unreadable `root` is an
+/// error. What else cannot be read, or changed place while it was read, goes to `lost`; a
+/// folder that went away before that is looked at once more at the end first.
+#[cfg(unix)]
+pub fn walk_all(
+    root: &Path,
+    skip: &dyn Fn(&Path) -> bool,
+    on_entry: &mut dyn FnMut(WalkEntry) -> ControlFlow<()>,
+    lost: &mut dyn FnMut(&Path, std::io::Error),
+) -> Result<(), ForjarError> {
     let Some(root_dev) = root_device(root, skip)? else {
         return Ok(());
     };
-    let mut stack = vec![root.to_path_buf()];
-    while let Some(dir) = stack.pop() {
-        let Some(rd) = open_dir(root, &dir)? else {
-            continue;
-        };
-        let pname = dir.file_name().and_then(|n| n.to_str()).map(str::to_owned);
-        for item in rd.flatten() {
-            let path = item.path();
-            if let Some((m, kind)) = visit(&path, skip, root_dev, pname.as_deref()) {
-                if on_entry(walk_entry(path.clone(), &dir, &m, kind)).is_break() {
-                    return Ok(());
+    let mut walk = Walk {
+        root,
+        root_dev,
+        skip,
+        on_entry,
+        lost,
+        stack: vec![(root.to_path_buf(), folder_id(root))],
+        later: Vec::new(),
+        again: false,
+    };
+    walk.run().map(|_| ())
+}
+
+/// One walk: what is still to be read, and whom it tells.
+#[cfg(unix)]
+struct Walk<'a> {
+    root: &'a Path,
+    root_dev: u64,
+    skip: &'a dyn Fn(&Path) -> bool,
+    on_entry: &'a mut dyn FnMut(WalkEntry) -> ControlFlow<()>,
+    lost: &'a mut dyn FnMut(&Path, std::io::Error),
+    /// Folders to be read, each as it was when it was handed out.
+    stack: Vec<(PathBuf, FolderId)>,
+    /// What went away under the walk, to be looked at once more at the end: true for a folder that
+    /// was handed out, with what it was then; else false, for a file with the folder it was in.
+    later: Vec<(PathBuf, bool, FolderId)>,
+    /// True once what went away is looked at for the second time.
+    again: bool,
+}
+
+/// Device and inode of a folder, if it could be asked.
+#[cfg(unix)]
+type FolderId = Option<(u64, u64)>;
+
+#[cfg(unix)]
+fn folder_id(dir: &Path) -> FolderId {
+    std::fs::metadata(dir).ok().and_then(|m| id_of(&m))
+}
+
+#[cfg(unix)]
+fn id_of(m: &std::fs::Metadata) -> FolderId {
+    use std::os::unix::fs::MetadataExt;
+    Some((m.dev(), m.ino()))
+}
+
+#[cfg(unix)]
+impl Walk<'_> {
+    fn run(&mut self) -> Result<ControlFlow<()>, ForjarError> {
+        loop {
+            while let Some((dir, id)) = self.stack.pop() {
+                if self.folder(&dir, id)?.is_break() {
+                    return Ok(ControlFlow::Break(()));
                 }
-                if kind == EntryKind::Dir {
-                    stack.push(path);
+            }
+            if self.again {
+                return Ok(ControlFlow::Continue(()));
+            }
+            self.again = true;
+            for (path, listed, id) in std::mem::take(&mut self.later) {
+                if self.second_look(path, listed, id).is_break() {
+                    return Ok(ControlFlow::Break(()));
                 }
             }
         }
     }
-    Ok(())
+
+    /// Reads one folder. Only a `root` that cannot be read is an error.
+    fn folder(&mut self, dir: &Path, id: FolderId) -> Result<ControlFlow<()>, ForjarError> {
+        let rd = match std::fs::read_dir(dir) {
+            // Asked once it is open: another folder, or a link to one, may have taken the name.
+            Ok(rd) if folder_id(dir) == id => rd,
+            Err(e) if dir == self.root => {
+                return Err(ForjarError::other(format!("read {}: {e}", dir.display())));
+            }
+            other => {
+                let e = other.err().unwrap_or(std::io::ErrorKind::NotFound.into());
+                self.missed(dir, true, id, e);
+                return Ok(ControlFlow::Continue(()));
+            }
+        };
+        for item in rd {
+            match item {
+                Ok(item) if self.child(dir, id, &item).is_break() => {
+                    return Ok(ControlFlow::Break(()));
+                }
+                Ok(_) => {}
+                Err(e) => (self.lost)(dir, e),
+            }
+        }
+        // Its entries were looked at by path: if that led elsewhere meanwhile, some may be missing.
+        if folder_id(dir) != id {
+            (self.lost)(dir, std::io::ErrorKind::NotFound.into());
+        }
+        Ok(ControlFlow::Continue(()))
+    }
+
+    fn child(&mut self, dir: &Path, id: FolderId, item: &std::fs::DirEntry) -> ControlFlow<()> {
+        let path = item.path();
+        match visit(&path, self.skip, self.root_dev, name_of(dir)) {
+            Ok(Some((m, kind))) => return self.hand_out(path, dir, &m, kind),
+            Ok(None) => {}
+            Err(e) => {
+                let file = item.file_type().is_ok_and(|t| !t.is_dir());
+                self.missed(&path, false, id.filter(|_| file), e);
+            }
+        }
+        ControlFlow::Continue(())
+    }
+
+    fn second_look(&mut self, path: PathBuf, listed: bool, id: FolderId) -> ControlFlow<()> {
+        let parent = path.parent().unwrap_or(self.root).to_path_buf();
+        match visit(&path, self.skip, self.root_dev, name_of(&parent)) {
+            Ok(Some((m, kind))) if !listed => return self.hand_out(path, &parent, &m, kind),
+            Ok(Some((m, EntryKind::Dir))) => {
+                // Another folder has the name now: it is read, and the old one is named.
+                if id_of(&m) != id {
+                    (self.lost)(&path, std::io::ErrorKind::NotFound.into());
+                }
+                self.stack.push((path, id_of(&m)));
+            }
+            Ok(_) => (self.lost)(&path, std::io::ErrorKind::NotFound.into()),
+            Err(e) => self.missed(&path, listed, id, e),
+        }
+        ControlFlow::Continue(())
+    }
+
+    /// Hands out the entry and keeps a folder to be read.
+    fn hand_out(
+        &mut self,
+        path: PathBuf,
+        parent: &Path,
+        m: &std::fs::Metadata,
+        kind: EntryKind,
+    ) -> ControlFlow<()> {
+        (self.on_entry)(walk_entry(path.clone(), parent, m, kind))?;
+        if kind == EntryKind::Dir {
+            self.stack.push((path, id_of(m)));
+        }
+        ControlFlow::Continue(())
+    }
+
+    /// Keeps what went away for the end. Then a file is taken for deleted when the folder it was
+    /// read from is still in its place; anything else is lost.
+    fn missed(&mut self, path: &Path, listed: bool, id: FolderId, e: std::io::Error) {
+        if gone(&e) && !self.again {
+            self.later.push((path.to_path_buf(), listed, id));
+        } else if listed || !(gone(&e) && is_deleted_file(path, id)) {
+            (self.lost)(path, e);
+        }
+    }
+}
+
+#[cfg(unix)]
+fn name_of(dir: &Path) -> Option<&str> {
+    dir.file_name().and_then(|n| n.to_str())
+}
+
+/// True when the path is no longer there, or a folder of it is no folder any more.
+#[cfg(unix)]
+pub(crate) fn gone(e: &std::io::Error) -> bool {
+    use std::io::ErrorKind::{NotADirectory, NotFound};
+    matches!(e.kind(), NotFound | NotADirectory)
 }
 
 /// Returns true when `path` is skipped or is a secret path.
@@ -143,37 +298,34 @@ fn root_device(root: &Path, skip: &dyn Fn(&Path) -> bool) -> Result<Option<u64>,
     Ok(Some(m.dev()))
 }
 
-/// Opens one directory of the walk. An unreadable `root` is an error; any other unreadable
-/// directory yields `None` so the walk skips it.
-#[cfg(unix)]
-fn open_dir(root: &Path, dir: &Path) -> Result<Option<std::fs::ReadDir>, ForjarError> {
-    match std::fs::read_dir(dir) {
-        Ok(rd) => Ok(Some(rd)),
-        Err(e) if dir == root => Err(ForjarError::other(format!("read {}: {e}", root.display()))),
-        Err(_) => Ok(None),
-    }
-}
-
-/// Decides whether one child path is recorded: it must not be skipped or secret, its metadata
-/// must be readable, and it must sit on the root's device. Returns its metadata and kind.
+/// Decides whether one child path is recorded: it must not be skipped or secret, and it must sit
+/// on the root's device. Returns its metadata and kind, or why the metadata cannot be read.
 #[cfg(unix)]
 fn visit(
     path: &Path,
     skip: &dyn Fn(&Path) -> bool,
     root_dev: u64,
     pname: Option<&str>,
-) -> Option<(std::fs::Metadata, EntryKind)> {
+) -> std::io::Result<Option<(std::fs::Metadata, EntryKind)>> {
     use std::os::unix::fs::MetadataExt;
     if is_skipped(path, skip) {
-        return None;
+        return Ok(None);
     }
-    let m = std::fs::symlink_metadata(path).ok()?;
+    let m = std::fs::symlink_metadata(path)?;
     // Device check first: entries on another device are never recorded or descended.
     if m.dev() != root_dev {
-        return None;
+        return Ok(None);
     }
     let kind = classify(path, &m.file_type(), pname);
-    Some((m, kind))
+    Ok(Some((m, kind)))
+}
+
+#[cfg(unix)]
+fn is_deleted_file(path: &Path, id: FolderId) -> bool {
+    // Asked once more after the folder, which may have come back only now.
+    id.is_some()
+        && path.parent().and_then(folder_id) == id
+        && std::fs::symlink_metadata(path).is_err_and(|e| gone(&e))
 }
 
 /// Builds the index record for one entry from its metadata.
@@ -250,8 +402,9 @@ mod tests {
         std::fs::write(&child, b"x").unwrap();
         let dev = std::fs::symlink_metadata(&child).unwrap().dev();
         let none = |_: &Path| false;
-        assert!(visit(&child, &none, dev + 1, None).is_none());
-        let (m, kind) = visit(&child, &none, dev, None).expect("same device is recorded");
+        assert!(visit(&child, &none, dev + 1, None).unwrap().is_none());
+        let seen = visit(&child, &none, dev, None).unwrap();
+        let (m, kind) = seen.expect("same device is recorded");
         assert_eq!(m.dev(), dev);
         assert_eq!(kind, EntryKind::File);
     }
@@ -315,3 +468,7 @@ mod tests {
         assert_eq!(decode_mount_path("/srv/media"), PathBuf::from("/srv/media"));
     }
 }
+
+#[cfg(all(test, unix))]
+#[path = "find_walker_lost_tests.rs"]
+mod lost_tests;
