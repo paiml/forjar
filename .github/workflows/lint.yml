@@ -6,21 +6,12 @@ name: Lint
 on:
   push:
     branches: [main]
-  pull_request:
-    branches: [main]
-    paths:
-      - "src/**"
-      - "tests/**"
-      - "benches/**"
-      - "examples/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "rust-toolchain*"
-      - ".cargo/**"
-      - ".github/workflows/lint.yml"
+  # On a pull request ci.yml calls this file as its job `lint`, so that `gate` can need it.
+  workflow_call:
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.head_ref || github.run_id }}
+  # Not github.workflow: in a called file that is the name of the caller, whose own group this would cancel.
+  group: Lint-${{ github.head_ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # runner-smells RS-06: no debug info, no incremental artefacts on CI runners.

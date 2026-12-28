@@ -87,6 +87,14 @@ jobs:
       # No `heavy_on: train` (#1836): it switched `ci / test` off on pull requests.
     secrets: inherit
 
+  # The Lint workflow (clippy, rustfmt, file-health). On main it runs by its own push trigger.
+  lint:
+    if: needs.classify.outputs.code == 'true' && github.event_name == 'pull_request'
+    needs: classify
+    permissions:
+      contents: read
+    uses: ./.github/workflows/lint.yml
+
   # Release preflight: a stale Cargo.lock must fail PR CI, not the tag.
   # Every v1.4.x release failed because Cargo.toml was bumped without
   # committing the refreshed Cargo.lock — release.yml's `cargo package`
@@ -559,7 +567,7 @@ jobs:
     # ORDER 222 (operator, 2026-12-03 08:53Z): PR required checks are build (ci), lockfile and lint only.
     # Changed in one point (operator, 2026-12-27): dogfood-surface is required on a pull
     # request that touches a path it is about; any other pull request does not wait for it.
-    needs: [classify, ci, lockfile, dogfood-surface]
+    needs: [classify, ci, lint, lockfile, dogfood-surface]
     if: always()
     steps:
       - name: Check required jobs
@@ -640,6 +648,21 @@ jobs:
             esac
           }
           ok "ci" "${{ needs.ci.result }}" || exit 1
+          # Lint is due on every pull request that is code; on main it has its own run.
+          case "${{ needs.lint.result }}" in
+            success) echo "lint: success" ;;
+            skipped)
+              if [ "$CODE" = "true" ] && [ "$EVENT" = "pull_request" ]; then
+                echo "::error::lint was skipped on a pull request that needs it"
+                exit 1
+              fi
+              echo "lint: not part of this run"
+              ;;
+            *)
+              echo "::error::lint: ${{ needs.lint.result }}"
+              exit 1
+              ;;
+          esac
           if [ "${{ needs.lockfile.result }}" != "success" ]; then
             echo "lockfile preflight failed: ${{ needs.lockfile.result }}"
             exit 1

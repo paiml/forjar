@@ -30,10 +30,12 @@ fn has_trigger(doc: &Value, k: &str) -> bool {
     }
 }
 
+/// A callable workflow counts: ci.yml calls lint.yml on a pull request.
 fn pr_triggered(doc: &Value) -> bool {
     has_trigger(doc, "pull_request")
         || has_trigger(doc, "merge_group")
         || has_trigger(doc, "pull_request_target")
+        || has_trigger(doc, "workflow_call")
 }
 
 /// Fail-closed check: true ONLY when `job.if` is a single expression (no
@@ -212,6 +214,8 @@ fn the_scanner_sees_every_form_a_runner_is_named_in() {
     assert!(offending(&labels_of(&pool)).is_empty());
     let pr: Value = serde_yaml_ng::from_str("on:\n  pull_request:\n  push:\n").unwrap();
     assert!(pr_triggered(&pr));
+    let called: Value = serde_yaml_ng::from_str("on:\n  workflow_call:\n  push:\n").unwrap();
+    assert!(pr_triggered(&called));
     let nightly: Value =
         serde_yaml_ng::from_str("on:\n  schedule:\n    - cron: '0 4 * * *'\n").unwrap();
     assert!(!pr_triggered(&nightly));

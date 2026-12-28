@@ -1,0 +1,114 @@
+# PMAT-237: a job may be SKIPPED only because the change cannot reach
+# it. The gate re-reads the class rather than trusting the skip: if
+# the change IS code and a heavy job did not run, that is a hole, not
+# a saving, and this gate refuses it by name.
+# Written with explicit `if`, not `[ … ] && return 0`: an AND-list
+# that fails at statement level exits the step under `bash -e` before
+# the message is printed, and a gate that fails silently is half a
+# gate.
+# THE CLASS ITSELF MUST HAVE BEEN MEASURED (PMAT-237).
+#
+# If `classify` fails or is cancelled its output is EMPTY, every heavy
+# job's `if` is false so they all skip, and a gate that read an empty
+# class as "not code" would pass over a change nothing tested. A
+# review lane found exactly that. An unmeasured class is code.
+if [ "${{ needs.classify.result }}" != "success" ]; then
+  echo "::error::classify did not run (${{ needs.classify.result }}), so nothing knows what this change can break"
+  exit 1
+fi
+if [ -z "$CODE" ]; then
+  echo "::error::the class is empty — treating it as code and refusing"
+  exit 1
+fi
+# PMAT-542: the SELECTION must have been measured too. The classifier
+# prints `none` and never the empty string, exactly so that "nothing
+# was selected" and "nothing computed a selection" cannot look the
+# same here. An empty value is the second one.
+if [ -z "$GATES" ]; then
+  echo "::error::the gate selection is empty — nothing measured which gates this change can move, and an unmeasured selection is not a selection"
+  exit 1
+fi
+if [ -z "$ROADMAPS" ]; then
+  echo "::error::the roadmaps class is empty - treating it as roadmaps and refusing"
+  exit 1
+fi
+
+ok() {
+  case "$2" in
+    success) return 0 ;;
+    skipped)
+      if [ "$CODE" != "true" ]; then
+        echo "$1: skipped — the change touches nothing it reads"
+        return 0
+      fi
+      echo "::error::$1 was skipped on a change the classifier called code"
+      return 1
+      ;;
+    *)
+      echo "::error::$1: $2"
+      return 1
+      ;;
+  esac
+}
+ok_roadmaps() {
+  case "$2" in
+    success) return 0 ;;
+    skipped)
+      if [ "$ROADMAPS" != "true" ]; then
+        echo "$1: skipped - the change touches nothing it reads"
+        return 0
+      fi
+      echo "::error::$1 was skipped on a change the classifier called roadmaps"
+      return 1
+      ;;
+    *)
+      echo "::error::$1: $2"
+      return 1
+      ;;
+  esac
+}
+ok "ci" "${{ needs.ci.result }}" || exit 1
+# Lint is due on every pull request that is code; on main it has its own run.
+case "${{ needs.lint.result }}" in
+  success) echo "lint: success" ;;
+  skipped)
+    if [ "$CODE" = "true" ] && [ "$EVENT" = "pull_request" ]; then
+      echo "::error::lint was skipped on a pull request that needs it"
+      exit 1
+    fi
+    echo "lint: not part of this run"
+    ;;
+  *)
+    echo "::error::lint: ${{ needs.lint.result }}"
+    exit 1
+    ;;
+esac
+if [ "${{ needs.lockfile.result }}" != "success" ]; then
+  echo "lockfile preflight failed: ${{ needs.lockfile.result }}"
+  exit 1
+fi
+if [ -z "$SURFACE_PR" ]; then
+  echo "::error::nothing measured whether this pull request needs the surface gates"
+  exit 1
+fi
+# Skipped is right only when the change is not about the surface. Failed
+# and cancelled are never right, whatever the change is.
+surface_due=false
+if [ "$GATES" != "none" ] && { [ "$EVENT" != "pull_request" ] || [ "$SURFACE_PR" = "true" ]; }; then
+  surface_due=true
+fi
+case "${{ needs.dogfood-surface.result }}" in
+  success) echo "dogfood-surface: success" ;;
+  skipped)
+    if [ "$surface_due" = true ]; then
+      echo "::error::dogfood-surface was skipped on a change that needs it"
+      exit 1
+    fi
+    echo "dogfood-surface: NOT-SELECTED, main runs it after the merge"
+    ;;
+  *)
+    echo "::error::dogfood-surface: ${{ needs.dogfood-surface.result }}"
+    exit 1
+    ;;
+esac
+echo "All required jobs passed"

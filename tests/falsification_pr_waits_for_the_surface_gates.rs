@@ -37,19 +37,37 @@ fn a_pull_request_needs_the_surface_gates_only_for_the_named_paths() {
 
 /// Runs the real script of `gate` for one state of `dogfood-surface`; true = green.
 fn gate_is_green(event: &str, gates: &str, surface_pr: &str, result: &str) -> bool {
+    let lint = if event == "pull_request" {
+        "success"
+    } else {
+        "skipped"
+    };
+    gate_run(event, "true", gates, surface_pr, result, lint)
+}
+
+/// The real script of `gate` with every result it reads; the others are `success`.
+fn gate_run(
+    event: &str,
+    code: &str,
+    gates: &str,
+    surface_pr: &str,
+    surface: &str,
+    lint: &str,
+) -> bool {
     let doc: serde_yaml_ng::Value =
         serde_yaml_ng::from_str(&workflow(".github/workflows/ci.yml")).expect("ci.yml parses");
     let run = doc["jobs"]["gate"]["steps"][0]["run"]
         .as_str()
         .expect("run")
-        .replace("${{ needs.dogfood-surface.result }}", result)
+        .replace("${{ needs.dogfood-surface.result }}", surface)
+        .replace("${{ needs.lint.result }}", lint)
         .replace("${{ needs.classify.result }}", "success")
         .replace("${{ needs.ci.result }}", "success")
         .replace("${{ needs.lockfile.result }}", "success");
     assert!(!run.contains("${{"), "an expression is left in the script");
     std::process::Command::new("bash")
         .args(["-e", "-c", &run])
-        .envs([("CODE", "true"), ("ROADMAPS", "false"), ("GATES", gates)])
+        .envs([("CODE", code), ("ROADMAPS", "false"), ("GATES", gates)])
         .envs([("EVENT", event), ("SURFACE_PR", surface_pr)])
         .output()
         .expect("bash")
@@ -105,4 +123,19 @@ fn the_surface_decision_reaches_the_gate_under_its_own_name() {
         ci["jobs"]["classify"]["outputs"]["surface_pr"].as_str(),
         Some("${{ steps.class.outputs.surface_pr }}")
     );
+}
+
+/// A red `clippy` or `file-health` makes the call of lint.yml red, and `gate` with it (#2544
+/// was merged while file-health was red). mutation: `skipped) exit 0`, or no `*)` arm.
+#[test]
+fn a_red_lint_run_makes_the_gate_red() {
+    let gate = |event, code, lint| gate_run(event, code, "none", "false", "skipped", lint);
+    assert!(gate("pull_request", "true", "success"));
+    assert!(gate("push", "true", "skipped"), "main has its own Lint run");
+    for bad in ["failure", "cancelled", "skipped", ""] {
+        assert!(!gate("pull_request", "true", bad), "lint: {bad:?}");
+    }
+    for bad in ["failure", "cancelled", ""] {
+        assert!(!gate("push", "true", bad), "push, lint: {bad:?}");
+    }
 }

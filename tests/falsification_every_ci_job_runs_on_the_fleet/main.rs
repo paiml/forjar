@@ -364,6 +364,7 @@ fn the_jobs_that_delegate_their_runner_are_exactly_these() {
     let (sov, gate) = (SOVEREIGN_CI_SHA, PR_GATE_SHA);
     let expected = vec![
         format!("ci.yml:ci -> paiml/.github/.github/workflows/sovereign-ci.yml@{sov}"),
+        "ci.yml:lint -> ./.github/workflows/lint.yml".to_string(),
         format!(
             "nightly-bench.yml:bench -> paiml/.github/.github/workflows/sovereign-ci.yml@{sov}"
         ),

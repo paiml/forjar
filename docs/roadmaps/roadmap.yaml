@@ -9762,6 +9762,27 @@ roadmap:
   - kind:code
   - release:v1.38.0
   notes: null
+- id: PMAT-2566
+  github_issue: 2566
+  item_type: task
+  title: gate is green while clippy or file-health is red
+  status: completed
+  priority: high
+  assigned_to: null
+  created: 2026-12-28T15:45:30Z
+  updated: 2026-12-28T15:45:30Z
+  spec: null
+  acceptance_criteria:
+  - '[x] on a pull request, a red clippy, rustfmt or file-health makes gate red'
+  - '[x] the real script of gate is run with every way the Lint run can end'
+  - '[x] the guards that look at pull request workflows still see lint.yml'
+  phases: []
+  subtasks: []
+  estimated_effort: null
+  labels:
+  - kind:code
+  - release:v1.40.0
+  notes: null
 - id: PMAT-2484
   github_issue: 2484
   item_type: task

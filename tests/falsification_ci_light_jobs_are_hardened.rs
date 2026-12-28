@@ -37,6 +37,9 @@ const ALIAS_IF: &str =
     "github.event_name != 'pull_request' && (needs.classify.outputs.roadmaps == 'true')";
 /// dogfood-surface: always on main, on a pull request only for the named paths.
 const SURFACE_IF: &str = "needs.classify.outputs.code == 'true' && needs.classify.outputs.gates != 'none' && (github.event_name != 'pull_request' || needs.classify.outputs.surface_pr == 'true')";
+/// lint: every pull request that is code; main runs the same file by its push trigger.
+const LINT_IF: &str =
+    "needs.classify.outputs.code == 'true' && github.event_name == 'pull_request'";
 const GUARD_NAME: &str =
     "Integration guards (examples, orphans, undo, quorum gates, nightly, version)";
 
@@ -53,106 +56,7 @@ fn parse(text: &str) -> Value {
 const GUARDS_RUN: &str = include_str!("fixtures/ci_examples_validate_guards_run.txt");
 
 /// gate's "Check required jobs" `run:`, pinned verbatim.
-const GATE_RUN: &str = r####"# PMAT-237: a job may be SKIPPED only because the change cannot reach
-# it. The gate re-reads the class rather than trusting the skip: if
-# the change IS code and a heavy job did not run, that is a hole, not
-# a saving, and this gate refuses it by name.
-# Written with explicit `if`, not `[ … ] && return 0`: an AND-list
-# that fails at statement level exits the step under `bash -e` before
-# the message is printed, and a gate that fails silently is half a
-# gate.
-# THE CLASS ITSELF MUST HAVE BEEN MEASURED (PMAT-237).
-#
-# If `classify` fails or is cancelled its output is EMPTY, every heavy
-# job's `if` is false so they all skip, and a gate that read an empty
-# class as "not code" would pass over a change nothing tested. A
-# review lane found exactly that. An unmeasured class is code.
-if [ "${{ needs.classify.result }}" != "success" ]; then
-  echo "::error::classify did not run (${{ needs.classify.result }}), so nothing knows what this change can break"
-  exit 1
-fi
-if [ -z "$CODE" ]; then
-  echo "::error::the class is empty — treating it as code and refusing"
-  exit 1
-fi
-# PMAT-542: the SELECTION must have been measured too. The classifier
-# prints `none` and never the empty string, exactly so that "nothing
-# was selected" and "nothing computed a selection" cannot look the
-# same here. An empty value is the second one.
-if [ -z "$GATES" ]; then
-  echo "::error::the gate selection is empty — nothing measured which gates this change can move, and an unmeasured selection is not a selection"
-  exit 1
-fi
-if [ -z "$ROADMAPS" ]; then
-  echo "::error::the roadmaps class is empty - treating it as roadmaps and refusing"
-  exit 1
-fi
-
-ok() {
-  case "$2" in
-    success) return 0 ;;
-    skipped)
-      if [ "$CODE" != "true" ]; then
-        echo "$1: skipped — the change touches nothing it reads"
-        return 0
-      fi
-      echo "::error::$1 was skipped on a change the classifier called code"
-      return 1
-      ;;
-    *)
-      echo "::error::$1: $2"
-      return 1
-      ;;
-  esac
-}
-ok_roadmaps() {
-  case "$2" in
-    success) return 0 ;;
-    skipped)
-      if [ "$ROADMAPS" != "true" ]; then
-        echo "$1: skipped - the change touches nothing it reads"
-        return 0
-      fi
-      echo "::error::$1 was skipped on a change the classifier called roadmaps"
-      return 1
-      ;;
-    *)
-      echo "::error::$1: $2"
-      return 1
-      ;;
-  esac
-}
-ok "ci" "${{ needs.ci.result }}" || exit 1
-if [ "${{ needs.lockfile.result }}" != "success" ]; then
-  echo "lockfile preflight failed: ${{ needs.lockfile.result }}"
-  exit 1
-fi
-if [ -z "$SURFACE_PR" ]; then
-  echo "::error::nothing measured whether this pull request needs the surface gates"
-  exit 1
-fi
-# Skipped is right only when the change is not about the surface. Failed
-# and cancelled are never right, whatever the change is.
-surface_due=false
-if [ "$GATES" != "none" ] && { [ "$EVENT" != "pull_request" ] || [ "$SURFACE_PR" = "true" ]; }; then
-  surface_due=true
-fi
-case "${{ needs.dogfood-surface.result }}" in
-  success) echo "dogfood-surface: success" ;;
-  skipped)
-    if [ "$surface_due" = true ]; then
-      echo "::error::dogfood-surface was skipped on a change that needs it"
-      exit 1
-    fi
-    echo "dogfood-surface: NOT-SELECTED, main runs it after the merge"
-    ;;
-  *)
-    echo "::error::dogfood-surface: ${{ needs.dogfood-surface.result }}"
-    exit 1
-    ;;
-esac
-echo "All required jobs passed"
-"####;
+const GATE_RUN: &str = include_str!("fixtures/ci_gate_required_jobs_run.txt");
 
 fn steps(job: &Value) -> Vec<&Value> {
     job["steps"]
@@ -251,9 +155,9 @@ fn check_gate(gate: &Value, out: &mut Vec<String>) {
         .as_sequence()
         .map_or(vec![], |s| s.iter().filter_map(Value::as_str).collect());
     got.sort_unstable();
-    if got != ["ci", "classify", "dogfood-surface", "lockfile"] {
+    if got != ["ci", "classify", "dogfood-surface", "lint", "lockfile"] {
         out.push(format!(
-            "gate: needs {got:?}, want exactly classify, ci, lockfile, dogfood-surface"
+            "gate: needs {got:?}, want exactly classify, ci, lint, lockfile, dogfood-surface"
         ));
     }
     if gate.get("if") != Some(&Value::String("always()".into())) {
@@ -293,9 +197,10 @@ fn check_gate(gate: &Value, out: &mut Vec<String>) {
 /// The gate's needed jobs: `classify` and `lockfile` carry no `if`; `ci` carries
 /// exactly CODE_IF (the build is the gate's own input, so its skip rule stays).
 fn check_gate_needed_ifs(doc: &Value, out: &mut Vec<String>) {
-    let pins: [(&str, Option<&str>); 4] = [
+    let pins: [(&str, Option<&str>); 5] = [
         ("classify", None),
         ("ci", Some(CODE_IF)),
+        ("lint", Some(LINT_IF)),
         ("lockfile", None),
         ("dogfood-surface", Some(SURFACE_IF)),
     ];
@@ -303,6 +208,26 @@ fn check_gate_needed_ifs(doc: &Value, out: &mut Vec<String>) {
         if doc["jobs"][job].get("if") != want.map(|s| Value::String(s.into())).as_ref() {
             out.push(format!("{job}: if (gate-needed job)"));
         }
+    }
+}
+
+/// `gate` sees the Lint workflow only as one result: ci.yml must call that file, and a red
+/// `clippy` or `file-health` must make the whole call red.
+fn check_lint_call(ci: &Value, lint: &Value, out: &mut Vec<String>) {
+    let called = ci["jobs"]["lint"]["uses"].as_str() == Some("./.github/workflows/lint.yml");
+    if !called || lint["on"].get("workflow_call").is_none() {
+        out.push("lint.yml: not called by ci.yml".into());
+    }
+    let clippy = &lint["jobs"]["clippy"];
+    if clippy["steps"].as_sequence().is_none() || clippy.get("if").is_some() {
+        out.push("clippy: missing or conditional".into());
+    }
+    if clippy.get("continue-on-error").is_some()
+        || steps(clippy)
+            .iter()
+            .any(|s| s.get("continue-on-error").is_some())
+    {
+        out.push("clippy: continue-on-error".into());
     }
 }
 
@@ -315,6 +240,7 @@ fn violations(ci: &str, lint: &str) -> Vec<String> {
     check_job(&ci, "alias-map-guard", Some(ALIAS_IF), &mut out);
     check_alias_step(&ci["jobs"]["alias-map-guard"], &mut out);
     check_job(&lint, "file-health", None, &mut out);
+    check_lint_call(&ci, &lint, &mut out);
     for (file, doc) in [("ci.yml", &ci), ("lint.yml", &lint)] {
         if wide_permissions(doc) {
             out.push(format!("{file}: workflow permissions"));
@@ -376,7 +302,7 @@ fn mutants() -> Vec<Mutant> {
     let ci_ok = "          ok \"ci\" \"${{ needs.ci.result }}\" || exit 1";
     let ex_if = format!("    if: {EXAMPLES_IF}\n    needs: classify\n    name: examples-validate");
     let al_if = format!("    if: {ALIAS_IF}\n");
-    let gate_needs = "needs: [classify, ci, lockfile, dogfood-surface]";
+    let gate_needs = "needs: [classify, ci, lint, lockfile, dogfood-surface]";
     let ci_if = "  ci:\n    if: needs.classify.outputs.code == 'true'\n";
     let classify = "          if [ \"${{ needs.classify.result }}\" != \"success\" ]; then";
     let m = |n, f, o: &str, w: String, all, v| -> Mutant { (n, f, o.to_string(), w, all, v) };
@@ -401,9 +327,13 @@ fn mutants() -> Vec<Mutant> {
         m("alias-map-guard step continue-on-error", ci, "      - name: Alias map guard\n", "      - name: Alias map guard\n        continue-on-error: true\n".into(), false, "alias-map-guard: continue-on-error (step)",),
         m("alias-map-guard step if: false", ci, "      - name: Alias map guard\n", "      - name: Alias map guard\n        if: false\n".into(), false, "alias-map-guard: step shape",),
         m("alias-map-guard if loosened", ci, &al_if, "    if: true\n".into(), false, "alias-map-guard: if",),
-        m("gate drops lockfile from needs", ci, gate_needs, "needs: [classify, ci, dogfood-surface]".into(), false, "gate: needs",),
-        m("planted (c): gate needs spot-labels-guard added back", ci, gate_needs, "needs: [classify, ci, lockfile, dogfood-surface, spot-labels-guard]".into(), false, "gate: needs",),
-        m("gate drops dogfood-surface from needs", ci, gate_needs, "needs: [classify, ci, lockfile]".into(), false, "gate: needs",),
+        m("gate drops lint from needs", ci, gate_needs, "needs: [classify, ci, lockfile, dogfood-surface]".into(), false, "gate: needs",),
+        m("lint skipped by hand", ci, LINT_IF, "false".into(), false, "lint: if (gate-needed job)",),
+        m("clippy continue-on-error", li, "  clippy:\n", "  clippy:\n    continue-on-error: true\n".into(), false, "clippy: continue-on-error",),
+        m("lint.yml not callable", li, "  workflow_call:\n", String::new(), false, "lint.yml: not called by ci.yml",),
+        m("gate drops lockfile from needs", ci, gate_needs, "needs: [classify, ci, lint, dogfood-surface]".into(), false, "gate: needs",),
+        m("planted (c): gate needs spot-labels-guard added back", ci, gate_needs, "needs: [classify, ci, lint, lockfile, dogfood-surface, spot-labels-guard]".into(), false, "gate: needs",),
+        m("gate drops dogfood-surface from needs", ci, gate_needs, "needs: [classify, ci, lint, lockfile]".into(), false, "gate: needs",),
         m("dogfood-surface main-only again", ci, SURFACE_IF, "github.event_name != 'pull_request'".into(), false, "dogfood-surface: if (gate-needed job)",),
         m("gate if: false", ci, "    if: always()\n", "    if: false\n".into(), false, "gate: if",),
         m("gate job continue-on-error", ci, "    if: always()\n", "    if: always()\n    continue-on-error: true\n".into(), false, "gate: continue-on-error",),
