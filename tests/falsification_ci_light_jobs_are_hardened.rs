@@ -218,6 +218,23 @@ fn check_lint_call(ci: &Value, lint: &Value, out: &mut Vec<String>) {
     if !called || lint["on"].get("workflow_call").is_none() {
         out.push("lint.yml: not called by ci.yml".into());
     }
+    // Its own group: with `github.workflow` a call would share the group of its caller. A bare
+    // `true` would cancel the run of main.
+    let group = &lint["concurrency"];
+    if group["group"].as_str() != Some("Lint-${{ github.head_ref || github.run_id }}")
+        || group["cancel-in-progress"].as_str()
+            != Some("${{ github.event_name == 'pull_request' }}")
+    {
+        out.push("lint.yml: concurrency".into());
+    }
+    for job in ["clippy", "file-health"] {
+        if steps(&lint["jobs"][job])
+            .iter()
+            .any(|s| s.get("if").is_some())
+        {
+            out.push(format!("{job}: conditional step"));
+        }
+    }
     let clippy = &lint["jobs"]["clippy"];
     if clippy["steps"].as_sequence().is_none() || clippy.get("if").is_some() {
         out.push("clippy: missing or conditional".into());
@@ -331,6 +348,10 @@ fn mutants() -> Vec<Mutant> {
         m("lint skipped by hand", ci, LINT_IF, "false".into(), false, "lint: if (gate-needed job)",),
         m("clippy continue-on-error", li, "  clippy:\n", "  clippy:\n    continue-on-error: true\n".into(), false, "clippy: continue-on-error",),
         m("lint.yml not callable", li, "  workflow_call:\n", String::new(), false, "lint.yml: not called by ci.yml",),
+        m("Lint in the group of its caller", li, "group: Lint-", "group: ${{ github.workflow }}-".into(), false, "lint.yml: concurrency",),
+        m("Lint cancels the run of main", li, "cancel-in-progress: ${{ github.event_name == 'pull_request' }}", "cancel-in-progress: true".into(), false, "lint.yml: concurrency",),
+        m("clippy step switched off", li, "      - name: Clippy\n", "      - name: Clippy\n        if: false\n".into(), false, "clippy: conditional step",),
+        m("file-health step switched off", li, "      - name: Max-lines ratchet on changed .rs files\n", "      - name: Max-lines ratchet on changed .rs files\n        if: false\n".into(), false, "file-health: conditional step",),
         m("gate drops lockfile from needs", ci, gate_needs, "needs: [classify, ci, lint, dogfood-surface]".into(), false, "gate: needs",),
         m("planted (c): gate needs spot-labels-guard added back", ci, gate_needs, "needs: [classify, ci, lint, lockfile, dogfood-surface, spot-labels-guard]".into(), false, "gate: needs",),
         m("gate drops dogfood-surface from needs", ci, gate_needs, "needs: [classify, ci, lint, lockfile]".into(), false, "gate: needs",),
