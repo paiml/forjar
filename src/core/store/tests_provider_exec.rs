@@ -187,6 +187,17 @@ fn stand_in(root: &std::path::Path) -> ExecutionContext {
     }
 }
 
+/// How many staging folders of `stand_in` are left in `dir`.
+fn staging_left(dir: &tempfile::TempDir) -> usize {
+    let names = std::fs::read_dir(dir.path()).unwrap();
+    names
+        .filter(|e| {
+            let name = e.as_ref().unwrap().file_name();
+            name.to_string_lossy().starts_with("staging")
+        })
+        .count()
+}
+
 #[test]
 fn execute_import_stores_what_the_provider_installed() {
     let dir = tempfile::tempdir().unwrap();
@@ -204,7 +215,7 @@ fn execute_import_stores_what_the_provider_installed() {
     let installed = std::fs::read_to_string(entry.join("content/bin/ripgrep")).unwrap();
     assert_eq!(installed, "1.0 ripgrep\n");
     assert!(entry.join("meta.yaml").is_file());
-    assert!(!ctx.staging_dir.exists());
+    assert_eq!(staging_left(&dir), 0);
 }
 
 #[test]
@@ -216,7 +227,7 @@ fn execute_import_of_a_failed_provider_stores_nothing() {
     let err = execute_import(&config, &ctx).unwrap_err();
 
     assert_eq!(err, "provider import returned exit code 7: no such crate");
-    assert!(!ctx.staging_dir.exists());
+    assert_eq!(staging_left(&dir), 0);
     assert!(!ctx.store_dir.exists());
 }
 
@@ -237,7 +248,7 @@ fn the_same_import_twice_succeeds_and_keeps_the_first_entry() {
         std::fs::read_to_string(&meta).unwrap(),
         "written by the first import"
     );
-    assert!(!ctx.staging_dir.exists());
+    assert_eq!(staging_left(&dir), 0);
 }
 
 #[test]
@@ -253,7 +264,34 @@ fn an_entry_with_other_content_is_refused_and_staging_is_emptied() {
 
     assert!(err.contains("does not match its address"), "{err}");
     assert_eq!(std::fs::read_to_string(&installed).unwrap(), "changed");
-    assert!(!ctx.staging_dir.exists());
+    assert_eq!(staging_left(&dir), 0);
+}
+
+#[test]
+fn an_import_that_failed_leaves_nothing_for_the_next_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = stand_in(dir.path());
+
+    let locked = execute_import(&sample_config(ImportProvider::Cargo, "locked"), &ctx);
+    assert!(locked.unwrap_err().contains("exit code 8"));
+    assert_eq!(staging_left(&dir), 0);
+    let empty = execute_import(&sample_config(ImportProvider::Cargo, "empty"), &ctx);
+    assert!(empty.unwrap_err().contains("staging directory is empty"));
+    assert_eq!(staging_left(&dir), 0);
+}
+
+#[test]
+fn an_import_never_uses_or_removes_a_staging_folder_it_did_not_make() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = stand_in(dir.path());
+    std::fs::create_dir(&ctx.staging_dir).unwrap();
+    std::fs::write(ctx.staging_dir.join("of-another-import"), "x").unwrap();
+
+    let got = execute_import(&sample_config(ImportProvider::Cargo, "ripgrep"), &ctx).unwrap();
+
+    assert_eq!(got.file_count, 1);
+    assert!(ctx.staging_dir.join("of-another-import").is_file());
+    assert_eq!(staging_left(&dir), 1);
 }
 
 #[test]

@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 pub struct ExecutionContext {
     /// Root store directory (e.g., /var/lib/forjar/store)
     pub store_dir: PathBuf,
-    /// Staging directory for in-flight captures
+    /// Base name of the staging folders; each import adds its own ending (see [`execute_import`])
     pub staging_dir: PathBuf,
     /// Target machine for transport layer
     pub machine: Machine,
@@ -28,50 +28,51 @@ pub struct ExecutionContext {
 
 /// Execute a provider import: generate CLI, validate, execute, hash, store.
 ///
+/// Every import works in a staging folder of its own beside `ctx.staging_dir`, so what one leaves
+/// behind, or writes at the same time, never gets into another.
+///
 /// Steps:
-/// 1. Validate import config
-/// 2. Generate CLI command via `provider::import_command()`
-/// 3. Validate script via `purifier::validate_script()` (I8 invariant)
-/// 4. Create staging directory
+/// 1. Create the staging folder
+/// 2. Validate import config
+/// 3. Generate CLI command via `provider::import_command()`
+/// 4. Validate script via `purifier::validate_script()` (I8 invariant)
 /// 5. Execute via `transport::exec_script_timeout()`
 /// 6. Hash staging output via composite hash
 /// 7. Atomic move staging → store/<hash>
 /// 8. Write meta.yaml with provenance
+/// 9. Remove the staging folder, also after a failure
 pub fn execute_import(
     config: &ImportConfig,
     ctx: &ExecutionContext,
 ) -> Result<ImportResult, String> {
-    // Step 1: Validate config
+    let staging = create_staging(&ctx.staging_dir)?;
+    let result = import_through(config, ctx, &staging);
+    remove_staging(&staging);
+    result
+}
+
+/// Steps 2 to 8 of [`execute_import`], in the given staging folder.
+fn import_through(
+    config: &ImportConfig,
+    ctx: &ExecutionContext,
+    staging: &Path,
+) -> Result<ImportResult, String> {
     let errors = validate_import(config);
     if !errors.is_empty() {
         return Err(format!("import validation failed: {}", errors.join("; ")));
     }
 
-    // Step 2: Generate CLI command
     let cli_command = import_command(config);
 
-    // Step 3: I8 validation gate
-    let staging_script = build_staging_script(&cli_command, &ctx.staging_dir);
+    // I8 validation gate
+    let staging_script = build_staging_script(&cli_command, staging);
     purifier::validate_script(&staging_script)
         .map_err(|e| format!("I8 validation failed for import script: {e}"))?;
 
-    // Step 4: Create staging directory
-    std::fs::create_dir_all(&ctx.staging_dir).map_err(|e| {
-        format!(
-            "cannot create staging dir {}: {e}",
-            ctx.staging_dir.display()
-        )
-    })?;
-
-    // Step 5: Execute via transport
     let output = transport::exec_script_timeout(&ctx.machine, &staging_script, ctx.timeout_secs)
-        .map_err(|e| {
-            cleanup_staging(&ctx.staging_dir);
-            format!("provider import execution failed: {e}")
-        })?;
+        .map_err(|e| format!("provider import execution failed: {e}"))?;
 
     if !output.success() {
-        cleanup_staging(&ctx.staging_dir);
         return Err(format!(
             "provider import returned exit code {}: {}",
             output.exit_code,
@@ -80,16 +81,13 @@ pub fn execute_import(
     }
 
     // Step 6: Hash staging directory
-    let store_hash =
-        hash_staging_dir(&ctx.staging_dir).inspect_err(|_| cleanup_staging(&ctx.staging_dir))?;
+    let store_hash = hash_staging_dir(staging)?;
 
     // Step 7: Atomic move to store
     let hash_bare = store_hash.strip_prefix("blake3:").unwrap_or(&store_hash);
     let store_entry = ctx.store_dir.join(hash_bare);
     let content_dir = store_entry.join("content");
-    let placed = place_in_store(&ctx.staging_dir, &content_dir, &store_hash);
-    cleanup_staging(&ctx.staging_dir); // files left here would end up in the next import
-    placed?;
+    place_in_store(staging, &content_dir, &store_hash)?;
 
     // Step 8: Write meta.yaml. GH-236: the digest of the bytes that actually
     // landed is recorded here, computed AFTER the atomic move. `store_hash`
@@ -237,9 +235,44 @@ fn place_in_store(staging: &Path, content_dir: &Path, store_hash: &str) -> Resul
     ))
 }
 
-/// Clean up staging directory on failure.
-fn cleanup_staging(staging: &Path) {
-    let _ = std::fs::remove_dir_all(staging);
+/// Create a staging folder that no other import has: `<base>-<process id>-<nanoseconds>`.
+/// `create_dir` fails when the name is taken, so an old folder is never used again.
+fn create_staging(base: &Path) -> Result<PathBuf, String> {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let mut name = base.as_os_str().to_owned();
+    name.push(format!("-{}-{nanos}", std::process::id()));
+    let staging = PathBuf::from(name);
+    if let Some(parent) = staging.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| format!("create {}: {e}", parent.display()))?;
+    }
+    std::fs::create_dir(&staging)
+        .map_err(|e| format!("cannot create staging dir {}: {e}", staging.display()))?;
+    Ok(staging)
+}
+
+/// Remove the staging folder of an import. After a successful move there is none.
+/// A provider may leave folders without write permission; they get it back first.
+fn remove_staging(staging: &Path) {
+    if !staging.exists() || std::fs::remove_dir_all(staging).is_ok() {
+        return;
+    }
+    make_folders_writable(staging);
+    if let Err(e) = std::fs::remove_dir_all(staging) {
+        eprintln!("warning: staging dir {} stays: {e}", staging.display());
+    }
+}
+
+/// Give the owner full access to `dir` and every folder below it. Links are not followed.
+fn make_folders_writable(dir: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        if entry.file_type().is_ok_and(|t| t.is_dir()) {
+            make_folders_writable(&entry.path());
+        }
+    }
 }
 
 /// Count files and total bytes in a directory.

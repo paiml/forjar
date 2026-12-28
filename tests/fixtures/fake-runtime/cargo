@@ -2,4 +2,7 @@
 # Stands in for `cargo install --version V --root DIR NAME`: "installs" one file that holds its arguments.
 [ "$1 $2 $4" = "install --version --root" ] || exit 64
 [ "$6" != broken ] || { echo "no such crate" >&2; exit 7; }
+[ "$6" != empty ] || exit 0
+# leaves a folder without write permission behind, with a file in it, and fails
+[ "$6" != locked ] || { mkdir -p "$5/lib" && echo x > "$5/lib/left" && chmod 555 "$5/lib"; exit 8; }
 mkdir -p "$5/bin" && echo "$3 $6" > "$5/bin/$6"

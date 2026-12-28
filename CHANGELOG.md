@@ -22,10 +22,14 @@ their import now fails with "staging directory is empty" (#2543).
 ### Fixed
 
 **Importing the same thing twice works (PMAT-2540, #2540).** The second import
-failed because its place in the store was taken, and its files stayed behind
-and would have gone into the next import. An entry with the same content is now
-left as it is and the import succeeds. One whose content no longer matches its
-address is refused.
+failed because its place in the store was taken. An entry with the same content
+is now left as it is and the import succeeds. One whose content no longer
+matches its address is refused. The re-imports of `store sync --apply` follow
+the same rule.
+
+**Every import has a staging folder of its own (PMAT-2540, #2540).** All imports
+shared one. What a failed import left there, or a second one wrote at the same
+time, could end up in the store as part of another package.
 
 ## [1.39.0] - 2026-12-28
 
