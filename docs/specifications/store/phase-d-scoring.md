@@ -1,3 +1,6 @@
+---
+status: historical
+---
 # Phase D: Build Sandboxing & Repro Scoring (FJ-1315–FJ-1319)
 
 **Status**: ✅ Complete

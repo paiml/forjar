@@ -1,3 +1,6 @@
+---
+status: historical
+---
 # Policy-as-Code Engine
 
 > User-extensible validation policies with compliance packs — CIS, STIG, SOC2 mappings.

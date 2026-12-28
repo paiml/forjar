@@ -1,3 +1,6 @@
+---
+status: historical
+---
 # Phase K: Bash Provability (FJ-1357)
 
 **Status**: ✅ Complete

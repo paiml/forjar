@@ -1,3 +1,6 @@
+---
+status: historical
+---
 # Phase I: Security & Auditability (FJ-1356)
 
 **Status**: ✅ Complete
