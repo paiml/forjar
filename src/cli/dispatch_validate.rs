@@ -15,7 +15,7 @@ use std::path::Path;
 /// One `validate --check-*` handler. Every flag-selected check has the same
 /// shape: it re-reads the config file and reports its own findings, honouring
 /// `--json`.
-type ValidateCheck = fn(&Path, bool) -> Result<(), String>;
+pub(super) type ValidateCheck = fn(&Path, bool) -> Result<(), String>;
 
 /// Run the first check whose flag is set, in table order, and return its
 /// result; `None` when none of the flags in the table is set.
@@ -24,7 +24,7 @@ type ValidateCheck = fn(&Path, bool) -> Result<(), String>;
 /// precedence table — first flag wins — previously spelled out as a dozen
 /// identical `if flag { return Some(check(file, json)); }` lines each. Order is
 /// significant and is the table's order; only the selected check is called.
-fn first_enabled_check(
+pub(super) fn first_enabled_check(
     file: &Path,
     json: bool,
     checks: &[(bool, ValidateCheck)],

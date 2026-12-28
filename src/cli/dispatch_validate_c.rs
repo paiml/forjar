@@ -1,4 +1,4 @@
-use super::helpers::first_on_file;
+use super::dispatch_validate::first_enabled_check;
 use super::validate_analytics::*;
 use super::validate_audit::*;
 use super::validate_compliance_ext::*;
@@ -18,25 +18,6 @@ use super::validate_topology::*;
 use super::validate_transport::*;
 use std::path::Path;
 
-/// One `validate --check-*` check. Every flag-selected check has the same
-/// shape: it re-reads the config file and reports its own findings, honouring
-/// `--json`.
-type ValidateCheck = fn(&Path, bool) -> Result<(), String>;
-
-/// Run the first check whose flag is set, in table order, and return its
-/// result; `None` when none of the flags in the table is set. Table order is
-/// the precedence order, and only the selected check is called.
-fn first_enabled_check(
-    file: &Path,
-    json: bool,
-    checks: &[(bool, ValidateCheck)],
-) -> Option<Result<(), String>> {
-    checks
-        .iter()
-        .find(|(enabled, _)| *enabled)
-        .map(|(_, check)| check(file, json))
-}
-
 #[allow(clippy::too_many_arguments)]
 pub(super) fn try_validate_phases_94_96(
     file: &Path,
@@ -50,7 +31,9 @@ pub(super) fn try_validate_phases_94_96(
     b2: bool,
     b3: bool,
 ) -> Option<Result<(), String>> {
-    first_on_file(
+    first_enabled_check(
+        file,
+        json,
         &[
             (x1, cmd_validate_check_resource_gpu_backend_consistency),
             (x2, cmd_validate_check_resource_when_condition_syntax),
@@ -64,8 +47,6 @@ pub(super) fn try_validate_phases_94_96(
             ),
             (b3, cmd_validate_check_resource_machine_reference_validity),
         ],
-        file,
-        json,
     )
 }
 #[allow(clippy::too_many_arguments)]
@@ -119,7 +100,9 @@ pub(super) fn try_validate_checks_early_b(
     check_duplicate_names: bool,
     check_resource_groups: bool,
 ) -> Option<Result<(), String>> {
-    first_on_file(
+    first_enabled_check(
+        file,
+        json,
         &[
             (check_state_values, cmd_validate_check_state_values),
             (check_unused_machines, cmd_validate_check_unused_machines),
@@ -135,8 +118,6 @@ pub(super) fn try_validate_checks_early_b(
             (check_duplicate_names, cmd_validate_check_duplicate_names),
             (check_resource_groups, cmd_validate_check_resource_groups),
         ],
-        file,
-        json,
     )
 }
 #[allow(clippy::too_many_arguments)]

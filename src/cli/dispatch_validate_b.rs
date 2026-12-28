@@ -1,6 +1,5 @@
 use super::commands::*;
 use super::dispatch_validate::*;
-use super::helpers::first_on_file;
 use super::validate_advanced::*;
 use super::validate_core::*;
 use super::validate_deep::*;
@@ -20,7 +19,9 @@ fn try_validate_advanced(
     check_resource_dependencies_complete: bool,
     check_machine_connectivity: bool,
 ) -> Option<Result<(), String>> {
-    first_on_file(
+    first_enabled_check(
+        file,
+        json,
         &[
             (check_orphan_resources, cmd_validate_check_orphan_resources),
             (check_machine_arch, cmd_validate_check_machine_arch),
@@ -43,8 +44,6 @@ fn try_validate_advanced(
                 cmd_validate_check_machine_connectivity,
             ),
         ],
-        file,
-        json,
     )
 }
 /// Gate every `validate` sub-check has to pass before dispatch.

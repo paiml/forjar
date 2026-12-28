@@ -13,19 +13,6 @@ pub(crate) fn parse_and_validate(file: &Path) -> Result<types::ForjarConfig, Str
     parser::parse_and_validate(file)
 }
 
-/// A command of `graph` or `validate`: the config and `--json`.
-type OnFile = fn(&Path, bool) -> Result<(), String>;
-
-/// What the first flag that is on asks for; `None` when none is.
-pub(crate) fn first_on_file(
-    asked: &[(bool, OnFile)],
-    file: &Path,
-    json: bool,
-) -> Option<Result<(), String>> {
-    let (_, run) = asked.iter().find(|(on, _)| *on)?;
-    Some(run(file, json))
-}
-
 /// Refuse to report on a state directory that is not there.
 ///
 /// [`discover_machines`] swallows the read error and answers "no machines", so
