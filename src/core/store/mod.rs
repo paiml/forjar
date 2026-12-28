@@ -172,6 +172,8 @@ mod tests_provider;
 #[cfg(test)]
 mod tests_provider_exec;
 #[cfg(test)]
+mod tests_provider_exec_run;
+#[cfg(test)]
 mod tests_purity;
 #[cfg(all(test, feature = "db"))]
 mod tests_query_cov;
