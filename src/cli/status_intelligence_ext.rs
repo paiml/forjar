@@ -13,11 +13,7 @@ pub(crate) fn cmd_status_machine_resource_drift_frequency(
     machine: Option<&str>,
     json: bool,
 ) -> Result<(), String> {
-    let machines = discover_machines(sd);
-    let targets: Vec<&String> = match machine {
-        Some(m) => machines.iter().filter(|n| n.as_str() == m).collect(),
-        None => machines.iter().collect(),
-    };
+    let targets = asked_machines(sd, machine);
     let frequencies = collect_drift_frequencies(sd, &targets);
     if json {
         let items: Vec<String> = frequencies
@@ -35,17 +31,11 @@ pub(crate) fn cmd_status_machine_resource_drift_frequency(
     }
     Ok(())
 }
-pub(super) fn collect_drift_frequencies(sd: &Path, targets: &[&String]) -> Vec<(String, usize)> {
+pub(super) fn collect_drift_frequencies(sd: &Path, targets: &[String]) -> Vec<(String, usize)> {
     let mut frequencies = Vec::new();
     for m in targets {
-        let path = sd.join(m).join("state.lock.yaml");
-        let content = match std::fs::read_to_string(&path) {
-            Ok(c) => c,
-            Err(_) => continue,
-        };
-        let lock: types::StateLock = match serde_yaml_ng::from_str(&content) {
-            Ok(l) => l,
-            Err(_) => continue,
+        let Some(lock) = read_lock(sd, m) else {
+            continue;
         };
         let drifted = lock
             .resources
@@ -65,11 +55,7 @@ pub(crate) fn cmd_status_fleet_resource_drift_frequency(
     machine: Option<&str>,
     json: bool,
 ) -> Result<(), String> {
-    let machines = discover_machines(sd);
-    let targets: Vec<&String> = match machine {
-        Some(m) => machines.iter().filter(|n| n.as_str() == m).collect(),
-        None => machines.iter().collect(),
-    };
+    let targets = asked_machines(sd, machine);
     let frequencies = collect_drift_frequencies(sd, &targets);
     let total: usize = frequencies.iter().map(|(_, c)| c).sum();
     if json {
@@ -93,11 +79,7 @@ pub(crate) fn cmd_status_machine_resource_apply_duration_trend(
     machine: Option<&str>,
     json: bool,
 ) -> Result<(), String> {
-    let machines = discover_machines(sd);
-    let targets: Vec<&String> = match machine {
-        Some(m) => machines.iter().filter(|n| n.as_str() == m).collect(),
-        None => machines.iter().collect(),
-    };
+    let targets = asked_machines(sd, machine);
     let trends = collect_apply_duration_trends(sd, &targets);
     if json {
         let items: Vec<String> = trends
@@ -115,17 +97,11 @@ pub(crate) fn cmd_status_machine_resource_apply_duration_trend(
     }
     Ok(())
 }
-pub(super) fn collect_apply_duration_trends(sd: &Path, targets: &[&String]) -> Vec<(String, f64)> {
+pub(super) fn collect_apply_duration_trends(sd: &Path, targets: &[String]) -> Vec<(String, f64)> {
     let mut trends = Vec::new();
     for m in targets {
-        let path = sd.join(m).join("state.lock.yaml");
-        let content = match std::fs::read_to_string(&path) {
-            Ok(c) => c,
-            Err(_) => continue,
-        };
-        let lock: types::StateLock = match serde_yaml_ng::from_str(&content) {
-            Ok(l) => l,
-            Err(_) => continue,
+        let Some(lock) = read_lock(sd, m) else {
+            continue;
         };
         let durations: Vec<f64> = lock
             .resources
@@ -147,11 +123,7 @@ pub(crate) fn cmd_status_machine_resource_convergence_streak(
     machine: Option<&str>,
     json: bool,
 ) -> Result<(), String> {
-    let machines = discover_machines(sd);
-    let targets: Vec<&String> = match machine {
-        Some(m) => machines.iter().filter(|n| n.as_str() == m).collect(),
-        None => machines.iter().collect(),
-    };
+    let targets = asked_machines(sd, machine);
     let streaks = collect_convergence_streaks(sd, &targets);
     if json {
         let items: Vec<String> = streaks
@@ -169,17 +141,11 @@ pub(crate) fn cmd_status_machine_resource_convergence_streak(
     }
     Ok(())
 }
-pub(super) fn collect_convergence_streaks(sd: &Path, targets: &[&String]) -> Vec<(String, usize)> {
+pub(super) fn collect_convergence_streaks(sd: &Path, targets: &[String]) -> Vec<(String, usize)> {
     let mut streaks = Vec::new();
     for m in targets {
-        let path = sd.join(m).join("state.lock.yaml");
-        let content = match std::fs::read_to_string(&path) {
-            Ok(c) => c,
-            Err(_) => continue,
-        };
-        let lock: types::StateLock = match serde_yaml_ng::from_str(&content) {
-            Ok(l) => l,
-            Err(_) => continue,
+        let Some(lock) = read_lock(sd, m) else {
+            continue;
         };
         let converged = lock
             .resources
@@ -197,11 +163,7 @@ pub(crate) fn cmd_status_fleet_resource_convergence_streak(
     machine: Option<&str>,
     json: bool,
 ) -> Result<(), String> {
-    let machines = discover_machines(sd);
-    let targets: Vec<&String> = match machine {
-        Some(m) => machines.iter().filter(|n| n.as_str() == m).collect(),
-        None => machines.iter().collect(),
-    };
+    let targets = asked_machines(sd, machine);
     let streaks = collect_convergence_streaks(sd, &targets);
     let total: usize = streaks.iter().map(|(_, s)| s).sum();
     let avg = if !streaks.is_empty() {
@@ -231,11 +193,7 @@ pub(crate) fn cmd_status_machine_resource_error_distribution(
     machine: Option<&str>,
     json: bool,
 ) -> Result<(), String> {
-    let machines = discover_machines(sd);
-    let targets: Vec<&String> = match machine {
-        Some(m) => machines.iter().filter(|n| n.as_str() == m).collect(),
-        None => machines.iter().collect(),
-    };
+    let targets = asked_machines(sd, machine);
     let distributions = collect_error_distributions(sd, &targets);
     if json {
         let items: Vec<String> = distributions
@@ -256,18 +214,12 @@ pub(crate) fn cmd_status_machine_resource_error_distribution(
 
 pub(super) fn collect_error_distributions(
     sd: &Path,
-    targets: &[&String],
+    targets: &[String],
 ) -> Vec<(String, usize, usize)> {
     let mut dists = Vec::new();
     for m in targets {
-        let path = sd.join(m).join("state.lock.yaml");
-        let content = match std::fs::read_to_string(&path) {
-            Ok(c) => c,
-            Err(_) => continue,
-        };
-        let lock: types::StateLock = match serde_yaml_ng::from_str(&content) {
-            Ok(l) => l,
-            Err(_) => continue,
+        let Some(lock) = read_lock(sd, m) else {
+            continue;
         };
         let failed = lock
             .resources
@@ -293,11 +245,7 @@ pub(crate) fn cmd_status_machine_resource_drift_age(
     machine: Option<&str>,
     json: bool,
 ) -> Result<(), String> {
-    let machines = discover_machines(sd);
-    let targets: Vec<&String> = match machine {
-        Some(m) => machines.iter().filter(|n| n.as_str() == m).collect(),
-        None => machines.iter().collect(),
-    };
+    let targets = asked_machines(sd, machine);
     let ages = collect_drift_ages(sd, &targets);
     if json {
         let items: Vec<String> = ages
@@ -318,17 +266,11 @@ pub(crate) fn cmd_status_machine_resource_drift_age(
     Ok(())
 }
 
-pub(super) fn collect_drift_ages(sd: &Path, targets: &[&String]) -> Vec<(String, String, f64)> {
+pub(super) fn collect_drift_ages(sd: &Path, targets: &[String]) -> Vec<(String, String, f64)> {
     let mut ages = Vec::new();
     for m in targets {
-        let path = sd.join(m).join("state.lock.yaml");
-        let content = match std::fs::read_to_string(&path) {
-            Ok(c) => c,
-            Err(_) => continue,
-        };
-        let lock: types::StateLock = match serde_yaml_ng::from_str(&content) {
-            Ok(l) => l,
-            Err(_) => continue,
+        let Some(lock) = read_lock(sd, m) else {
+            continue;
         };
         for (rid, rl) in &lock.resources {
             if rl.status != types::ResourceStatus::Drifted {
@@ -348,11 +290,7 @@ pub(crate) fn cmd_status_fleet_resource_drift_age(
     machine: Option<&str>,
     json: bool,
 ) -> Result<(), String> {
-    let machines = discover_machines(sd);
-    let targets: Vec<&String> = match machine {
-        Some(m) => machines.iter().filter(|n| n.as_str() == m).collect(),
-        None => machines.iter().collect(),
-    };
+    let targets = asked_machines(sd, machine);
     let ages = collect_drift_ages(sd, &targets);
     let total: f64 = ages.iter().map(|(_, _, h)| h).sum();
     let avg = if !ages.is_empty() {
