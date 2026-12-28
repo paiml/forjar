@@ -5,15 +5,16 @@ verdict: PASS for the change as written; the reviews are on the pull request.
 ## Identity
 
 - ticket PMAT-2572 (forjar#2572); kind: code. Found by the review of #2544 after its merge.
-- `src/core/store/provider_exec.rs`: when the rename is refused because the store is on another file system, `atomic_move_to_store` copies the staging folder beside the entry's place (`cp -a`) and renames the copy. Every other error stays as it was.
-- `atomic_move_to_store` also serves the sealing of a build (`sandbox_seal.rs`), which gets the same way out.
+- `src/core/store/provider_exec.rs`: when the rename is refused because the store is on another file system, the import copies the staging folder beside the entry's place (`cp -a`) and renames the copy. Every other error stays as it was.
+- The sealing of a build (`sandbox_seal.rs`) still refuses to go from one file system to another. That is its documented rule (#410), and `atomic_move_to_store`, which it uses, is as before.
 
 ## Falsifier
 
 - `a_move_between_file_systems_keeps_modes_and_links`: the entry appears with its modes and links, no half copy stays, the staging folder is gone, a folder beside it is not touched. Red without the change.
 - `a_move_that_fails_half_way_leaves_no_entry_and_the_staging_folder`: the copy is removed, what was in the store stays, the staging folder stays.
+- `a_failed_move_removes_the_folder_of_the_entry_that_it_made`: no empty entry stays that `store list` would show as `unknown`; a folder that was there before stays.
 - `a_refused_rename_on_one_file_system_is_not_a_copy`: a rename refused for another reason is an error as before.
-- The tests refuse the rename themselves, so they give the same answer on a machine with one file system.
+- An import with the store on another file system is imitated: the tests refuse the rename themselves, so they give the same answer on a machine with one file system.
 - The built program with a stand-in `cargo`, the temp folder in memory and the store on disk: before, exit 1 and `Invalid cross-device link`; after, exit 0, and the entry has its program, its link and `meta.yaml`.
 
 ## Limits

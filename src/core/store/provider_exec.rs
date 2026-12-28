@@ -211,14 +211,13 @@ fn write_import_meta(
     write_meta(store_entry, &meta)
 }
 
-/// Atomic move: rename staging → store content dir. The target appears in one step also when
-/// the two are on different file systems, where a rename alone does not work.
+/// Atomic move: rename staging → store content dir.
 pub fn atomic_move_to_store(staging: &Path, target: &Path) -> Result<(), String> {
     if let Some(parent) = target.parent() {
         std::fs::create_dir_all(parent)
             .map_err(|e| format!("create store entry dir {}: {e}", parent.display()))?;
     }
-    move_with(staging, target, |from, to| std::fs::rename(from, to)).map_err(|e| {
+    std::fs::rename(staging, target).map_err(|e| {
         format!(
             "atomic move {} → {}: {e}",
             staging.display(),
@@ -227,16 +226,36 @@ pub fn atomic_move_to_store(staging: &Path, target: &Path) -> Result<(), String>
     })
 }
 
-/// [`atomic_move_to_store`] with the rename as a parameter, so that a test can refuse it.
+/// Move the staging folder of an import to `target`, which appears in one step. A rename alone
+/// does not work from one file system to another; then a copy is made beside `target` and renamed.
+/// When the move fails, the folder of the entry goes again, if this move made it.
+/// The rename is a parameter, so that a test can refuse it.
 pub(super) fn move_with(
     staging: &Path,
     target: &Path,
     rename: impl Fn(&Path, &Path) -> std::io::Result<()>,
 ) -> std::io::Result<()> {
-    match rename(staging, target) {
-        Err(e) if e.kind() == std::io::ErrorKind::CrossesDevices => {}
-        done => return done,
+    let entry = target.parent().unwrap_or(target);
+    let was_there = entry.exists();
+    std::fs::create_dir_all(entry)?;
+    let moved = match rename(staging, target) {
+        Err(e) if e.kind() == std::io::ErrorKind::CrossesDevices => {
+            copy_and_rename(staging, target, rename)
+        }
+        done => done,
+    };
+    if moved.is_err() && !was_there {
+        let _ = std::fs::remove_dir(entry);
     }
+    moved
+}
+
+/// Copy the staging folder beside `target`, rename the copy, remove the staging folder.
+fn copy_and_rename(
+    staging: &Path,
+    target: &Path,
+    rename: impl Fn(&Path, &Path) -> std::io::Result<()>,
+) -> std::io::Result<()> {
     let from = folder_id(staging);
     let mut base = target.as_os_str().to_owned();
     base.push(".part");
@@ -268,7 +287,12 @@ fn copy_tree(from: &Path, to: &Path) -> std::io::Result<()> {
 /// there already with the same content is this import, done before: it stays as it is.
 fn place_in_store(staging: &Path, content_dir: &Path, store_hash: &str) -> Result<(), String> {
     if !content_dir.exists() {
-        return atomic_move_to_store(staging, content_dir);
+        return move_with(staging, content_dir, |from, to| std::fs::rename(from, to)).map_err(
+            |e| {
+                let (from, to) = (staging.display(), content_dir.display());
+                format!("atomic move {from} → {to}: {e}")
+            },
+        );
     }
     if hash_staging_dir(content_dir).as_deref() == Ok(store_hash) {
         return Ok(());

@@ -251,6 +251,22 @@ fn a_move_that_fails_half_way_leaves_no_entry_and_the_staging_folder() {
 }
 
 #[test]
+fn a_failed_move_removes_the_folder_of_the_entry_that_it_made() {
+    let dir = tempfile::tempdir().unwrap();
+    let (staging, entry) = two_file_systems(dir.path());
+    let new = entry.with_file_name("new");
+    let refuse = |_: &Path, _: &Path| Err(std::io::ErrorKind::CrossesDevices.into());
+
+    move_with(&staging, &new.join("content"), refuse).unwrap_err();
+    move_with(&staging, &entry.join("content"), refuse).unwrap_err();
+
+    assert!(!new.exists());
+    assert!(names(&entry).is_empty(), "it was there before, so it stays");
+    assert!(staging.join("bin/tool").exists());
+    remove_staging(&staging, folder_id(&staging));
+}
+
+#[test]
 fn a_refused_rename_on_one_file_system_is_not_a_copy() {
     let dir = tempfile::tempdir().unwrap();
     let (staging, entry) = two_file_systems(dir.path());
