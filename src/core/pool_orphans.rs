@@ -51,57 +51,41 @@ pub struct Sweep {
 }
 
 /// Why a sweep refused its input. Nothing is terminated on any of these.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum SweepError {
     /// The runner listing is not known to be complete.
+    #[error("runner listing is incomplete")]
     IncompleteListing,
     /// A host has an empty id.
+    #[error("host id is empty")]
     EmptyHostId,
     /// A runner has an empty host id.
+    #[error("runner {runner} has an empty host id")]
     EmptyRunnerHostId { runner: String },
     /// Two host ids are equal ignoring ASCII case.
+    #[error("duplicate host id: {0}")]
     DuplicateHostId(String),
     /// Two runner names are equal ignoring ASCII case (like host ids).
+    #[error("duplicate runner name: {0}")]
     DuplicateRunnerName(String),
     /// A runner name is empty or only whitespace.
+    #[error("runner name is empty")]
     EmptyRunnerName,
     /// A host reports more idle seconds than its age: inconsistent input.
+    #[error("host {0} reports more idle time than its age")]
     IdleExceedsAge(String),
     /// A host id has a character outside printable ASCII (no whitespace,
     /// control or non-ASCII characters).
+    #[error("host id has a non-printable or non-ASCII character: {0}")]
     MalformedId(String),
     /// A runner's host id has a character outside printable ASCII.
+    #[error("runner {runner} has a malformed host id: {host}")]
     MalformedRunnerHostId { runner: String, host: String },
     /// A runner on a host no listing names is busy: the cleanup refuses, since
     /// deregistering around live work is not safe. Nothing is deregistered.
+    #[error("runner {runner} is busy on unlisted host {host}")]
     BusyRunnerOnUnlistedHost { runner: String, host: String },
 }
-
-impl std::fmt::Display for SweepError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::IncompleteListing => write!(f, "runner listing is incomplete"),
-            Self::EmptyHostId => write!(f, "host id is empty"),
-            Self::EmptyRunnerHostId { runner } => write!(f, "runner {runner} has an empty host id"),
-            Self::DuplicateHostId(id) => write!(f, "duplicate host id: {id}"),
-            Self::DuplicateRunnerName(name) => write!(f, "duplicate runner name: {name}"),
-            Self::EmptyRunnerName => write!(f, "runner name is empty"),
-            Self::IdleExceedsAge(id) => write!(f, "host {id} reports more idle time than its age"),
-            Self::MalformedId(id) => write!(
-                f,
-                "host id has a non-printable or non-ASCII character: {id}"
-            ),
-            Self::MalformedRunnerHostId { runner, host } => {
-                write!(f, "runner {runner} has a malformed host id: {host}")
-            }
-            Self::BusyRunnerOnUnlistedHost { runner, host } => {
-                write!(f, "runner {runner} is busy on unlisted host {host}")
-            }
-        }
-    }
-}
-
-impl std::error::Error for SweepError {}
 
 /// What one orphaned-runner cleanup pass removes. It terminates nothing.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
