@@ -9152,7 +9152,7 @@ roadmap:
   estimated_effort: null
   labels: []
   notes: null
-  release: 1.34.1
+  release: 1.40.0 — Gates and contracts that can fail
 - id: GH-997
   github_issue: 997
   item_type: task
@@ -9821,6 +9821,7 @@ roadmap:
   - kind:code
   - release:v1.39.0
   notes: null
+  release: 1.40.0 — Gates and contracts that can fail
 - id: PMAT-2524
   github_issue: 2524
   item_type: task
@@ -9954,19 +9955,25 @@ roadmap:
   github_issue: 2511
   item_type: task
   title: 'conda conversion: tree_hash depends on the second it runs in'
-  status: planned
+  status: inprogress
   priority: medium
   created: 2026-12-27T16:51:29Z
   updated: 2026-12-28T11:30:00Z
+  labels:
+  - kind:code
+  - release:v1.40.0
   release: 1.40.0 — Gates and contracts that can fail
 - id: PMAT-2515
   github_issue: 2515
   item_type: task
   title: 'debug build aborts when an ambient_inputs or output_equivalence command prints nothing'
-  status: planned
+  status: inprogress
   priority: medium
   created: 2026-12-27T19:06:54Z
   updated: 2026-12-28T11:30:00Z
+  labels:
+  - kind:code
+  - release:v1.40.0
   release: 1.40.0 — Gates and contracts that can fail
 - id: PMAT-2517
   github_issue: 2517
@@ -9999,10 +10006,13 @@ roadmap:
   github_issue: 2521
   item_type: task
   title: 'validate --check-*: findings come in another order at every run'
-  status: planned
+  status: inprogress
   priority: medium
   created: 2026-12-27T20:54:53Z
   updated: 2026-12-28T11:30:00Z
+  labels:
+  - kind:code
+  - release:v1.40.0
   release: 1.40.0 — Gates and contracts that can fail
 - id: PMAT-2492
   github_issue: 2492
@@ -10012,7 +10022,7 @@ roadmap:
   priority: medium
   created: 2026-12-27T14:52:56Z
   updated: 2026-12-28T11:30:00Z
-  release: None
+  release: 1.40.0 — Gates and contracts that can fail
 - id: PMAT-2376
   github_issue: 2376
   item_type: task
