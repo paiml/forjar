@@ -64,6 +64,7 @@ fn the_exit_code_ignores_the_message_entirely() {
         ErrorClass::Partial,
         ErrorClass::Validation,
         ErrorClass::Connection,
+        ErrorClass::StaleList,
         ErrorClass::Drift,
     ] {
         let expected = class.exit_code();
@@ -87,6 +88,8 @@ fn exit_codes_are_the_published_contract() {
     assert_eq!(ErrorClass::Partial.exit_code(), 2);
     assert_eq!(ErrorClass::Validation.exit_code(), 3);
     assert_eq!(ErrorClass::Connection.exit_code(), 4);
+    assert_eq!(ErrorClass::StaleList.exit_code(), 5);
+    assert_eq!(ErrorClass::StaleList.to_string(), "stale-list");
     assert_eq!(ErrorClass::Drift.exit_code(), 10);
 }
 

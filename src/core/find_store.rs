@@ -1,13 +1,14 @@
 //! The saved list of `forjar find-index`: one SQLite file, built aside and renamed into place.
 
-use crate::core::error::ForjarError;
+use crate::core::error::{ErrorClass, ForjarError};
 use crate::core::find_query::kind_name;
-use crate::core::find_walker::{gone, walk_all, WalkEntry};
-use rusqlite::{params, Connection, OpenFlags};
+use crate::core::find_walker::{gone, walk_all, EntryKind, WalkEntry};
+use rusqlite::{params, Connection, OpenFlags, Row};
+use std::ffi::OsString;
 use std::fs::{File, OpenOptions, TryLockError};
 use std::io::{ErrorKind, Read};
 use std::ops::ControlFlow;
-use std::os::unix::ffi::OsStrExt;
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
@@ -62,6 +63,149 @@ pub fn build(root: &Path, file: &Path, skip: &dyn Fn(&Path) -> bool) -> Result<u
         let _ = std::fs::remove_file(&tmp);
     }
     built
+}
+
+/// A saved list, open for reading. A rebuild does not change what an open list holds.
+pub struct List {
+    conn: Connection,
+    file: PathBuf,
+    root: PathBuf,
+    mark: String,
+    started: i64,
+    not_read: Vec<PathBuf>,
+}
+
+impl List {
+    /// Opens a list of this layout that holds as many entries as it was saved with.
+    pub fn open(file: &Path) -> Result<List, ForjarError> {
+        // A pipe would block the open, so only a regular file is looked at.
+        let meta = std::fs::metadata(file).map_err(|e| fail(file, e))?;
+        if !meta.is_file() || !is_index(file).map_err(|e| fail(file, e))? {
+            return Err(fail(file, "is not a find index"));
+        }
+        let db = |e: rusqlite::Error| fail(file, e);
+        let conn = open(file, OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(db)?;
+        let layout: i32 = conn
+            .query_row("PRAGMA user_version", [], |r| r.get(0))
+            .map_err(db)?;
+        if layout != LAYOUT {
+            let why = "was written by another version of forjar; build it again";
+            return Err(stale(file, why));
+        }
+        let sql = "SELECT root, mark, started, entries, (SELECT count(*) FROM entry) FROM snapshot";
+        let (root, mark, started, saved, held) = conn
+            .query_row(sql, [], |r| {
+                let root: Vec<u8> = r.get(0)?;
+                let counts: (i64, i64) = (r.get(3)?, r.get(4)?);
+                Ok((root, r.get(1)?, r.get(2)?, counts.0, counts.1))
+            })
+            .map_err(db)?;
+        if held != saved {
+            let why = format!("is damaged: it holds {held} of {saved} entries");
+            return Err(fail(file, why));
+        }
+        let sql = "SELECT path FROM lost ORDER BY rowid";
+        let not_read = conn.prepare(sql).and_then(|mut all| {
+            let names = all.query_map([], |r| r.get::<_, Vec<u8>>(0))?;
+            names
+                .map(|n| n.map(|n| PathBuf::from(OsString::from_vec(n))))
+                .collect::<rusqlite::Result<Vec<_>>>()
+        });
+        let not_read = not_read.map_err(db)?;
+        let sql = "SELECT not_read FROM snapshot";
+        let counted: i64 = conn.query_row(sql, [], |r| r.get(0)).map_err(db)?;
+        if counted != not_read.len() as i64 {
+            let why = "is damaged: it lost names of what was not read";
+            return Err(fail(file, why));
+        }
+        Ok(List {
+            root: PathBuf::from(OsString::from_vec(root)),
+            file: file.to_path_buf(),
+            conn,
+            mark,
+            started,
+            not_read,
+        })
+    }
+
+    /// What the scan could not read. A list with any path here is incomplete.
+    pub fn not_read(&self) -> &[PathBuf] {
+        &self.not_read
+    }
+
+    /// The age of the list in seconds. An error when it is not the list of the folder that is at
+    /// `root` now, or is older than `max_age` seconds.
+    pub fn age(&self, root: &Path, max_age: Option<u64>) -> Result<u64, ForjarError> {
+        if self.root != root || self.mark != mark(root)? {
+            let why = format!(
+                "is not a list of {} as it is now: it was built for {}",
+                root.display(),
+                self.root.display()
+            );
+            return Err(stale(&self.file, why));
+        }
+        // A start time after now, or one that fits no clock, gives no age to trust.
+        let age = now().checked_sub(self.started);
+        let age = age.and_then(|a| u64::try_from(a).ok());
+        let age =
+            age.ok_or_else(|| stale(&self.file, "is dated after the clock of this machine"))?;
+        match max_age {
+            Some(max) if age > max => {
+                let why = format!("is {age} s old, more than {max} s");
+                Err(stale(&self.file, why))
+            }
+            _ => Ok(age),
+        }
+    }
+
+    /// Hands each entry to `on_entry` in the order of the scan. A `Break` stops.
+    pub fn each(
+        &self,
+        on_entry: &mut dyn FnMut(WalkEntry) -> ControlFlow<()>,
+    ) -> Result<(), ForjarError> {
+        let db = |e: rusqlite::Error| fail(&self.file, e);
+        let mut all = self
+            .conn
+            .prepare("SELECT * FROM entry ORDER BY rowid")
+            .map_err(db)?;
+        let mut rows = all.query([]).map_err(db)?;
+        while let Some(row) = rows.next().map_err(db)? {
+            if on_entry(entry(row).map_err(db)?).is_break() {
+                break;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// The entry that `put` stored as `row`.
+fn entry(row: &Row) -> rusqlite::Result<WalkEntry> {
+    use EntryKind::{Dir, File, OpaqueStore, Other, Symlink};
+    let path = PathBuf::from(OsString::from_vec(row.get(0)?));
+    let word: String = row.get(1)?;
+    let kind = [File, Dir, Symlink, OpaqueStore, Other]
+        .into_iter()
+        .find(|k| kind_name(*k) == word)
+        .ok_or(rusqlite::Error::InvalidQuery)?;
+    let number = |i| row.get::<_, i64>(i).map(|n| n as u64);
+    Ok(WalkEntry {
+        parent: path.parent().unwrap_or(&path).to_path_buf(),
+        path,
+        kind,
+        allocated_bytes: number(2)?,
+        logical_bytes: number(3)?,
+        mtime: row.get(4)?,
+        uid: row.get(5)?,
+        nlink: number(6)?,
+        dev: number(7)?,
+        ino: number(8)?,
+    })
+}
+
+/// A list that may not be used: exit 5, so that a caller can tell it from every other failure.
+fn stale(file: &Path, why: impl std::fmt::Display) -> ForjarError {
+    let text = format!("find: {} {why}", file.display());
+    ForjarError::new(ErrorClass::StaleList, text)
 }
 
 /// True while `tmp` is the file this build made. The open handle keeps its inode from reuse.

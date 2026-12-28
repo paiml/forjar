@@ -42,12 +42,28 @@ fn a_scan_that_lost_a_folder_keeps_the_list_that_is_there() {
 fn a_first_list_is_written_and_says_that_it_is_incomplete() {
     let (_d, root, file) = tree();
     assert_eq!(build_while_a_folder_goes(&root, &file).unwrap(), 2);
+    let list = List::open(&file).unwrap();
+    assert_eq!(list.not_read(), [root.join("moves")]);
+}
+
+#[test]
+fn a_path_past_the_system_limit_is_named_in_the_list() {
+    let (_d, root, file) = tree();
+    // Two chains of folders of 200 bytes, the second moved below the first: the full path then
+    // passes 4096 bytes, which no single call could have made.
+    let name = "n".repeat(200);
+    let chain = |from: &Path| (0..13).fold(from.to_path_buf(), |p, _| p.join(&name));
+    let side = root.with_file_name("side");
+    std::fs::create_dir_all(chain(&root)).unwrap();
+    std::fs::create_dir_all(chain(&side)).unwrap();
+    std::fs::rename(side.join(&name), chain(&root).join("more")).unwrap();
+    build(&root, &file, &|_| false).unwrap();
+    let list = List::open(&file).unwrap();
+    assert_eq!(list.not_read().len(), 1, "{:?}", list.not_read());
     let conn = Connection::open(&file).unwrap();
-    let sql = "SELECT path, not_read FROM lost, snapshot";
-    let named: (Vec<u8>, i64) = conn
-        .query_row(sql, [], |r| Ok((r.get(0)?, r.get(1)?)))
-        .unwrap();
-    assert_eq!(named, (bytes(&root.join("moves")).to_vec(), 1));
+    conn.execute("DELETE FROM lost", []).unwrap();
+    let err = List::open(&file).err().unwrap().to_string();
+    assert!(err.contains("is damaged"), "{err}");
 }
 
 #[test]

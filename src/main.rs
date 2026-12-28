@@ -31,6 +31,7 @@ struct Cli {
 ///  2 — Partial failure (some resources failed)
 ///  3 — Configuration error (invalid YAML, missing fields)
 ///  4 — Connection error (SSH, container transport)
+///  5 — A saved `find` list that may not be used
 /// 10 — Reserved (`ErrorClass::Drift`): nothing emits it. A `forjar drift`
 ///      verdict exits 1 on every run (PMAT-562); an unmeasured run exits 4.
 ///

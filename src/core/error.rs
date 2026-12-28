@@ -28,6 +28,7 @@
 //! | 2    | [`ErrorClass::Partial`]    | partial failure — some resources failed |
 //! | 3    | [`ErrorClass::Validation`] | bad input: YAML, validation, I8 gate |
 //! | 4    | [`ErrorClass::Connection`] | could not reach the target — retryable |
+//! | 5    | [`ErrorClass::StaleList`]  | `find --db`: the saved list may not be used |
 //! | 10   | [`ErrorClass::Drift`]      | reserved — no producer emits it; a `drift` verdict exits 1 (PMAT-562) |
 //!
 //! What changed is HOW the code is chosen: from a VARIANT a producer declares,
@@ -63,6 +64,8 @@ pub enum ErrorClass {
     /// Exit 4 — we could not REACH the target: SSH or container transport
     /// refused, timed out, or died. Retryable in principle.
     Connection,
+    /// Exit 5 — a saved list that may not be used: too old, or of another root or file system.
+    StaleList,
     /// Exit 10 — reserved. No producer emits it: a `forjar drift` verdict
     /// exits 1 (PMAT-562).
     Drift,
@@ -76,6 +79,7 @@ impl ErrorClass {
             ErrorClass::Partial => 2,
             ErrorClass::Validation => 3,
             ErrorClass::Connection => 4,
+            ErrorClass::StaleList => 5,
             ErrorClass::Drift => 10,
         }
     }
@@ -87,6 +91,7 @@ impl ErrorClass {
             ErrorClass::Partial => "partial",
             ErrorClass::Validation => "validation",
             ErrorClass::Connection => "connection",
+            ErrorClass::StaleList => "stale-list",
             ErrorClass::Drift => "drift",
         }
     }
