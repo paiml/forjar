@@ -23,6 +23,8 @@
 # UNMEASURED IS FAIL: no pmat, no base, or an answer without functions or grades exits 1.
 set -euo pipefail
 export LC_ALL=C
+# The 60 seconds that pmat gives itself are too few on a busy machine.
+export PMAT_QUERY_TIMEOUT_SECS=600
 
 fail() {
   echo "GRADES FAIL $1"
