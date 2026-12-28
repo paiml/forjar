@@ -3,6 +3,7 @@
 #[path = "../release_goal_fixture/mod.rs"]
 mod release_goal_fixture;
 
+mod falsification_gate_t_judged_from;
 #[cfg(feature = "container-test")]
 mod falsification_image_exec;
 mod falsification_lock_names_its_writer;
