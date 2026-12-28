@@ -14,6 +14,6 @@ verdict: PASS.
 
 ## Measured
 
-`every_check_prints_the_same_twice` runs each `validate` check that takes no value six times on one config. On `732a9638` seven differ: `--exhaustive`, `--check-resource-limits`, `--check-owner-consistency`, `--check-group-consistency`, `--check-resource-unused-params`, `--check-resource-machine-balance` and `--check-resource-dependency-depth-variance`. With the change none does. A review lane found that the message about a cycle varied as well; `a_cycle_is_named_the_same_twice` covers it.
+`every_check_prints_the_same_twice` runs each `validate` check that takes no value six times on one config. On `732a9638` seven differ: `--exhaustive`, `--check-resource-limits`, `--check-owner-consistency`, `--check-group-consistency`, `--check-resource-unused-params`, `--check-resource-machine-balance` and `--check-resource-dependency-depth-variance`. With the change none does. A review lane found that the message about a cycle varied as well; `a_cycle_is_named_the_same_twice` covers it. Another found that `validate --strict` named another unknown param of `backup_remote_config` from run to run; they are now read in the order of their names, and `an_unknown_param_is_named_the_same_twice` covers it.
 
 IMPL-PMAT-2521-RECEIPT-END

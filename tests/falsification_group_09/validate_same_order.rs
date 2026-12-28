@@ -99,3 +99,29 @@ fn a_cycle_is_named_the_same_twice() {
         assert!(said.contains("r0, r1, r2, r3, r4, r5"), "{said}");
     }
 }
+
+/// Found in review as well: which unknown param is named first.
+#[test]
+fn an_unknown_param_is_named_the_same_twice() {
+    let dir = tempfile::tempdir().expect("a folder");
+    let file = dir.path().join("forjar.yaml");
+    let config = r#"
+version: "1.0"
+name: backup
+machines: {m: {hostname: m, addr: 127.0.0.1}}
+resources:
+  b:
+    type: backup_sync
+    machine: m
+    backup_source: [/srv]
+    backup_remote: "r:b"
+    backup_remote_type: s3
+    backup_remote_config: {a: "{{params.pa}}", b: "{{params.pb}}", c: "{{params.pc}}", d: "{{params.pd}}"}
+"#;
+    std::fs::write(&file, config).expect("config");
+    for _ in 0..8 {
+        let said = forjar(&["validate", "--strict", "-f", file.to_str().expect("utf-8")]);
+        let first = said.contains("pa") && !["pb", "pc", "pd"].iter().any(|p| said.contains(p));
+        assert!(first, "{said}");
+    }
+}
