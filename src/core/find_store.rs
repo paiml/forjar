@@ -2,9 +2,9 @@
 
 use crate::core::error::ForjarError;
 use crate::core::find_query::kind_name;
-use crate::core::find_walker::{walk_all, WalkEntry};
+use crate::core::find_walker::{gone, walk_all, WalkEntry};
 use rusqlite::{params, Connection, OpenFlags};
-use std::fs::{File, OpenOptions};
+use std::fs::{File, OpenOptions, TryLockError};
 use std::io::{ErrorKind, Read};
 use std::ops::ControlFlow;
 use std::os::unix::ffi::OsStrExt;
@@ -26,19 +26,27 @@ CREATE TABLE snapshot (root BLOB NOT NULL, mark TEXT NOT NULL, started INTEGER N
 /// Lists `root` into `file` without what `skip` names; returns the count. An error keeps `file`.
 /// A root that is skipped or is a secret path gives an empty list.
 pub fn build(root: &Path, file: &Path, skip: &dyn Fn(&Path) -> bool) -> Result<u64, ForjarError> {
+    check_place(file)?;
     let tmp = sibling(file, ".new");
-    // True: a FILE.new to take over.
+    // Refused before the lock is made and again under it. True: a FILE.new to take over.
     let look = || {
         existing(file, "is not a find index", |p, _| is_index(p))?;
         existing(&tmp, "is not a find index", |p, len| {
             Ok(len == 0 || is_index(p)?)
         })
     };
+    look()?;
+    let _lock = lock_build(file)?;
     if look()? {
         std::fs::remove_file(&tmp).map_err(|e| fail(&tmp, e))?;
     }
     create_new(&tmp).map_err(|e| fail(&tmp, e))?;
-    let built = fill(&tmp, root, skip).and_then(|entries| {
+    let built = fill(&tmp, root, file, skip).and_then(|entries| {
+        // An unmounted disk leaves an empty folder, which must not replace what was listed.
+        if entries == 0 && has_entries(file) {
+            let why = "holds nothing, so the list that has entries is kept (is the disk mounted?)";
+            return Err(fail(root, why));
+        }
         let synced = File::open(&tmp).and_then(|f| f.sync_all());
         synced.map_err(|e| fail(&tmp, e))?;
         std::fs::rename(&tmp, file).map_err(|e| fail(file, e))?;
@@ -48,6 +56,38 @@ pub fn build(root: &Path, file: &Path, skip: &dyn Fn(&Path) -> bool) -> Result<u
         let _ = std::fs::remove_file(&tmp);
     }
     built
+}
+
+/// True when a list with entries is at `file`.
+fn has_entries(file: &Path) -> bool {
+    let count =
+        |c: Connection| c.query_row("SELECT entries FROM snapshot", [], |r| r.get::<_, i64>(0));
+    open(file, OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .and_then(count)
+        .is_ok_and(|n| n > 0)
+}
+
+/// Refuses a folder for `file` that lies in a git work tree, or that a link moves to another
+/// file system than the one the path names.
+fn check_place(file: &Path) -> Result<(), ForjarError> {
+    let named = std::path::absolute(file).map_err(|e| fail(file, e))?;
+    let folder = named.parent().unwrap_or(&named);
+    let real = std::fs::canonicalize(folder).map_err(|e| fail(folder, e))?;
+    if real
+        .ancestors()
+        .any(|a| a.join(".git").symlink_metadata().is_ok())
+    {
+        return Err(fail(file, "lies in a git work tree"));
+    }
+    for step in folder.ancestors() {
+        let link = step.symlink_metadata().map_err(|e| fail(step, e))?;
+        if link.is_symlink()
+            && std::fs::metadata(step).map_err(|e| fail(step, e))?.dev() != link.dev()
+        {
+            return Err(fail(step, "is a link to another file system"));
+        }
+    }
+    Ok(())
 }
 
 /// True: a regular file that `keep` accepts. False: nothing there. Anything else is an error.
@@ -88,6 +128,31 @@ fn create_new(path: &Path) -> std::io::Result<File> {
     new.write(true).create_new(true).mode(0o600).open(path)
 }
 
+/// A held build lock. Released by hand: a child forked meanwhile shares the open file.
+struct Lock(File);
+impl Drop for Lock {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+
+/// Takes the build lock, or fails at once when another build holds it. The lock file stays.
+fn lock_build(file: &Path) -> Result<Lock, ForjarError> {
+    let lock = sibling(file, ".lock");
+    match create_new(&lock) {
+        Err(e) if e.kind() != ErrorKind::AlreadyExists => return Err(fail(&lock, e)),
+        _ => existing(&lock, "is not a lock file", |_, len| Ok(len == 0))?,
+    };
+    // Open for writing too: an exclusive lock on NFS needs that.
+    let held = OpenOptions::new().read(true).write(true).open(&lock);
+    let held = held.map_err(|e| fail(&lock, e))?;
+    match held.try_lock() {
+        Ok(()) => Ok(Lock(held)),
+        Err(TryLockError::WouldBlock) => Err(fail(&lock, "is held by another build")),
+        Err(TryLockError::Error(e)) => Err(fail(&lock, e)),
+    }
+}
+
 /// Tells the folder `root` from one on another disk that was given the same device number, when
 /// the file system has an id or a birth time of its own. FAT and squashfs have neither, and a
 /// musl build reads no birth time.
@@ -104,8 +169,30 @@ fn mark(root: &Path) -> Result<String, ForjarError> {
     Ok(format!("{dev}:{fsid}:{ino}:{born}"))
 }
 
-/// Writes the list to `tmp` in one transaction, without `tmp` itself.
-fn fill(tmp: &Path, root: &Path, skip: &dyn Fn(&Path) -> bool) -> Result<u64, ForjarError> {
+/// Why a scan that could not read `lost` may not be put in place; `old`: a list with entries is
+/// there. A folder that may not be read, or has too long a path, stays so: it is named instead.
+fn refusal(lost: &[(PathBuf, std::io::Error)], old: bool) -> Option<String> {
+    lost.iter().find_map(|(path, e)| match e.kind() {
+        ErrorKind::PermissionDenied | ErrorKind::InvalidFilename => None,
+        _ if gone(e) && !old => None,
+        _ if gone(e) => Some(format!(
+            "was not scanned in full: {} went away, so the list that has entries is kept",
+            path.display()
+        )),
+        _ => Some(format!(
+            "was not scanned: {}: {e}, so no list is written",
+            path.display()
+        )),
+    })
+}
+
+/// Writes the list for `file` to `tmp` in one transaction, without `tmp` itself.
+fn fill(
+    tmp: &Path,
+    root: &Path,
+    file: &Path,
+    skip: &dyn Fn(&Path) -> bool,
+) -> Result<u64, ForjarError> {
     let db = |e: rusqlite::Error| fail(tmp, e);
     let own = std::fs::metadata(tmp).map_err(|e| fail(tmp, e))?;
     let mark = mark(root)?;
@@ -134,8 +221,12 @@ fn fill(tmp: &Path, root: &Path, skip: &dyn Fn(&Path) -> bool) -> Result<u64, Fo
         lost.push((p.to_path_buf(), e))
     })?;
     stored.map_err(db)?;
-    if let Some((path, e)) = lost.first() {
-        return Err(fail(path, e));
+    if let Some(why) = refusal(&lost, has_entries(file)) {
+        return Err(fail(root, why));
+    }
+    for (path, _) in &lost {
+        conn.execute("INSERT INTO lost VALUES (?1)", [bytes(path)])
+            .map_err(db)?;
     }
     let not_read = lost.len() as i64;
     let snapshot = params![bytes(root), mark, started, entries as i64, not_read];
@@ -183,3 +274,7 @@ fn fail(path: &Path, why: impl std::fmt::Display) -> ForjarError {
 #[cfg(test)]
 #[path = "find_store_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "find_store_lost_tests.rs"]
+mod lost_tests;
