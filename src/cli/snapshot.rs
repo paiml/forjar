@@ -70,19 +70,16 @@ pub(crate) fn cmd_snapshot_list(state_dir: &Path, json: bool) -> Result<(), Stri
     }
     snapshots.sort_by(|a, b| a.0.cmp(&b.0));
 
-    print_snapshot_list(&snapshots, json)
+    print_snapshot_list(&snapshots, json).map_err(|e| format!("JSON error: {e}"))
 }
 
-fn print_snapshot_list(snapshots: &[(String, String)], json: bool) -> Result<(), String> {
+fn print_snapshot_list(snapshots: &[(String, String)], json: bool) -> serde_json::Result<()> {
     if json {
         let items: Vec<serde_json::Value> = snapshots
             .iter()
             .map(|(n, c)| serde_json::json!({"name": n, "created_at": c}))
             .collect();
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&items).map_err(|e| format!("JSON error: {e}"))?
-        );
+        println!("{}", serde_json::to_string_pretty(&items)?);
     } else if snapshots.is_empty() {
         println!("No snapshots.");
     } else {

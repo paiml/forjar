@@ -96,12 +96,16 @@ pub(crate) fn cmd_pin_update(
 
     write_lockfile(&lock_path, &lockfile)?;
 
-    print_pin_update(&lockfile, &updated, json)
+    print_pin_update(&lockfile, &updated, json).map_err(|e| format!("serialize: {e}"))
 }
 
-fn print_pin_update(lockfile: &LockFile, updated: &[String], json: bool) -> Result<(), String> {
+fn print_pin_update(
+    lockfile: &LockFile,
+    updated: &[String],
+    json: bool,
+) -> Result<(), serde_yaml_ng::Error> {
     if json {
-        let yaml = serde_yaml_ng::to_string(lockfile).map_err(|e| format!("serialize: {e}"))?;
+        let yaml = serde_yaml_ng::to_string(lockfile)?;
         println!("{yaml}");
     } else if updated.is_empty() {
         println!("All pins are up to date");
