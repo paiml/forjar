@@ -23,11 +23,13 @@ fn git(dir: &Path, args: &[&str]) {
     assert!(out.status.success(), "git {args:?}: {out:?}");
 }
 
-/// `file name grade` words, as pmat's JSON. A function is as long as its grade says.
+/// `file name grade` words, as pmat's JSON. A function is as long as its grade says;
+/// `f:X` is an `f` with the signature `f:X`.
 fn grades(list: &[[&str; 3]]) -> String {
     let one = |[f, n, g]: &[&str; 3]| {
         format!(
-            r#"{{"file_path":"{f}","function_name":"{n}","tdg_grade":"{g}","loc":{}}}"#,
+            r#"{{"file_path":"{f}","function_name":"{}","signature":"{n}","tdg_grade":"{g}","loc":{}}}"#,
+            n.split(':').next().unwrap_or(n),
             g.as_bytes()[0]
         )
     };
@@ -133,6 +135,28 @@ fn one_old_function_does_not_pay_for_two() {
         was.push(["c.rs", "g", "C"]);
         now.push(["c.rs", "g", "A"]);
     }
+}
+
+/// Two of one name in one file, told apart by their signatures.
+#[test]
+fn a_signature_tells_namesakes_apart() {
+    let was = grades(&[["a.rs", "f:X", "C"], ["a.rs", "f:Y", "A"]]);
+    for now in [
+        [["a.rs", "f:Y", "D"], ["a.rs", "f:X", "A"]],
+        [["a.rs", "f:Z", "D"], ["a.rs", "f:Y", "A"]],
+    ] {
+        let (ok, said) = run(&was, &grades(&now), true);
+        assert!(!ok && said.contains(" 1 new"), "{now:?}: {said}");
+    }
+}
+
+/// The one that moved left a good one of its name behind.
+#[test]
+fn a_good_one_in_the_old_place_does_not_make_a_move_new() {
+    let was = grades(&[["a.rs", "f", "C"]]);
+    let now = grades(&[["a.rs", "f", "A"], ["b.rs", "f", "C"]]);
+    let (ok, said) = run(&was, &now, true);
+    assert!(ok, "{said}");
 }
 
 #[test]
