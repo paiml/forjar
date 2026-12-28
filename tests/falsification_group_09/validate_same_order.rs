@@ -78,3 +78,24 @@ fn every_check_prints_the_same_twice() {
     });
     assert!(found.is_empty(), "another order at another run: {found:?}");
 }
+
+/// The review of #2538 found this one: the config is refused before a check runs.
+#[test]
+fn a_cycle_is_named_the_same_twice() {
+    let dir = tempfile::tempdir().expect("a folder");
+    let file = dir.path().join("forjar.yaml");
+    let mut config =
+        "version: \"1.0\"\nname: ring\nmachines: {m: {hostname: m, addr: 127.0.0.1}}\nresources:\n"
+            .to_string();
+    for i in 0..6 {
+        let next = (i + 1) % 6;
+        config += &format!(
+            "  r{i}: {{type: file, machine: m, path: /tmp/r{i}, content: x, depends_on: [r{next}]}}\n"
+        );
+    }
+    std::fs::write(&file, config).expect("config");
+    for _ in 0..6 {
+        let said = forjar(&["validate", "-f", file.to_str().expect("utf-8")]);
+        assert!(said.contains("r0, r1, r2, r3, r4, r5"), "{said}");
+    }
+}

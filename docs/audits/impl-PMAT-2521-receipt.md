@@ -9,10 +9,11 @@ verdict: PASS.
 ## What changed
 
 - The validators keep what they count and compare in sorted maps and sets instead of hash maps, and read the params in the order of their names.
+- A dependency cycle is named in the order of the config.
 - Findings, their words and the exit codes stay. The order is now the sorted one.
 
 ## Measured
 
-`every_check_prints_the_same_twice` runs each `validate` check that takes no value six times on one config. On `732a9638` seven differ: `--exhaustive`, `--check-resource-limits`, `--check-owner-consistency`, `--check-group-consistency`, `--check-resource-unused-params`, `--check-resource-machine-balance` and `--check-resource-dependency-depth-variance`. With the change none does.
+`every_check_prints_the_same_twice` runs each `validate` check that takes no value six times on one config. On `732a9638` seven differ: `--exhaustive`, `--check-resource-limits`, `--check-owner-consistency`, `--check-group-consistency`, `--check-resource-unused-params`, `--check-resource-machine-balance` and `--check-resource-dependency-depth-variance`. With the change none does. A review lane found that the message about a cycle varied as well; `a_cycle_is_named_the_same_twice` covers it.
 
 IMPL-PMAT-2521-RECEIPT-END
