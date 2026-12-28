@@ -1,7 +1,6 @@
 //! Cost and capacity.
 
 use super::helpers::*;
-use crate::core::types;
 use std::path::Path;
 
 /// FJ-537: Staleness report — show resources not applied within window.
@@ -11,12 +10,7 @@ pub(crate) fn cmd_status_staleness_report(
     window: &str,
     json: bool,
 ) -> Result<(), String> {
-    let machines = discover_machines(state_dir);
-    let machines: Vec<String> = if let Some(m) = machine {
-        machines.into_iter().filter(|n| n == m).collect()
-    } else {
-        machines
-    };
+    let machines = asked_machines(state_dir, machine);
 
     // Parse window as days
     let days: u64 = window.trim_end_matches('d').parse().unwrap_or(7);
@@ -30,18 +24,12 @@ pub(crate) fn cmd_status_staleness_report(
     let mut stale: Vec<(String, String, String)> = Vec::new(); // (machine, resource, last_applied)
 
     for m in &machines {
-        let lock_path = state_dir.join(m).join("state.lock.yaml");
-        if !lock_path.exists() {
+        let Some(lock) = read_lock(state_dir, m) else {
             continue;
-        }
-        let content = std::fs::read_to_string(&lock_path).unwrap_or_default();
-        let lock: types::StateLock = match serde_yaml_ng::from_str(&content) {
-            Ok(l) => l,
-            Err(_) => continue,
         };
 
         // Check file modification time as proxy for last apply
-        let mod_time = std::fs::metadata(&lock_path)
+        let mod_time = std::fs::metadata(state_dir.join(m).join("state.lock.yaml"))
             .and_then(|m| m.modified())
             .ok()
             .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
@@ -111,14 +99,8 @@ fn tally_cost_types(
     let mut total_resources = 0;
 
     for m in machines {
-        let lock_path = state_dir.join(m).join("state.lock.yaml");
-        if !lock_path.exists() {
+        let Some(lock) = read_lock(state_dir, m) else {
             continue;
-        }
-        let content = std::fs::read_to_string(&lock_path).unwrap_or_default();
-        let lock: types::StateLock = match serde_yaml_ng::from_str(&content) {
-            Ok(l) => l,
-            Err(_) => continue,
         };
 
         for rl in lock.resources.values() {
@@ -184,12 +166,7 @@ pub(crate) fn cmd_status_cost_estimate(
     machine: Option<&str>,
     json: bool,
 ) -> Result<(), String> {
-    let machines = discover_machines(state_dir);
-    let machines: Vec<String> = if let Some(m) = machine {
-        machines.into_iter().filter(|n| n == m).collect()
-    } else {
-        machines
-    };
+    let machines = asked_machines(state_dir, machine);
 
     let (type_counts, total_resources) = tally_cost_types(state_dir, &machines);
 
@@ -212,25 +189,14 @@ pub(crate) fn cmd_status_capacity(
     machine: Option<&str>,
     json: bool,
 ) -> Result<(), String> {
-    let machines = discover_machines(state_dir);
-    let machines: Vec<String> = if let Some(m) = machine {
-        machines.into_iter().filter(|n| n == m).collect()
-    } else {
-        machines
-    };
+    let machines = asked_machines(state_dir, machine);
 
     let max_resources_per_machine = 50;
     let mut capacity_data: Vec<(String, usize, usize, f64)> = Vec::new(); // (machine, used, limit, pct)
 
     for m in &machines {
-        let lock_path = state_dir.join(m).join("state.lock.yaml");
-        if !lock_path.exists() {
+        let Some(lock) = read_lock(state_dir, m) else {
             continue;
-        }
-        let content = std::fs::read_to_string(&lock_path).unwrap_or_default();
-        let lock: types::StateLock = match serde_yaml_ng::from_str(&content) {
-            Ok(l) => l,
-            Err(_) => continue,
         };
 
         let used = lock.resources.len();

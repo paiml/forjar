@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::path::Path;
 
 /// FJ-662: Show how often each resource changes
-fn count_changes_from_logs(state_dir: &Path, targets: &[&String]) -> Vec<(String, usize)> {
+fn count_changes_from_logs(state_dir: &Path, targets: &[String]) -> Vec<(String, usize)> {
     let mut change_counts: std::collections::HashMap<String, usize> =
         std::collections::HashMap::new();
     for m in targets {
@@ -37,12 +37,7 @@ pub(crate) fn cmd_status_change_frequency(
     machine: Option<&str>,
     json: bool,
 ) -> Result<(), String> {
-    let machines = discover_machines(state_dir);
-    let targets: Vec<&String> = if let Some(m) = machine {
-        machines.iter().filter(|x| x.as_str() == m).collect()
-    } else {
-        machines.iter().collect()
-    };
+    let targets = asked_machines(state_dir, machine);
     let sorted = count_changes_from_logs(state_dir, &targets);
 
     if json {
@@ -68,7 +63,7 @@ pub(crate) fn cmd_status_change_frequency(
 /// FJ-692: Show duration of last apply per resource
 fn collect_apply_durations(
     state_dir: &Path,
-    targets: &[&String],
+    targets: &[String],
 ) -> Vec<(String, Vec<(String, f64)>)> {
     let mut result = Vec::new();
     for m in targets {
@@ -92,11 +87,7 @@ pub(crate) fn cmd_status_last_apply_duration(
     machine: Option<&str>,
     json: bool,
 ) -> Result<(), String> {
-    let machines = discover_machines(state_dir);
-    let targets: Vec<&String> = match machine {
-        Some(m) => machines.iter().filter(|x| x.as_str() == m).collect(),
-        None => machines.iter().collect(),
-    };
+    let targets = asked_machines(state_dir, machine);
     let data = collect_apply_durations(state_dir, &targets);
     if json {
         let mut entries = Vec::new();
@@ -127,12 +118,7 @@ pub(crate) fn cmd_status_trend(
     n: usize,
     json: bool,
 ) -> Result<(), String> {
-    let machines = discover_machines(state_dir);
-    let machines: Vec<String> = if let Some(m) = machine {
-        machines.into_iter().filter(|nm| nm == m).collect()
-    } else {
-        machines
-    };
+    let machines = asked_machines(state_dir, machine);
 
     let mut trend_data: Vec<(String, String, String)> = Vec::new(); // (timestamp, machine, summary)
 
@@ -238,12 +224,7 @@ pub(crate) fn cmd_status_prediction(
     machine: Option<&str>,
     json: bool,
 ) -> Result<(), String> {
-    let machines = discover_machines(state_dir);
-    let machines: Vec<String> = if let Some(m) = machine {
-        machines.into_iter().filter(|n| n == m).collect()
-    } else {
-        machines
-    };
+    let machines = asked_machines(state_dir, machine);
 
     let mut risk_scores: Vec<(String, String, f64, String)> = Vec::new();
     for m in &machines {
@@ -363,12 +344,7 @@ pub(crate) fn cmd_status_mttr(
     machine: Option<&str>,
     json: bool,
 ) -> Result<(), String> {
-    let machines = discover_machines(state_dir);
-    let machines: Vec<String> = if let Some(m) = machine {
-        machines.into_iter().filter(|n| n == m).collect()
-    } else {
-        machines
-    };
+    let machines = asked_machines(state_dir, machine);
 
     let mut recovery_times: Vec<(String, String, f64)> = Vec::new();
     for m in &machines {
