@@ -1,4 +1,5 @@
 //! Graph command dispatch — routes graph sub-flags to handlers.
+use super::dispatch_graph_b::first_enabled_analysis;
 use super::graph_advanced::*;
 use super::graph_analysis::*;
 use super::graph_core::*;
@@ -10,7 +11,6 @@ use super::graph_paths::*;
 use super::graph_scoring::*;
 use super::graph_topology::*;
 use super::graph_visualization::*;
-use super::helpers::first_on_file;
 #[allow(unused_imports)]
 use crate::core::types;
 use std::path::Path;
@@ -28,7 +28,9 @@ pub(super) fn try_traversal(
     cross_machine_deps: bool,
     orphan_detection: bool,
 ) -> Option<Result<(), String>> {
-    first_on_file(
+    first_enabled_analysis(
+        file,
+        json,
         &[
             (depth_first, cmd_graph_depth_first),
             (reverse_deps, cmd_graph_reverse_deps),
@@ -39,8 +41,6 @@ pub(super) fn try_traversal(
             (cross_machine_deps, cmd_graph_cross_machine_deps),
             (orphan_detection, cmd_graph_orphan_detection),
         ],
-        file,
-        json,
     )
 }
 
@@ -57,7 +57,9 @@ pub(super) fn try_topology(
     topological_levels: bool,
     resource_types: bool,
 ) -> Option<Result<(), String>> {
-    first_on_file(
+    first_enabled_analysis(
+        file,
+        json,
         &[
             (dependency_depth, cmd_graph_dependency_depth),
             (critical_chain, cmd_graph_critical_chain),
@@ -68,8 +70,6 @@ pub(super) fn try_topology(
             (topological_levels, cmd_graph_topological_levels),
             (resource_types, cmd_graph_resource_types),
         ],
-        file,
-        json,
     )
 }
 
@@ -297,7 +297,9 @@ pub(super) fn try_graph_analysis(
     bipartite_check: bool,
     sink_resources: bool,
 ) -> Option<Result<(), String>> {
-    first_on_file(
+    first_enabled_analysis(
+        file,
+        json,
         &[
             (resource_weight, cmd_graph_resource_weight),
             (
@@ -311,8 +313,6 @@ pub(super) fn try_graph_analysis(
             (bipartite_check, cmd_graph_bipartite_check),
             (sink_resources, cmd_graph_sink_resources),
         ],
-        file,
-        json,
     )
 }
 
@@ -328,7 +328,9 @@ pub(super) fn try_graph_export_a(
     connected_components: bool,
     adjacency_matrix: bool,
 ) -> Option<Result<(), String>> {
-    first_on_file(
+    first_enabled_analysis(
+        file,
+        json,
         &[
             (breadth_first, cmd_graph_breadth_first),
             (subgraph_stats, cmd_graph_subgraph_stats),
@@ -338,8 +340,6 @@ pub(super) fn try_graph_export_a(
             (connected_components, cmd_graph_connected_components),
             (adjacency_matrix, cmd_graph_adjacency_matrix),
         ],
-        file,
-        json,
     )
 }
 #[allow(clippy::too_many_arguments)]
