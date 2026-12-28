@@ -14,7 +14,7 @@ let script = build_staging_script("cargo install ripgrep", staging_dir);
 
 let hash = hash_staging_dir(staging_dir)?;   // blake3:... deterministic
 let (files, bytes) = dir_stats(output_dir);  // recursive count
-atomic_move_to_store(staging, target)?;       // rename(2) with parent creation
+atomic_move_to_store(staging, target)?;       // rename(2); between file systems a copy, then rename(2)
 ```
 
 ### Hash Properties

@@ -9828,16 +9828,16 @@ roadmap:
   github_issue: 2572
   item_type: task
   title: 'store-import: every import fails when the temp folder and the store are on different file systems'
-  status: planned
+  status: completed
   priority: medium
   assigned_to: null
   created: 2026-12-28T19:20:00Z
   updated: 2026-12-28T19:20:00Z
   spec: null
   acceptance_criteria:
-  - '[ ] a test with the staging folder and the store on two file systems is red without the change'
-  - '[ ] the import works there, and the entry still appears in the store in one step'
-  - '[ ] nothing but the staging folder of this import is removed'
+  - '[x] a test with the staging folder and the store on two file systems is red without the change'
+  - '[x] the import works there, and the entry still appears in the store in one step'
+  - '[x] nothing but the staging folder of this import is removed'
   phases: []
   subtasks: []
   estimated_effort: null

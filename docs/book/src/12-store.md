@@ -56,7 +56,7 @@ External tools seed the store via the **provider import** bridge
 4. **Create** staging directory
 5. **Execute** via transport layer (`transport::exec_script_timeout()`)
 6. **Hash** staging output (BLAKE3 composite of all files)
-7. **Atomic move** staging → store (`rename()`)
+7. **Atomic move** staging → store (`rename()`; from another file system a copy beside the entry's place, then `rename()`)
 8. **Write** `meta.yaml` with provenance chain
 
 Supported providers: `apt`, `cargo`, `uv`, `nix`, `docker`, `tofu`,

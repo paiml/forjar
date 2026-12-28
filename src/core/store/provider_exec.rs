@@ -211,19 +211,57 @@ fn write_import_meta(
     write_meta(store_entry, &meta)
 }
 
-/// Atomic move: rename staging → store content dir.
+/// Atomic move: rename staging → store content dir. The target appears in one step also when
+/// the two are on different file systems, where a rename alone does not work.
 pub fn atomic_move_to_store(staging: &Path, target: &Path) -> Result<(), String> {
     if let Some(parent) = target.parent() {
         std::fs::create_dir_all(parent)
             .map_err(|e| format!("create store entry dir {}: {e}", parent.display()))?;
     }
-    std::fs::rename(staging, target).map_err(|e| {
+    move_with(staging, target, |from, to| std::fs::rename(from, to)).map_err(|e| {
         format!(
             "atomic move {} → {}: {e}",
             staging.display(),
             target.display()
         )
     })
+}
+
+/// [`atomic_move_to_store`] with the rename as a parameter, so that a test can refuse it.
+pub(super) fn move_with(
+    staging: &Path,
+    target: &Path,
+    rename: impl Fn(&Path, &Path) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    match rename(staging, target) {
+        Err(e) if e.kind() == std::io::ErrorKind::CrossesDevices => {}
+        done => return done,
+    }
+    let from = folder_id(staging);
+    let mut base = target.as_os_str().to_owned();
+    base.push(".part");
+    let part = create_staging(Path::new(&base))?;
+    let made = folder_id(&part);
+    let moved = copy_tree(staging, &part).and_then(|()| rename(&part, target));
+    remove_staging(&part, made);
+    moved?;
+    remove_staging(staging, from);
+    Ok(())
+}
+
+/// Copy what is in `from` into the folder `to`, with modes, times and links as they are.
+fn copy_tree(from: &Path, to: &Path) -> std::io::Result<()> {
+    let out = std::process::Command::new("cp")
+        .arg("-a")
+        .arg("--")
+        .arg(from.join("."))
+        .arg(to)
+        .output()?;
+    if out.status.success() {
+        return Ok(());
+    }
+    let why = String::from_utf8_lossy(&out.stderr);
+    Err(std::io::Error::other(format!("copy: {}", why.trim())))
 }
 
 /// Move the staged tree to its address. The address comes from the content, so an entry that is

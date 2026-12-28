@@ -2,8 +2,12 @@
 //! folder it removes.
 
 use super::provider::ImportProvider;
-use super::provider_exec::{execute_import, folder_id, remove_staging, ExecutionContext};
+use super::provider_exec::{
+    execute_import, folder_id, move_with, remove_staging, ExecutionContext,
+};
 use super::tests_provider_exec::sample_config;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
 
 /// A machine whose container runtime is the stand-in in `tests/fixtures/fake-runtime`: scripts run
 /// here, but `cargo` is a fake that writes one file. Nothing is installed.
@@ -133,7 +137,6 @@ fn an_import_never_uses_or_removes_a_staging_folder_it_did_not_make() {
 
 #[test]
 fn cleaning_up_never_follows_a_link_out_of_the_staging_folder() {
-    use std::os::unix::fs::PermissionsExt;
     for (name, left) in [("link-inside", 0), ("link-instead", 1)] {
         let dir = tempfile::tempdir().unwrap();
         let ctx = stand_in(dir.path());
@@ -157,7 +160,6 @@ fn cleaning_up_never_follows_a_link_out_of_the_staging_folder() {
 /// somebody else puts there keeps its content and its mode.
 #[test]
 fn only_the_very_folder_the_import_made_is_removed() {
-    use std::os::unix::fs::PermissionsExt;
     let dir = tempfile::tempdir().unwrap();
     let (staging, moved) = (dir.path().join("staging"), dir.path().join("moved"));
     std::fs::create_dir(&staging).unwrap();
@@ -179,4 +181,84 @@ fn only_the_very_folder_the_import_made_is_removed() {
     assert!(staging.is_symlink() && moved.is_dir());
     remove_staging(&moved, made);
     assert!(!moved.exists());
+}
+
+/// A rename that refuses to leave the folder `dir`, as between two file systems.
+fn rename_within(dir: &Path) -> impl Fn(&Path, &Path) -> std::io::Result<()> + '_ {
+    move |from, to| {
+        if from.starts_with(dir) && to.starts_with(dir) {
+            return std::fs::rename(from, to);
+        }
+        Err(std::io::ErrorKind::CrossesDevices.into())
+    }
+}
+
+/// `staging` with a program, a link and a folder without write permission; the entry to fill.
+fn two_file_systems(root: &Path) -> (PathBuf, PathBuf) {
+    let staging = root.join("staging");
+    let entry = root.join("store/abc");
+    std::fs::create_dir_all(staging.join("bin")).unwrap();
+    std::fs::create_dir_all(&entry).unwrap();
+    std::fs::write(staging.join("bin/tool"), "x").unwrap();
+    std::os::unix::fs::symlink("bin/tool", staging.join("link")).unwrap();
+    for (path, mode) in [("bin/tool", 0o755), ("bin", 0o555)] {
+        let mode = std::fs::Permissions::from_mode(mode);
+        std::fs::set_permissions(staging.join(path), mode).unwrap();
+    }
+    (staging, entry)
+}
+
+fn names(dir: &Path) -> Vec<String> {
+    let names = std::fs::read_dir(dir).unwrap();
+    names
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect()
+}
+
+#[test]
+fn a_move_between_file_systems_keeps_modes_and_links() {
+    let dir = tempfile::tempdir().unwrap();
+    let (staging, entry) = two_file_systems(dir.path());
+    std::fs::write(dir.path().join("other"), "not ours").unwrap();
+
+    move_with(&staging, &entry.join("content"), rename_within(&entry)).unwrap();
+
+    let mode = |p: &str| entry.join(p).metadata().unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode("content/bin/tool"), 0o755);
+    assert_eq!(mode("content/bin"), 0o555);
+    let link = std::fs::read_link(entry.join("content/link")).unwrap();
+    assert_eq!(link, Path::new("bin/tool"));
+    assert_eq!(names(&entry), ["content"], "nothing half done stays");
+    assert!(!staging.exists());
+    assert!(dir.path().join("other").exists());
+    remove_staging(&entry, folder_id(&entry));
+}
+
+#[test]
+fn a_move_that_fails_half_way_leaves_no_entry_and_the_staging_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    let (staging, entry) = two_file_systems(dir.path());
+    let target = entry.join("content");
+    std::fs::create_dir(&target).unwrap();
+    std::fs::write(target.join("there"), "already").unwrap();
+
+    move_with(&staging, &target, rename_within(&entry)).unwrap_err();
+
+    assert_eq!(names(&entry), ["content"]);
+    assert_eq!(names(&target), ["there"]);
+    assert!(staging.join("bin/tool").exists());
+    remove_staging(&staging, folder_id(&staging));
+}
+
+#[test]
+fn a_refused_rename_on_one_file_system_is_not_a_copy() {
+    let dir = tempfile::tempdir().unwrap();
+    let (staging, entry) = two_file_systems(dir.path());
+    let refuse = |_: &Path, _: &Path| Err(std::io::ErrorKind::PermissionDenied.into());
+
+    let err = move_with(&staging, &entry.join("content"), refuse).unwrap_err();
+
+    assert_eq!(err.kind(), std::io::ErrorKind::PermissionDenied);
+    assert!(names(&entry).is_empty());
+    remove_staging(&staging, folder_id(&staging));
 }
