@@ -214,7 +214,7 @@ pub(crate) fn cmd_graph_affected(file: &Path, resource: &str) -> Result<(), Stri
 // FJ-375: Critical path — longest dependency chain
 pub(crate) fn cmd_graph_critical_path(file: &Path) -> Result<(), String> {
     let config = parse_and_validate(file)?;
-    crate::core::resolver::build_execution_order(&config)?;
+    crate::core::resolver::refuse_ring(&config).map_err(|e| e.to_string())?;
 
     // Build adjacency list
     let mut adj: std::collections::HashMap<&str, Vec<&str>> = std::collections::HashMap::new();

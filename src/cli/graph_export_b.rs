@@ -197,7 +197,7 @@ fn topological_sort_resources(cfg: &types::ForjarConfig) -> Vec<String> {
 /// FJ-787: Show resources on the longest dependency chain (critical path).
 pub(crate) fn cmd_graph_critical_path_resources(file: &Path, json: bool) -> Result<(), String> {
     let cfg = parse_and_validate(file)?;
-    crate::core::resolver::build_execution_order(&cfg)?;
+    crate::core::resolver::refuse_ring(&cfg).map_err(|e| e.to_string())?;
     let (length, chain) = find_longest_chain(&cfg);
     if json {
         let items: Vec<String> = chain.iter().map(|n| format!("\"{n}\"")).collect();

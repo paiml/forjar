@@ -88,7 +88,7 @@ pub(crate) fn cmd_validate_check_resource_dependency_depth_variance(
     let txt = std::fs::read_to_string(file).map_err(|e| e.to_string())?;
     let cfg: crate::core::types::ForjarConfig =
         serde_yaml_ng::from_str(&txt).map_err(|e| e.to_string())?;
-    crate::core::resolver::build_execution_order(&cfg)?;
+    crate::core::resolver::refuse_ring(&cfg).map_err(|e| e.to_string())?;
 
     let stats = compute_depth_stats(&cfg);
 

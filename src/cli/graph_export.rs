@@ -220,7 +220,7 @@ pub(super) fn print_adjacency_table(names: &[String], matrix: &[Vec<bool>]) {
 /// FJ-767: Show longest dependency chain length.
 pub(crate) fn cmd_graph_longest_path(file: &Path, json: bool) -> Result<(), String> {
     let cfg = parse_and_validate(file)?;
-    crate::core::resolver::build_execution_order(&cfg)?;
+    crate::core::resolver::refuse_ring(&cfg).map_err(|e| e.to_string())?;
     let (length, chain) = find_longest_chain(&cfg);
     if json {
         let items: Vec<String> = chain.iter().map(|n| format!("\"{n}\"")).collect();

@@ -1,3 +1,4 @@
+use crate::core::error::ForjarError;
 use crate::core::types::*;
 use provable_contracts_macros::contract;
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -50,6 +51,20 @@ pub fn build_execution_order(config: &ForjarConfig) -> Result<Vec<String>, Strin
 
     contract_post_configuration!(&order);
     Ok(order)
+}
+
+/// Name the resources that depend on each other in a ring. A dependency that is not in `config`
+/// is not judged: a file read without its includes does not hold all of them.
+pub fn refuse_ring(config: &ForjarConfig) -> Result<(), ForjarError> {
+    let mut known = config.clone();
+    for resource in known.resources.values_mut() {
+        resource
+            .depends_on
+            .retain(|dependency| config.resources.contains_key(dependency));
+    }
+    build_execution_order(&known)
+        .map(drop)
+        .map_err(ForjarError::from_untyped)
 }
 
 /// FJ-216: Compute parallel waves from the DAG.
