@@ -67,16 +67,22 @@ pub(crate) fn store_import_with(
     };
 
     match run(&config, &ctx) {
-        Ok(result) => print_imported(provider, &config, &result, json),
-        // Fall back to dry-run display on transport failure
-        Err(e) => print_not_imported(provider, &config, &e, json),
+        Ok(result) => {
+            print_imported(provider, &config, &result, json);
+            Ok(())
+        }
+        Err(e) => {
+            print_not_imported(provider, &config, &e, json);
+            Err(format!("store-import {provider} {reference} failed: {e}"))
+        }
     }
-    Ok(())
 }
 
-fn print_json(doc: &serde_json::Value) {
-    let text = serde_json::to_string_pretty(doc);
-    println!("{}", text.unwrap_or_else(|_| "{}".to_string()));
+fn print_json(j: &serde_json::Value) {
+    println!(
+        "{}",
+        serde_json::to_string_pretty(j).unwrap_or_else(|_| "{}".to_string())
+    );
 }
 
 fn print_imported(provider: &str, config: &ImportConfig, result: &ImportResult, json: bool) {
@@ -102,22 +108,38 @@ fn print_imported(provider: &str, config: &ImportConfig, result: &ImportResult, 
 }
 
 fn print_not_imported(provider: &str, config: &ImportConfig, error: &str, json: bool) {
-    let (command, origin) = (import_command(config), origin_ref_string(config));
+    let (cmd, origin) = (import_command(config), origin_ref_string(config));
     if json {
-        return print_json(&serde_json::json!({
-            "provider": provider,
-            "reference": config.reference,
-            "command": command,
-            "origin_ref": origin,
-            "status": "dry-run",
-            "error": error,
-        }));
+        return print_json(&failed_import_json(
+            provider,
+            &config.reference,
+            &cmd,
+            &origin,
+            error,
+        ));
     }
-    println!("Store import (dry-run — transport unavailable):");
+    println!("Store import failed:");
     println!("  Provider: {provider}");
-    println!("  Command: {command}");
+    println!("  Command: {cmd}");
     println!("  Origin: {origin}");
-    println!("  Error: {error}");
+}
+
+/// What `--json` prints for an import that failed.
+pub(super) fn failed_import_json(
+    provider: &str,
+    reference: &str,
+    command: &str,
+    origin: &str,
+    error: &str,
+) -> serde_json::Value {
+    serde_json::json!({
+        "provider": provider,
+        "reference": reference,
+        "command": command,
+        "origin_ref": origin,
+        "status": "failed",
+        "error": error,
+    })
 }
 
 /// List all supported providers.

@@ -219,11 +219,17 @@ pub(crate) fn fixture(case: Case) -> Fixture {
         "scripts/dogfood/lib/releases.awk",
         "scripts/dogfood/lib/tags.sh",
         "scripts/dogfood/lib/cratesio.sh",
+        "scripts/dogfood/lib/history.sh",
         "scripts/release-goal.sh",
     ] {
         let src = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(rel);
         let body = std::fs::read_to_string(&src)
             .unwrap_or_else(|e| panic!("the gate under test must exist at {}: {e}", src.display()));
+        // Fixture tags are v0.0.x, below the shipped start version.
+        let body = body.replace(
+            "\nDOGFOOD_JUDGED_FROM=",
+            &format!("\nDOGFOOD_JUDGED_FROM={FLOOR} #"),
+        );
         write(&root, rel, &body);
     }
     write(
