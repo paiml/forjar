@@ -5978,7 +5978,7 @@ roadmap:
   estimated_effort: null
   labels: []
   notes: null
-  release: 1.35.0
+  release: 1.43.0 — Fleet runtime
 - id: PMAT-621
   github_issue: 621
   item_type: task
@@ -6344,7 +6344,7 @@ roadmap:
   github_issue: 696
   item_type: task
   title: 'Epic: forjar v1.34.0 — ship the window + bashrs 7.4.2, books current'
-  status: planned
+  status: completed
   priority: medium
   assigned_to: null
   created: 2026-11-10T09:01:00.345747172+00:00
@@ -6361,7 +6361,7 @@ roadmap:
   github_issue: 697
   item_type: task
   title: 'Epic: forjar v1.35.0 (look-ahead) — secret/I8 cluster, gate B ratchet, Windows nightly'
-  status: planned
+  status: cancelled
   priority: medium
   assigned_to: null
   created: 2026-11-10T09:01:00.345747172+00:00
@@ -6395,7 +6395,7 @@ roadmap:
   github_issue: 731
   item_type: task
   title: 'forjar image: autoinstall ISO cannot install — seed staged outside the ISO, disk pin dropped by subiquity, no autoinstall cmdline, unreachable box'
-  status: planned
+  status: completed
   priority: medium
   assigned_to: null
   created: 2026-11-10T09:01:00.345747172+00:00
@@ -6447,7 +6447,7 @@ roadmap:
   github_issue: 763
   item_type: task
   title: 'epic: main red — advisories and release audit (BATCH-forjar-main-red)'
-  status: planned
+  status: completed
   priority: medium
   assigned_to: null
   created: 2026-11-10T09:01:00.345747172+00:00
@@ -6481,7 +6481,7 @@ roadmap:
   github_issue: 765
   item_type: task
   title: 'epic: IMG-001 image build (BATCH-forjar-img-001)'
-  status: planned
+  status: completed
   priority: medium
   assigned_to: null
   created: 2026-11-10T09:01:00.345747172+00:00
@@ -6751,7 +6751,7 @@ roadmap:
   github_issue: 876
   item_type: task
   title: 'quorum receipt check red on 29 PRs: gate reads committed .quorum/<branch>.json, receipts live in the promote-state store (M3, OUT-163)'
-  status: planned
+  status: completed
   priority: medium
   assigned_to: null
   created: 2026-11-10T09:01:00.345747172+00:00
@@ -6784,7 +6784,7 @@ roadmap:
   github_issue: 879
   item_type: task
   title: Backlog — forjar — backlog (GHC-001 fold)
-  status: planned
+  status: cancelled
   priority: medium
   assigned_to: null
   created: 2026-11-10T09:01:00.345747172+00:00
@@ -6818,7 +6818,7 @@ roadmap:
   github_issue: 881
   item_type: task
   title: 'OUT-241 (2): move lint/security/provenance off clean-room onto rust-neutral pool in ci.yml'
-  status: planned
+  status: completed
   priority: medium
   assigned_to: null
   created: 2026-11-10T09:01:00.345747172+00:00
@@ -6967,7 +6967,7 @@ roadmap:
   github_issue: 898
   item_type: task
   title: 'master: FLEET-OPS-DELIVERY-001 (apply -t closure, plan --param, completion_check docs)'
-  status: planned
+  status: completed
   priority: medium
   assigned_to: null
   created: 2026-11-10T09:01:00.345747172+00:00
@@ -6984,7 +6984,7 @@ roadmap:
   github_issue: 900
   item_type: task
   title: 'master: apply/state correctness (failed status, lock-prune scope, unreachable host)'
-  status: planned
+  status: completed
   priority: medium
   assigned_to: null
   created: 2026-11-10T09:01:00.345747172+00:00
@@ -7001,7 +7001,7 @@ roadmap:
   github_issue: 901
   item_type: task
   title: 'master: lint and resource-check correctness (secret-ref lint, service, mount)'
-  status: planned
+  status: completed
   priority: medium
   assigned_to: null
   created: 2026-11-10T09:01:00.345747172+00:00
@@ -7018,7 +7018,7 @@ roadmap:
   github_issue: 911
   item_type: task
   title: 'Train: apply selectors and pre-checks correctness'
-  status: planned
+  status: completed
   priority: medium
   assigned_to: null
   created: 2026-11-10T09:01:00.345747172+00:00
@@ -7036,7 +7036,7 @@ roadmap:
   github_issue: 912
   item_type: task
   title: 'Train: drift/plan compare live against the declaration'
-  status: inprogress
+  status: completed
   priority: medium
   assigned_to: null
   created: 2026-11-10T09:01:00.345747172+00:00
@@ -7060,7 +7060,7 @@ roadmap:
   github_issue: 913
   item_type: task
   title: 'Train: CI and release gate hygiene'
-  status: planned
+  status: completed
   priority: medium
   assigned_to: null
   created: 2026-11-10T09:01:00.345747172+00:00
@@ -7080,7 +7080,7 @@ roadmap:
   github_issue: 915
   item_type: task
   title: 'Train: secrets, I8 staging and store hygiene'
-  status: planned
+  status: completed
   priority: medium
   assigned_to: null
   created: 2026-11-10T09:01:00.345747172+00:00
@@ -7097,7 +7097,7 @@ roadmap:
   github_issue: 916
   item_type: task
   title: 'Train: cron checks, CLI output and facts model'
-  status: planned
+  status: completed
   priority: medium
   assigned_to: null
   created: 2026-11-10T09:01:00.345747172+00:00
@@ -7130,7 +7130,7 @@ roadmap:
   github_issue: 920
   item_type: task
   title: 'FJ-LOCK-001 master: per-machine atomic owner-checked state lock with bounded wait'
-  status: planned
+  status: completed
   priority: medium
   assigned_to: null
   created: 2026-11-10T09:01:00.345747172+00:00
@@ -7395,7 +7395,7 @@ roadmap:
   github_issue: 916
   item_type: task
   title: 'ResourceType prints in its serde spelling at every CLI display site; the cron check guard skips only on a sudo refusal and refuses a hand-edited block (PR #943, closes #433, #848, #445)'
-  status: inprogress
+  status: completed
   priority: medium
   assigned_to: null
   created: 2026-11-11T21:10:00Z
@@ -8133,7 +8133,7 @@ roadmap:
   github_issue: 876
   item_type: task
   title: 'quorum gates E and R: also require a head-bound store receipt (A1: lib/store.sh)'
-  status: planned
+  status: completed
   priority: high
   assigned_to: null
   created: 2026-11-15T18:15:00Z
@@ -8190,7 +8190,7 @@ roadmap:
   github_issue: 1150
   item_type: task
   title: 'release: cut v1.34.2 (48 PRs merged since v1.34.1)'
-  status: inprogress
+  status: completed
   priority: high
   assigned_to: null
   created: 2026-11-17T08:13:24Z
@@ -8211,7 +8211,7 @@ roadmap:
   github_issue: 1155
   item_type: task
   title: 'security: ignore RUSTSEC-2026-0543 (chrono unmaintained) with a bounded, dated row in deny.toml and audit.toml'
-  status: inprogress
+  status: completed
   priority: high
   assigned_to: null
   created: 2026-11-17T00:00:00Z
@@ -8231,7 +8231,7 @@ roadmap:
   github_issue: 1166
   item_type: task
   title: post-merge review receipts for the v1.34.2 window, batch 1 of 6
-  status: planned
+  status: cancelled
   priority: high
   assigned_to: null
   created: 2026-11-18T00:00:00Z
@@ -8250,7 +8250,7 @@ roadmap:
   github_issue: 1167
   item_type: task
   title: post-merge review receipts for the v1.34.2 window, batch 2 of 6
-  status: planned
+  status: completed
   priority: high
   assigned_to: null
   created: 2026-11-18T00:00:00Z
@@ -8269,7 +8269,7 @@ roadmap:
   github_issue: 1168
   item_type: task
   title: post-merge review receipts for the v1.34.2 window, batch 3 of 6
-  status: planned
+  status: completed
   priority: high
   assigned_to: null
   created: 2026-11-18T00:00:00Z
@@ -8806,7 +8806,7 @@ roadmap:
   github_issue: 1169
   item_type: task
   title: post-merge review receipts for the v1.34.2 window, batch 4 of 6
-  status: inprogress
+  status: completed
   priority: high
   assigned_to: null
   created: 2026-11-20T00:00:00Z
@@ -8826,7 +8826,7 @@ roadmap:
   github_issue: 1279
   item_type: task
   title: 'release gate: a second receipt shape for clean quorum rounds, proved by a blind planted-defect canary'
-  status: inprogress
+  status: completed
   priority: high
   assigned_to: null
   created: 2026-11-20T00:00:00Z
@@ -8985,7 +8985,7 @@ roadmap:
   github_issue: 1160
   item_type: task
   title: ci.yml header no longer says the security job is continue-on-error
-  status: inprogress
+  status: completed
   priority: medium
   assigned_to: null
   created: 2026-11-20T00:00:00Z
@@ -9118,12 +9118,12 @@ roadmap:
   estimated_effort: null
   labels: []
   notes: null
-  release: 1.35.0
+  release: 1.43.0 — Fleet runtime
 - id: GH-713
   github_issue: 713
   item_type: task
   title: 'boot media: bootable_media resource and the live_rescue stick'
-  status: planned
+  status: cancelled
   priority: medium
   assigned_to: null
   created: 2026-11-21T21:32:15.357499192+00:00
@@ -9157,7 +9157,7 @@ roadmap:
   github_issue: 997
   item_type: task
   title: 'release goal: RED — a step failed before any gate printed its verdict — see the run'
-  status: planned
+  status: completed
   priority: medium
   assigned_to: null
   created: 2026-11-21T21:32:15.357499192+00:00
@@ -9174,7 +9174,7 @@ roadmap:
   github_issue: 1000
   item_type: task
   title: 'feat(resource): github_runner — register and check self-hosted runner seats through a GitHub App'
-  status: planned
+  status: completed
   priority: medium
   assigned_to: null
   created: 2026-11-21T21:32:15.357499192+00:00
@@ -9191,7 +9191,7 @@ roadmap:
   github_issue: 1013
   item_type: task
   title: 'release: cut forjar v1.34.1 from main (due 2026-11-13 17:24Z)'
-  status: planned
+  status: completed
   priority: medium
   assigned_to: null
   created: 2026-11-21T21:32:15.357499192+00:00
@@ -9208,7 +9208,7 @@ roadmap:
   github_issue: 1017
   item_type: task
   title: 'Train: root README.md is a pv SHACL-checked artifact (readme:Readme)'
-  status: planned
+  status: completed
   priority: medium
   assigned_to: null
   created: 2026-11-21T21:32:15.357499192+00:00
@@ -9225,7 +9225,7 @@ roadmap:
   github_issue: 1081
   item_type: task
   title: 'MASTER: release pipeline hygiene (6 tickets)'
-  status: planned
+  status: completed
   priority: medium
   assigned_to: null
   created: 2026-11-21T21:32:15.357499192+00:00
@@ -9242,7 +9242,7 @@ roadmap:
   github_issue: 1083
   item_type: task
   title: 'MASTER: main green — receipts, untested paths, advisories (5 tickets)'
-  status: planned
+  status: completed
   priority: medium
   assigned_to: null
   created: 2026-11-21T21:32:15.357499192+00:00
@@ -9259,7 +9259,7 @@ roadmap:
   github_issue: 1158
   item_type: task
   title: 'receipt process: commit .quorum review receipts per #876 so gates A/E/R pass; backfill the 1.34.2 window'
-  status: planned
+  status: completed
   priority: medium
   assigned_to: null
   created: 2026-11-21T21:32:15.357499192+00:00
@@ -9276,7 +9276,7 @@ roadmap:
   github_issue: 1163
   item_type: task
   title: 'Nightly release job: create-release fails with 403 ''Resource not accessible by integration'''
-  status: planned
+  status: completed
   priority: medium
   assigned_to: null
   created: 2026-11-21T21:32:15.357499192+00:00
@@ -9293,7 +9293,7 @@ roadmap:
   github_issue: 1170
   item_type: task
   title: post-merge review receipts for the v1.34.2 window, batch 5 of 6
-  status: planned
+  status: completed
   priority: medium
   assigned_to: null
   created: 2026-11-21T21:32:15.357499192+00:00
@@ -9310,7 +9310,7 @@ roadmap:
   github_issue: 1171
   item_type: task
   title: post-merge review receipts for the v1.34.2 window, batch 6 of 6
-  status: planned
+  status: completed
   priority: medium
   assigned_to: null
   created: 2026-11-21T21:32:15.357499192+00:00
@@ -9327,7 +9327,7 @@ roadmap:
   github_issue: 1213
   item_type: task
   title: 'dogfood: post-merge impl receipt + quorum receipt for #1212 (gate T pagination, #1164)'
-  status: planned
+  status: completed
   priority: medium
   assigned_to: null
   created: 2026-11-21T21:32:15.357499192+00:00
@@ -9344,7 +9344,7 @@ roadmap:
   github_issue: 1236
   item_type: task
   title: 'fleet-bins: NIGHTLY-STALE on paiml/forjar'
-  status: planned
+  status: cancelled
   priority: medium
   assigned_to: null
   created: 2026-11-21T21:32:15.357499192+00:00
@@ -9563,7 +9563,7 @@ roadmap:
   github_issue: 1699
   item_type: task
   title: 'test(build): direct tests for build_git nearest_existing_dir'
-  status: inprogress
+  status: completed
   priority: medium
   assigned_to: null
   created: 2026-12-04T07:31:50.081506556+00:00
@@ -9607,7 +9607,7 @@ roadmap:
   github_issue: 1627
   item_type: task
   title: 'main red: untyped-error ratchet lock_literals_outside_state 154 > 153 after #1614'
-  status: inprogress
+  status: completed
   priority: medium
   assigned_to: null
   created: 2026-12-04T11:31:09.195999184+00:00
@@ -9821,3 +9821,39 @@ roadmap:
   - kind:code
   - release:v1.39.0
   notes: null
+- id: PMAT-2524
+  github_issue: 2524
+  item_type: task
+  title: 'roadmap: open rows name closed issues, so gate B counts work that ended'
+  status: inprogress
+  priority: medium
+  created: 2026-12-28T11:30:00Z
+  updated: 2026-12-28T11:30:00Z
+  release: 1.40.0 — Gates and contracts that can fail
+- id: PMAT-2525
+  github_issue: 2525
+  item_type: task
+  title: 'AGENTS.md is missing, so gate B fails CB-2145'
+  status: inprogress
+  priority: medium
+  created: 2026-12-28T11:30:00Z
+  updated: 2026-12-28T11:30:00Z
+  release: 1.40.0 — Gates and contracts that can fail
+- id: PMAT-2526
+  github_issue: 2526
+  item_type: task
+  title: 'no new function below grade A, and the count goes down to 651 or less'
+  status: inprogress
+  priority: medium
+  created: 2026-12-28T11:30:00Z
+  updated: 2026-12-28T11:30:00Z
+  release: 1.40.0 — Gates and contracts that can fail
+- id: PMAT-2527
+  github_issue: 2527
+  item_type: task
+  title: 'specs without front matter: CB-2110 and CB-2111 are 54, the limit is 49'
+  status: planned
+  priority: medium
+  created: 2026-12-28T11:30:00Z
+  updated: 2026-12-28T11:30:00Z
+  release: 1.40.0 — Gates and contracts that can fail
