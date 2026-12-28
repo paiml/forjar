@@ -1,0 +1,109 @@
+{
+  "kind": "code",
+  "issue": "PMAT-2526 — fix(graph): ten flags name a dependency ring and end (PMAT-2570)",
+  "branch": "claude/PMAT-2570-cycles-end",
+  "base": "main",
+  "base_commit": "c4696b6be6c364c2fac51bed10bcb00794215ca0",
+  "pull_request": 2571,
+  "reviewed_head": "60f5704ddfa784f4de01e1bc252f00ee96017318",
+  "recorded_at": "after round 7, before the merge",
+  "quorum": {
+    "rounds": 2,
+    "lanes": [
+      "round 7, view correctness, head 60f5704dd: FAIL",
+      "round 7, view evidence, head 60f5704dd: PASS",
+      "round 7, view scope, head 60f5704dd: FAIL"
+    ],
+    "lane_errors": 0,
+    "judges": 3,
+    "judges_note": "Three separate review lanes with three views, started by the session that wrote the change and working without seeing each other. Each was told to refute every claim, so each counts as a refuter and as a judge of each claim. They are of the same model family as the author. The review by a comment on the pull request is another one and is not counted here.",
+    "kill_rule": "A claim is refuted when one lane shows a case against it. Every one was repaired in the change or in its text, or the text names it as not changed.",
+    "refuters_per_claim": 3,
+    "claims_in_last_round": 3,
+    "claims_refuted": 5,
+    "refuted_claims": [
+      "On a config without a ring the output is the same: a dependency from an included file was refused (round 6, one lane). Repaired, with a test.",
+      "No flag hangs on a ring: two more did when a resource outside it takes part (round 6, two lanes). Repaired, with a test.",
+      "Statements on the unknown dependency in the text (round 6, two lanes): that change is gone.",
+      "No flag hangs on any ring: two flags that try every path need more than ten seconds on nine to eleven resources that all depend on each other, on main as well (round 7, two lanes). Named in the receipt, not changed.",
+      "The same output as main on every config without a ring: a ring in the file that an include takes away is refused by two flags (round 7, one lane). Named in the receipt."
+    ],
+    "not_reviewed_by_the_lanes": "The commits after 60f5704dd: the repairs of what round 7 found, a merge of main and this record."
+  },
+  "evidence": {
+    "files": [
+      {
+        "path": ".quorum/evidence/v1.40.0-round-6-claims.md",
+        "roles": [
+          "claims"
+        ],
+        "blob": "03967bb1038fda7e6faa20cb48b968492672d102",
+        "sha256": "fa9b23169e1b149bfc788bf65b4849672f95d8bf8ea61046e55620d752d12eaa",
+        "bytes": 708
+      },
+      {
+        "path": ".quorum/evidence/v1.40.0-round-6-correctness.md",
+        "roles": [
+          "lanes"
+        ],
+        "blob": "3e788f9993171d05eff4e2d86f3a7aed923efad3",
+        "sha256": "6e9ffcee8f6b2a6cd32fc396e998bea9cdb7698bc5c53c9eb0e1ac55dc78f394",
+        "bytes": 6269
+      },
+      {
+        "path": ".quorum/evidence/v1.40.0-round-6-evidence.md",
+        "roles": [
+          "lanes"
+        ],
+        "blob": "ee8eec63daf4e7424c1ee9de25387f2b8758e5bc",
+        "sha256": "be2f02f6d09454946ba8a759d5c59922fe0cbc202a09648d290d2119a829f2b2",
+        "bytes": 6018
+      },
+      {
+        "path": ".quorum/evidence/v1.40.0-round-6-scope.md",
+        "roles": [
+          "lanes"
+        ],
+        "blob": "4a223413c6d53068adfd858b6f8657d4a8ca137e",
+        "sha256": "836c2b448af7db3bdda192e7f26f0cb4216ec75a9bf995471db94b91cf327b69",
+        "bytes": 5509
+      },
+      {
+        "path": ".quorum/evidence/v1.40.0-round-7-claims.md",
+        "roles": [
+          "claims"
+        ],
+        "blob": "26a0807a1f47dc72885fe5f7e65e2f04d4d6aa97",
+        "sha256": "9a489e1f7897d9480d6a94329049605b4b437ce55a356ac8f41393ee67da8a1f",
+        "bytes": 689
+      },
+      {
+        "path": ".quorum/evidence/v1.40.0-round-7-correctness.md",
+        "roles": [
+          "lanes"
+        ],
+        "blob": "76b3797a167fa1b5d0ba3c1b15fe5da4eefb99be",
+        "sha256": "661f2cc1e7ba8cc153acaa82930e1221ce7d0a1ad9166d67752556a897153e92",
+        "bytes": 5229
+      },
+      {
+        "path": ".quorum/evidence/v1.40.0-round-7-evidence.md",
+        "roles": [
+          "lanes"
+        ],
+        "blob": "0daed9fad9b227f0ed83e797403147a09c1013fc",
+        "sha256": "204a9e064d8eed314e145e4f1aa8e760b1df501e815a8541e13233645e393bbf",
+        "bytes": 6266
+      },
+      {
+        "path": ".quorum/evidence/v1.40.0-round-7-scope.md",
+        "roles": [
+          "lanes"
+        ],
+        "blob": "4b7f47b24401d8a1907a0f17c9c36c6311bb8d04",
+        "sha256": "dde1511b3f8377ce6acf39d57f2e16b3aa013c147eaede2fb101019cd942daab",
+        "bytes": 4942
+      }
+    ]
+  }
+}
