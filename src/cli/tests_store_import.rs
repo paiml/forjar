@@ -65,15 +65,28 @@ mod tests {
         }
     }
 
-    /// What a failed import answers TODAY, in both formats: it is printed, and the command succeeds.
+    /// A failed import fails the command, in both formats, and the error says which import and why.
     #[test]
-    fn a_failed_import_is_printed_and_not_returned() {
+    fn a_failed_import_is_an_error_that_names_the_provider_and_the_cause() {
         for json in [false, true] {
-            let r = store_import_with("apt", "nginx", None, Path::new("/x"), json, |_, _| {
+            let e = store_import_with("apt", "nginx", None, Path::new("/x"), json, |_, _| {
                 Err("provider import returned exit code 1".into())
-            });
-            assert_eq!(r, Ok(()));
+            })
+            .unwrap_err();
+            assert_eq!(
+                e,
+                "store-import apt nginx failed: provider import returned exit code 1"
+            );
         }
+    }
+
+    /// The JSON of a failed import says so: it was never a dry run.
+    #[test]
+    fn the_json_of_a_failed_import_has_status_failed_and_the_cause() {
+        let j = failed_import_json("apt", "nginx", "apt-get install nginx", "origin", "exit 1");
+        assert_eq!(j["status"], "failed");
+        assert_eq!(j["error"], "exit 1");
+        assert_eq!(j["command"], "apt-get install nginx");
     }
 
     #[test]
