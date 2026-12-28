@@ -69,7 +69,7 @@ fn apply_apt_present(resource: &Resource) -> String {
     let joined = pkg_list.join(" ");
     let check_joined = check_list.join(" ");
     // A declared version is compared with the installed one, not only the
-    // name: `dpkg -l` shows `ii` at any version. With no version, both
+    // name: `dpkg -l` shows `ii` (or `hi`, held) at any version. With no version, both
     // inserts are empty and the script is unchanged.
     let (need_version, post_version) = match (version, min) {
         // One record per installed architecture (`${db:Status-Abbrev}` then `${Version}`
@@ -82,7 +82,7 @@ fn apply_apt_present(resource: &Resource) -> String {
                 format!(
                     "installed=0; ok=1\n\
                      while read -r st v; do\n\
-                       if [ \"$st\" = \"ii\" ]; then installed=1; if dpkg --compare-versions \"$v\" lt {mq}; then ok=0; fi; fi\n\
+                       if [ \"$st\" = \"ii\" ] || [ \"$st\" = \"hi\" ]; then installed=1; if dpkg --compare-versions \"$v\" lt {mq}; then ok=0; fi; fi\n\
                      done <<EOF\n\
                      $(dpkg-query -W -f='${{db:Status-Abbrev}} ${{Version}}\\n' \"$pkg\" 2>/dev/null || true)\n\
                      EOF\n\
@@ -92,7 +92,7 @@ fn apply_apt_present(resource: &Resource) -> String {
                     "got=\n\
                      installed=0; ok=1\n\
                      while read -r st v; do\n\
-                       if [ \"$st\" = \"ii\" ]; then installed=1; got=\"$got $v\"; if ! dpkg --compare-versions \"$v\" ge {mq}; then ok=0; fi; fi\n\
+                       if [ \"$st\" = \"ii\" ] || [ \"$st\" = \"hi\" ]; then installed=1; got=\"$got $v\"; if ! dpkg --compare-versions \"$v\" ge {mq}; then ok=0; fi; fi\n\
                      done <<EOF\n\
                      $(dpkg-query -W -f='${{db:Status-Abbrev}} ${{Version}}\\n' \"$pkg\" 2>/dev/null || true)\n\
                      EOF\n\
@@ -114,13 +114,14 @@ fn apply_apt_present(resource: &Resource) -> String {
         }
         (None, None) => (String::new(), String::new()),
     };
+    // The state is `ii`, or `hi` for a package on hold (`apt-mark hold`): both are installed.
     // `grep -q` stops at the first match. Under pipefail, a `dpkg -l` that is still printing its
     // second architecture then dies of SIGPIPE and the package counts as absent, so grep reads all.
     format!(
         "set -euo pipefail\n\
          NEED_INSTALL=0\n\
          for pkg in {check_joined}; do\n\
-           dpkg -l \"$pkg\" 2>/dev/null | grep '^ii ' >/dev/null || NEED_INSTALL=1\n\
+           dpkg -l \"$pkg\" 2>/dev/null | grep '^[hi]i ' >/dev/null || NEED_INSTALL=1\n\
          {need_version}\
          done\n\
          if [ \"$NEED_INSTALL\" = \"1\" ]; then\n\
@@ -134,7 +135,7 @@ fn apply_apt_present(resource: &Resource) -> String {
          fi\n\
          # Postcondition: all packages installed\n\
          for pkg in {check_joined}; do\n\
-           if ! dpkg -l \"$pkg\" 2>/dev/null | grep '^ii ' >/dev/null; then echo \"forjar: $pkg is not installed\" >&2; exit 1; fi\n\
+           if ! dpkg -l \"$pkg\" 2>/dev/null | grep '^[hi]i ' >/dev/null; then echo \"forjar: $pkg is not installed\" >&2; exit 1; fi\n\
          {post_version}\
          done"
     )
@@ -172,7 +173,7 @@ fn apply_apt_latest(resource: &Resource) -> String {
          fi\n\
          # Postcondition: all packages installed (at latest available)\n\
          for pkg in {check_joined}; do\n\
-           if ! dpkg -l \"$pkg\" 2>/dev/null | grep '^ii ' >/dev/null; then echo \"forjar: $pkg is not installed\" >&2; exit 1; fi\n\
+           if ! dpkg -l \"$pkg\" 2>/dev/null | grep '^[hi]i ' >/dev/null; then echo \"forjar: $pkg is not installed\" >&2; exit 1; fi\n\
          done"
     )
 }
@@ -185,7 +186,7 @@ fn apply_apt_absent(resource: &Resource) -> String {
         "set -euo pipefail\n\
          NEED_REMOVE=0\n\
          for pkg in {joined}; do\n\
-           dpkg -l \"$pkg\" 2>/dev/null | grep '^ii ' >/dev/null && NEED_REMOVE=1\n\
+           dpkg -l \"$pkg\" 2>/dev/null | grep '^[hi]i ' >/dev/null && NEED_REMOVE=1\n\
          done\n\
          if [ \"$NEED_REMOVE\" = \"1\" ]; then\n\
            if [ \"$(id -u)\" -ne 0 ]; then\n\

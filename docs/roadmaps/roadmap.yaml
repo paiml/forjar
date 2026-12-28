@@ -9811,7 +9811,7 @@ roadmap:
   priority: medium
   assigned_to: null
   created: 2026-12-27T14:20:00Z
-  updated: 2026-12-28T12:48:20Z
+  updated: 2026-12-28T15:15:25Z
   spec: null
   acceptance_criteria:
   - '[x] the tests hand in a stand-in and check what the provider was asked for'
@@ -9822,6 +9822,7 @@ roadmap:
   labels:
   - kind:code
   - release:v1.39.0
+  - release:v1.40.0
   notes: null
 - id: PMAT-2540
   github_issue: 2540
@@ -9838,6 +9839,28 @@ roadmap:
   - '[x] an import that worked still exits 0, with the same output as before'
   - '[x] a test with a stand-in provider that fails is red without the change'
   - '[x] the changelog of 1.40.0 names it under the things that can break a script'
+  phases: []
+  subtasks: []
+  estimated_effort: null
+  labels:
+  - kind:code
+  - release:v1.40.0
+  notes: null
+- id: PMAT-2542
+  github_issue: 2542
+  item_type: task
+  title: 'package (apt): a held package counts as not installed'
+  status: completed
+  priority: medium
+  assigned_to: null
+  created: 2026-12-28T13:22:04Z
+  updated: 2026-12-28T13:22:04Z
+  spec: null
+  acceptance_criteria:
+  - '[x] a held, installed package counts as installed in the check, before the install and after it'
+  - '[x] a held package with state absent is not reported as gone; the apply fails with the words of apt'
+  - '[x] a removed package whose settings remain (rc) still counts as not installed'
+  - '[x] the generated scripts run against a stand-in dpkg with ii, hi, rc and no line'
   phases: []
   subtasks: []
   estimated_effort: null

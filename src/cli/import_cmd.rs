@@ -4,7 +4,7 @@ use crate::core::types;
 use crate::transport;
 use std::path::Path;
 
-/// #1410: keep only packages whose dpkg status starts with `ii` (installed).
+/// #1410: keep only packages whose dpkg status is `ii` or `hi` (installed; `hi` is on hold).
 /// Input lines are `<status-abbrev> <package>`; the package name is returned.
 pub(crate) fn installed_package_names(out: &str) -> Vec<String> {
     out.lines()
@@ -12,7 +12,7 @@ pub(crate) fn installed_package_names(out: &str) -> Vec<String> {
             let mut parts = line.split_whitespace();
             let status = parts.next()?;
             let name = parts.next()?;
-            (status.starts_with("ii")).then(|| name.to_string())
+            (status.starts_with("ii") || status.starts_with("hi")).then(|| name.to_string())
         })
         .collect()
 }
