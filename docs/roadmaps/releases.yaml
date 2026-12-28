@@ -322,7 +322,9 @@ releases:
     tickets: [PMAT-901, PMAT-920, PMAT-1082, PMAT-1555, PMAT-1556, PMAT-1557, PMAT-1558, PMAT-1559, PMAT-1560, PMAT-1696, PMAT-1836, PMAT-2482, PMAT-2488, PMAT-2489, PMAT-2510, PMAT-2514]
     dogfood: docs/audits/dogfood-1.39.0-receipt.md
     crux: docs/audits/crux-1.39.0.md
-    cookbook: 4be6afa9391e64e91851d419b0540daf479a1977
+    cookbook: d3ddeb0647e31bdb33b31065fdcab7c908d49da4
+    # cookbook was 4be6afa9 (locks forjar 1.34.3). d3ddeb06 (forjar-cookbook#89, 2026-12-28) was built against
+    # the published 1.39.0 after the release, not before it: qualified LATE. Gate D passed on both.
 next:
   tag: v1.40.0
   due: 2026-12-30T08:42:05Z
