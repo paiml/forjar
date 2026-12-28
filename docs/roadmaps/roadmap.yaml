@@ -10041,3 +10041,174 @@ roadmap:
   created: 2026-12-12T16:47:14Z
   updated: 2026-12-28T11:30:00Z
   release: 1.43.0 — Fleet runtime
+- id: PMAT-2180
+  github_issue: 2180
+  item_type: task
+  title: 'CODEBUILD-001 PR 2a: exit-code protocol and guarded-type dispatch'
+  status: planned
+  priority: medium
+  created: 2026-12-16T13:55:47Z
+  updated: 2026-12-28T11:30:00Z
+  release: '1.41.0 — CodeBuild: IAM roles'
+- id: PMAT-2139
+  github_issue: 2139
+  item_type: task
+  title: 'CODEBUILD-001 PR 6b: codebuild validation (cb_env, deploy rights, gate rule, filter groups, observe-only)'
+  status: planned
+  priority: medium
+  created: 2026-12-14T08:11:11Z
+  updated: 2026-12-28T11:30:00Z
+  release: '1.42.0 — CodeBuild: projects and webhooks'
+- id: PMAT-2138
+  github_issue: 2138
+  item_type: task
+  title: 'CODEBUILD-001 PR 11: codebuild_webhook apply and restriction order'
+  status: planned
+  priority: medium
+  created: 2026-12-14T08:06:14Z
+  updated: 2026-12-28T11:30:00Z
+  release: '1.42.0 — CodeBuild: projects and webhooks'
+- id: PMAT-2137
+  github_issue: 2137
+  item_type: task
+  title: 'CODEBUILD-001 PR 10: codebuild_webhook state_query and check'
+  status: planned
+  priority: medium
+  created: 2026-12-14T08:06:12Z
+  updated: 2026-12-28T11:30:00Z
+  release: '1.42.0 — CodeBuild: projects and webhooks'
+- id: PMAT-2136
+  github_issue: 2136
+  item_type: task
+  title: 'CODEBUILD-001 PR 9: codebuild_project apply'
+  status: planned
+  priority: medium
+  created: 2026-12-14T08:06:09Z
+  updated: 2026-12-28T11:30:00Z
+  release: '1.42.0 — CodeBuild: projects and webhooks'
+- id: PMAT-2135
+  github_issue: 2135
+  item_type: task
+  title: 'CODEBUILD-001 PR 8: codebuild_project state_query and check, field by field'
+  status: planned
+  priority: medium
+  created: 2026-12-14T08:06:06Z
+  updated: 2026-12-28T11:30:00Z
+  release: '1.42.0 — CodeBuild: projects and webhooks'
+- id: PMAT-2133
+  github_issue: 2133
+  item_type: task
+  title: 'CODEBUILD-001 PR 6a: codebuild types, fields, ALL 39, dispatch exceptions'
+  status: planned
+  priority: medium
+  created: 2026-12-14T08:06:01Z
+  updated: 2026-12-28T11:30:00Z
+  release: '1.42.0 — CodeBuild: projects and webhooks'
+- id: PMAT-2132
+  github_issue: 2132
+  item_type: task
+  title: 'CODEBUILD-001 PR 5: iam_role apply, update path and unmanaged refusals'
+  status: planned
+  priority: medium
+  created: 2026-12-14T08:05:58Z
+  updated: 2026-12-28T11:30:00Z
+  release: '1.41.0 — CodeBuild: IAM roles'
+- id: PMAT-2131
+  github_issue: 2131
+  item_type: task
+  title: 'CODEBUILD-001 PR 4: iam_role apply, create path'
+  status: planned
+  priority: medium
+  created: 2026-12-14T08:05:55Z
+  updated: 2026-12-28T11:30:00Z
+  release: '1.41.0 — CodeBuild: IAM roles'
+- id: PMAT-2130
+  github_issue: 2130
+  item_type: task
+  title: 'CODEBUILD-001 PR 3: iam_role state_query and check, paginated reads'
+  status: planned
+  priority: medium
+  created: 2026-12-14T08:05:52Z
+  updated: 2026-12-28T11:30:00Z
+  release: '1.41.0 — CodeBuild: IAM roles'
+- id: PMAT-2129
+  github_issue: 2129
+  item_type: task
+  title: 'CODEBUILD-001 PR 2: overwrite guard in the executor for unrecorded live resources'
+  status: planned
+  priority: medium
+  created: 2026-12-14T08:05:47Z
+  updated: 2026-12-28T11:30:00Z
+  release: '1.41.0 — CodeBuild: IAM roles'
+- id: PMAT-2127
+  github_issue: 2127
+  item_type: task
+  title: 'CODEBUILD-001 PR 12: examples/codebuild-gate, fake-backed plan and apply'
+  status: planned
+  priority: medium
+  created: 2026-12-14T07:52:46Z
+  updated: 2026-12-28T11:30:00Z
+  release: '1.42.0 — CodeBuild: projects and webhooks'
+- id: PMAT-2121
+  github_issue: 2121
+  item_type: task
+  title: 'FJ-CODEBUILD-001: CodeBuild projects, webhooks and iam_role as forjar resources'
+  status: planned
+  priority: high
+  created: 2026-12-14T07:51:55Z
+  updated: 2026-12-28T11:30:00Z
+  release: '1.42.0 — CodeBuild: projects and webhooks'
+- id: PMAT-1834
+  github_issue: 1834
+  item_type: task
+  title: 'FJ-SERVERLESS-001 master: merge queue (M01 to M10)'
+  status: planned
+  priority: medium
+  created: 2026-12-08T18:41:27Z
+  updated: 2026-12-28T11:30:00Z
+  release: 1.43.0 — Fleet runtime
+- id: PMAT-1582
+  github_issue: 1582
+  item_type: task
+  title: 'EPIC: FJ-USF-001 phase 1 - forjar-agent port and forjar-arbiter (ORDERs 207-211)'
+  status: planned
+  priority: medium
+  created: 2026-12-03T06:36:39Z
+  updated: 2026-12-28T11:30:00Z
+  release: 1.43.0 — Fleet runtime
+- id: PMAT-1501
+  github_issue: 1501
+  item_type: task
+  title: 'M23: forjar metric files, run-time thresholds, aprender charts in forjar view (USF 4f)'
+  status: planned
+  priority: low
+  created: 2026-12-01T10:45:07Z
+  updated: 2026-12-28T11:30:00Z
+  release: 1.43.0 — Fleet runtime
+- id: PMAT-1500
+  github_issue: 1500
+  item_type: task
+  title: 'M19: forjar SQLite history + spool fact for the software factory (FACTORY-OBSERVE)'
+  status: planned
+  priority: medium
+  created: 2026-12-01T07:21:03Z
+  updated: 2026-12-28T11:30:00Z
+  release: 1.43.0 — Fleet runtime
+- id: PMAT-1297
+  github_issue: 1297
+  item_type: task
+  title: 'EPIC: measured comparison with Terraform and Ansible: recorded cases, matched N/M, import coverage (CRUX: rust-anything)'
+  status: planned
+  priority: low
+  created: 2026-11-26T09:49:47Z
+  updated: 2026-12-28T11:30:00Z
+  release: 1.43.0 — Fleet runtime
+- id: PMAT-1262
+  github_issue: 1262
+  item_type: task
+  title: 'P0: ec2_spot_seat resource (launch, image load, seat start, register/deregister, teardown)'
+  status: planned
+  priority: high
+  created: 2026-11-24T14:46:04Z
+  updated: 2026-12-28T11:30:00Z
+  release: 1.43.0 — Fleet runtime

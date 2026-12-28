@@ -24,6 +24,6 @@ pmat 3.76.0 on `732a9638` and on this change. GitHub's data was read over REST a
 | CB-2114 | 72 | 28 | 26 | 34 | 26 |
 | CB-2115 | 109 | 63 | 43 | 43 | 43 |
 
-CB-2115 reads live GitHub data and moves when an issue moves.
+A third pull request adds rows for the 19 open issues left. CB-2115 is 24 then. Its limit stays 43: it counts every new issue until that issue has a row.
 
 IMPL-PMAT-2524-RECEIPT-END
