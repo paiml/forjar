@@ -19,6 +19,8 @@ pub mod error;
 pub mod executor;
 pub mod find_exclude;
 pub mod find_query;
+#[cfg(all(unix, feature = "db"))]
+pub mod find_store;
 pub mod find_walker;
 pub mod gate_comply;
 pub mod gate_comply_c3;
