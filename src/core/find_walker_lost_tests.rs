@@ -146,12 +146,13 @@ fn a_file_in_a_folder_renamed_while_it_is_read_is_found_or_named() {
             false
         };
         let (found, lost) = walk(&root, &skip, &|_| {});
+        // `a` was away when its reading ended, so it is named in both cases.
         if comes_back {
-            assert_eq!(found, [a.clone(), f.clone()]);
-            assert!(lost.is_empty(), "{lost:?}");
+            assert_eq!(found, [a.clone(), f]);
+            assert_eq!(lost, [a]);
         } else {
             assert_eq!(found, std::slice::from_ref(&a));
-            assert_eq!(lost, std::slice::from_ref(&f));
+            assert_eq!(lost, [a, f]);
         }
     }
 }
@@ -169,8 +170,8 @@ fn a_file_of_a_folder_replaced_while_it_is_read_is_named() {
         false
     };
     let (found, lost) = walk(&root, &skip, &|_| {});
-    assert_eq!(found, [a]);
-    assert_eq!(lost, [f]);
+    assert_eq!(found, std::slice::from_ref(&a));
+    assert_eq!(lost, [a, f]);
 }
 
 #[test]
@@ -190,8 +191,8 @@ fn a_file_is_named_when_a_folder_above_or_the_root_is_renamed() {
             false
         };
         let (found, lost) = walk(&root, &skip, &|_| {});
-        assert_eq!(found, [a, b], "{of_root}");
-        assert_eq!(lost, [f], "{of_root}");
+        assert_eq!(found, [a, b.clone()], "{of_root}");
+        assert_eq!(lost, [b, f], "{of_root}");
     }
 }
 
@@ -226,7 +227,44 @@ fn a_listed_folder_replaced_before_it_is_read_is_named() {
                 }
             }
         });
-        assert_eq!(found, std::slice::from_ref(&a), "{by_a_link}");
+        // The new folder is read at the end; a link is not followed.
+        if by_a_link {
+            assert_eq!(found, std::slice::from_ref(&a));
+        } else {
+            assert_eq!(found, [a.clone(), a.join("g")]);
+        }
         assert_eq!(lost, [a], "{by_a_link}");
     }
+}
+
+#[test]
+fn a_folder_swapped_for_a_link_while_it_is_read_is_named() {
+    let (d, root, a) = tree();
+    let (away, other, f) = (d.path().join("away"), d.path().join("other"), a.join("f"));
+    std::fs::create_dir(&other).unwrap();
+    std::fs::write(other.join("f"), b"another").unwrap();
+    // The path of `f` leads to another file from here on, and nothing fails.
+    let skip = |p: &Path| {
+        if p == f && !away.exists() {
+            std::fs::rename(&a, &away).unwrap();
+            std::os::unix::fs::symlink(&other, &a).unwrap();
+        }
+        false
+    };
+    let (_, lost) = walk(&root, &skip, &|_| {});
+    assert_eq!(lost, [a]);
+}
+
+#[test]
+fn a_folder_that_was_deleted_before_its_entry_is_named() {
+    let (_d, root, a) = tree();
+    let skip = |p: &Path| {
+        if p == a && a.exists() {
+            std::fs::remove_dir_all(&a).unwrap();
+        }
+        false
+    };
+    let (found, lost) = walk(&root, &skip, &|_| {});
+    assert!(found.is_empty(), "{found:?}");
+    assert_eq!(lost, [a]);
 }
