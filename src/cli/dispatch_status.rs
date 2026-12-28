@@ -32,6 +32,20 @@ fn first_enabled_report(
         .map(|(_, report)| report(sd, machine, json))
 }
 
+/// A command of `status`: the state dir, `--machine` and `--json`.
+type OnState = fn(&Path, Option<&str>, bool) -> Result<(), String>;
+
+/// What the first flag that is on asks for; `None` when none is.
+pub(super) fn first_on_state(
+    asked: &[(bool, OnState)],
+    sd: &Path,
+    machine: Option<&str>,
+    json: bool,
+) -> Option<Result<(), String>> {
+    let (_, run) = asked.iter().find(|(on, _)| *on)?;
+    Some(run(sd, machine, json))
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn try_status_phase59a(
     sd: &Path,
@@ -46,31 +60,21 @@ pub(super) fn try_status_phase59a(
     drift_count: bool,
     resource_duration: bool,
 ) -> Option<Result<(), String>> {
-    if resource_health {
-        return Some(cmd_status_resource_health(sd, machine, json));
-    }
-    if machine_health_summary {
-        return Some(cmd_status_machine_health_summary(sd, machine, json));
-    }
-    if last_apply_status {
-        return Some(cmd_status_last_apply_status(sd, machine, json));
-    }
-    if resource_staleness {
-        return Some(cmd_status_resource_staleness(sd, machine, json));
-    }
-    if convergence_percentage {
-        return Some(cmd_status_convergence_percentage(sd, machine, json));
-    }
-    if failed_count {
-        return Some(cmd_status_failed_count(sd, machine, json));
-    }
-    if drift_count {
-        return Some(cmd_status_drift_count(sd, machine, json));
-    }
-    if resource_duration {
-        return Some(cmd_status_resource_duration(sd, machine, json));
-    }
-    None
+    first_on_state(
+        &[
+            (resource_health, cmd_status_resource_health),
+            (machine_health_summary, cmd_status_machine_health_summary),
+            (last_apply_status, cmd_status_last_apply_status),
+            (resource_staleness, cmd_status_resource_staleness),
+            (convergence_percentage, cmd_status_convergence_percentage),
+            (failed_count, cmd_status_failed_count),
+            (drift_count, cmd_status_drift_count),
+            (resource_duration, cmd_status_resource_duration),
+        ],
+        sd,
+        machine,
+        json,
+    )
 }
 #[allow(clippy::too_many_arguments)]
 pub(super) fn try_status_phase62(
