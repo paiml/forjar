@@ -15,146 +15,53 @@ use std::fmt;
 use std::marker::PhantomData;
 
 /// Typed failure when deserializing a malformed or inconsistent merge-queue snapshot.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum MqSnapshotError {
+    #[error("snapshot repo must be non-empty")]
     BlankRepo,
+    #[error("snapshot base_sha must be non-empty")]
     BlankBaseSha,
+    #[error("snapshot next_seq must be in 1..u64::MAX, got {0}")]
     InvalidNextSeq(u64),
+    #[error("snapshot batch_epoch must be < u64::MAX, got {0}")]
     InvalidBatchEpoch(u64),
-    HotfixActorsExceeded {
-        count: usize,
-        max: usize,
-    },
-    HotfixDenialsExceeded {
-        count: usize,
-        max: usize,
-    },
-    ClosedTombstonesExceeded {
-        count: usize,
-        max: usize,
-    },
-    SeenHeadsExceeded {
-        pr: u64,
-        count: usize,
-        max: usize,
-    },
-    TrackedPrsExceeded {
-        count: usize,
-        max: usize,
-    },
+    #[error("snapshot hotfix_actors {count} exceeds cap {max}")]
+    HotfixActorsExceeded { count: usize, max: usize },
+    #[error("snapshot hotfix_denials {count} exceeds cap {max}")]
+    HotfixDenialsExceeded { count: usize, max: usize },
+    #[error("snapshot closed_prs {count} exceeds cap {max}")]
+    ClosedTombstonesExceeded { count: usize, max: usize },
+    #[error("snapshot PR #{pr} seen_heads {count} exceeds cap {max}")]
+    SeenHeadsExceeded { pr: u64, count: usize, max: usize },
+    #[error("snapshot tracked PR count {count} exceeds cap {max}")]
+    TrackedPrsExceeded { count: usize, max: usize },
+    #[error("snapshot closed PR #{0} also appears in active state")]
     ClosedPrStillActive(u64),
+    #[error("snapshot PR #{0} is in reconcile_required and still queued")]
     ReconcileRequiredPrQueued(u64),
+    #[error("snapshot PR #{0} has seen_heads without active or closed tracking")]
     OrphanSeenHeads(u64),
-    PrKeyMismatch {
-        key: u64,
-        entry_pr: u64,
-    },
+    #[error("snapshot entries key {key} != entry.pr_number {entry_pr}")]
+    PrKeyMismatch { key: u64, entry_pr: u64 },
+    #[error("snapshot entry failed gate: {0}")]
     InvalidEntry(MqEntryError),
-    InvalidEnqueuedSeq {
-        pr: u64,
-        seq: u64,
-        next_seq: u64,
-    },
-    DuplicateEnqueuedSeq {
-        pr: u64,
-        seq: u64,
-    },
+    #[error("snapshot PR #{pr} enqueued_seq {seq} outside 1..{next_seq}")]
+    InvalidEnqueuedSeq { pr: u64, seq: u64, next_seq: u64 },
+    #[error("snapshot PR #{pr} reuses enqueued_seq {seq}")]
+    DuplicateEnqueuedSeq { pr: u64, seq: u64 },
+    #[error("snapshot PR #{pr} entry head '{entry_head}' != current_head {current_head:?}")]
     EntryHeadMismatch {
         pr: u64,
         entry_head: String,
         current_head: Option<String>,
     },
-    InvalidHeadSha {
-        pr: u64,
-        detail: String,
-    },
-    InvalidActor {
-        field: &'static str,
-        actor: String,
-    },
-    DuplicateEntry {
-        field: &'static str,
-        detail: String,
-    },
+    #[error("snapshot PR #{pr} invalid head SHA: {detail}")]
+    InvalidHeadSha { pr: u64, detail: String },
+    #[error("snapshot {field} contains invalid actor '{actor}'")]
+    InvalidActor { field: &'static str, actor: String },
+    #[error("snapshot {field} contains duplicate entry: {detail}")]
+    DuplicateEntry { field: &'static str, detail: String },
 }
-
-impl fmt::Display for MqSnapshotError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::BlankRepo => f.write_str("snapshot repo must be non-empty"),
-            Self::BlankBaseSha => f.write_str("snapshot base_sha must be non-empty"),
-            Self::InvalidNextSeq(seq) => {
-                write!(f, "snapshot next_seq must be in 1..u64::MAX, got {seq}")
-            }
-            Self::InvalidBatchEpoch(ep) => {
-                write!(f, "snapshot batch_epoch must be < u64::MAX, got {ep}")
-            }
-            Self::HotfixActorsExceeded { count, max } => {
-                write!(f, "snapshot hotfix_actors {count} exceeds cap {max}")
-            }
-            Self::HotfixDenialsExceeded { count, max } => {
-                write!(f, "snapshot hotfix_denials {count} exceeds cap {max}")
-            }
-            Self::ClosedTombstonesExceeded { count, max } => {
-                write!(f, "snapshot closed_prs {count} exceeds cap {max}")
-            }
-            Self::SeenHeadsExceeded { pr, count, max } => {
-                write!(f, "snapshot PR #{pr} seen_heads {count} exceeds cap {max}")
-            }
-            Self::TrackedPrsExceeded { count, max } => {
-                write!(f, "snapshot tracked PR count {count} exceeds cap {max}")
-            }
-            Self::ClosedPrStillActive(pr) => {
-                write!(f, "snapshot closed PR #{pr} also appears in active state")
-            }
-            Self::ReconcileRequiredPrQueued(pr) => {
-                write!(
-                    f,
-                    "snapshot PR #{pr} is in reconcile_required and still queued"
-                )
-            }
-            Self::OrphanSeenHeads(pr) => {
-                write!(
-                    f,
-                    "snapshot PR #{pr} has seen_heads without active or closed tracking"
-                )
-            }
-            Self::PrKeyMismatch { key, entry_pr } => {
-                write!(
-                    f,
-                    "snapshot entries key {key} != entry.pr_number {entry_pr}"
-                )
-            }
-            Self::InvalidEntry(err) => write!(f, "snapshot entry failed gate: {err}"),
-            Self::InvalidEnqueuedSeq { pr, seq, next_seq } => write!(
-                f,
-                "snapshot PR #{pr} enqueued_seq {seq} outside 1..{next_seq}"
-            ),
-            Self::DuplicateEnqueuedSeq { pr, seq } => {
-                write!(f, "snapshot PR #{pr} reuses enqueued_seq {seq}")
-            }
-            Self::EntryHeadMismatch {
-                pr,
-                entry_head,
-                current_head,
-            } => write!(
-                f,
-                "snapshot PR #{pr} entry head '{entry_head}' != current_head {current_head:?}"
-            ),
-            Self::InvalidHeadSha { pr, detail } => {
-                write!(f, "snapshot PR #{pr} invalid head SHA: {detail}")
-            }
-            Self::InvalidActor { field, actor } => {
-                write!(f, "snapshot {field} contains invalid actor '{actor}'")
-            }
-            Self::DuplicateEntry { field, detail } => {
-                write!(f, "snapshot {field} contains duplicate entry: {detail}")
-            }
-        }
-    }
-}
-
-impl std::error::Error for MqSnapshotError {}
 
 fn de_unique_map<'de, D: Deserializer<'de>, K, V>(d: D) -> Result<BTreeMap<K, V>, D::Error>
 where

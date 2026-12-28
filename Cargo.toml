@@ -87,6 +87,7 @@ copia = "=0.2.0"
 serde.workspace = true
 serde_yaml_ng = "0.10"
 serde_json.workspace = true
+thiserror = "2.0"
 clap = { version = "4", features = ["derive"], optional = true }
 indexmap = { version = "2.7", features = ["serde"] }
 forjar-contracts-macros = { path = "crates/forjar-contracts-macros", version = "=0.31.3" }
