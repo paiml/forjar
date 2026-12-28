@@ -9829,6 +9829,9 @@ roadmap:
   priority: medium
   created: 2026-12-28T11:30:00Z
   updated: 2026-12-28T11:30:00Z
+  labels:
+  - kind:docs
+  - release:v1.40.0
   release: 1.40.0 — Gates and contracts that can fail
 - id: PMAT-2525
   github_issue: 2525
@@ -9838,6 +9841,9 @@ roadmap:
   priority: medium
   created: 2026-12-28T11:30:00Z
   updated: 2026-12-28T11:30:00Z
+  labels:
+  - kind:docs
+  - release:v1.40.0
   release: 1.40.0 — Gates and contracts that can fail
 - id: PMAT-2526
   github_issue: 2526
@@ -9847,6 +9853,9 @@ roadmap:
   priority: medium
   created: 2026-12-28T11:30:00Z
   updated: 2026-12-28T11:30:00Z
+  labels:
+  - kind:code
+  - release:v1.40.0
   release: 1.40.0 — Gates and contracts that can fail
 - id: PMAT-2527
   github_issue: 2527
@@ -9856,4 +9865,7 @@ roadmap:
   priority: medium
   created: 2026-12-28T11:30:00Z
   updated: 2026-12-28T11:30:00Z
+  labels:
+  - kind:docs
+  - release:v1.40.0
   release: 1.40.0 — Gates and contracts that can fail
