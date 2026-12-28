@@ -26,7 +26,7 @@ verdict: PASS for the change as written; the reviews are on the pull request.
 ## Limits
 
 - No real provider was run.
-- Whoever put more than one name into the name, with options (`store-import cargo "ripgrep --locked"`) or more packages (`store-import uv "flask requests"`), used the missing quotes. That was not documented and does not work any more.
+- Every name or version that relied on the shell reading it breaks: options (`store-import cargo "ripgrep --locked"`), several packages (`store-import uv "flask requests"`), quotes of its own (`"'flask>=2'"`), `~` and `$VAR`. One with a line break at its end is refused. None of this was documented.
 - What a provider does with a name it is given is not changed: a name can still point to any package.
 - The path of the temp folder is put between single quotes as before; a `TMPDIR` that holds a single quote is not handled.
 
