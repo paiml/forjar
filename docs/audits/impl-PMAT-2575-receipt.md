@@ -10,7 +10,8 @@ verdict: PASS for the change as written; the reviews are on the pull request.
 ## Falsifier
 
 - `a_failed_import_exits_1_whatever_its_error_says`: four package names, four causes, exit code 1 each time.
-- `a_refused_import_keeps_its_exit_code`: a bad reference still exits 3, an unknown provider 1.
+- `a_refused_import_has_a_fixed_exit_code`: a bad reference exits 3 as before. An unknown provider exits 1 whatever its name; before, `transport` exited 4 and `partial` 2.
+- `the_program_exits_with_the_declared_class`: the same through the dispatcher that the program uses.
 - The built program with a stand-in `cargo` that always fails in the same way, before and after:
 
 | Package | Before | After |

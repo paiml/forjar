@@ -6,6 +6,7 @@
 
 #[cfg(test)]
 mod tests {
+    use crate::cli::commands::{Commands, StoreImportArgs};
     use crate::cli::store_import::*;
     use crate::core::store::provider::{ImportConfig, ImportProvider, ImportResult};
     use std::path::Path;
@@ -94,16 +95,34 @@ mod tests {
         }
     }
 
-    /// A refused argument keeps its own code: 3 for a bad reference, 1 for an unknown provider.
+    /// A refused argument exits 3 for a bad reference and 1 for an unknown provider, whatever its name.
     #[test]
-    fn a_refused_import_keeps_its_exit_code() {
+    fn a_refused_import_has_a_fixed_exit_code() {
         let code = |provider: &str, reference: &str| {
             cmd_store_import(provider, reference, None, Path::new("/x"), false)
                 .unwrap_err()
                 .exit_code()
         };
         assert_eq!(code("docker", "two words"), 3);
-        assert_eq!(code("homebrew", "nginx"), 1);
+        for provider in ["homebrew", "transport", "partial"] {
+            assert_eq!(code(provider, "nginx"), 1, "{provider}");
+        }
+    }
+
+    /// The way the program takes hands the declared class on; the text of this error says "transport".
+    #[test]
+    fn the_program_exits_with_the_declared_class() {
+        let args = StoreImportArgs {
+            provider: "transport".into(),
+            reference: "nginx".into(),
+            version: None,
+            store_dir: "/x".into(),
+            json: false,
+            list_providers: false,
+        };
+        let e = crate::cli::dispatch_classified(Commands::StoreImport(args), 0, true).unwrap_err();
+        assert!(e.message().contains("transport"), "{e}");
+        assert_eq!(e.exit_code(), 1);
     }
 
     /// The JSON of a failed import says so: it was never a dry run.
