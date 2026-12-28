@@ -80,13 +80,16 @@ pub fn execute_import(
     }
 
     // Step 6: Hash staging directory
-    let store_hash = hash_staging_dir(&ctx.staging_dir)?;
+    let store_hash =
+        hash_staging_dir(&ctx.staging_dir).inspect_err(|_| cleanup_staging(&ctx.staging_dir))?;
 
     // Step 7: Atomic move to store
     let hash_bare = store_hash.strip_prefix("blake3:").unwrap_or(&store_hash);
     let store_entry = ctx.store_dir.join(hash_bare);
     let content_dir = store_entry.join("content");
-    atomic_move_to_store(&ctx.staging_dir, &content_dir)?;
+    let placed = place_in_store(&ctx.staging_dir, &content_dir, &store_hash);
+    cleanup_staging(&ctx.staging_dir); // files left here would end up in the next import
+    placed?;
 
     // Step 8: Write meta.yaml. GH-236: the digest of the bytes that actually
     // landed is recorded here, computed AFTER the atomic move. `store_hash`
@@ -97,7 +100,9 @@ pub fn execute_import(
     let origin_ref = origin_ref_string(config);
     let output_hash = content::content_hash(&content_dir)?;
 
-    write_import_meta(&store_entry, config, &store_hash, &origin_ref, &output_hash)?;
+    if !store_entry.join("meta.yaml").exists() {
+        write_import_meta(&store_entry, config, &store_hash, &origin_ref, &output_hash)?;
+    }
 
     Ok(ImportResult {
         store_hash,
@@ -215,6 +220,21 @@ pub fn atomic_move_to_store(staging: &Path, target: &Path) -> Result<(), String>
             target.display()
         )
     })
+}
+
+/// Move the staged tree to its address. The address comes from the content, so an entry that is
+/// there already with the same content is this import, done before: it stays as it is.
+fn place_in_store(staging: &Path, content_dir: &Path, store_hash: &str) -> Result<(), String> {
+    if !content_dir.exists() {
+        return atomic_move_to_store(staging, content_dir);
+    }
+    if hash_staging_dir(content_dir).as_deref() == Ok(store_hash) {
+        return Ok(());
+    }
+    Err(format!(
+        "store entry {} exists and its content does not match its address",
+        content_dir.display()
+    ))
 }
 
 /// Clean up staging directory on failure.

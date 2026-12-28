@@ -221,6 +221,42 @@ fn execute_import_of_a_failed_provider_stores_nothing() {
 }
 
 #[test]
+fn the_same_import_twice_succeeds_and_keeps_the_first_entry() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = stand_in(dir.path());
+    let config = sample_config(ImportProvider::Cargo, "ripgrep");
+
+    let first = execute_import(&config, &ctx).unwrap();
+    let meta = std::path::Path::new(&first.store_path).join("meta.yaml");
+    std::fs::write(&meta, "written by the first import").unwrap();
+    let second = execute_import(&config, &ctx).unwrap();
+
+    assert_eq!(second.store_path, first.store_path);
+    assert_eq!(second.file_count, 1);
+    assert_eq!(
+        std::fs::read_to_string(&meta).unwrap(),
+        "written by the first import"
+    );
+    assert!(!ctx.staging_dir.exists());
+}
+
+#[test]
+fn an_entry_with_other_content_is_refused_and_staging_is_emptied() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = stand_in(dir.path());
+    let config = sample_config(ImportProvider::Cargo, "ripgrep");
+
+    let first = execute_import(&config, &ctx).unwrap();
+    let installed = std::path::Path::new(&first.store_path).join("content/bin/ripgrep");
+    std::fs::write(&installed, "changed").unwrap();
+    let err = execute_import(&config, &ctx).unwrap_err();
+
+    assert!(err.contains("does not match its address"), "{err}");
+    assert_eq!(std::fs::read_to_string(&installed).unwrap(), "changed");
+    assert!(!ctx.staging_dir.exists());
+}
+
+#[test]
 fn all_eight_providers_covered() {
     let providers = all_providers();
     assert_eq!(providers.len(), 8);
