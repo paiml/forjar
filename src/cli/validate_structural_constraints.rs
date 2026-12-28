@@ -62,9 +62,9 @@ pub(crate) fn cmd_validate_check_naming(file: &Path, json: bool) -> Result<(), S
 /// Build a map from (machine, path) to resource names.
 fn build_path_map(
     config: &types::ForjarConfig,
-) -> std::collections::HashMap<(String, String), Vec<String>> {
-    let mut path_map: std::collections::HashMap<(String, String), Vec<String>> =
-        std::collections::HashMap::new();
+) -> std::collections::BTreeMap<(String, String), Vec<String>> {
+    let mut path_map: std::collections::BTreeMap<(String, String), Vec<String>> =
+        std::collections::BTreeMap::new();
     for (name, res) in &config.resources {
         if let Some(path) = &res.path {
             let machine = match &res.machine {
@@ -82,7 +82,7 @@ fn build_path_map(
 
 /// Find overlapping paths from the path map.
 fn find_overlaps(
-    path_map: &std::collections::HashMap<(String, String), Vec<String>>,
+    path_map: &std::collections::BTreeMap<(String, String), Vec<String>>,
 ) -> Vec<String> {
     let mut overlaps: Vec<String> = Vec::new();
     for ((machine, path), names) in path_map {
@@ -131,7 +131,7 @@ pub(crate) fn cmd_validate_check_overlaps(file: &Path, json: bool) -> Result<(),
 
 pub(crate) fn cmd_validate_check_limits(file: &Path, json: bool) -> Result<(), String> {
     let config = parse_and_validate(file)?;
-    let mut counts: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    let mut counts: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
     for res in config.resources.values() {
         let machine_name = match &res.machine {
             types::MachineTarget::Single(s) => s.clone(),
@@ -206,7 +206,7 @@ pub(crate) fn cmd_validate_check_circular_refs(file: &Path, json: bool) -> Resul
 
 /// Check if a resource has a circular dependency back to itself via DFS.
 fn has_circular_dep(name: &str, config: &types::ForjarConfig) -> bool {
-    let mut visited = std::collections::HashSet::new();
+    let mut visited = std::collections::BTreeSet::new();
     let mut stack = vec![name.to_string()];
     while let Some(current) = stack.pop() {
         if !visited.insert(current.clone()) {

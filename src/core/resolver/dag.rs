@@ -15,16 +15,12 @@ pub fn build_execution_order(config: &ForjarConfig) -> Result<Vec<String>, Strin
     let order = kahn_sort(&resource_ids, &mut in_degree, &mut adjacency);
 
     if order.len() != resource_ids.len() {
-        let remaining: HashSet<_> = resource_ids.iter().collect();
         let ordered: HashSet<_> = order.iter().collect();
-        let cycle_members: Vec<_> = remaining.difference(&ordered).collect();
+        let members = resource_ids.iter().filter(|id| !ordered.contains(id));
+        let members: Vec<&str> = members.map(String::as_str).collect();
         return Err(format!(
             "dependency cycle detected involving: {}",
-            cycle_members
-                .iter()
-                .map(|s| s.as_str())
-                .collect::<Vec<_>>()
-                .join(", ")
+            members.join(", ")
         ));
     }
 

@@ -227,7 +227,7 @@ pub(crate) fn cmd_validate_check_resource_dependency_depth(
 fn find_depth_violations(config: &types::ForjarConfig, max_depth: usize) -> Vec<(String, usize)> {
     let mut violations = Vec::new();
     for name in config.resources.keys() {
-        let depth = compute_chain_depth(config, name, &mut std::collections::HashSet::new());
+        let depth = compute_chain_depth(config, name, &mut std::collections::BTreeSet::new());
         if depth > max_depth {
             violations.push((name.clone(), depth));
         }
@@ -239,7 +239,7 @@ fn find_depth_violations(config: &types::ForjarConfig, max_depth: usize) -> Vec<
 fn compute_chain_depth(
     config: &types::ForjarConfig,
     name: &str,
-    visited: &mut std::collections::HashSet<String>,
+    visited: &mut std::collections::BTreeSet<String>,
 ) -> usize {
     if !visited.insert(name.to_string()) {
         return 0;
@@ -414,7 +414,7 @@ pub(crate) fn cmd_validate_check_resource_lifecycle_hooks(
 
 fn find_lifecycle_hook_issues(config: &types::ForjarConfig) -> Vec<(String, String)> {
     let mut issues = Vec::new();
-    let names: std::collections::HashSet<&String> = config.resources.keys().collect();
+    let names: std::collections::BTreeSet<&String> = config.resources.keys().collect();
     for (name, resource) in &config.resources {
         for dep in &resource.depends_on {
             if !names.contains(dep) {

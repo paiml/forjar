@@ -1,7 +1,7 @@
 //! Phase 105 — Resource Hygiene & Structural Depth: validate commands (FJ-1102, FJ-1105, FJ-1108).
 
 use crate::core::types;
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 use std::path::Path;
 
 // ============================================================================
@@ -17,8 +17,8 @@ struct DepthStats {
 }
 
 /// Compute dependency chain depth for each resource (Bellman-Ford propagation).
-fn compute_depths(config: &types::ForjarConfig) -> HashMap<String, usize> {
-    let mut depths: HashMap<String, usize> = HashMap::new();
+fn compute_depths(config: &types::ForjarConfig) -> BTreeMap<String, usize> {
+    let mut depths: BTreeMap<String, usize> = BTreeMap::new();
     let names: Vec<String> = config.resources.keys().cloned().collect();
 
     // Initialize all resources at depth 0

@@ -10,8 +10,8 @@ pub(crate) fn cmd_validate_check_path_conflicts(file: &Path, json: bool) -> Resu
     let config: crate::core::types::ForjarConfig =
         serde_yaml_ng::from_str(&content).map_err(|e| format!("Parse error: {e}"))?;
 
-    let mut path_owners: std::collections::HashMap<String, Vec<String>> =
-        std::collections::HashMap::new();
+    let mut path_owners: std::collections::BTreeMap<String, Vec<String>> =
+        std::collections::BTreeMap::new();
     for (name, resource) in &config.resources {
         if let Some(ref path) = resource.path {
             path_owners
@@ -56,7 +56,7 @@ pub(crate) fn cmd_validate_check_path_conflicts(file: &Path, json: bool) -> Resu
 pub(super) fn find_undefined_vars(
     field: &str,
     name: &str,
-    params: &std::collections::HashSet<String>,
+    params: &std::collections::BTreeSet<String>,
     undefined: &mut Vec<(String, String)>,
 ) {
     let mut rest = field;
@@ -87,7 +87,7 @@ pub(super) fn find_undefined_vars(
 pub(crate) fn cmd_validate_check_template_vars(file: &Path, json: bool) -> Result<(), String> {
     let cfg = parse_and_validate(file)?;
     let mut undefined: Vec<(String, String)> = Vec::new();
-    let params: std::collections::HashSet<String> = cfg.params.keys().cloned().collect();
+    let params: std::collections::BTreeSet<String> = cfg.params.keys().cloned().collect();
     for (name, resource) in &cfg.resources {
         let fields = [
             resource.path.as_deref(),
@@ -155,9 +155,9 @@ pub(crate) fn cmd_validate_check_mode_consistency(file: &Path, json: bool) -> Re
 /// Collect directory-to-mode mappings from resources.
 pub(super) fn collect_dir_modes(
     cfg: &types::ForjarConfig,
-) -> std::collections::HashMap<String, Vec<(String, String)>> {
-    let mut dir_modes: std::collections::HashMap<String, Vec<(String, String)>> =
-        std::collections::HashMap::new();
+) -> std::collections::BTreeMap<String, Vec<(String, String)>> {
+    let mut dir_modes: std::collections::BTreeMap<String, Vec<(String, String)>> =
+        std::collections::BTreeMap::new();
     for (name, resource) in &cfg.resources {
         if let Some(ref path) = resource.path {
             if let Some(ref mode) = resource.mode {
@@ -177,12 +177,12 @@ pub(super) fn collect_dir_modes(
 
 /// Find inconsistencies in file modes within the same directory.
 pub(super) fn find_mode_inconsistencies(
-    dir_modes: &std::collections::HashMap<String, Vec<(String, String)>>,
+    dir_modes: &std::collections::BTreeMap<String, Vec<(String, String)>>,
 ) -> Vec<(String, String, String)> {
     let mut inconsistencies: Vec<(String, String, String)> = Vec::new();
     for (dir, entries) in dir_modes {
         if entries.len() > 1 {
-            let modes: std::collections::HashSet<&str> =
+            let modes: std::collections::BTreeSet<&str> =
                 entries.iter().map(|(_, m)| m.as_str()).collect();
             if modes.len() > 1 {
                 for (name, mode) in entries {
@@ -197,8 +197,8 @@ pub(super) fn find_mode_inconsistencies(
 /// FJ-711: Validate user/group consistency across resources
 pub(crate) fn cmd_validate_check_group_consistency(file: &Path, json: bool) -> Result<(), String> {
     let cfg = parse_and_validate(file)?;
-    let mut owner_groups: std::collections::HashMap<String, Vec<String>> =
-        std::collections::HashMap::new();
+    let mut owner_groups: std::collections::BTreeMap<String, Vec<String>> =
+        std::collections::BTreeMap::new();
     for (name, resource) in &cfg.resources {
         if let Some(ref owner) = resource.owner {
             owner_groups

@@ -29,3 +29,4 @@ mod falsification_drift_verdict_reaches_the_exit_code;
 mod falsification_e09_one_scheduler;
 mod image_comply;
 mod surface_intents;
+mod validate_same_order;

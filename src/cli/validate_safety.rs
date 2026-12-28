@@ -2,7 +2,7 @@
 
 #[allow(unused_imports)]
 use crate::core::{codegen, executor, migrate, parser, planner, resolver, secrets, state, types};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 /// FJ-757: Detect circular dependency chains.
@@ -28,15 +28,15 @@ pub(crate) fn cmd_validate_check_circular_deps(file: &Path, json: bool) -> Resul
 
 /// Find cycles using DFS with coloring (white/gray/black).
 fn find_cycles(config: &types::ForjarConfig) -> Vec<Vec<String>> {
-    let mut adj: HashMap<&str, Vec<&str>> = HashMap::new();
+    let mut adj: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
     for (name, resource) in &config.resources {
         for dep in &resource.depends_on {
             adj.entry(name.as_str()).or_default().push(dep.as_str());
         }
     }
     let mut cycles = Vec::new();
-    let mut visited = HashSet::new();
-    let mut in_stack = HashSet::new();
+    let mut visited = BTreeSet::new();
+    let mut in_stack = BTreeSet::new();
     let mut path = Vec::new();
     for name in config.resources.keys() {
         if !visited.contains(name.as_str()) {
@@ -55,9 +55,9 @@ fn find_cycles(config: &types::ForjarConfig) -> Vec<Vec<String>> {
 
 fn dfs_cycle<'a>(
     node: &'a str,
-    adj: &HashMap<&str, Vec<&'a str>>,
-    visited: &mut HashSet<&'a str>,
-    in_stack: &mut HashSet<&'a str>,
+    adj: &BTreeMap<&str, Vec<&'a str>>,
+    visited: &mut BTreeSet<&'a str>,
+    in_stack: &mut BTreeSet<&'a str>,
     path: &mut Vec<&'a str>,
     cycles: &mut Vec<Vec<String>>,
 ) {
@@ -104,7 +104,7 @@ pub(crate) fn cmd_validate_check_machine_refs(file: &Path, json: bool) -> Result
 
 /// Find resources referencing machines that don't exist in config.
 fn find_bad_machine_refs(config: &types::ForjarConfig) -> Vec<(String, String)> {
-    let machines: HashSet<&str> = config.machines.keys().map(|k| k.as_str()).collect();
+    let machines: BTreeSet<&str> = config.machines.keys().map(|k| k.as_str()).collect();
     let mut bad = Vec::new();
     for (name, resource) in &config.resources {
         for m in resource.machine.iter() {
@@ -145,7 +145,7 @@ pub(crate) fn cmd_validate_check_provider_consistency(
 
 /// Find machines where package resources use multiple providers.
 fn find_provider_conflicts(config: &types::ForjarConfig) -> Vec<(String, Vec<String>)> {
-    let mut machine_providers: HashMap<String, HashSet<String>> = HashMap::new();
+    let mut machine_providers: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     for resource in config.resources.values() {
         if resource.resource_type != types::ResourceType::Package {
             continue;
@@ -247,7 +247,7 @@ pub(crate) fn cmd_validate_check_unused_machines(file: &Path, json: bool) -> Res
 
 /// Find machines not referenced by any resource.
 fn find_unused_machines(config: &types::ForjarConfig) -> Vec<String> {
-    let mut used: HashSet<String> = HashSet::new();
+    let mut used: BTreeSet<String> = BTreeSet::new();
     for resource in config.resources.values() {
         for m in resource.machine.iter() {
             used.insert(m.to_owned());
@@ -312,7 +312,7 @@ pub(crate) fn cmd_validate_check_dependency_exists(file: &Path, json: bool) -> R
 
 /// Find resources referencing dependencies that don't exist.
 fn find_missing_deps(config: &types::ForjarConfig) -> Vec<(String, String)> {
-    let names: HashSet<&str> = config.resources.keys().map(|k| k.as_str()).collect();
+    let names: BTreeSet<&str> = config.resources.keys().map(|k| k.as_str()).collect();
     let mut bad = Vec::new();
     for (name, resource) in &config.resources {
         for dep in &resource.depends_on {
@@ -356,7 +356,7 @@ pub(crate) fn cmd_validate_check_path_conflicts_strict(
 
 /// Find resources that share the same path on the same machine.
 fn find_strict_path_conflicts(config: &types::ForjarConfig) -> Vec<(String, String, Vec<String>)> {
-    let mut path_map: HashMap<(String, String), Vec<String>> = HashMap::new();
+    let mut path_map: BTreeMap<(String, String), Vec<String>> = BTreeMap::new();
     for (name, resource) in &config.resources {
         if let Some(ref p) = resource.path {
             for m in resource.machine.iter() {
@@ -425,7 +425,7 @@ pub(crate) fn cmd_validate_check_duplicate_names(file: &Path, json: bool) -> Res
 
 /// Find resources sharing the same base name (after last /).
 fn find_duplicate_base_names(config: &types::ForjarConfig) -> Vec<(String, Vec<String>)> {
-    let mut by_base: HashMap<String, Vec<String>> = HashMap::new();
+    let mut by_base: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for name in config.resources.keys() {
         let base = name.rsplit('/').next().unwrap_or(name).to_string();
         by_base.entry(base).or_default().push(name.clone());
@@ -479,7 +479,7 @@ pub(crate) fn cmd_validate_check_resource_groups(file: &Path, json: bool) -> Res
 
 /// Collect resource groups (prefix before /) and count.
 fn collect_resource_groups(config: &types::ForjarConfig) -> Vec<(String, usize)> {
-    let mut groups: HashMap<String, usize> = HashMap::new();
+    let mut groups: BTreeMap<String, usize> = BTreeMap::new();
     for name in config.resources.keys() {
         if let Some(pos) = name.find('/') {
             let group = name[..pos].to_string();

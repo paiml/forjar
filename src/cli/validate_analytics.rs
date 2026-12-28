@@ -1,7 +1,7 @@
 //! Phase 97 — State Analytics & Capacity Planning: validate commands.
 
 use crate::core::types;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 // ============================================================================
@@ -63,7 +63,7 @@ pub(crate) fn cmd_validate_check_resource_health_correlation(
 /// Build a map of dependency -> list of resources that depend on it, filtered
 /// to only those with a fan-in of 3 or more (dependency "hubs").
 fn find_dependency_hubs(config: &types::ForjarConfig) -> Vec<(String, Vec<String>)> {
-    let mut dep_to_dependents: HashMap<String, Vec<String>> = HashMap::new();
+    let mut dep_to_dependents: BTreeMap<String, Vec<String>> = BTreeMap::new();
 
     for (name, resource) in &config.resources {
         for dep in &resource.depends_on {
@@ -92,8 +92,8 @@ fn find_correlated_groups(
     config: &types::ForjarConfig,
     hubs: &[(String, Vec<String>)],
 ) -> Vec<(String, Vec<String>)> {
-    let hub_set: HashSet<&String> = hubs.iter().map(|(h, _)| h).collect();
-    let mut dep_to_resources: HashMap<&String, Vec<String>> = HashMap::new();
+    let hub_set: BTreeSet<&String> = hubs.iter().map(|(h, _)| h).collect();
+    let mut dep_to_resources: BTreeMap<&String, Vec<String>> = BTreeMap::new();
 
     for (name, resource) in &config.resources {
         for dep in &resource.depends_on {
@@ -183,11 +183,11 @@ pub(crate) fn cmd_validate_check_dependency_optimization(
 fn transitive_deps_via(
     resource: &str,
     direct_deps: &[String],
-    dep_map: &HashMap<&str, &[String]>,
-) -> HashMap<String, String> {
+    dep_map: &BTreeMap<&str, &[String]>,
+) -> BTreeMap<String, String> {
     // For each direct dep D of `resource`, BFS/DFS from D to find everything
     // D can reach. Those are "implied via D".
-    let mut implied: HashMap<String, String> = HashMap::new();
+    let mut implied: BTreeMap<String, String> = BTreeMap::new();
     for direct in direct_deps {
         let reachable = reachable_from(direct, dep_map);
         for r in reachable {
@@ -200,8 +200,8 @@ fn transitive_deps_via(
 }
 
 /// BFS from `start` collecting all transitively reachable resources.
-fn reachable_from(start: &str, dep_map: &HashMap<&str, &[String]>) -> HashSet<String> {
-    let mut visited = HashSet::new();
+fn reachable_from(start: &str, dep_map: &BTreeMap<&str, &[String]>) -> BTreeSet<String> {
+    let mut visited = BTreeSet::new();
     let mut queue = std::collections::VecDeque::new();
 
     if let Some(deps) = dep_map.get(start) {
@@ -229,7 +229,7 @@ fn reachable_from(start: &str, dep_map: &HashMap<&str, &[String]>) -> HashSet<St
 /// dependency edge that can be safely removed.
 fn find_redundant_edges(config: &types::ForjarConfig) -> Vec<(String, String, String)> {
     // Build dep_map: resource_name -> &[depends_on]
-    let dep_map: HashMap<&str, &[String]> = config
+    let dep_map: BTreeMap<&str, &[String]> = config
         .resources
         .iter()
         .map(|(name, res)| (name.as_str(), res.depends_on.as_slice()))
@@ -314,7 +314,7 @@ fn pair_is_consolidatable(res_a: &types::Resource, res_b: &types::Resource) -> b
 fn find_consolidation_opportunities(config: &types::ForjarConfig) -> Vec<ConsolidationOpportunity> {
     let entries: Vec<(&String, &types::Resource)> = config.resources.iter().collect();
     let mut opportunities = Vec::new();
-    let mut seen = HashSet::new();
+    let mut seen = BTreeSet::new();
 
     for i in 0..entries.len() {
         for j in (i + 1)..entries.len() {
@@ -352,8 +352,8 @@ fn find_consolidation_opportunities(config: &types::ForjarConfig) -> Vec<Consoli
 
 /// Check whether two resources target different machines.
 fn on_different_machines(a: &types::Resource, b: &types::Resource) -> bool {
-    let machines_a: HashSet<&str> = a.machine.iter().collect();
-    let machines_b: HashSet<&str> = b.machine.iter().collect();
+    let machines_a: BTreeSet<&str> = a.machine.iter().collect();
+    let machines_b: BTreeSet<&str> = b.machine.iter().collect();
     machines_a.is_disjoint(&machines_b)
 }
 

@@ -1,7 +1,7 @@
 //! Phase 96 — Transport Diagnostics & Recipe Governance: validate commands.
 
 use crate::core::types;
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 use std::path::Path;
 
 // ============================================================================
@@ -92,7 +92,7 @@ pub(crate) fn find_recipe_input_completeness_gaps(
 ) -> Vec<(String, String)> {
     let mut warnings = Vec::new();
     for (name, resource) in &config.resources {
-        let defined_keys: std::collections::HashSet<&String> = resource.inputs.keys().collect();
+        let defined_keys: std::collections::BTreeSet<&String> = resource.inputs.keys().collect();
         let fields = collect_templatable_fields(resource);
         for field in &fields {
             for var in extract_input_references(field) {
@@ -169,7 +169,7 @@ pub(crate) fn find_content_hash_duplicates(
     config: &types::ForjarConfig,
 ) -> Vec<(Vec<String>, Vec<String>, String)> {
     // Group by content hash: hash -> Vec<(resource_name, machine_target)>
-    let mut by_hash: HashMap<String, Vec<(String, Vec<String>)>> = HashMap::new();
+    let mut by_hash: BTreeMap<String, Vec<(String, Vec<String>)>> = BTreeMap::new();
 
     for (name, resource) in &config.resources {
         if let Some(ref c) = resource.content {
@@ -188,7 +188,7 @@ pub(crate) fn find_content_hash_duplicates(
             continue;
         }
         // Collect all unique machine names across entries.
-        let all_machines: std::collections::HashSet<&String> =
+        let all_machines: std::collections::BTreeSet<&String> =
             entries.iter().flat_map(|(_, ms)| ms.iter()).collect();
         // Only warn if the duplicate content spans more than one distinct machine.
         if all_machines.len() < 2 {
@@ -245,7 +245,7 @@ pub(crate) fn cmd_validate_check_resource_machine_reference_validity(
 /// a machine that does not exist in the config's `machines` map.
 /// The sentinel value `localhost` is always considered valid.
 fn find_machine_affinity_violations(config: &types::ForjarConfig) -> Vec<(String, String)> {
-    let defined: std::collections::HashSet<&str> =
+    let defined: std::collections::BTreeSet<&str> =
         config.machines.keys().map(|k| k.as_str()).collect();
     let mut warnings = Vec::new();
 

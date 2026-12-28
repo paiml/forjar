@@ -1,7 +1,7 @@
 //! Phase 102 — Resource Intelligence & Topology Insight: validate commands (FJ-1078, FJ-1081, FJ-1084).
 
 use crate::core::types;
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::Path;
 
 // ============================================================================
@@ -21,14 +21,14 @@ struct CircularWarning {
 /// reported at most once.
 fn find_circular_dependencies(config: &types::ForjarConfig) -> Vec<CircularWarning> {
     // Build adjacency: resource -> list of dependencies (edges point to depends_on targets).
-    let adjacency: HashMap<&str, &Vec<String>> = config
+    let adjacency: BTreeMap<&str, &Vec<String>> = config
         .resources
         .iter()
         .map(|(name, res)| (name.as_str(), &res.depends_on))
         .collect();
 
     let mut warnings: Vec<CircularWarning> = Vec::new();
-    let mut seen_cycles: HashSet<Vec<String>> = HashSet::new();
+    let mut seen_cycles: BTreeSet<Vec<String>> = BTreeSet::new();
 
     let mut names: Vec<&String> = config.resources.keys().collect();
     names.sort();
@@ -37,7 +37,7 @@ fn find_circular_dependencies(config: &types::ForjarConfig) -> Vec<CircularWarni
         // Iterative DFS with explicit path tracking.
         let mut stack: Vec<(&str, usize)> = vec![(start.as_str(), 0)];
         let mut path: Vec<&str> = vec![start.as_str()];
-        let mut on_path: HashSet<&str> = HashSet::new();
+        let mut on_path: BTreeSet<&str> = BTreeSet::new();
         on_path.insert(start.as_str());
 
         while let Some((node, idx)) = stack.last_mut() {
@@ -121,7 +121,7 @@ fn find_orphan_resources(config: &types::ForjarConfig) -> Vec<String> {
     }
 
     // Build reverse adjacency: dependency -> list of resources that depend on it.
-    let mut reverse_adj: HashMap<&str, Vec<&str>> = HashMap::new();
+    let mut reverse_adj: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
     for (name, res) in &config.resources {
         for dep in &res.depends_on {
             reverse_adj
@@ -140,7 +140,7 @@ fn find_orphan_resources(config: &types::ForjarConfig) -> Vec<String> {
         .collect();
 
     // BFS from all roots following reverse edges.
-    let mut visited: HashSet<&str> = HashSet::new();
+    let mut visited: BTreeSet<&str> = BTreeSet::new();
     let mut queue: VecDeque<&str> = VecDeque::new();
     for root in &roots {
         visited.insert(root);
@@ -215,7 +215,7 @@ struct ProviderDiversityResult {
 /// A warning is raised when there are more than one resource but all share
 /// a single type, indicating lack of provider diversity.
 fn check_provider_diversity(config: &types::ForjarConfig) -> ProviderDiversityResult {
-    let distinct: HashSet<String> = config
+    let distinct: BTreeSet<String> = config
         .resources
         .values()
         .map(|r| r.resource_type.to_string())

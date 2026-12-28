@@ -139,7 +139,7 @@ fn find_fan_violations(
     config: &types::ForjarConfig,
     max_fan: usize,
 ) -> Vec<(String, usize, &'static str)> {
-    let mut fan_in: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
+    let mut fan_in: std::collections::BTreeMap<&str, usize> = std::collections::BTreeMap::new();
     let mut w = Vec::new();
     for (name, res) in &config.resources {
         let fan_out = res.depends_on.len();
@@ -192,7 +192,7 @@ pub(crate) fn cmd_validate_check_resource_gpu_backend_consistency(
             backends.push((name.clone(), backend.clone()));
         }
     }
-    let unique: std::collections::HashSet<&str> =
+    let unique: std::collections::BTreeSet<&str> =
         backends.iter().map(|(_, b)| b.as_str()).collect();
     let consistent = unique.len() <= 1;
     if json {

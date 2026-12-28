@@ -207,7 +207,7 @@ fn compute_depth_single() {
     let cfg = minimal_config(&format!(
         "{BASE}resources:\n  solo:\n    machine: m1\n    type: file\n    path: /s\n    content: s\n"
     ));
-    let d = compute_depth(&cfg, "solo", &mut std::collections::HashSet::new());
+    let d = compute_depth(&cfg, "solo", &mut std::collections::BTreeSet::new());
     assert_eq!(d, 0);
 }
 
@@ -216,14 +216,14 @@ fn compute_depth_chain() {
     let cfg = minimal_config(&format!(
         "{BASE}resources:\n  a:\n    machine: m1\n    type: file\n    path: /a\n    content: a\n    depends_on: [b]\n  b:\n    machine: m1\n    type: file\n    path: /b\n    content: b\n    depends_on: [c]\n  c:\n    machine: m1\n    type: file\n    path: /c\n    content: c\n"
     ));
-    let d = compute_depth(&cfg, "a", &mut std::collections::HashSet::new());
+    let d = compute_depth(&cfg, "a", &mut std::collections::BTreeSet::new());
     assert_eq!(d, 2);
 }
 
 #[test]
 fn compute_depth_nonexistent() {
     let cfg = minimal_config(&format!("{BASE}resources: {{}}\n"));
-    let d = compute_depth(&cfg, "ghost", &mut std::collections::HashSet::new());
+    let d = compute_depth(&cfg, "ghost", &mut std::collections::BTreeSet::new());
     assert_eq!(d, 0);
 }
 
@@ -233,7 +233,7 @@ fn compute_depth_cycle_protection() {
     let cfg = minimal_config(&format!(
         "{BASE}resources:\n  a:\n    machine: m1\n    type: file\n    path: /a\n    content: a\n    depends_on: [b]\n  b:\n    machine: m1\n    type: file\n    path: /b\n    content: b\n    depends_on: [a]\n"
     ));
-    let d = compute_depth(&cfg, "a", &mut std::collections::HashSet::new());
+    let d = compute_depth(&cfg, "a", &mut std::collections::BTreeSet::new());
     // Cycle detected via visited set, returns safe value
     assert!(d <= 2);
 }

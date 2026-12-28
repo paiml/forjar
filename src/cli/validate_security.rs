@@ -196,9 +196,9 @@ fn find_when_condition_coverage_warnings(config: &types::ForjarConfig) -> Vec<(S
 /// as a dependency.
 fn build_dependents_map(
     config: &types::ForjarConfig,
-) -> std::collections::HashMap<String, Vec<String>> {
-    let mut dependents_map: std::collections::HashMap<String, Vec<String>> =
-        std::collections::HashMap::new();
+) -> std::collections::BTreeMap<String, Vec<String>> {
+    let mut dependents_map: std::collections::BTreeMap<String, Vec<String>> =
+        std::collections::BTreeMap::new();
     for (name, resource) in &config.resources {
         for dep in &resource.depends_on {
             dependents_map
