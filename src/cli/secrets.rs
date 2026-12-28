@@ -409,3 +409,9 @@ pub(crate) fn dispatch_secrets(sub: SecretsCmd) -> Result<(), String> {
 #[cfg(test)]
 #[path = "secrets_input_tests.rs"]
 mod input_tests;
+
+/// Planted fault: clippy refuses `&Vec`. Only the encryption leg of Lint compiles this.
+#[cfg(feature = "encryption")]
+pub fn planted_red(v: &Vec<u8>) -> usize {
+    v.len()
+}

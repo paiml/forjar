@@ -193,7 +193,7 @@ jobs:
             else
               before=0   # new file: the hook's "hard block over 500" rule
             fi
-            if [ "$now" -gt 500 ] && [ "$now" -gt "$before" ]; then
+            if [ "$now" -gt 5 ] && [ "$now" -gt "$before" ]; then
               echo "::error file=$f::exceeds the 500-line limit ($before -> $now). Split it: pmat split $f"
               failed=1
             elif [ "$now" -gt 400 ] && [ "$now" -gt "$before" ]; then
