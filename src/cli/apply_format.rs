@@ -43,22 +43,32 @@ pub(super) fn settle(args: &mut ApplyArgs) -> Result<(), ForjarError> {
     let Some(format) = format_of(&args.print) else {
         return Ok(());
     };
-    if contradicted(args, format) {
-        let why = "--format and an older flag ask for two different outputs; keep --format";
+    if let Some(why) = fault(args, format) {
         return Err(ForjarError::validation(why));
+    }
+    set_flag(args, format);
+    Ok(())
+}
+
+/// Why `format` can not go with the other flags.
+fn fault(args: &ApplyArgs, format: ApplyFormat) -> Option<&'static str> {
+    if contradicted(args, format) {
+        return Some("--format and an older flag ask for two different outputs; keep --format");
     }
     let looks = [ApplyFormat::Graph, ApplyFormat::Cost, ApplyFormat::Check];
     if looks.contains(&format) && !args.dry_run {
-        let why = "--format graph, cost and check need --dry-run: nothing was applied";
-        return Err(ForjarError::validation(why));
+        return Some("--format graph, cost and check need --dry-run: nothing was applied");
     }
-    match format {
-        ApplyFormat::Text => {}
-        ApplyFormat::Json => args.json = true,
-        ApplyFormat::Events => args.print.output = Some("events".to_string()),
-        ApplyFormat::Graph => args.dry_run_graph = true,
-        ApplyFormat::Cost => args.dry_run_cost = true,
-        ApplyFormat::Check => args.check = true,
+    None
+}
+
+/// Set the older flag that `format` stands for.
+fn set_flag(args: &mut ApplyArgs, format: ApplyFormat) {
+    args.json |= format == ApplyFormat::Json;
+    args.dry_run_graph |= format == ApplyFormat::Graph;
+    args.dry_run_cost |= format == ApplyFormat::Cost;
+    args.check |= format == ApplyFormat::Check;
+    if format == ApplyFormat::Events {
+        args.print.output = Some("events".to_string());
     }
-    Ok(())
 }
