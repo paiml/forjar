@@ -85,12 +85,7 @@ pub(crate) fn cmd_status_resource_dependencies(
                 continue;
             }
         }
-        let lock_path = state_dir.join(m).join("state.lock.yaml");
-        if !lock_path.exists() {
-            continue;
-        }
-        let content = std::fs::read_to_string(&lock_path).unwrap_or_default();
-        if let Ok(lock) = serde_yaml_ng::from_str::<crate::core::types::StateLock>(&content) {
+        if let Some(lock) = read_lock(state_dir, m) {
             for (rname, rl) in &lock.resources {
                 deps.push((m.clone(), rname.clone(), rl.details.len()));
             }
@@ -121,7 +116,7 @@ pub(crate) fn cmd_status_resource_dependencies(
 /// FJ-712: Show resource input fields per resource
 fn collect_resource_inputs(
     state_dir: &Path,
-    targets: &[&String],
+    targets: &[String],
 ) -> Vec<(String, String, String, usize)> {
     let mut result = Vec::new();
     for m in targets {
@@ -147,11 +142,7 @@ pub(crate) fn cmd_status_resource_inputs(
     machine: Option<&str>,
     json: bool,
 ) -> Result<(), String> {
-    let machines = discover_machines(state_dir);
-    let targets: Vec<&String> = match machine {
-        Some(m) => machines.iter().filter(|x| x.as_str() == m).collect(),
-        None => machines.iter().collect(),
-    };
+    let targets = asked_machines(state_dir, machine);
     let inputs = collect_resource_inputs(state_dir, &targets);
     if json {
         let entries: Vec<String> = inputs
@@ -178,7 +169,7 @@ pub(crate) fn cmd_status_resource_inputs(
 }
 
 /// FJ-727: Show count per resource type
-fn tally_resource_types(state_dir: &Path, targets: &[&String]) -> Vec<(String, usize)> {
+fn tally_resource_types(state_dir: &Path, targets: &[String]) -> Vec<(String, usize)> {
     let mut type_counts: HashMap<String, usize> = HashMap::new();
     for m in targets {
         let lock_path = state_dir.join(m).join("state.lock.yaml");
@@ -201,11 +192,7 @@ pub(crate) fn cmd_status_resource_types_summary(
     machine: Option<&str>,
     json: bool,
 ) -> Result<(), String> {
-    let machines = discover_machines(state_dir);
-    let targets: Vec<&String> = match machine {
-        Some(m) => machines.iter().filter(|x| x.as_str() == m).collect(),
-        None => machines.iter().collect(),
-    };
+    let targets = asked_machines(state_dir, machine);
     let sorted = tally_resource_types(state_dir, &targets);
     if json {
         let entries: Vec<String> = sorted
@@ -225,7 +212,7 @@ pub(crate) fn cmd_status_resource_types_summary(
 }
 
 /// Collect per-resource health entries from lock files.
-fn collect_resource_health(state_dir: &Path, targets: &[&String]) -> Vec<(String, String, String)> {
+fn collect_resource_health(state_dir: &Path, targets: &[String]) -> Vec<(String, String, String)> {
     let mut entries: Vec<(String, String, String)> = Vec::new();
     for m in targets {
         let lock_path = state_dir.join(m).join("state.lock.yaml");
@@ -246,11 +233,7 @@ pub(crate) fn cmd_status_resource_health(
     machine: Option<&str>,
     json: bool,
 ) -> Result<(), String> {
-    let machines = discover_machines(state_dir);
-    let targets: Vec<&String> = match machine {
-        Some(m) => machines.iter().filter(|x| x.as_str() == m).collect(),
-        None => machines.iter().collect(),
-    };
+    let targets = asked_machines(state_dir, machine);
     let entries = collect_resource_health(state_dir, &targets);
     if json {
         let items: Vec<String> = entries
@@ -300,11 +283,7 @@ pub(crate) fn cmd_status_machine_health_summary(
     machine: Option<&str>,
     json: bool,
 ) -> Result<(), String> {
-    let machines = discover_machines(state_dir);
-    let targets: Vec<&String> = match machine {
-        Some(m) => machines.iter().filter(|x| x.as_str() == m).collect(),
-        None => machines.iter().collect(),
-    };
+    let targets = asked_machines(state_dir, machine);
     let summaries: Vec<(String, usize, usize, usize, usize)> = targets
         .iter()
         .map(|m| {
@@ -344,11 +323,7 @@ pub(crate) fn cmd_status_last_apply_status(
     machine: Option<&str>,
     json: bool,
 ) -> Result<(), String> {
-    let machines = discover_machines(state_dir);
-    let targets: Vec<&String> = match machine {
-        Some(m) => machines.iter().filter(|x| x.as_str() == m).collect(),
-        None => machines.iter().collect(),
-    };
+    let targets = asked_machines(state_dir, machine);
     let statuses = collect_last_apply(state_dir, &targets);
     if json {
         let items: Vec<String> = statuses
@@ -385,7 +360,7 @@ fn parse_last_apply(data: &str) -> (String, String) {
 }
 
 /// Read last apply status from event log for each machine.
-fn collect_last_apply(state_dir: &Path, targets: &[&String]) -> Vec<(String, String, String)> {
+fn collect_last_apply(state_dir: &Path, targets: &[String]) -> Vec<(String, String, String)> {
     let mut results = Vec::new();
     for m in targets {
         let log_path = state_dir.join(m).join("events.jsonl");
@@ -404,11 +379,7 @@ pub(crate) fn cmd_status_resource_staleness(
     machine: Option<&str>,
     json: bool,
 ) -> Result<(), String> {
-    let machines = discover_machines(state_dir);
-    let targets: Vec<&String> = match machine {
-        Some(m) => machines.iter().filter(|x| x.as_str() == m).collect(),
-        None => machines.iter().collect(),
-    };
+    let targets = asked_machines(state_dir, machine);
     let entries = collect_staleness(state_dir, &targets);
     if json {
         let items: Vec<String> = entries
@@ -430,7 +401,7 @@ pub(crate) fn cmd_status_resource_staleness(
 }
 
 /// Collect last apply timestamp per resource from lock files.
-fn collect_staleness(state_dir: &Path, targets: &[&String]) -> Vec<(String, String, String)> {
+fn collect_staleness(state_dir: &Path, targets: &[String]) -> Vec<(String, String, String)> {
     let mut entries = Vec::new();
     for m in targets {
         let lock_path = state_dir.join(m).join("state.lock.yaml");
