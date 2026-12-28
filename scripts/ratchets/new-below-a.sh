@@ -14,6 +14,8 @@
 # nothing new. In any other group each changed one below A counts as new, for
 # nothing says which of its namesakes it was. One that only moved to another file is not new:
 # a function of the same name, signature, complexity and length left there.
+# Strict: if it moves to the place that a namesake below A left for a third file,
+# that namesake is called new.
 # So a function below A that stands in the place of an old one below A, of the same
 # name and, among namesakes, of the same signature, passes.
 #
