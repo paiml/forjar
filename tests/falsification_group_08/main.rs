@@ -1,6 +1,8 @@
 #![allow(unused_imports)]
 
 #[cfg(unix)]
+mod dry_run_never_applies;
+#[cfg(unix)]
 mod falsification_992_timeout_needs_no_kill_binary;
 #[cfg(unix)]
 mod falsification_apply_refuses_without_provenance;

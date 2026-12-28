@@ -3,6 +3,7 @@ use super::apply_from_plan::{cmd_apply_from_plan, ApplyKnobs, PlanApplyRequest};
 use super::apply_variants::*;
 use super::commands::*;
 use super::dispatch_apply::*;
+use super::dispatch_apply_check::refuse_a_look;
 use super::dispatch_apply_notify_opts::notify_opts_from_args;
 use super::dispatch_notify::send_apply_notifications;
 use super::drift::*;
@@ -121,7 +122,7 @@ pub(super) fn effective_dry_run(args: &ApplyArgs) -> bool {
 ///
 /// The order below MIRRORS the dispatch order in `apply_early_exits` and
 /// `apply_mode_exits`, because only the FIRST matching flag decides what runs:
-/// `--canary-machine --check` converges the fleet, so it must not read as a
+/// `--canary-machine` converges the fleet, so it must not read as a
 /// read. Anything not named here — `--refresh-only`, `--plan-file`, `--dry-run`,
 /// a plain apply, and any mode added later — is gated. Fail-safe by default:
 /// forgetting to add a new read here can only over-refuse, never over-apply.
@@ -179,7 +180,8 @@ fn apply_early_exits(args: &ApplyArgs) -> Option<Result<(), String>> {
         // `--pre-script`, `--pre-flight`, `--webhook-before` and
         // `--abort-on-drift` parsed, converged the canary AND the fleet, and
         // never ran. Run them once for the invocation, before anything converges.
-        if let Err(e) = apply_pre_checks(args) {
+        let ready = refuse_a_look(args, "--canary-machine").and_then(|()| apply_pre_checks(args));
+        if let Err(e) = ready {
             return Some(Err(e));
         }
         let sd = resolve_state_dir(&args.state_dir, args.workspace.as_deref());
@@ -189,8 +191,7 @@ fn apply_early_exits(args: &ApplyArgs) -> Option<Result<(), String>> {
             cm,
             &args.params,
             args.timeout,
-            // forjar#374: what the operator actually typed. This used to be
-            // hard-coded `true` two frames down.
+            // forjar#374: what the operator actually typed, not `true`.
             args.yes,
         ));
     }
@@ -479,7 +480,7 @@ fn apply_execute(args: &ApplyArgs, verbose: bool) -> Result<(), String> {
     );
 
     // FJ-1240: Encrypt state files after apply
-    maybe_encrypt_state(args.encrypt_state, &result, &sd);
+    maybe_encrypt_state(args.encrypt_state && !effective_dry_run(args), &result, &sd);
 
     let opts = notify_opts_from_args(args);
     send_apply_notifications(&opts, &result, &args.file);
