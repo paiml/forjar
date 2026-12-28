@@ -6075,7 +6075,7 @@ roadmap:
   priority: high
   assigned_to: null
   created: 2026-12-27T18:00:00Z
-  updated: 2026-12-28T11:30:00Z
+  updated: 2026-12-28T12:24:57Z
   spec: null
   acceptance_criteria:
   - '[x] the release pull request is merged with a REVIEW PASS for its head, and the full CI run on the merged commit is green'
@@ -6086,6 +6086,7 @@ roadmap:
   labels:
   - kind:docs
   - release:v1.39.0
+  - release:v1.40.0
   notes: null
 - id: GH-655
   github_issue: 655
@@ -8006,7 +8007,7 @@ roadmap:
   priority: medium
   assigned_to: null
   created: 2026-12-27T15:50:00Z
-  updated: 2026-12-27T15:50:00Z
+  updated: 2026-12-28T12:24:57Z
   spec: null
   acceptance_criteria:
   - '[x] v1.34.3 to v1.38.0 have a row in releases.yaml that holds only measured fields'
@@ -8016,6 +8017,7 @@ roadmap:
   labels:
   - kind:docs
   - release:v1.39.0
+  - release:v1.40.0
   notes: null
 - id: PMAT-1067
   github_issue: 1067
