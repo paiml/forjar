@@ -53,7 +53,7 @@ pub fn hash_string(s: &str) -> String {
     result
 }
 
-/// Hash what a command printed, which may be nothing (#2515).
+/// Hash what a command printed or a file holds, which may be nothing (#2515).
 ///
 /// Nothing hashes as no bytes. That is what a release build, which does not
 /// check the precondition of [`hash_string`], has always written into locks, so
