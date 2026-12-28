@@ -6,67 +6,37 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 /// Typed error taxonomy for [`ModelGitHub`] operations.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ModelGitHubError {
+    #[error("unauthorized GitHub App token: {0}")]
     Unauthorized(String),
+    #[error("repo '{0}' not found")]
     RepoNotFound(String),
+    #[error("ref '{0}' not found")]
     RefNotFound(String),
+    #[error("commit '{0}' not found")]
     CommitNotFound(String),
+    #[error("PR #{0} not found")]
     PrNotFound(u64),
-    PrNotOpen {
-        pr: u64,
-        state: PrState,
-    },
+    #[error("PR #{pr} is {state:?}, expected Open")]
+    PrNotOpen { pr: u64, state: PrState },
+    #[error("ref '{0}' already exists")]
     RefExists(String),
+    #[error("CAS mismatch on '{reference}': expected {expected}, actual {actual}")]
     CasMismatch {
         reference: String,
         expected: String,
         actual: String,
     },
+    #[error("non-fast-forward on '{reference}': {target} does not descend from {parent}")]
     NonFastForward {
         reference: String,
         parent: String,
         target: String,
     },
+    #[error("invalid GitHub model input: {0}")]
     InvalidInput(String),
 }
-
-impl fmt::Display for ModelGitHubError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Unauthorized(m) => write!(f, "unauthorized GitHub App token: {m}"),
-            Self::RepoNotFound(r) => write!(f, "repo '{r}' not found"),
-            Self::RefNotFound(r) => write!(f, "ref '{r}' not found"),
-            Self::CommitNotFound(s) => write!(f, "commit '{s}' not found"),
-            Self::PrNotFound(n) => write!(f, "PR #{n} not found"),
-            Self::PrNotOpen { pr, state } => write!(f, "PR #{pr} is {state:?}, expected Open"),
-            Self::RefExists(r) => write!(f, "ref '{r}' already exists"),
-            Self::CasMismatch {
-                reference,
-                expected,
-                actual,
-            } => {
-                write!(
-                    f,
-                    "CAS mismatch on '{reference}': expected {expected}, actual {actual}"
-                )
-            }
-            Self::NonFastForward {
-                reference,
-                parent,
-                target,
-            } => {
-                write!(
-                    f,
-                    "non-fast-forward on '{reference}': {target} does not descend from {parent}"
-                )
-            }
-            Self::InvalidInput(m) => write!(f, "invalid GitHub model input: {m}"),
-        }
-    }
-}
-
-impl std::error::Error for ModelGitHubError {}
 pub type ModelResult<T> = Result<T, ModelGitHubError>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
