@@ -6075,7 +6075,7 @@ roadmap:
   priority: high
   assigned_to: null
   created: 2026-12-27T18:00:00Z
-  updated: 2026-12-28T11:30:00Z
+  updated: 2026-12-28T12:24:57Z
   spec: null
   acceptance_criteria:
   - '[x] the release pull request is merged with a REVIEW PASS for its head, and the full CI run on the merged commit is green'
@@ -6086,6 +6086,7 @@ roadmap:
   labels:
   - kind:docs
   - release:v1.39.0
+  - release:v1.40.0
   notes: null
 - id: GH-655
   github_issue: 655
@@ -8006,7 +8007,7 @@ roadmap:
   priority: medium
   assigned_to: null
   created: 2026-12-27T15:50:00Z
-  updated: 2026-12-27T15:50:00Z
+  updated: 2026-12-28T12:24:57Z
   spec: null
   acceptance_criteria:
   - '[x] v1.34.3 to v1.38.0 have a row in releases.yaml that holds only measured fields'
@@ -8016,6 +8017,7 @@ roadmap:
   labels:
   - kind:docs
   - release:v1.39.0
+  - release:v1.40.0
   notes: null
 - id: PMAT-1067
   github_issue: 1067
@@ -9805,15 +9807,15 @@ roadmap:
   github_issue: 2489
   item_type: task
   title: 'tests: store-import tests run real imports on the machine'
-  status: inprogress
+  status: completed
   priority: medium
   assigned_to: null
   created: 2026-12-27T14:20:00Z
-  updated: 2026-12-27T14:30:00Z
+  updated: 2026-12-28T12:48:20Z
   spec: null
   acceptance_criteria:
   - '[x] the tests hand in a stand-in and check what the provider was asked for'
-  - '[ ] decided: whether store-import returns an error when the import failed'
+  - '[x] decided: whether store-import returns an error when the import failed. Yes, exit 1, built under PMAT-2540'
   phases: []
   subtasks: []
   estimated_effort: null
@@ -9869,3 +9871,25 @@ roadmap:
   - kind:docs
   - release:v1.40.0
   release: 1.40.0 — Gates and contracts that can fail
+- id: PMAT-2540
+  github_issue: 2540
+  item_type: task
+  title: 'store-import: a failed import exits with an error'
+  status: planned
+  priority: medium
+  assigned_to: null
+  created: 2026-12-28T12:48:20Z
+  updated: 2026-12-28T12:48:20Z
+  spec: null
+  acceptance_criteria:
+  - '[ ] when the provider fails, store-import exits 1 and names the provider and its error'
+  - '[ ] an import that worked still exits 0, with the same output as before'
+  - '[ ] a test with a stand-in provider that fails is red without the change'
+  - '[ ] the changelog of 1.40.0 names it under the things that can break a script'
+  phases: []
+  subtasks: []
+  estimated_effort: null
+  labels:
+  - kind:code
+  - release:v1.40.0
+  notes: null
