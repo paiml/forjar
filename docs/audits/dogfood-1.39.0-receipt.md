@@ -43,4 +43,10 @@ No longer red since 1.38.0: arm 4b (bashrs errors in helper scripts, 17 then, 0 
 - Gate C: 227 CLI names, 12 MCP tools, 12 HTTP verbs; every declared name is live and every live name is declared.
 - Gate D: 17 documented commands from the README run or parse; 98 of 98 cookbook configs validate.
 
+### The cookbook, built after the release
+
+The cookbook that gate D read before the release, `4be6afa9`, locks forjar 1.34.3, so it was never built against 1.39.0. paiml/forjar-cookbook#89 moved it to forjar 1.39.0 from crates.io after the release: commit `d3ddeb0647e31bdb33b31065fdcab7c908d49da4`, which the row in `docs/roadmaps/releases.yaml` names now. Its CI built it and planned 98 of 98 recipes.
+
+Gate D once more, script of tag `v1.39.0`, the same published binary (sha256 `55525aa2649b5ef126a687e0ba8e1988d489b1a746345d953f33d190c4344569`), that cookbook, 2026-12-28T12:20:26Z: exit 0, 17 documented commands run or parse, 98 of 98 cookbook configs validate.
+
 DOGFOOD-1.39.0-RECEIPT-END
