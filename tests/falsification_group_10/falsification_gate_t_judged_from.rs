@@ -81,7 +81,7 @@ fn history_names_a_missing_receipt_and_a_release_with_no_row() {
     record(&fx);
     let r = run(&fx, AN_HOUR);
     r.assert_green("v1.38.0 is history");
-    r.assert_says("receipts MISSING or faulty");
+    r.assert_says("receipts MISSING or faulty, cookbook not required");
     let other = read(&fx, LEDGER).replace("- tag: v1.38.0", "- tag: v0.0.0");
     write(&fx.root, LEDGER, &other);
     record(&fx);
@@ -108,4 +108,33 @@ fn the_start_version_is_never_taken_from_the_environment_or_guessed() {
         r.assert_red(&format!("{with:?} names no version"));
         r.assert_says("UNMEASURED");
     }
+}
+
+#[test]
+fn history_never_hides_a_check_that_could_not_measure() {
+    let mut fx = planted("v1.38.0", "PMAT-901-the-shipped-work");
+    let text = read(&fx, LEDGER)
+        .replace("\nreleases:", "\ncookbook_floor: v1.38.0\nreleases:")
+        .replace("\nnext:", "\n    cookbook: 1111111111\nnext:");
+    write(&fx.root, LEDGER, &text);
+    record(&fx);
+    let r = run(&fx, AN_HOUR);
+    r.assert_red("GitHub gives no Cargo.toml");
+    r.assert_says("UNMEASURED");
+    let lock = |v: &str| format!("[[package]]\nname = \"forjar\"\nversion = \"{v}\"\n");
+    let cargo = "[dependencies]\nforjar = \"1.32\"\n";
+    fx.cookbook_files(cargo, &lock("1.38.0"));
+    run(&fx, AN_HOUR).assert_says("locks 1.38.0 ok");
+    fx.cookbook_files(cargo, &lock("1.33.0"));
+    let r = run(&fx, AN_HOUR);
+    r.assert_green("an old lock is a fault of history");
+    r.assert_says("LOCKS forjar 1.33.0");
+    r.assert_says("cookbook MISSING or faulty");
+    let gate = "scripts/dogfood/tagged.sh";
+    let head = "\nreceipts_of_release() {\n";
+    let dies = read(&fx, gate).replace(head, &format!("{head}  false\n"));
+    write(&fx.root, gate, &dies);
+    let r = run(&fx, AN_HOUR);
+    r.assert_red("a check that dies has no verdict");
+    r.assert_says("receipts_of_release exited 1 with no verdict");
 }
