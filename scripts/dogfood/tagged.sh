@@ -465,7 +465,7 @@ for t in $DECLARED_TAGS; do
   crates_io_declaration_is_known "$DOGFOOD_RELEASE_ROW" "$t" || :
 done
 
-checked=0
+checked=0 DOGFOOD_LEDGER_TICKETS=""
 tickets_checked=0
 for tag in $TAGS; do
   dogfood_release_row "$tag"
