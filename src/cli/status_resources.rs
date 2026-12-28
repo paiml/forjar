@@ -111,12 +111,7 @@ fn tally_resource_types(
                 continue;
             }
         }
-        let lock_path = state_dir.join(m).join("state.lock.yaml");
-        if !lock_path.exists() {
-            continue;
-        }
-        let content = std::fs::read_to_string(&lock_path).unwrap_or_default();
-        if let Ok(lock) = serde_yaml_ng::from_str::<crate::core::types::StateLock>(&content) {
+        if let Some(lock) = read_lock(state_dir, m) {
             for (_, rlock) in &lock.resources {
                 let rtype = rlock.resource_type.to_string();
                 *type_counts.entry(rtype).or_insert(0) += 1;
@@ -179,26 +174,15 @@ pub(crate) fn cmd_status_resource_size(
     machine: Option<&str>,
     json: bool,
 ) -> Result<(), String> {
-    let machines = discover_machines(state_dir);
-    let targets: Vec<&String> = if let Some(m) = machine {
-        machines.iter().filter(|x| x.as_str() == m).collect()
-    } else {
-        machines.iter().collect()
-    };
+    let targets = asked_machines(state_dir, machine);
 
     if json {
         print!("{{\"resources\":[");
     }
     let mut first = true;
     for m in &targets {
-        let lock_path = state_dir.join(m).join("state.lock.yaml");
-        if !lock_path.exists() {
+        let Some(lock) = read_lock(state_dir, m) else {
             continue;
-        }
-        let content = std::fs::read_to_string(&lock_path).unwrap_or_default();
-        let lock: crate::core::types::StateLock = match serde_yaml_ng::from_str(&content) {
-            Ok(l) => l,
-            Err(_) => continue,
         };
 
         for (rname, rlock) in &lock.resources {

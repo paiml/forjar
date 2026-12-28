@@ -11,11 +11,7 @@ pub(crate) fn cmd_status_resource_duration(
     machine: Option<&str>,
     json: bool,
 ) -> Result<(), String> {
-    let machines = discover_machines(state_dir);
-    let targets: Vec<&String> = match machine {
-        Some(m) => machines.iter().filter(|x| x.as_str() == m).collect(),
-        None => machines.iter().collect(),
-    };
+    let targets = asked_machines(state_dir, machine);
     let entries = collect_durations(state_dir, &targets);
     if json {
         let items: Vec<String> = entries
@@ -37,7 +33,7 @@ pub(crate) fn cmd_status_resource_duration(
 }
 
 /// Collect duration data from lock files.
-pub(super) fn collect_durations(sd: &Path, targets: &[&String]) -> Vec<(String, String, f64)> {
+pub(super) fn collect_durations(sd: &Path, targets: &[String]) -> Vec<(String, String, f64)> {
     let mut entries = Vec::new();
     for m in targets {
         let lock_path = sd.join(m).join("state.lock.yaml");
@@ -137,11 +133,7 @@ pub(crate) fn cmd_status_resource_hash(
     machine: Option<&str>,
     json: bool,
 ) -> Result<(), String> {
-    let machines = discover_machines(state_dir);
-    let targets: Vec<&String> = match machine {
-        Some(m) => machines.iter().filter(|x| x.as_str() == m).collect(),
-        None => machines.iter().collect(),
-    };
+    let targets = asked_machines(state_dir, machine);
     let entries = collect_hashes(state_dir, &targets);
     if json {
         let items: Vec<String> = entries
@@ -163,7 +155,7 @@ pub(crate) fn cmd_status_resource_hash(
 }
 
 /// Collect hash data from lock files.
-pub(super) fn collect_hashes(sd: &Path, targets: &[&String]) -> Vec<(String, String, String)> {
+pub(super) fn collect_hashes(sd: &Path, targets: &[String]) -> Vec<(String, String, String)> {
     let mut entries = Vec::new();
     for m in targets {
         let lock_path = sd.join(m).join("state.lock.yaml");
@@ -184,11 +176,7 @@ pub(crate) fn cmd_status_machine_drift_summary(
     machine: Option<&str>,
     json: bool,
 ) -> Result<(), String> {
-    let machines = discover_machines(state_dir);
-    let targets: Vec<&String> = match machine {
-        Some(m) => machines.iter().filter(|x| x.as_str() == m).collect(),
-        None => machines.iter().collect(),
-    };
+    let targets = asked_machines(state_dir, machine);
     let data: Vec<_> = targets
         .iter()
         .map(|m| {
@@ -222,11 +210,7 @@ pub(crate) fn cmd_status_apply_history_count(
     machine: Option<&str>,
     json: bool,
 ) -> Result<(), String> {
-    let machines = discover_machines(state_dir);
-    let targets: Vec<&String> = match machine {
-        Some(m) => machines.iter().filter(|x| x.as_str() == m).collect(),
-        None => machines.iter().collect(),
-    };
+    let targets = asked_machines(state_dir, machine);
     let data: Vec<_> = targets
         .iter()
         .map(|m| {
