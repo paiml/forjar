@@ -7,7 +7,6 @@ use crate::core::neutral::model_github::{CheckConclusion, ModelGitHub, ModelGitH
 use crate::core::neutral::model_github_ops::CasUpdate;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
-use std::fmt;
 
 /// Stages of the provider-neutral merge-train workflow (§10.2 M05).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -59,34 +58,45 @@ pub struct TrainRunResult {
 }
 
 /// Typed errors for M05 train workflow execution and trace comparison.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum TrainError {
+    #[error("train workflow requires at least one PR")]
     EmptyBatch,
+    #[error("duplicate PR #{0} in train batch")]
     DuplicatePr(u64),
+    #[error("train workflow requires at least one check")]
     NoRequiredChecks,
+    #[error("required check name '{0}' must be non-blank and trimmed")]
     InvalidCheckName(String),
+    #[error("duplicate required check '{0}' in train spec")]
     DuplicateCheck(String),
+    #[error("PR #{0} is not open")]
     PrNotOpen(u64),
+    #[error("PR #{pr} targets '{actual}', expected '{expected}'")]
     BaseRefMismatch {
         pr: u64,
         expected: String,
         actual: String,
     },
+    #[error(
+        "PR #{pr} head moved during test: tested '{tested_head}' != live '{live_head}' (C-18)"
+    )]
     PrHeadMoved {
         pr: u64,
         tested_head: String,
         live_head: String,
     },
-    C14Violation {
-        tested: String,
-        landed: String,
-    },
+    #[error("C-14 violation: landed SHA '{landed}' != tested '{tested}'")]
+    C14Violation { tested: String, landed: String },
+    #[error("recorded replay trace must not be empty")]
     EmptyTrace,
+    #[error("replay diverged at step {step_index}: expected {expected}, got {actual}")]
     ReplayDivergence {
         step_index: usize,
         expected: String,
         actual: String,
     },
+    #[error("github model error: {0}")]
     GitHub(ModelGitHubError),
 }
 
@@ -95,52 +105,6 @@ impl From<ModelGitHubError> for TrainError {
         Self::GitHub(err)
     }
 }
-
-impl fmt::Display for TrainError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::EmptyBatch => write!(f, "train workflow requires at least one PR"),
-            Self::DuplicatePr(pr) => write!(f, "duplicate PR #{pr} in train batch"),
-            Self::NoRequiredChecks => write!(f, "train workflow requires at least one check"),
-            Self::InvalidCheckName(c) => {
-                write!(f, "required check name '{c}' must be non-blank and trimmed")
-            }
-            Self::DuplicateCheck(c) => write!(f, "duplicate required check '{c}' in train spec"),
-            Self::PrNotOpen(pr) => write!(f, "PR #{pr} is not open"),
-            Self::BaseRefMismatch {
-                pr,
-                expected,
-                actual,
-            } => write!(f, "PR #{pr} targets '{actual}', expected '{expected}'"),
-            Self::PrHeadMoved {
-                pr,
-                tested_head,
-                live_head,
-            } => write!(
-                f,
-                "PR #{pr} head moved during test: tested '{tested_head}' != live '{live_head}' (C-18)"
-            ),
-            Self::C14Violation { tested, landed } => {
-                write!(
-                    f,
-                    "C-14 violation: landed SHA '{landed}' != tested '{tested}'"
-                )
-            }
-            Self::EmptyTrace => write!(f, "recorded replay trace must not be empty"),
-            Self::ReplayDivergence {
-                step_index,
-                expected,
-                actual,
-            } => write!(
-                f,
-                "replay diverged at step {step_index}: expected {expected}, got {actual}"
-            ),
-            Self::GitHub(e) => write!(f, "github model error: {e}"),
-        }
-    }
-}
-
-impl std::error::Error for TrainError {}
 
 /// Enforce C-14 postcondition: `tested` must be non-blank and `landed` must equal `tested`.
 pub fn check_c14(tested: &str, landed: &str) -> Result<(), TrainError> {
