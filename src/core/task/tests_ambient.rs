@@ -118,3 +118,11 @@ fn ambient_commands_run_in_the_resources_working_dir() {
     assert_ne!(from_probe, hash_declared_inputs(&r, &dir));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// #2515: a debug build aborted here.
+#[test]
+fn a_command_that_prints_nothing_is_an_input() {
+    let hash = |command| hash_declared_inputs(&task(&[], &[command], None), Path::new("."));
+    assert!(hash("true").is_some());
+    assert_ne!(hash("true"), hash("true; echo x"));
+}

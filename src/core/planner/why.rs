@@ -185,7 +185,7 @@ fn diff_resource_fields(resource: &Resource, rl: &ResourceLock) -> Vec<String> {
 
     // Check content change
     if let Some(ref content) = resource.content {
-        let desired_content_hash = hasher::hash_string(content);
+        let desired_content_hash = hasher::hash_output(content.as_bytes());
         if changed_detail(rl, "content_hash", &desired_content_hash).is_some() {
             diffs.push("content changed".into());
         }

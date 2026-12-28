@@ -279,3 +279,12 @@ proptest! {
         prop_assert_ne!(h_ab, h_ba, "composite_hash must be order-sensitive");
     }
 }
+
+/// #2515: a command may print nothing. The hash stays the one that a release
+/// build has always given, or the locks that hold it would go stale.
+#[test]
+fn hash_output_of_nothing_is_the_hash_of_no_bytes() {
+    let nothing = "blake3:af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262";
+    assert_eq!(hash_output(b""), nothing);
+    assert_eq!(hash_output(b"a\n"), hash_string("a\n"));
+}
