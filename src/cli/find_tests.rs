@@ -190,3 +190,130 @@ fn a_json_row_says_when_its_path_is_not_the_real_name() {
     e.path = std::ffi::OsString::from_vec(b"/d/\xff".to_vec()).into();
     assert_eq!(parse(&e)["path_lossy"], true);
 }
+
+#[cfg(unix)]
+#[test]
+fn a_saved_list_leaves_out_second_copies_and_renamed_secrets() {
+    let dir = tempfile::tempdir().unwrap();
+    let (root, db) = (dir.path().join("root"), dir.path().join("index.db"));
+    std::fs::create_dir_all(root.join("twice")).unwrap();
+    for name in ["auth.json", "settings", "twice/t"] {
+        std::fs::write(root.join(name), b"x").unwrap();
+    }
+    // The folder is also shown as ~/.claude, and `twice` shows a folder a second time.
+    let at = root.display();
+    let table = format!(
+        "{TABLE}33 1 8:2 /home/ann/.claude {at} rw - ext4 /dev/sda2 rw\n\
+         35 1 8:2 /other {at}/twice rw - ext4 /dev/sda2 rw\n"
+    );
+    let names = Names::of(&root, "33", &table).expect("the mount is in the table");
+    assert_eq!(save(&names, &db).unwrap(), 1, "only `settings`");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_saved_row_is_judged_by_the_names_of_today() {
+    let dir = tempfile::tempdir().unwrap();
+    let (root, db) = (dir.path().join("root"), dir.path().join("index.db"));
+    std::fs::create_dir(&root).unwrap();
+    for name in ["auth.json", "settings"] {
+        std::fs::write(root.join(name), b"x").unwrap();
+    }
+    let at = root.display().to_string();
+    let names = |source: &str| {
+        let table = format!("{TABLE}33 1 8:2 {source} {at} rw - ext4 /dev/sda2 rw\n");
+        Names::of(&root, "33", &table).expect("the mount is in the table")
+    };
+    save(&names("/srv/plain"), &db).unwrap();
+    // Later the same folder is also shown as ~/.claude.
+    let today = names("/home/ann/.claude");
+    let args = FindArgs {
+        terms: vec![],
+        root: root.clone(),
+        json: false,
+        db: None,
+        max_age: None,
+    };
+    let query = Query::parse("kind:file").unwrap();
+    let mut out = Vec::new();
+    from_list(&mut out, &today, &db, &query, &args).unwrap();
+    let out = String::from_utf8(out).unwrap();
+    assert!(out.contains("settings"), "{out}");
+    assert!(!out.contains("auth.json"), "{out}");
+}
+
+/// What the list of `root` prints today, when `rows` are the mounts made since it was saved.
+#[cfg(unix)]
+fn rows_under_mounts(root: &Path, db: &Path, rows: &str) -> Vec<String> {
+    let at = root.display();
+    let base = format!("{TABLE}33 1 8:2 /srv/plain {at} rw - ext4 /dev/sda2 rw\n");
+    let names = |table: &str| Names::of(root, "33", table).expect("the mount is in the table");
+    save(&names(&base), db).unwrap();
+    let args = FindArgs {
+        terms: vec![],
+        root: root.to_path_buf(),
+        json: false,
+        db: None,
+        max_age: None,
+    };
+    let (mut out, query) = (Vec::new(), Query::parse("kind:file").unwrap());
+    from_list(
+        &mut out,
+        &names(&format!("{base}{rows}")),
+        db,
+        &query,
+        &args,
+    )
+    .unwrap();
+    let text = String::from_utf8(out).unwrap();
+    let below = format!("file    {at}/");
+    let mut found: Vec<_> = text
+        .lines()
+        .filter_map(|l| l.strip_prefix(&below))
+        .collect();
+    found.sort_unstable();
+    found.into_iter().map(str::to_owned).collect()
+}
+
+#[cfg(unix)]
+#[test]
+fn a_saved_row_under_a_mount_made_later_is_not_printed() {
+    let dir = tempfile::tempdir().unwrap();
+    let top = dir.path().canonicalize().unwrap();
+    let (root, db) = (top.join("root"), top.join("index.db"));
+    for folder in ["box/deep", "boxes"] {
+        std::fs::create_dir_all(root.join(folder)).unwrap();
+    }
+    let all = ["box/deep/old", "box/old", "boxes/near", "one", "top"];
+    for name in all {
+        std::fs::write(root.join(name), b"x").unwrap();
+    }
+    let at = root.display();
+    assert_eq!(rows_under_mounts(&root, &db, ""), all, "control");
+    // Another folder of the disk now lies on `box`, and a file of it on `one`.
+    let mounts = format!(
+        "34 33 8:2 /other {at}/box rw - ext4 /dev/sda2 rw\n\
+         35 33 8:2 /other/x {at}/one rw - ext4 /dev/sda2 rw\n"
+    );
+    assert_eq!(
+        rows_under_mounts(&root, &db, &mounts),
+        ["boxes/near", "top"]
+    );
+    // The table also names mounts that a later mount covers. This one shows nothing today.
+    let covered = format!("36 1 8:77 / {at}/box rw - ext4 /dev/sdz1 rw\n");
+    assert_eq!(rows_under_mounts(&root, &db, &covered), all);
+}
+
+/// `/proc` is a file system of its own on every Linux machine.
+#[cfg(target_os = "linux")]
+#[test]
+fn another_file_system_covers_what_was_listed_below_it() {
+    let covered = names_at(Path::new("/")).unwrap().covered().unwrap();
+    assert!(covered.contains(Path::new("/proc")), "{covered:?}");
+    assert!(!covered.contains(Path::new("/")), "{covered:?}");
+    let below = names_at(Path::new("/proc")).unwrap().covered().unwrap();
+    assert!(
+        !below.contains(Path::new("/proc")),
+        "the root covers nothing"
+    );
+}

@@ -286,7 +286,151 @@ fn find_index_takes_a_name_like_a_uri_as_a_name_and_names_an_unreadable_list() {
 }
 
 #[test]
-fn find_index_says_that_a_tree_could_not_be_read_in_full() {
+fn find_from_a_list_answers_as_the_live_search_does_and_tells_its_age() {
+    let dir = tempfile::tempdir().unwrap();
+    let (root, db) = (dir.path().join("root"), dir.path().join("index.db"));
+    for i in 0..300 {
+        touch(&root, &format!("d{}/sub/notes-{i}.txt", i % 7), b"x");
+    }
+    touch(&root, "p/target/debug/notes.o", b"x");
+    touch(&root, "p/Notes \u{202e}.md", b"x");
+    let o = index(&root, &db);
+    assert!(o.status.success(), "{}", stderr(&o));
+    let list = db.to_str().unwrap();
+    for query in [
+        &["notes"][..],
+        &["kind:dir"],
+        &["kind:store", "name:target"],
+        &["kind:file", "notes-1"],
+        &["absent"],
+    ] {
+        for json in [&[][..], &["--json"]] {
+            let live = find_in(&root, &[query, json].concat());
+            let saved = find_in(&root, &[query, json, &["--db", list]].concat());
+            assert!(saved.status.success(), "{}", stderr(&saved));
+            let saved = stdout(&saved);
+            let (head, rows) = saved.split_once('\n').expect("a first line");
+            assert_eq!(rows, stdout(&live), "{query:?} {json:?}");
+            assert!(query == ["absent"] || !rows.is_empty(), "{query:?}");
+            match json.is_empty() {
+                true => assert!(head.starts_with("# from a list ") && head.ends_with(" s old")),
+                false => {
+                    let head: serde_json::Value = serde_json::from_str(head).expect("JSON");
+                    assert!(head["list_age_secs"].as_u64().is_some_and(|a| a < 600));
+                }
+            }
+        }
+    }
+    // A path that is gone stays a row of the list: the reader has to look again.
+    fs::remove_file(root.join("p/Notes \u{202e}.md")).unwrap();
+    let saved = find_in(&root, &["md", "--db", list]);
+    assert_eq!(stdout(&saved).lines().count(), 2, "{}", stdout(&saved));
+}
+
+#[test]
+fn find_from_a_list_refuses_instead_of_answering_empty() {
+    let dir = tempfile::tempdir().unwrap();
+    let (root, db) = (dir.path().join("root"), dir.path().join("index.db"));
+    touch(&root, "notes.txt", b"x");
+    assert!(index(&root, &db).status.success());
+    let list = db.to_str().unwrap();
+    let fresh = find_in(&root, &["notes", "--db", list, "--max-age", "1h"]);
+    assert!(fresh.status.success(), "{}", stderr(&fresh));
+    std::thread::sleep(std::time::Duration::from_millis(2100));
+    let old = find_in(&root, &["notes", "--db", list, "--max-age", "1s"]);
+    let other = find_in(dir.path(), &["notes", "--db", list]);
+    for (o, why) in [(old, "more than 1 s"), (other, "is not a list of")] {
+        assert_eq!(o.status.code(), Some(5), "{}", stderr(&o));
+        assert!(stderr(&o).contains(why), "{}", stderr(&o));
+        assert_eq!(stdout(&o), "");
+    }
+    let missing = dir.path().join("none.db");
+    for extra in [
+        &["--db", missing.to_str().unwrap()][..],
+        &["--db", list, "--max-age", "soon"],
+    ] {
+        let o = find_in(&root, &[&["notes"][..], extra].concat());
+        assert_eq!(o.status.code(), Some(1), "{extra:?}: {}", stderr(&o));
+        assert_eq!(stdout(&o), "");
+    }
+    let alone = find_in(&root, &["notes", "--max-age", "1h"]);
+    assert!(!alone.status.success(), "--max-age needs --db");
+    assert_eq!(stdout(&alone), "");
+}
+
+#[test]
+fn every_line_of_a_json_answer_from_a_list_is_an_object_and_only_the_first_is_the_list() {
+    let dir = tempfile::tempdir().unwrap();
+    let (root, db) = (dir.path().join("root"), dir.path().join("index.db"));
+    touch(&root, "a/notes.txt", b"x");
+    touch(&root, "a/notes \u{202e}\n.md", b"x");
+    assert!(index(&root, &db).status.success());
+    for (query, rows) in [("notes", 2), ("absent", 0)] {
+        let o = find_in(&root, &[query, "--json", "--db", db.to_str().unwrap()]);
+        assert!(o.status.success(), "{}", stderr(&o));
+        let lines: Vec<serde_json::Value> = stdout(&o)
+            .lines()
+            .map(|l| serde_json::from_str(l).expect("every line is JSON"))
+            .collect();
+        assert_eq!(lines.len(), rows + 1, "{lines:?}");
+        assert_eq!(lines[0]["type"], "list", "{lines:?}");
+        assert!(lines[0]["list_age_secs"].is_u64(), "{lines:?}");
+        for row in &lines[1..] {
+            assert!(row["path"].is_string() && row["type"].is_null(), "{row}");
+        }
+    }
+}
+
+#[test]
+fn find_from_a_list_that_lost_rows_or_is_of_a_replaced_folder_prints_nothing() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let (root, db) = (dir.path().join("root"), dir.path().join("index.db"));
+    touch(&root, "notes.txt", b"x");
+    let ask = |extra: &[&str]| {
+        let list = ["notes", "--db", db.to_str().unwrap()];
+        find_in(&root, &[&list[..], extra].concat())
+    };
+    let refused = |o: Output, code: i32, why: &str| {
+        assert_eq!(o.status.code(), Some(code), "{why}: {}", stderr(&o));
+        assert!(stderr(&o).contains(why), "{why}: {}", stderr(&o));
+        assert_eq!(stdout(&o), "", "{why}");
+    };
+    assert!(index(&root, &db).status.success());
+    let conn = rusqlite::Connection::open(&db).unwrap();
+    conn.execute("DELETE FROM entry", []).unwrap();
+    drop(conn);
+    refused(ask(&[]), 1, "is damaged: it holds 0 of 1");
+
+    assert!(index(&root, &db).status.success());
+    // The same path and the same device number, another folder: as after a swap of disks.
+    fs::rename(&root, dir.path().join("away")).unwrap();
+    touch(&root, "other.txt", b"x");
+    refused(ask(&[]), 5, "is not a list of");
+
+    fs::set_permissions(&db, fs::Permissions::from_mode(0o000)).unwrap();
+    if fs::File::open(&db).is_err() {
+        refused(ask(&[]), 1, "Permission denied");
+    }
+}
+
+#[test]
+fn find_refuses_a_max_age_that_fits_no_number() {
+    let dir = tempfile::tempdir().unwrap();
+    let (root, db) = (dir.path().join("root"), dir.path().join("index.db"));
+    touch(&root, "notes.txt", b"x");
+    assert!(index(&root, &db).status.success());
+    let days = "213503982334602d";
+    let o = find_in(
+        &root,
+        &["notes", "--db", db.to_str().unwrap(), "--max-age", days],
+    );
+    assert_eq!(o.status.code(), Some(1), "{}", stderr(&o));
+    assert!(stderr(&o).contains("too large"), "{}", stderr(&o));
+}
+
+#[test]
+fn a_list_of_a_tree_it_could_not_read_in_full_says_so() {
     let dir = tempfile::tempdir().unwrap();
     let (root, db) = (dir.path().join("root"), dir.path().join("index.db"));
     touch(&root, "notes.txt", b"x");
@@ -302,4 +446,12 @@ fn find_index_says_that_a_tree_could_not_be_read_in_full() {
     assert!(o.status.success(), "{}", stderr(&o));
     let said = "incomplete: 1 paths could not be read";
     assert!(stdout(&o).contains(said), "{}", stdout(&o));
+    let list = ["notes", "--db", db.to_str().unwrap()];
+    let text = stdout(&find_in(&root, &list));
+    let head = text.lines().next().unwrap();
+    assert!(head.ends_with(&format!("s old, {said}")), "{head}");
+    let json = stdout(&find_in(&root, &[&list[..], &["--json"]].concat()));
+    let head: serde_json::Value = serde_json::from_str(json.lines().next().unwrap()).unwrap();
+    assert_eq!(head["incomplete"], true, "{head}");
+    assert_eq!(head["not_read"], 1, "{head}");
 }

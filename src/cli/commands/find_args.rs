@@ -12,6 +12,12 @@ pub struct FindArgs {
     /// Print one JSON object per line
     #[arg(long)]
     pub json: bool,
+    /// Answer from the list that find-index wrote to FILE, without a scan
+    #[arg(long, value_name = "FILE")]
+    pub db: Option<PathBuf>,
+    /// With --db: refuse a list older than AGE, such as 30m, 12h or 2d
+    #[arg(long, value_name = "AGE", requires = "db")]
+    pub max_age: Option<String>,
 }
 
 /// CLI arguments for the `find-index` command.

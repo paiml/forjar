@@ -5,6 +5,8 @@ use crate::core::error::ForjarError;
 use crate::core::find_exclude::is_excluded_secret_path;
 use crate::core::find_query::{kind_name, Query};
 use crate::core::find_walker::{decode_mount_path, parse_bind_mirrors, walk_each, WalkEntry};
+#[cfg(unix)]
+use crate::core::resolver::staleness::parse_duration_secs;
 use std::collections::HashSet;
 use std::io::{ErrorKind, Write};
 use std::ops::ControlFlow;
@@ -18,7 +20,11 @@ pub(crate) fn cmd_find(args: &FindArgs) -> Result<(), ForjarError> {
     let query = Query::parse(&args.terms.join(" "))
         .map_err(|e| ForjarError::other(format!("find: {e}")))?;
     let names = names_at(&args.root)?;
-    scan(&mut std::io::stdout().lock(), &names, &query, args.json)
+    let out = &mut std::io::stdout().lock();
+    match &args.db {
+        Some(db) => from_list(out, &names, db, &query, args),
+        None => scan(out, &names, &query, args.json),
+    }
 }
 
 /// The scanned folder and its other names. A root that is a secret path is refused.
@@ -77,14 +83,29 @@ pub(crate) fn cmd_find_index(_args: &FindIndexArgs) -> Result<(), ForjarError> {
 fn scan(out: &mut impl Write, names: &Names, query: &Query, json: bool) -> Result<(), ForjarError> {
     let mut written = Ok(());
     walk_each(&names.root, &|p| names.is_hidden(p), &mut |e| {
-        if query.matches(&e) {
-            written = writeln!(out, "{}", row(&e, json));
-        }
-        if written.is_err() {
-            return ControlFlow::Break(());
-        }
-        ControlFlow::Continue(())
+        print(out, &mut written, query, json, &e)
     })?;
+    end(written)
+}
+
+/// Writes the entry when it matches. A failed write ends the search.
+fn print(
+    out: &mut impl Write,
+    written: &mut std::io::Result<()>,
+    query: &Query,
+    json: bool,
+    e: &WalkEntry,
+) -> ControlFlow<()> {
+    if query.matches(e) {
+        *written = writeln!(out, "{}", row(e, json));
+    }
+    match written {
+        Ok(()) => ControlFlow::Continue(()),
+        Err(_) => ControlFlow::Break(()),
+    }
+}
+
+fn end(written: std::io::Result<()>) -> Result<(), ForjarError> {
     match written {
         // A reader that stopped early (`| head`) is a normal end, not an error.
         Err(e) if e.kind() != ErrorKind::BrokenPipe => {
@@ -92,6 +113,60 @@ fn scan(out: &mut impl Write, names: &Names, query: &Query, json: bool) -> Resul
         }
         _ => Ok(()),
     }
+}
+
+/// The same search over a saved list. The first line says how old the list is.
+#[cfg(unix)]
+fn from_list(
+    out: &mut impl Write,
+    names: &Names,
+    db: &Path,
+    query: &Query,
+    args: &FindArgs,
+) -> Result<(), ForjarError> {
+    let max_age = args.max_age.as_deref().map(parse_duration_secs).transpose();
+    let max_age = max_age.map_err(|e| ForjarError::other(format!("find: --max-age: {e}")))?;
+    let list = crate::core::find_store::List::open(db)?;
+    let age = list.age(&names.root, max_age)?;
+    let lost = list.not_read().len();
+    let mut head = serde_json::json!({ "type": "list", "list_age_secs": age });
+    let mut text = format!("# from a list {age} s old");
+    if lost > 0 {
+        head["incomplete"] = true.into();
+        head["not_read"] = lost.into();
+        text = format!("{text}, incomplete: {lost} paths could not be read");
+    }
+    let head = if args.json { head.to_string() } else { text };
+    let mut written = writeln!(out, "{head}");
+    if written.is_ok() {
+        let covered = names.covered()?;
+        // The walk does not enter a covered folder, so a listed path is asked for each folder above it.
+        let is_covered = |path: &Path| {
+            let mut above = path.ancestors().take_while(|p| *p != names.root);
+            !covered.is_empty() && above.any(|p| covered.contains(p))
+        };
+        list.each(&mut |e| {
+            // The secret and mount rules of today also hold for what was listed before.
+            if query.matches(&e) && (names.is_hidden(&e.path) || is_covered(&e.path)) {
+                return ControlFlow::Continue(());
+            }
+            print(out, &mut written, query, args.json, &e)
+        })?;
+    }
+    end(written)
+}
+
+#[cfg(not(unix))]
+fn from_list(
+    _out: &mut impl Write,
+    _names: &Names,
+    _db: &Path,
+    _query: &Query,
+    _args: &FindArgs,
+) -> Result<(), ForjarError> {
+    Err(ForjarError::other(
+        "find: --db is not supported on this platform",
+    ))
 }
 
 /// The id of the mount that shows `root`, and the mount table. The kernel is asked for the id,
@@ -122,6 +197,9 @@ struct Names {
     mounts: Vec<(PathBuf, PathBuf)>,
     /// Mounts that show a second copy of a folder.
     mirrors: HashSet<PathBuf>,
+    /// Where anything is mounted below `root`.
+    #[cfg(unix)]
+    points: Vec<PathBuf>,
 }
 
 impl Names {
@@ -145,7 +223,29 @@ impl Names {
                 .map(|row| row.2.clone())
                 .collect(),
             mirrors: mirrors_below(root, table),
+            #[cfg(unix)]
+            points: rows
+                .iter()
+                .map(|row| &row.2 .1)
+                .filter(|at| at.starts_with(root) && *at != root)
+                .cloned()
+                .collect(),
         })
+    }
+
+    /// The mount points below the root that a live scan does not enter: second copies, and what
+    /// is not on the disk of the root. The disk is asked, because the table also names mounts
+    /// that a later mount has covered.
+    #[cfg(unix)]
+    fn covered(&self) -> Result<HashSet<PathBuf>, ForjarError> {
+        use std::os::unix::fs::MetadataExt;
+        let shown = self.root.display();
+        let root = std::fs::metadata(&self.root)
+            .map_err(|e| ForjarError::other(format!("find: cannot read root {shown}: {e}")))?;
+        let same_disk =
+            |at: &Path| std::fs::symlink_metadata(at).is_ok_and(|m| m.dev() == root.dev());
+        let left_out = |at: &&PathBuf| self.mirrors.contains(*at) || !same_disk(at);
+        Ok(self.points.iter().filter(left_out).cloned().collect())
     }
 
     /// True for a second copy of a folder, and for a secret path.

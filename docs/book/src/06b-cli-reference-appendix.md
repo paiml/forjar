@@ -53,6 +53,26 @@ is skipped unless `--root` names it or a folder below it. Entries that look secr
 are left out, also when a mount shows them under another name. Folders this user cannot
 read are skipped without a message, so run it as a user who can read the tree.
 
+`--db FILE` answers from the list that `forjar find-index` wrote, without a scan. The terms,
+the rows and their order are those of the live search on the tree as it was at the build. The
+first line tells the age of the list: `# from a list 42 s old`, or with `--json` an object of
+its own type, `{"type":"list","list_age_secs":42}`; the rows after it have no `type` field. For an
+incomplete list the line ends `, incomplete: 3 paths could not be read`, and the object also
+holds `"incomplete":true` and `"not_read":3`. A row is a
+candidate from the list, not a fact about the disk: the path may be gone or changed, so look
+again before you act on it. `--root` must be the root the list was built for.
+`--max-age AGE` (`90s`, `30m`, `12h`, `2d`) refuses an older list. The list is tied to its root
+folder by device number, file system id, folder number and birth time, so another disk or folder
+at the same path is refused when one of these differs. FAT and squashfs have no id and no birth
+time of their own, and a musl build reads no birth time: there another disk under the same
+device number may not be told apart. A byte copy of a disk never is. A list that is too old, of
+another root, dated after the clock, or written by another layout version ends with exit 5 and
+prints nothing. A file that is missing, cannot be read or is not a list ends with exit 1, and so
+does a damaged list: one that lost rows, was cut short or has a file of another program beside it
+(`FILE-wal`, `FILE-journal`) prints nothing, other damage may show after some rows.
+Today's secret and mount rules also hold for the saved rows: what lies below a mount made since
+then is left out, as in a live search.
+
 ### forjar find-index
 
 ```bash
@@ -66,7 +86,8 @@ with the root, a mark of its folder and file system, the start time and both num
 (such as `target`) has one row, with the size of the folder entry itself, not of its contents;
 the files inside it have no rows. A folder that went away while the scan ran is looked at once
 more at the end. A list with paths that could not be read is incomplete: `find-index` says how
-many and names the first 20. Three rules decide whether the new list takes the place of the old one:
+many and names the first 20, and `forjar find --db` says how many in its first line. Three
+rules decide whether the new list takes the place of the old one:
 
 - a folder this user may not read, or a path longer than the system allows, is named in the
   list, which is put in place;
@@ -88,7 +109,7 @@ another file system, and when the root is a secret path. A scan that finds nothi
 replace a list that has entries, because an unmounted disk leaves an empty folder; a mount
 folder that holds files of its own is not noticed, so check that the disk is mounted before a
 scheduled build. The caller chooses where the list goes: nothing refuses the `/` file system.
-Give a folder that nobody else can write.
+Give a folder that nobody else can write. `forjar find --db FILE` answers from the list.
 
 ### forjar import-makefile
 

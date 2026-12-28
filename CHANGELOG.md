@@ -10,10 +10,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 **`forjar find-index --root DIR --db FILE` (#2071)** scans one filesystem by the rules of
-`forjar find` and saves the list to a SQLite file. No command reads it yet.
+`forjar find` and saves the list to a SQLite file.
+`forjar find --db FILE` answers from that list and tells its age; `--max-age AGE` refuses
+an older one.
 
 **Exit code 5, `ErrorClass::StaleList` (#2071),** for a saved `forjar find` list
-that may not be used. No command gives it yet. An exhaustive match needs a new arm.
+that may not be used. An exhaustive match needs a new arm.
 
 ### Changed
 

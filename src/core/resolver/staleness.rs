@@ -19,15 +19,19 @@ pub fn parse_duration_secs(s: &str) -> Result<u64, String> {
         .parse()
         .map_err(|_| format!("invalid duration number: '{num_str}'"))?;
 
-    match unit {
-        "s" => Ok(n),
-        "m" => Ok(n * 60),
-        "h" => Ok(n * 3600),
-        "d" => Ok(n * 86400),
-        _ => Err(format!(
-            "unknown duration unit '{unit}' (use s, m, h, or d)"
-        )),
-    }
+    let secs = match unit {
+        "s" => 1,
+        "m" => 60,
+        "h" => 3600,
+        "d" => 86400,
+        _ => {
+            return Err(format!(
+                "unknown duration unit '{unit}' (use s, m, h, or d)"
+            ))
+        }
+    };
+    n.checked_mul(secs)
+        .ok_or_else(|| format!("duration too large: '{s}'"))
 }
 
 /// Check whether an ISO 8601 timestamp is stale relative to now.

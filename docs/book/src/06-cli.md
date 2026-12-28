@@ -1583,6 +1583,7 @@ Forjar uses structured exit codes to distinguish error categories. The main bina
 | 2 | Partial failure — some resources failed; a `drift` DECLINE — 0 of N declared resources inspected (PMAT-564) | `apply` with mixed results; `drift -f X` where no lock holds X's resources |
 | 3 | Configuration error — invalid YAML or missing fields | `validate`, `plan` |
 | 4 | Connection error — SSH or container transport; `drift` that could not measure a resource and found no drift | `apply`, `drift` |
+| 5 | A saved list may not be used | `find --db` with a list older than `--max-age`, or of another root or file system |
 | 10 | Reserved (`ErrorClass::Drift`); no command emits it | — |
 
 Until 1.31.0 a drift verdict reached the exit code only with `--tripwire` —
