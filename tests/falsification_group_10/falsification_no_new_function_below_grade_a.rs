@@ -120,6 +120,15 @@ fn a_change_below_a_is_not_new() {
     assert!(ok, "{said}");
 }
 
+/// The old `new` changed in place, and a copy of it as it was came to `b.rs`.
+#[test]
+fn one_old_function_does_not_pay_for_two() {
+    let was = grades(&[["a.rs", "new", "C"]]);
+    let now = grades(&[["a.rs", "new", "D"], ["b.rs", "new", "C"]]);
+    let (ok, said) = run(&was, &now, true);
+    assert!(!ok && said.contains("2 functions below"), "{said}");
+}
+
 #[test]
 fn a_function_that_got_worse_is_refused() {
     let (ok, said) = run(

@@ -17,10 +17,10 @@ verdict: PASS for the check described here; the count itself (805, limit 651) go
 pmat 3.76.0, x86_64 Linux.
 
 - Between `fb209ec3a~8` and `3ae98eb8` it names seven functions, all from 1.39.0: 799 at the base, 805 now.
-- Eight tests pass. With `select(.low | not)` in the `lows` of the script, six fail.
+- Nine tests pass. With `select(.low | not)` in the `lows` of the script, seven fail.
 
 ## Review before the merge
 
-Three rounds with three lanes each. They found that a repaired function hid a new one of the same name in another file (two lanes), that an answer without grades passed (one lane), and in rounds two and three that namesakes in one file could hide each other. Each has a test now.
+Four rounds with three lanes each. They found that a repaired function hid a new one of the same name in another file (two lanes), that an answer without grades passed (one lane), and in rounds two and three that namesakes in one file could hide each other. In round four one lane found that one old function could pay for two; the script now fails as well when the total rises. Each has a test now.
 
 IMPL-PMAT-2526-RECEIPT-END

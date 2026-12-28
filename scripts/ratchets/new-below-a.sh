@@ -91,6 +91,8 @@ read -r was now <"$work/said"
 new=$(($(wc -l <"$work/said") - 1))
 sed -n '2,$s/^/below grade A and not so at the base: /p' "$work/said"
 [ "$new" -eq 0 ] || fail "${new} new function(s) below grade A (${was} at the base, ${now} now). Split them: grade A allows a complexity of 7"
+# Whatever the comparison took for an old one: more than before is never right.
+[ "$now" -le "$was" ] || fail "${now} functions below grade A, ${was} at the base; which one is new can not be told: one old one was taken for two"
 echo "GRADES PASS no new function below grade A (${was} at the base, ${now} now)"
 
 # mutation: write `def lows: map(select(.low | not));`, and a new function below A passes.
