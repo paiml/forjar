@@ -3,24 +3,24 @@
   "issue": "PMAT-2526 — ci: name every new function below grade A in a pull request (PMAT-2526)",
   "branch": "claude/PMAT-2526-grade-check",
   "base": "main",
-  "base_commit": "732a9638e8b3f457ed3de3123a15884ea48ec592",
+  "base_commit": "c4696b6be6c364c2fac51bed10bcb00794215ca0",
   "pull_request": 2532,
-  "reviewed_head": "a8584658858f03c6d73fa7d2ce493ab5fd669c54",
-  "recorded_at": "after round 5, before the merge",
+  "reviewed_head": "44b6b8f50af1143006d5852e0e7aa07bb89cd2ee",
+  "recorded_at": "after round 7, before the merge",
   "quorum": {
-    "rounds": 5,
+    "rounds": 7,
     "lanes": [
-      "round 5, view correctness, head a85846588: FAIL",
-      "round 5, view evidence, head a85846588: FAIL",
-      "round 5, view scope, head a85846588: FAIL"
+      "round 7, view correctness, head 44b6b8f50: FAIL",
+      "round 7, view evidence, head 44b6b8f50: PASS",
+      "round 7, view scope, head 44b6b8f50: FAIL"
     ],
     "lane_errors": 0,
     "judges": 3,
     "judges_note": "Three separate review lanes with three views, started by the session that wrote the change and working without seeing each other. Each was told to refute every claim, so each counts as a refuter and as a judge of each claim. They are of the same model family as the author. The review by a comment on the pull request is another one and is not counted here.",
     "kill_rule": "A claim is refuted when one lane shows a case against it. Every one was repaired in the change or in its text, or the text names it as not changed.",
     "refuters_per_claim": 3,
-    "claims_in_last_round": 1,
-    "claims_refuted": 7,
+    "claims_in_last_round": 2,
+    "claims_refuted": 9,
     "refuted_claims": [
       "A new function below grade A is named also when one of the same name was repaired in another file (round 1, three lanes).",
       "An answer of pmat without grades ends in UNMEASURED (round 1, one lane).",
@@ -28,9 +28,11 @@
       "The script leaves nothing behind: pmat leaves its index in .pmat/ (round 2). The header says so now.",
       "The receipt and the text make no false statement: they disagreed on how many lanes found what (rounds 2 and 3).",
       "One old function does not pay for two (round 4, one lane). A total that rises fails now.",
-      "The same when a repair elsewhere keeps the total (round 5, three lanes). A function that is changed in place no longer counts as moved; the evidence lane tried this very change and it names the copy."
+      "The same when a repair elsewhere keeps the total (round 5, three lanes). A function that is changed in place no longer counts as moved; the evidence lane tried this very change and it names the copy.",
+      "A function that moved was called new when a good one stands in its place, and a signature did not tell namesakes apart (round 6, two lanes). Repaired, with tests.",
+      "A function that only moved is not called new: it is when a namesake below A takes its place (round 7, three lanes). It errs on the strict side; the header names it."
     ],
-    "not_reviewed_by_the_lanes": "The commits after a85846588: the repairs of what round 5 found, a merge of main and this record."
+    "not_reviewed_by_the_lanes": "The commits after 44b6b8f50: the repairs of what round 7 found, a merge of main and this record."
   },
   "evidence": {
     "files": [
@@ -204,6 +206,78 @@
         "blob": "032cbaa71375ed21dfb27cd802673f1f41a21bbe",
         "sha256": "e84c36b120fab9af41c76be4d998994afdf2f123d9f923818dadfff25a3de8f5",
         "bytes": 6097
+      },
+      {
+        "path": ".quorum/evidence/v1.40.0-round-6-claims.md",
+        "roles": [
+          "claims"
+        ],
+        "blob": "03967bb1038fda7e6faa20cb48b968492672d102",
+        "sha256": "fa9b23169e1b149bfc788bf65b4849672f95d8bf8ea61046e55620d752d12eaa",
+        "bytes": 708
+      },
+      {
+        "path": ".quorum/evidence/v1.40.0-round-6-correctness.md",
+        "roles": [
+          "lanes"
+        ],
+        "blob": "3e788f9993171d05eff4e2d86f3a7aed923efad3",
+        "sha256": "6e9ffcee8f6b2a6cd32fc396e998bea9cdb7698bc5c53c9eb0e1ac55dc78f394",
+        "bytes": 6269
+      },
+      {
+        "path": ".quorum/evidence/v1.40.0-round-6-evidence.md",
+        "roles": [
+          "lanes"
+        ],
+        "blob": "ee8eec63daf4e7424c1ee9de25387f2b8758e5bc",
+        "sha256": "be2f02f6d09454946ba8a759d5c59922fe0cbc202a09648d290d2119a829f2b2",
+        "bytes": 6018
+      },
+      {
+        "path": ".quorum/evidence/v1.40.0-round-6-scope.md",
+        "roles": [
+          "lanes"
+        ],
+        "blob": "4a223413c6d53068adfd858b6f8657d4a8ca137e",
+        "sha256": "836c2b448af7db3bdda192e7f26f0cb4216ec75a9bf995471db94b91cf327b69",
+        "bytes": 5509
+      },
+      {
+        "path": ".quorum/evidence/v1.40.0-round-7-claims.md",
+        "roles": [
+          "claims"
+        ],
+        "blob": "26a0807a1f47dc72885fe5f7e65e2f04d4d6aa97",
+        "sha256": "9a489e1f7897d9480d6a94329049605b4b437ce55a356ac8f41393ee67da8a1f",
+        "bytes": 689
+      },
+      {
+        "path": ".quorum/evidence/v1.40.0-round-7-correctness.md",
+        "roles": [
+          "lanes"
+        ],
+        "blob": "76b3797a167fa1b5d0ba3c1b15fe5da4eefb99be",
+        "sha256": "661f2cc1e7ba8cc153acaa82930e1221ce7d0a1ad9166d67752556a897153e92",
+        "bytes": 5229
+      },
+      {
+        "path": ".quorum/evidence/v1.40.0-round-7-evidence.md",
+        "roles": [
+          "lanes"
+        ],
+        "blob": "0daed9fad9b227f0ed83e797403147a09c1013fc",
+        "sha256": "204a9e064d8eed314e145e4f1aa8e760b1df501e815a8541e13233645e393bbf",
+        "bytes": 6266
+      },
+      {
+        "path": ".quorum/evidence/v1.40.0-round-7-scope.md",
+        "roles": [
+          "lanes"
+        ],
+        "blob": "4b7f47b24401d8a1907a0f17c9c36c6311bb8d04",
+        "sha256": "dde1511b3f8377ce6acf39d57f2e16b3aa013c147eaede2fb101019cd942daab",
+        "bytes": 4942
       }
     ]
   }
