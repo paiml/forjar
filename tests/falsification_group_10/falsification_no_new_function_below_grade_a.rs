@@ -89,13 +89,35 @@ fn a_repair_does_not_pay_for_another_function_of_that_name() {
     assert!(!ok && said.contains("b.rs\tnew"), "{said}");
 }
 
-/// Two of one name in one file: the first is repaired, the second gets worse.
+/// Namesakes in one file: one repaired and one worse, one added above a repaired
+/// one, and a copy of the one that stays.
 #[test]
-fn a_repair_does_not_pay_for_its_namesake_in_the_same_file() {
-    let was = grades(&[["a.rs", "new", "C"], ["a.rs", "new", "A"]]);
-    let now = grades(&[["a.rs", "new", "A"], ["a.rs", "new", "D"]]);
+fn a_repair_does_not_pay_for_a_namesake() {
+    let new = |file, grade| [file, "new", grade];
+    let (a, b) = ("a.rs", "b.rs");
+    for (was, now) in [
+        (
+            vec![new(a, "C"), new(a, "A")],
+            vec![new(a, "A"), new(a, "D")],
+        ),
+        (vec![new(a, "C")], vec![new(a, "D"), new(a, "A")]),
+        (
+            vec![new(a, "C"), new(a, "D")],
+            vec![new(a, "A"), new(a, "D"), new(b, "D")],
+        ),
+    ] {
+        let (ok, said) = run(&grades(&was), &grades(&now), true);
+        assert!(!ok && said.contains(" 1 new"), "{was:?} {now:?}: {said}");
+    }
+}
+
+/// A function that was below A stays known when it changes among namesakes.
+#[test]
+fn a_change_below_a_is_not_new() {
+    let was = grades(&[["a.rs", "fmt", "C"], ["a.rs", "fmt", "A"]]);
+    let now = grades(&[["a.rs", "fmt", "B"], ["a.rs", "fmt", "A"]]);
     let (ok, said) = run(&was, &now, true);
-    assert!(!ok && said.contains("a.rs\tnew (2)"), "{said}");
+    assert!(ok, "{said}");
 }
 
 #[test]
