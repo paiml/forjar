@@ -9723,6 +9723,26 @@ roadmap:
   - kind:code
   - release:v1.38.0
   notes: null
+- id: PMAT-2578
+  github_issue: 2578
+  item_type: task
+  title: 'tests: the gate C reader test fails now and then with an empty answer'
+  status: completed
+  priority: medium
+  assigned_to: null
+  created: 2026-12-28T19:25:00Z
+  updated: 2026-12-28T19:25:00Z
+  spec: null
+  acceptance_criteria:
+  - '[x] the stand-in reads the two requests before it answers, as a server does'
+  - '[x] with the pause the test passes every time'
+  phases: []
+  subtasks: []
+  estimated_effort: null
+  labels:
+  - kind:code
+  - release:v1.40.0
+  notes: null
 - id: PMAT-2482
   github_issue: 2482
   item_type: task
