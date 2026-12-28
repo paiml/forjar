@@ -178,8 +178,8 @@ fn apply_early_exits(args: &ApplyArgs) -> Option<Result<(), String>> {
         // `--pre-script`, `--pre-flight`, `--webhook-before` and
         // `--abort-on-drift` parsed, converged the canary AND the fleet, and
         // never ran. Run them once for the invocation, before anything converges.
-        let ready = refuse_a_look(args, "--canary-machine").and_then(|()| apply_pre_checks(args));
-        if let Err(e) = ready {
+        let ready = refuse_a_look(args, "--canary-machine").map_err(|e| e.into_untyped());
+        if let Err(e) = ready.and_then(|()| apply_pre_checks(args)) {
             return Some(Err(e));
         }
         let sd = resolve_state_dir(&args.state_dir, args.workspace.as_deref());
