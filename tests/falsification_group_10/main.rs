@@ -7,6 +7,8 @@ mod release_goal_fixture;
 mod falsification_image_exec;
 mod falsification_lock_names_its_writer;
 #[cfg(unix)]
+mod falsification_no_new_function_below_grade_a;
+#[cfg(unix)]
 mod falsification_no_script_pipes_into_an_early_exit;
 mod falsification_output_equivalence;
 mod falsification_plan_body_cannot_omit_pending_work;
