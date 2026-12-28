@@ -1,0 +1,26 @@
+# Implementation receipt — PMAT-2526 — no new function below grade A
+
+verdict: PASS for the check described here; the count itself (805, limit 651) goes down in pull requests of its own.
+
+## Identity
+
+- ticket PMAT-2526 (forjar#2526); kind: code. Written on 2026-12-28, before the merge.
+
+## What changed
+
+- `scripts/ratchets/new-below-a.sh BASE` grades two trees with the same pmat and names the functions that are below A now and were not at the base. Functions of one name in one file are compared as a group; the header of the script says how. One below A that takes the place of its only namesake in the file passes.
+- The job `grades` runs it on every pull request that touches code. `gate` does not need it, as with `dogfood-guards`: a red one stops a merge only by the rule that every check is green.
+- Not seen, here and in the count of CB-200: files that pmat does not list, which are those under `tests/` and names such as `check_test.rs`.
+
+## Measured
+
+pmat 3.76.0, x86_64 Linux.
+
+- Between `fb209ec3a~8` and `3ae98eb8` it names seven functions, all from 1.39.0: 799 at the base, 805 now.
+- Nine tests pass. With `select(.low | not)` in the `lows` of the script, seven fail.
+
+## Review before the merge
+
+Four rounds with three lanes each. They found that a repaired function hid a new one of the same name in another file (two lanes), that an answer without grades passed (one lane), and in rounds two and three that namesakes in one file could hide each other. In round four one lane found that one old function could pay for two; the script now fails as well when the total rises. Each has a test now.
+
+IMPL-PMAT-2526-RECEIPT-END
