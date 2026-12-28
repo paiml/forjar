@@ -21,11 +21,7 @@ pub(crate) fn cmd_status_machine_resource_mttr_estimate(
     machine: Option<&str>,
     json: bool,
 ) -> Result<(), String> {
-    let machines = discover_machines(sd);
-    let targets: Vec<&String> = match machine {
-        Some(m) => machines.iter().filter(|x| x.as_str() == m).collect(),
-        None => machines.iter().collect(),
-    };
+    let targets = asked_machines(sd, machine);
     let estimates = collect_mttr_estimates(sd, &targets);
     if json {
         let items: Vec<String> = estimates
@@ -44,7 +40,7 @@ pub(crate) fn cmd_status_machine_resource_mttr_estimate(
     Ok(())
 }
 
-pub(super) fn collect_mttr_estimates(sd: &Path, targets: &[&String]) -> Vec<(String, String)> {
+pub(super) fn collect_mttr_estimates(sd: &Path, targets: &[String]) -> Vec<(String, String)> {
     let mut estimates = Vec::new();
     for m in targets {
         // Read events to compute actual MTTR
@@ -166,11 +162,7 @@ pub(crate) fn cmd_status_fleet_resource_convergence_forecast(
     machine: Option<&str>,
     json: bool,
 ) -> Result<(), String> {
-    let machines = discover_machines(sd);
-    let targets: Vec<&String> = match machine {
-        Some(m) => machines.iter().filter(|x| x.as_str() == m).collect(),
-        None => machines.iter().collect(),
-    };
+    let targets = asked_machines(sd, machine);
     let forecasts = collect_convergence_forecasts(sd, &targets);
     if json {
         let items: Vec<String> = forecasts
@@ -221,18 +213,12 @@ pub(super) fn forecast_label(converged: usize, total: usize) -> String {
 
 pub(super) fn collect_convergence_forecasts(
     sd: &Path,
-    targets: &[&String],
+    targets: &[String],
 ) -> Vec<(String, usize, usize)> {
     let mut forecasts = Vec::new();
     for m in targets {
-        let path = sd.join(m).join("state.lock.yaml");
-        let content = match std::fs::read_to_string(&path) {
-            Ok(c) => c,
-            Err(_) => continue,
-        };
-        let lock: types::StateLock = match serde_yaml_ng::from_str(&content) {
-            Ok(l) => l,
-            Err(_) => continue,
+        let Some(lock) = read_lock(sd, m) else {
+            continue;
         };
         let total = lock.resources.len();
         let converged = lock
@@ -252,11 +238,7 @@ pub(crate) fn cmd_status_machine_resource_error_budget_forecast(
     machine: Option<&str>,
     json: bool,
 ) -> Result<(), String> {
-    let machines = discover_machines(sd);
-    let targets: Vec<&String> = match machine {
-        Some(m) => machines.iter().filter(|x| x.as_str() == m).collect(),
-        None => machines.iter().collect(),
-    };
+    let targets = asked_machines(sd, machine);
     let forecasts = collect_error_budget_forecasts(sd, &targets);
     if json {
         let items: Vec<String> = forecasts
@@ -286,18 +268,12 @@ pub(crate) fn cmd_status_machine_resource_error_budget_forecast(
 
 pub(super) fn collect_error_budget_forecasts(
     sd: &Path,
-    targets: &[&String],
+    targets: &[String],
 ) -> Vec<(String, usize, usize)> {
     let mut forecasts = Vec::new();
     for m in targets {
-        let path = sd.join(m).join("state.lock.yaml");
-        let content = match std::fs::read_to_string(&path) {
-            Ok(c) => c,
-            Err(_) => continue,
-        };
-        let lock: types::StateLock = match serde_yaml_ng::from_str(&content) {
-            Ok(l) => l,
-            Err(_) => continue,
+        let Some(lock) = read_lock(sd, m) else {
+            continue;
         };
         let total = lock.resources.len();
         let failed = lock
@@ -317,11 +293,7 @@ pub(crate) fn cmd_status_machine_resource_dependency_lag(
     machine: Option<&str>,
     json: bool,
 ) -> Result<(), String> {
-    let machines = discover_machines(sd);
-    let targets: Vec<&String> = match machine {
-        Some(m) => machines.iter().filter(|x| x.as_str() == m).collect(),
-        None => machines.iter().collect(),
-    };
+    let targets = asked_machines(sd, machine);
     let lags = collect_dependency_lag(sd, &targets);
     if json {
         let items: Vec<String> = lags
@@ -349,20 +321,11 @@ pub(crate) fn cmd_status_machine_resource_dependency_lag(
     Ok(())
 }
 
-pub(super) fn collect_dependency_lag(
-    sd: &Path,
-    targets: &[&String],
-) -> Vec<(String, usize, usize)> {
+pub(super) fn collect_dependency_lag(sd: &Path, targets: &[String]) -> Vec<(String, usize, usize)> {
     let mut lags = Vec::new();
     for m in targets {
-        let path = sd.join(m).join("state.lock.yaml");
-        let content = match std::fs::read_to_string(&path) {
-            Ok(c) => c,
-            Err(_) => continue,
-        };
-        let lock: types::StateLock = match serde_yaml_ng::from_str(&content) {
-            Ok(l) => l,
-            Err(_) => continue,
+        let Some(lock) = read_lock(sd, m) else {
+            continue;
         };
         let converged = lock
             .resources
@@ -386,11 +349,7 @@ pub(crate) fn cmd_status_fleet_resource_dependency_lag(
     machine: Option<&str>,
     json: bool,
 ) -> Result<(), String> {
-    let machines = discover_machines(sd);
-    let targets: Vec<&String> = match machine {
-        Some(m) => machines.iter().filter(|x| x.as_str() == m).collect(),
-        None => machines.iter().collect(),
-    };
+    let targets = asked_machines(sd, machine);
     let lags = collect_dependency_lag(sd, &targets);
     let total_converged: usize = lags.iter().map(|(_, c, _)| c).sum();
     let total_failed: usize = lags.iter().map(|(_, _, f)| f).sum();
