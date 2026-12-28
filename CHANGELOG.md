@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+**Exit code 5, `ErrorClass::StaleList` (#2071),** for a saved `forjar find` list
+that may not be used. No command gives it yet. An exhaustive match needs a new arm.
+
 ### Changed
 
 **`forjar store-import` fails when the import failed (PMAT-2540, #2540).** It

@@ -77,9 +77,9 @@ equations:
 
   error_taxonomy_is_total:
     formula: |
-      ∀ e: classify(e) ∈ {Validation, Connection, Partial, Drift, Other}
+      ∀ e: classify(e) ∈ {Validation, Connection, Partial, StaleList, Drift, Other}
     domain: "every error reaching the process boundary"
-    codomain: "exit code ∈ {3,4,2,10,1}"
+    codomain: "exit code ∈ {3,4,2,5,10,1}"
     invariants:
       - "Classification comes from a VARIANT, never from substring-matching prose"
       - "MEASURED failure this replaces: an I8 bashrs-validation error beginning `transport error:` exits 4 — the CONNECTION code, which CI retries — for a deterministic failure that can never succeed on retry"
@@ -240,7 +240,7 @@ qa_gate:
 kani_harnesses:
   - id: KANI-FVS-001
     obligation: "the exit-code classification is TOTAL and its values are stable"
-    property: "forall e: classify(e) in {Validation,Connection,Partial,Drift,Other} and exit_code(classify(e)) in {3,4,2,10,1}"
+    property: "forall e: classify(e) in {Validation,Connection,Partial,StaleList,Drift,Other} and exit_code(classify(e)) in {3,4,2,5,10,1}"
     bound: 8
     strategy: bounded_int
     harness: proof_fvs_classification_is_total

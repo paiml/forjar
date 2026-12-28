@@ -544,3 +544,67 @@ fn a_new_file_that_another_program_put_there_is_neither_used_nor_removed() {
     assert_eq!(std::fs::read(&new).unwrap(), b"of another");
     assert_eq!(std::fs::read(&file).unwrap(), before);
 }
+
+#[test]
+fn a_list_cut_short_by_a_few_bytes_is_refused() {
+    let (_d, root, file) = setup();
+    for i in 0..300 {
+        std::fs::write(root.join(format!("f{i}")), b"x").unwrap();
+    }
+    build_at(&root, &file).unwrap();
+    let whole = std::fs::read(&file).unwrap();
+    assert!(List::open(&file).is_ok());
+    for cut in [1, 7, 14, 4096] {
+        std::fs::write(&file, &whole[..whole.len() - cut]).unwrap();
+        let why = List::open(&file).err().unwrap().to_string();
+        assert!(why.contains("not its saved length"), "cut {cut}: {why}");
+    }
+}
+
+#[test]
+fn a_list_with_leftovers_of_another_program_is_refused() {
+    let (_d, root, file) = setup();
+    build_at(&root, &file).unwrap();
+    let link = file.with_extension("link");
+    symlink(&file, &link).unwrap();
+    for ext in ["-wal", "-journal"] {
+        let left = sibling(&file, ext);
+        std::fs::write(&left, b"").unwrap();
+        for name in [&file, &link] {
+            let why = List::open(name).err().unwrap().to_string();
+            assert!(why.contains("another program"), "{why}");
+        }
+        std::fs::remove_file(&left).unwrap();
+    }
+    assert!(List::open(&link).is_ok());
+}
+
+#[test]
+fn a_break_stops_the_reading() {
+    let (_d, root, file) = setup();
+    std::fs::write(root.join("a"), b"x").unwrap();
+    std::fs::write(root.join("b"), b"x").unwrap();
+    assert!(build_at(&root, &file).unwrap() > 1);
+    let mut seen = 0;
+    let mut first = |_| {
+        seen += 1;
+        ControlFlow::Break(())
+    };
+    List::open(&file).unwrap().each(&mut first).unwrap();
+    assert_eq!(seen, 1);
+}
+
+#[test]
+fn a_counter_above_the_signed_range_is_read_back() {
+    let (_d, root, file) = setup();
+    std::fs::write(root.join("a"), b"x").unwrap();
+    build_at(&root, &file).unwrap();
+    let mut saved = listed(&file).remove(0);
+    saved.ino = u64::MAX;
+    saved.dev = u64::MAX - 1;
+    let conn = Connection::open_in_memory().unwrap();
+    conn.execute_batch(SCHEMA).unwrap();
+    put(&conn, &saved).unwrap();
+    let back = conn.query_row("SELECT * FROM entry", [], entry).unwrap();
+    assert_eq!((back.dev, back.ino), (u64::MAX - 1, u64::MAX));
+}

@@ -86,36 +86,40 @@ fn proof_fvs_partition_is_not_empty() {
 
 /// Every `ErrorClass` variant, selected symbolically.
 ///
-/// The `match` is EXHAUSTIVE over the enum rather than a `%`-wrapped index, so
-/// adding a sixth variant fails to compile here. A harness that silently stops
+/// The second `match` is EXHAUSTIVE over the enum, so adding a variant fails to
+/// compile here. A harness that silently stops
 /// covering a new variant is worse than no harness: it reports totality over a
 /// set that has grown behind it.
 #[cfg(kani)]
 fn any_class() -> crate::core::error::ErrorClass {
     use crate::core::error::ErrorClass as C;
     let i: u8 = kani::any();
-    kani::assume(i < 5);
-    match i {
+    kani::assume(i < 6);
+    let class = match i {
         0 => C::Other,
         1 => C::Partial,
         2 => C::Validation,
         3 => C::Connection,
+        4 => C::StaleList,
         _ => C::Drift,
+    };
+    match class {
+        C::Other | C::Partial | C::Validation | C::Connection | C::StaleList | C::Drift => class,
     }
 }
 
 /// Contract `KANI-FVS-001`: classification is TOTAL — every class maps into the
-/// published exit-code set `{1, 2, 3, 4, 10}`.
+/// published exit-code set `{1, 2, 3, 4, 5, 10}`.
 ///
 /// These values are a public contract: CI scripts branch on them. A class that
-/// mapped to some sixth code would be a silent change to that contract, and
+/// mapped to some other code would be a silent change to that contract, and
 /// nothing else in the build would notice.
 #[cfg(kani)]
 #[kani::proof]
 fn proof_fvs_classification_is_total() {
     let code = any_class().exit_code();
     assert!(
-        matches!(code, 1 | 2 | 3 | 4 | 10),
+        matches!(code, 1 | 2 | 3 | 4 | 5 | 10),
         "a class maps outside the published exit-code set"
     );
 }

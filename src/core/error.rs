@@ -64,7 +64,8 @@ pub enum ErrorClass {
     /// Exit 4 — we could not REACH the target: SSH or container transport
     /// refused, timed out, or died. Retryable in principle.
     Connection,
-    /// Exit 5 — a saved list that may not be used: too old, or of another root or file system.
+    /// Exit 5 — a saved list that may not be used: too old, dated in the future, of another layout,
+    /// or of another root or file system. A damaged or missing list is exit 1.
     StaleList,
     /// Exit 10 — reserved. No producer emits it: a `forjar drift` verdict
     /// exits 1 (PMAT-562).

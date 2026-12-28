@@ -76,12 +76,23 @@ pub struct List {
 }
 
 impl List {
-    /// Opens a list of this layout that holds as many entries as it was saved with.
+    /// Opens a list of this layout that holds as many entries as it was saved with. A file that was
+    /// cut short is refused; bytes changed inside a whole file are not noticed.
     pub fn open(file: &Path) -> Result<List, ForjarError> {
         // A pipe would block the open, so only a regular file is looked at.
         let meta = std::fs::metadata(file).map_err(|e| fail(file, e))?;
         if !meta.is_file() || !is_index(file).map_err(|e| fail(file, e))? {
             return Err(fail(file, "is not a find index"));
+        }
+        if !is_whole(file).map_err(|e| fail(file, e))? {
+            return Err(fail(file, "is damaged: it has not its saved length"));
+        }
+        // SQLite would mix what another program left here into the list. A build leaves neither.
+        let real = std::fs::canonicalize(file).map_err(|e| fail(file, e))?;
+        for left in ["-wal", "-journal"].map(|ext| sibling(&real, ext)) {
+            if left.symlink_metadata().is_ok() {
+                return Err(fail(&left, "was left by another program"));
+            }
         }
         let db = |e: rusqlite::Error| fail(file, e);
         let conn = open(file, OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(db)?;
@@ -89,8 +100,7 @@ impl List {
             .query_row("PRAGMA user_version", [], |r| r.get(0))
             .map_err(db)?;
         if layout != LAYOUT {
-            let why = "was written by another version of forjar; build it again";
-            return Err(stale(file, why));
+            return Err(stale(file, "is of another layout; build it again"));
         }
         let sql = "SELECT root, mark, started, entries, (SELECT count(*) FROM entry) FROM snapshot";
         let (root, mark, started, saved, held) = conn
@@ -115,8 +125,7 @@ impl List {
         let sql = "SELECT not_read FROM snapshot";
         let counted: i64 = conn.query_row(sql, [], |r| r.get(0)).map_err(db)?;
         if counted != not_read.len() as i64 {
-            let why = "is damaged: it lost names of what was not read";
-            return Err(fail(file, why));
+            return Err(fail(file, "is damaged: it lost names of what was not read"));
         }
         Ok(List {
             root: PathBuf::from(OsString::from_vec(root)),
@@ -282,6 +291,18 @@ fn is_index(path: &Path) -> std::io::Result<bool> {
         read => read
             .map(|()| head.starts_with(b"SQLite format 3\0") && head[68..] == APP_ID.to_be_bytes()),
     }
+}
+
+/// True when the file is as long as its header says. SQLite reads bytes cut off the last page as
+/// zeros. One handle for both: a rebuild may rename another file into place meanwhile.
+fn is_whole(path: &Path) -> std::io::Result<bool> {
+    let mut head = [0; 32];
+    let mut file = File::open(path)?;
+    file.read_exact(&mut head)?;
+    let size = u16::from_be_bytes([head[16], head[17]]);
+    let page = if size == 1 { 65_536 } else { u64::from(size) };
+    let pages = u32::from_be_bytes([head[28], head[29], head[30], head[31]]);
+    Ok(file.metadata()?.len() == page * u64::from(pages))
 }
 
 /// Opens a database by its absolute path: SQLite reads a name `file:...` as a URI.
