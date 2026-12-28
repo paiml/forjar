@@ -1,0 +1,26 @@
+[
+ {
+  "id": "26",
+  "text": "The comment in the v1.39.0 row says that the new cookbook commit was built against the published 1.39.0 after the release and not before it."
+ },
+ {
+  "id": "64",
+  "text": "PMAT-1696 and PMAT-2514 get the label release:v1.40.0, and pull requests merged after v1.39.0 name them."
+ },
+ {
+  "id": "39",
+  "text": "The change to the dogfood receipt only adds lines, so every result from before the release stays as it was."
+ },
+ {
+  "id": "13",
+  "text": "The second run of gate D in the receipt validated 97 of the 98 cookbook configs and one failed."
+ },
+ {
+  "id": "75",
+  "text": "The new comment in the v1.39.0 row says that gate D passed on the new cookbook commit but failed on the old one."
+ },
+ {
+  "id": "76",
+  "text": "The change to history.sh touches a comment only."
+ }
+]

@@ -1,0 +1,26 @@
+[
+ {
+  "id": "27",
+  "text": "Every test that ran an import in tests_provider_exec.rs before the change is present in the new file with the same assertions."
+ },
+ {
+  "id": "48",
+  "text": "The test of a failed provider expects that the store folder was created and is empty."
+ },
+ {
+  "id": "67",
+  "text": "create_staging returns an io::Result, and its caller builds the error text."
+ },
+ {
+  "id": "82",
+  "text": "The move dropped the test that runs the same import twice."
+ },
+ {
+  "id": "63",
+  "text": "The pull request changes no limit, allow list or ratchet file."
+ },
+ {
+  "id": "66",
+  "text": "Apart from the wording of the error for a staging folder that can not be created, the program behaves as before."
+ }
+]

@@ -1,0 +1,26 @@
+[
+ {
+  "id": "54",
+  "text": "A pull request that names no ticket still turns gate T red when it belongs to v1.39.0, v1.40.0 or v1.100.0."
+ },
+ {
+  "id": "51",
+  "text": "Setting DOGFOOD_JUDGED_FROM in the environment of the gate does not change which releases are judged."
+ },
+ {
+  "id": "56",
+  "text": "A check of an old release that could not read its subject, or that ended without a verdict, ends the gate with a failure."
+ },
+ {
+  "id": "15",
+  "text": "A missing row or a missing dogfood receipt of an old release is printed as a fault and does not turn the gate red."
+ },
+ {
+  "id": "55",
+  "text": "Release tags are compared as plain text, so v1.4.0 counts as newer than v1.39.0 and is judged."
+ },
+ {
+  "id": "80",
+  "text": "When the start version in history.sh is empty or malformed, all releases are printed as history and the gate passes."
+ }
+]

@@ -1,0 +1,34 @@
+[
+ {
+  "id": "86",
+  "text": "With --json a failed import prints the status value error."
+ },
+ {
+  "id": "48",
+  "text": "When the provider fails, store-import returns an error in text mode and with --json, so the program exits 1 in both."
+ },
+ {
+  "id": "78",
+  "text": "Importing the same content twice succeeds, and an existing entry whose file contents no longer match its address is refused."
+ },
+ {
+  "id": "34",
+  "text": "The staging folder is removed only if its device and inode are still those of the folder that this import made."
+ },
+ {
+  "id": "74",
+  "text": "A second import of the same content writes the meta.yaml of the existing entry anew."
+ },
+ {
+  "id": "71",
+  "text": "Giving write permission back to folders inside the staging folder does not follow symbolic links."
+ },
+ {
+  "id": "30",
+  "text": "Every import creates its staging folder with a call that fails when the name is taken, so files left by an earlier import are never stored with a later one."
+ },
+ {
+  "id": "61",
+  "text": "When the staging folder can not be removed after a successful import, the import returns an error."
+ }
+]

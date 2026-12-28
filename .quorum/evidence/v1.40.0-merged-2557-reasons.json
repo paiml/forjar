@@ -1,0 +1,26 @@
+{
+ "a": {
+  "27": "A diff of the import tests in tests_provider_exec.rs at 9da787a1 against tests_provider_exec_run.rs at c4696b6b shows identical bodies and assertions.",
+  "48": "tests_provider_exec_run.rs execute_import_of_a_failed_provider_stores_nothing asserts !ctx.store_dir.exists(), so the store folder must not exist.",
+  "67": "src/core/store/provider_exec.rs:246 create_staging returns std::io::Result<PathBuf>, and execute_import lines 48-53 build the text with map_err and format.",
+  "82": "tests_provider_exec_run.rs at c4696b6b still holds the_same_import_twice_succeeds_and_keeps_the_first_entry.",
+  "63": "git diff --stat 9da787a1..c4696b6b lists only mod.rs, provider_exec.rs and two test files under src/core/store.",
+  "66": "The only non-test code change in src/core/store/provider_exec.rs is where the create_staging error text is built; mod.rs only adds a cfg(test) module."
+ },
+ "b": {
+  "27": "A diff of the moved block at 9da787a1 against tests_provider_exec_run.rs at c4696b6b shows no changed line in any test that runs an import.",
+  "48": "execute_import_of_a_failed_provider_stores_nothing in tests_provider_exec_run.rs asserts !ctx.store_dir.exists().",
+  "67": "provider_exec.rs create_staging returns std::io::Result<PathBuf> and execute_import builds the text with map_err and format!.",
+  "82": "the_same_import_twice_succeeds_and_keeps_the_first_entry is present in tests_provider_exec_run.rs at c4696b6b.",
+  "63": "git diff --stat 9da787a1 c4696b6b lists only four .rs files under src/core/store and no limit, allow list or ratchet file.",
+  "66": "The only non-test code change is create_staging and its map_err in provider_exec.rs, which alters just the error text."
+ },
+ "c": {
+  "27": "A diff of the old tests_provider_exec.rs from stand_in on against tests_provider_exec_run.rs shows all eight moved tests with identical bodies and assertions.",
+  "48": "src/core/store/tests_provider_exec_run.rs:68 asserts !ctx.store_dir.exists(), so the store folder must not have been created.",
+  "67": "src/core/store/provider_exec.rs:246 returns std::io::Result<PathBuf>, and execute_import builds the text in map_err at lines 48-53.",
+  "82": "the_same_import_twice_succeeds_and_keeps_the_first_entry is present at src/core/store/tests_provider_exec_run.rs:72.",
+  "63": "git diff --name-only 9da787a1..c4696b6b lists only four Rust files under src/core/store, none of them a limit, allow list or ratchet file.",
+  "66": "The only non-test code change in provider_exec.rs is the error type and text of create_staging; its calls and their order are the same."
+ }
+}
