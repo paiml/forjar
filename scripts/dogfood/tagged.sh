@@ -27,7 +27,7 @@
 #              upper bound — see lib/window.sh); the ticket(s) each PR names,
 #              by the one rule gate A reads; the clock
 #
-# and it is RED wherever the two disagree:
+# and it is RED wherever the two disagree (releases lib/history.sh does not judge are only printed):
 #
 #   T1  the ledger parses and the floors are tags origin carries
 #   T2  every reachable tag at or above the floor has a row whose cut, prs and
@@ -101,6 +101,8 @@ number_word() {
 . "$(dirname "${BASH_SOURCE[0]}")/lib/releases.sh"
 # shellcheck source=scripts/dogfood/lib/cratesio.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib/cratesio.sh"
+# shellcheck source=scripts/dogfood/lib/history.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib/history.sh"
 
 # The clock. Overridable ONLY so the falsification tests can stand at a chosen
 # instant; the cadence arm measures the wall clock by design.
@@ -463,10 +465,14 @@ for t in $DECLARED_TAGS; do
   crates_io_declaration_is_known "$DOGFOOD_RELEASE_ROW" "$t" || :
 done
 
-checked=0
+checked=0 DOGFOOD_LEDGER_TICKETS=""
 tickets_checked=0
 for tag in $TAGS; do
   dogfood_release_row "$tag"
+  if ! dogfood_is_judged "$tag"; then
+    dogfood_history_release "$tag" "$DOGFOOD_RELEASE_ROW"
+    continue
+  fi
   if [ -z "$DOGFOOD_RELEASE_ROW" ]; then
     fail "${tag} is reachable from HEAD, at or above the floor ${FLOOR}, and has no row in docs/roadmaps/releases.yaml: a release that was cut and never declared (write it with: scripts/release-goal.sh cut ${tag} --next vX.Y.Z)"
   fi
@@ -637,7 +643,7 @@ else
   clock="due ${NEXT_DUE}, $(( (due - NOW) / 3600 ))h left"
 fi
 
-echo "GATE T PASS ${checked} tagged release(s) since ${FLOOR} reconcile with git and GitHub and ${tickets_checked} ticket(s) carry their tag and say they shipped; ${open_tagged} ticket(s) from ${DOGFOOD_PR_COUNT} PR(s) merged since ${NEWEST} carry release:${NEXT_TAG}; ${clock}"
+echo "GATE T PASS ${checked} tagged release(s) since ${DOGFOOD_JUDGED_FROM} reconcile with git and GitHub and ${tickets_checked} ticket(s) carry their tag and say they shipped; ${DOGFOOD_HISTORY} older release(s) printed as history and not judged, ${DOGFOOD_HISTORY_FAULTY} with faults; ${open_tagged} ticket(s) from ${DOGFOOD_PR_COUNT} PR(s) merged since ${NEWEST} carry release:${NEXT_TAG}; ${clock}"
 
 # mutation: change `dogfood_iso $((newest_cut + CADENCE_DAYS * 86400))` to
 # `dogfood_iso $((newest_cut + CADENCE_DAYS * 86400))` — the derived due
