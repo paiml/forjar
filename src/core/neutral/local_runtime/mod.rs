@@ -14,30 +14,21 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 const NEXT_PATH: &str = "/2018-06-01/runtime/invocation/next";
 type Result<T> = std::result::Result<T, RuntimeError>;
 
-#[derive(Debug)]
+#[derive(Debug, thiserror::Error)]
 pub enum RuntimeError {
+    #[error("non-loopback bind refused: {0}")]
     NonLoopbackBind(IpAddr),
+    #[error("timed out after {0}ms")]
     Timeout(u64),
+    #[error("runtime I/O error: {0}")]
     Io(io::Error),
+    #[error("spawn failed: {0}")]
     Spawn(String),
+    #[error("{0} failed: {1}")]
     InvocationError(String, String),
+    #[error("protocol error: {0}")]
     Protocol(String),
 }
-
-impl fmt::Display for RuntimeError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::NonLoopbackBind(ip) => write!(f, "non-loopback bind refused: {ip}"),
-            Self::Timeout(ms) => write!(f, "timed out after {ms}ms"),
-            Self::Io(e) => write!(f, "runtime I/O error: {e}"),
-            Self::Spawn(m) => write!(f, "spawn failed: {m}"),
-            Self::InvocationError(id, body) => write!(f, "{id} failed: {body}"),
-            Self::Protocol(m) => write!(f, "protocol error: {m}"),
-        }
-    }
-}
-
-impl std::error::Error for RuntimeError {}
 impl From<io::Error> for RuntimeError {
     fn from(e: io::Error) -> Self {
         Self::Io(e)
