@@ -17,10 +17,10 @@ verdict: PASS for the check described here; the count itself (805, limit 651) go
 pmat 3.76.0, x86_64 Linux.
 
 - Between `fb209ec3a~8` and `3ae98eb8` it names seven functions, all from 1.39.0: 799 at the base, 805 now.
-- Six tests pass. With `comm -23` in place of the first `comm -13`, the five that compare two lists fail.
+- Seven tests pass. With `comm -23` in place of the first `comm -13`, the six that compare two lists fail.
 
 ## Review before the merge
 
-Two review lanes found that a repaired function hid a new one of the same name in another file, and that an answer without grades passed. Both have a test now.
+Two review lanes found that a repaired function hid a new one of the same name in another file, and that an answer without grades passed. A second round found the same hole between two functions of one name in one file. Each has a test now.
 
 IMPL-PMAT-2526-RECEIPT-END

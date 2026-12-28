@@ -89,6 +89,15 @@ fn a_repair_does_not_pay_for_another_function_of_that_name() {
     assert!(!ok && said.contains("b.rs\tnew"), "{said}");
 }
 
+/// Two of one name in one file: the first is repaired, the second gets worse.
+#[test]
+fn a_repair_does_not_pay_for_its_namesake_in_the_same_file() {
+    let was = grades(&[["a.rs", "new", "C"], ["a.rs", "new", "A"]]);
+    let now = grades(&[["a.rs", "new", "A"], ["a.rs", "new", "D"]]);
+    let (ok, said) = run(&was, &now, true);
+    assert!(!ok && said.contains("a.rs\tnew (2)"), "{said}");
+}
+
 #[test]
 fn a_function_that_got_worse_is_refused() {
     let (ok, said) = run(

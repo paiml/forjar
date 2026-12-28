@@ -8,12 +8,15 @@
 # limit of its own (scripts/cb200-ratchet.sh); a total alone would let a pull
 # request repair one function and add another.
 #
-# A function is known by file and name. One that was below A already and only
+# A function is known by file and name, and by its place among those of one name
+# in one file. One that was below A already and only
 # moved to another file is not new: a function of the same name, signature,
 # complexity and length left the list under its old file.
 #
 # NOT SEEN: files that pmat does not list, here and in CB-200: everything under
 # tests/, and names such as x_test.rs and x_tests.rs, whatever they hold.
+#
+# pmat leaves its index in .pmat/, which git ignores.
 #
 # UNMEASURED IS FAIL: no pmat, no base, or an answer without functions or grades exits 1.
 set -euo pipefail
@@ -51,14 +54,17 @@ below() {
   (cd "$1" && pmat query --regex . --limit 1000000 --format json) >"$2.json" 2>"$2.err" || lost "$2" "pmat did not list the functions of $1"
   all="$(jq -r 'length' "$2.json")" || fail "the answer of pmat for $1 is not JSON: UNMEASURED"
   [ "$all" -gt 0 ] || fail "pmat found no function in $1: UNMEASURED"
-  jq -r '.[] | (.tdg_grade // error("no grade")) as $g | select($g != "A" and $g != "A+") | [.file_path, .function_name, .signature, .complexity, .loc] | @tsv' "$2.json" >"$2.raw" \
+  jq -r 'group_by([.file_path, .function_name])[] | sort_by(.start_line) | to_entries[]
+    | (if .key > 0 then " (\(.key + 1))" else "" end) as $nth | .value
+    | (.tdg_grade // error("no grade")) as $g | select($g != "A" and $g != "A+")
+    | [.file_path, .function_name + $nth, .function_name, .signature, .complexity, .loc] | @tsv' "$2.json" >"$2.raw" \
     || fail "the answer of pmat for $1 has no grades: UNMEASURED"
   cut -f1,2 "$2.raw" | sort >"$2"
 }
 
 # shapes LIST RAW: name, signature, complexity and length of the functions in LIST.
 shapes() {
-  awk -F'\t' 'NR == FNR { want[$1 FS $2]; next } ($1 FS $2) in want { print $2 FS $3 FS $4 FS $5 }' "$1" "$2"
+  awk -F'\t' 'NR == FNR { want[$1 FS $2]; next } ($1 FS $2) in want { print $3 FS $4 FS $5 FS $6 }' "$1" "$2"
 }
 
 git worktree add -q --detach "$work/base" "$base" || fail "the base commit can not be checked out: UNMEASURED"
