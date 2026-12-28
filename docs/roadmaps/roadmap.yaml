@@ -9664,6 +9664,26 @@ roadmap:
   - release:v1.35.1
   notes: null
   epic: 763
+- id: PMAT-2580
+  github_issue: 2580
+  item_type: task
+  title: 'tests: the policy timing test fails on a busy runner (one sample of wall-clock time)'
+  status: completed
+  priority: medium
+  assigned_to: null
+  created: 2026-12-28T20:35:00Z
+  updated: 2026-12-28T20:35:00Z
+  spec: null
+  acceptance_criteria:
+  - '[x] the test takes the best of several runs, the limit of 50 ms stays'
+  - '[x] an evaluation that is really too slow still fails'
+  phases: []
+  subtasks: []
+  estimated_effort: null
+  labels:
+  - kind:code
+  - release:v1.40.0
+  notes: null
 - id: PMAT-2478
   github_issue: 2478
   item_type: task
