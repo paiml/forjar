@@ -126,3 +126,32 @@ fn a_folder_that_goes_away_again_at_the_second_look_is_counted() {
     assert_eq!(found, std::slice::from_ref(&a));
     assert_eq!(lost, [a]);
 }
+
+#[test]
+fn a_file_in_a_folder_renamed_while_it_is_read_is_found_or_named() {
+    for comes_back in [true, false] {
+        let (d, root, a) = tree();
+        let (away, f) = (d.path().join("away"), a.join("f"));
+        let asked = Cell::new(0);
+        // `a` is open when `f` is looked at for the first time.
+        let skip = |p: &Path| {
+            if p == f {
+                asked.set(asked.get() + 1);
+                match asked.get() {
+                    1 => std::fs::rename(&a, &away).unwrap(),
+                    2 if comes_back => std::fs::rename(&away, &a).unwrap(),
+                    _ => {}
+                }
+            }
+            false
+        };
+        let (found, lost) = walk(&root, &skip, &|_| {});
+        if comes_back {
+            assert_eq!(found, [a.clone(), f.clone()]);
+            assert!(lost.is_empty(), "{lost:?}");
+        } else {
+            assert_eq!(found, std::slice::from_ref(&a));
+            assert_eq!(lost, std::slice::from_ref(&f));
+        }
+    }
+}

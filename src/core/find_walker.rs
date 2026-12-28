@@ -189,8 +189,9 @@ impl Walk<'_> {
         match visit(&path, self.skip, self.root_dev, name_of(dir)) {
             Ok(Some((m, kind))) => return self.hand_out(path, dir, &m, kind, false),
             Ok(None) => {}
-            // A file that went away is gone; a folder may only have been renamed.
-            Err(e) if gone(&e) && item.file_type().is_ok_and(|t| !t.is_dir()) => {}
+            // A deleted file is gone. A folder may only have been renamed, and so may the one that
+            // is being read: then `item` still answers, as it asks the open folder.
+            Err(e) if gone(&e) && is_deleted_file(item) => {}
             Err(e) => self.missed(&path, false, e),
         }
         ControlFlow::Continue(())
@@ -291,6 +292,11 @@ fn visit(
     }
     let kind = classify(path, &m.file_type(), pname);
     Ok(Some((m, kind)))
+}
+
+#[cfg(unix)]
+fn is_deleted_file(item: &std::fs::DirEntry) -> bool {
+    item.file_type().is_ok_and(|t| !t.is_dir()) && item.metadata().is_err()
 }
 
 /// Builds the index record for one entry from its metadata.
