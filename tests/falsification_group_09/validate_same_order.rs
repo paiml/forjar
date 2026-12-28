@@ -125,3 +125,23 @@ resources:
         assert!(first, "{said}");
     }
 }
+
+/// Found in review, round four: the warnings about an include.
+#[test]
+fn overwritten_params_are_named_in_order() {
+    let dir = tempfile::tempdir().expect("a folder");
+    let params = "params: {pa: 1, pb: 2, pc: 3, pd: 4, pe: 5}";
+    let head = "version: \"1.0\"\nname: inc\n";
+    let more = format!("{head}{params}\n");
+    std::fs::write(dir.path().join("more.yaml"), more).expect("include");
+    let file = dir.path().join("forjar.yaml");
+    let config = format!("{head}includes: [more.yaml]\n{params}\nmachines: {{m: {{hostname: m, addr: 127.0.0.1}}}}\nresources: {{}}\n");
+    std::fs::write(&file, config).expect("config");
+    for _ in 0..6 {
+        let said = forjar(&["validate", "-f", file.to_str().expect("utf-8")]);
+        let at: Vec<_> = ["pa", "pb", "pc", "pd", "pe"]
+            .map(|p| said.find(&format!("overwrites param '{p}'")))
+            .to_vec();
+        assert!(at[0].is_some() && at.is_sorted(), "{said}");
+    }
+}
