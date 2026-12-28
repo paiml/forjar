@@ -1,4 +1,3 @@
-use super::dispatch_status::first_on_state;
 use super::status_analytics::*;
 use super::status_drift_intel::*;
 use super::status_drift_intel2::*;
@@ -184,7 +183,10 @@ pub(super) fn try_status_phases_94_96(
     c2: bool,
     c3: bool,
 ) -> Option<Result<(), String>> {
-    first_on_state(
+    first_enabled_report(
+        sd,
+        machine,
+        json,
         &[
             (a1, cmd_status_machine_resource_apply_latency_p95),
             (a2, cmd_status_fleet_resource_security_posture_score),
@@ -195,9 +197,6 @@ pub(super) fn try_status_phases_94_96(
             (c2, cmd_status_lock_file_staleness_report),
             (c3, cmd_status_fleet_transport_method_summary),
         ],
-        sd,
-        machine,
-        json,
     )
 }
 #[allow(clippy::too_many_arguments)]

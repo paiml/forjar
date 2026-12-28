@@ -1,3 +1,4 @@
+use super::dispatch_status_b::first_enabled_report;
 use super::status_counts::*;
 use super::status_diagnostics::*;
 use super::status_fleet_detail::*;
@@ -11,40 +12,6 @@ use super::status_resource_detail::*;
 #[allow(unused_imports)]
 use crate::core::{state, types};
 use std::path::Path;
-
-/// One `status --*` report. Almost every flag-selected report has the same
-/// shape: it reads the state directory, optionally narrowed to a single
-/// machine, and prints its findings honouring `--json`.
-type StatusReport = fn(&Path, Option<&str>, bool) -> Result<(), String>;
-
-/// Run the first report whose flag is set, in table order, and return its
-/// result; `None` when none of the flags in the table is set. Table order is
-/// the precedence order, and only the selected report is called.
-fn first_enabled_report(
-    sd: &Path,
-    machine: Option<&str>,
-    json: bool,
-    reports: &[(bool, StatusReport)],
-) -> Option<Result<(), String>> {
-    reports
-        .iter()
-        .find(|(enabled, _)| *enabled)
-        .map(|(_, report)| report(sd, machine, json))
-}
-
-/// A command of `status`: the state dir, `--machine` and `--json`.
-type OnState = fn(&Path, Option<&str>, bool) -> Result<(), String>;
-
-/// What the first flag that is on asks for; `None` when none is.
-pub(super) fn first_on_state(
-    asked: &[(bool, OnState)],
-    sd: &Path,
-    machine: Option<&str>,
-    json: bool,
-) -> Option<Result<(), String>> {
-    let (_, run) = asked.iter().find(|(on, _)| *on)?;
-    Some(run(sd, machine, json))
-}
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn try_status_phase59a(
@@ -60,7 +27,10 @@ pub(super) fn try_status_phase59a(
     drift_count: bool,
     resource_duration: bool,
 ) -> Option<Result<(), String>> {
-    first_on_state(
+    first_enabled_report(
+        sd,
+        machine,
+        json,
         &[
             (resource_health, cmd_status_resource_health),
             (machine_health_summary, cmd_status_machine_health_summary),
@@ -71,9 +41,6 @@ pub(super) fn try_status_phase59a(
             (drift_count, cmd_status_drift_count),
             (resource_duration, cmd_status_resource_duration),
         ],
-        sd,
-        machine,
-        json,
     )
 }
 #[allow(clippy::too_many_arguments)]
