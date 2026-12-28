@@ -45,7 +45,12 @@ pub fn execute_import(
     config: &ImportConfig,
     ctx: &ExecutionContext,
 ) -> Result<ImportResult, String> {
-    let staging = create_staging(&ctx.staging_dir)?;
+    let staging = create_staging(&ctx.staging_dir).map_err(|e| {
+        format!(
+            "cannot create a staging dir {}-*: {e}",
+            ctx.staging_dir.display()
+        )
+    })?;
     let made = folder_id(&staging);
     let result = import_through(config, ctx, &staging);
     remove_staging(&staging, made);
@@ -238,7 +243,7 @@ fn place_in_store(staging: &Path, content_dir: &Path, store_hash: &str) -> Resul
 
 /// Create a staging folder that no other import has: `<base>-<process id>-<nanoseconds>`.
 /// `create_dir` fails when the name is taken, so an old folder is never used again.
-fn create_staging(base: &Path) -> Result<PathBuf, String> {
+fn create_staging(base: &Path) -> std::io::Result<PathBuf> {
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_nanos());
@@ -246,10 +251,9 @@ fn create_staging(base: &Path) -> Result<PathBuf, String> {
     name.push(format!("-{}-{nanos}", std::process::id()));
     let staging = PathBuf::from(name);
     if let Some(parent) = staging.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| format!("create {}: {e}", parent.display()))?;
+        std::fs::create_dir_all(parent)?;
     }
-    std::fs::create_dir(&staging)
-        .map_err(|e| format!("cannot create staging dir {}: {e}", staging.display()))?;
+    std::fs::create_dir(&staging)?;
     Ok(staging)
 }
 
