@@ -59,3 +59,16 @@ fn a_canary_still_applies() {
     let (code, err, wrote) = apply("--canary-machine local");
     assert!(wrote && code == Some(0), "{err}");
 }
+
+/// Found in review: the lock went, and the run said that nothing changed.
+#[test]
+fn a_dry_run_removes_no_lock() {
+    let said = |look: &str| apply(&format!("{look} --force-unlock no-such-lock"));
+    let (code, err, _) = said("--dry-run");
+    assert!(
+        code == Some(0) && err.contains("no lock is removed"),
+        "{err}"
+    );
+    // The control: the ID is looked up, and there is none.
+    assert_eq!(said("").0, Some(1));
+}

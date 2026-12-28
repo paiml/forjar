@@ -5,16 +5,20 @@ use super::commands::ApplyLockArgs;
 /// FJ-LOCK-001 C3/C5: apply `--lock-timeout` and `--force-unlock <ID>` before
 /// the apply takes its locks. A bare `--force-unlock` rides the apply's own
 /// stale-lock clearing; one with an ID removes exactly that lock now, and is
-/// refused when the lock's holder is alive on this host.
+/// refused when the lock's holder is alive on this host. A dry run removes none.
 pub(super) fn prepare_state_lock(
     lock: &ApplyLockArgs,
     state_dir: &std::path::Path,
+    dry_run: bool,
 ) -> Result<(), String> {
     use crate::core::state;
     if let Some(t) = lock.lock_timeout.as_deref() {
         state::set_lock_timeout(state::parse_lock_timeout(t)?);
     }
     match lock.force_unlock.as_deref() {
+        Some(id) if dry_run && !id.is_empty() => {
+            eprintln!("--force-unlock {id}: no lock is removed in a dry run");
+        }
         Some(id) if !id.is_empty() => {
             let path = state::force_unlock_by_id(state_dir, id)?;
             eprintln!("force-unlocked {} (id {id})", path.display());
