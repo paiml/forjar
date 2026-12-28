@@ -97,30 +97,40 @@ pub(crate) fn store_import_with(
             }
         }
         Err(e) => {
-            // Fall back to dry-run display on transport failure
             if json {
-                let j = serde_json::json!({
-                    "provider": provider,
-                    "reference": reference,
-                    "command": cmd,
-                    "origin_ref": origin,
-                    "status": "dry-run",
-                    "error": e,
-                });
+                let j = failed_import_json(provider, reference, &cmd, &origin, &e);
                 println!(
                     "{}",
                     serde_json::to_string_pretty(&j).unwrap_or_else(|_| "{}".to_string())
                 );
             } else {
-                println!("Store import (dry-run — transport unavailable):");
+                println!("Store import failed:");
                 println!("  Provider: {provider}");
                 println!("  Command: {cmd}");
                 println!("  Origin: {origin}");
-                println!("  Error: {e}");
             }
+            return Err(format!("store-import {provider} {reference} failed: {e}"));
         }
     }
     Ok(())
+}
+
+/// What `--json` prints for an import that failed.
+pub(super) fn failed_import_json(
+    provider: &str,
+    reference: &str,
+    command: &str,
+    origin: &str,
+    error: &str,
+) -> serde_json::Value {
+    serde_json::json!({
+        "provider": provider,
+        "reference": reference,
+        "command": command,
+        "origin_ref": origin,
+        "status": "failed",
+        "error": error,
+    })
 }
 
 /// List all supported providers.

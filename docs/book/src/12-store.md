@@ -331,11 +331,14 @@ handles rollback on failure.
 ### Store Import Example
 
 ```bash
-# Import nginx from apt into the content-addressed store
-forjar store-import apt nginx --version 1.24.0
+# Import a Rust program into the content-addressed store
+forjar store-import cargo ripgrep --version 14.1.0
 
 # Import a Docker image
 forjar store-import docker alpine:3.18
+
+# An import that fails exits 1 and names the provider and the cause.
+# apt, nix, tofu, terraform and apr do not store anything yet: they always fail (#2543).
 
 # List supported providers
 forjar store-import --list-providers
