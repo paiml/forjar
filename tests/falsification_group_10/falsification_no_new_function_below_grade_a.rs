@@ -120,13 +120,19 @@ fn a_change_below_a_is_not_new() {
     assert!(ok, "{said}");
 }
 
-/// The old `new` changed in place, and a copy of it as it was came to `b.rs`.
+/// The old `new` changed in place, and a copy of it as it was came to `b.rs`;
+/// the second time a repair elsewhere hides it from the total.
 #[test]
 fn one_old_function_does_not_pay_for_two() {
-    let was = grades(&[["a.rs", "new", "C"]]);
-    let now = grades(&[["a.rs", "new", "D"], ["b.rs", "new", "C"]]);
-    let (ok, said) = run(&was, &now, true);
-    assert!(!ok && said.contains("2 functions below"), "{said}");
+    let new = |file, grade| [file, "new", grade];
+    let mut was = vec![new("a.rs", "C")];
+    let mut now = vec![new("a.rs", "D"), new("b.rs", "C")];
+    for _ in 0..2 {
+        let (ok, said) = run(&grades(&was), &grades(&now), true);
+        assert!(!ok && said.contains("b.rs\tnew"), "{said}");
+        was.push(["c.rs", "g", "C"]);
+        now.push(["c.rs", "g", "A"]);
+    }
 }
 
 #[test]

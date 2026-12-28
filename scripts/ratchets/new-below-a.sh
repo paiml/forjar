@@ -74,7 +74,8 @@ COMPARE='
   ($was[0] | groups) as $old | ($now[0] | groups) as $cur
   | [(($old + $cur) | keys[]) as $k | ($old[$k] // []) as $o | ($cur[$k] // []) as $c
      | {came: (($c | numbered) - ($o | numbered)), went: (($o | numbered) - ($c | numbered)), in_place: in_place($o; $c)}] as $changes
-  | [$changes[].went | lows[]] as $left
+  # One changed in place has not left: a copy of it elsewhere is new.
+  | [$changes[] | select(.in_place | not) | .went | lows[]] as $left
   | [$changes[] | select(.in_place | not) | .came | lows[]]
   | reduce .[] as $f ({left: $left, new: []};
       ([.left | to_entries[] | select(.value.name == $f.name and .value.shape == $f.shape and .value.file != $f.file) | .key][0]) as $moved

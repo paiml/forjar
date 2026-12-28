@@ -21,6 +21,6 @@ pmat 3.76.0, x86_64 Linux.
 
 ## Review before the merge
 
-Four rounds with three lanes each. They found that a repaired function hid a new one of the same name in another file (two lanes), that an answer without grades passed (one lane), and in rounds two and three that namesakes in one file could hide each other. In round four one lane found that one old function could pay for two; the script now fails as well when the total rises. Each has a test now.
+Five rounds with three lanes each. They found that a repaired function hid a new one of the same name in another file (two lanes), that an answer without grades passed (one lane), and in rounds two and three that namesakes in one file could hide each other. In rounds four and five one lane found that one old function could pay for two, changed in place and copied elsewhere; one that is in its place no longer counts as moved, and a total that rises fails. Each has a test now.
 
 IMPL-PMAT-2526-RECEIPT-END
