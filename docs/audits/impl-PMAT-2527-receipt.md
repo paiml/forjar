@@ -8,13 +8,13 @@ verdict: PASS.
 
 ## What changed
 
-- The 16 specs whose own status line says `Complete` or `Implemented` begin with `status: historical`: eleven phases under `store/` and five under `platform/`. Whether each spec was fully built was not looked at again.
-- The limits of CB-2110 and CB-2111 go from 49 to 38, the number measured on the committed tree.
+- The 19 specs whose own status line says `Complete` or `Implemented`, in any case, begin with `status: historical`: eleven phases under `store/` and eight under `platform/`. Whether each spec was fully built was not looked at again.
+- The limits of CB-2110 and CB-2111 go from 49 to 35, the number measured on the committed tree.
 
 Active plans have no header here. Theirs needs an open epic and a review that took place.
 
 ## Measured
 
-pmat 3.76.0: 54 findings on `732a9638`, 38 with the headers, for both checks.
+pmat 3.76.0: 54 findings on `732a9638`, 35 with the headers, for both checks.
 
 IMPL-PMAT-2527-RECEIPT-END
