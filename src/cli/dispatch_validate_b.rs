@@ -19,33 +19,32 @@ fn try_validate_advanced(
     check_resource_dependencies_complete: bool,
     check_machine_connectivity: bool,
 ) -> Option<Result<(), String>> {
-    if check_orphan_resources {
-        return Some(cmd_validate_check_orphan_resources(file, json));
-    }
-    if check_machine_arch {
-        return Some(cmd_validate_check_machine_arch(file, json));
-    }
-    if check_resource_health_conflicts {
-        return Some(cmd_validate_check_resource_health_conflicts(file, json));
-    }
-    if check_resource_overlap {
-        return Some(cmd_validate_check_resource_overlap(file, json));
-    }
-    if check_resource_tags {
-        return Some(cmd_validate_check_resource_tags(file, json));
-    }
-    if check_resource_state_consistency {
-        return Some(cmd_validate_check_resource_state_consistency(file, json));
-    }
-    if check_resource_dependencies_complete {
-        return Some(cmd_validate_check_resource_dependencies_complete(
-            file, json,
-        ));
-    }
-    if check_machine_connectivity {
-        return Some(cmd_validate_check_machine_connectivity(file, json));
-    }
-    None
+    first_enabled_check(
+        file,
+        json,
+        &[
+            (check_orphan_resources, cmd_validate_check_orphan_resources),
+            (check_machine_arch, cmd_validate_check_machine_arch),
+            (
+                check_resource_health_conflicts,
+                cmd_validate_check_resource_health_conflicts,
+            ),
+            (check_resource_overlap, cmd_validate_check_resource_overlap),
+            (check_resource_tags, cmd_validate_check_resource_tags),
+            (
+                check_resource_state_consistency,
+                cmd_validate_check_resource_state_consistency,
+            ),
+            (
+                check_resource_dependencies_complete,
+                cmd_validate_check_resource_dependencies_complete,
+            ),
+            (
+                check_machine_connectivity,
+                cmd_validate_check_machine_connectivity,
+            ),
+        ],
+    )
 }
 /// Gate every `validate` sub-check has to pass before dispatch.
 ///
