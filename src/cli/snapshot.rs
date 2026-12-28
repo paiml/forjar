@@ -125,23 +125,28 @@ pub(crate) fn clear_state_dir(state_dir: &Path, keep: &[&str]) -> Result<(), For
         if keep.contains(&name.as_str()) || crate::core::state::is_lock_file(&name) {
             continue;
         }
-        let path = entry.path();
-        let removed = if entry.file_type().is_ok_and(|t| t.is_dir()) {
-            clear_state_dir(&path, &[])?;
-            std::fs::remove_dir(&path)
-        } else {
-            std::fs::remove_file(&path)
-        };
-        use std::io::ErrorKind::{DirectoryNotEmpty, NotFound};
-        match removed {
-            // A lock is left in it, or another forjar stepped back and tidied up.
-            Err(e) if matches!(e.kind(), DirectoryNotEmpty | NotFound) => {}
-            other => other.map_err(|e| {
-                ForjarError::other(format!("cannot remove {}: {e}", path.display()))
-            })?,
-        }
+        clear_entry(&entry)?;
     }
     Ok(())
+}
+
+/// Removes one entry of a state dir, a folder with all but its lock files.
+fn clear_entry(entry: &std::fs::DirEntry) -> Result<(), ForjarError> {
+    use std::io::ErrorKind::{DirectoryNotEmpty, NotFound};
+    let path = entry.path();
+    let removed = if entry.file_type().is_ok_and(|t| t.is_dir()) {
+        clear_state_dir(&path, &[])?;
+        std::fs::remove_dir(&path)
+    } else {
+        std::fs::remove_file(&path)
+    };
+    match removed {
+        // A lock is left in it, or another forjar stepped back and tidied up.
+        Err(e) if matches!(e.kind(), DirectoryNotEmpty | NotFound) => Ok(()),
+        other => {
+            other.map_err(|e| ForjarError::other(format!("cannot remove {}: {e}", path.display())))
+        }
+    }
 }
 
 pub(crate) fn cmd_snapshot_delete(name: &str, state_dir: &Path) -> Result<(), String> {

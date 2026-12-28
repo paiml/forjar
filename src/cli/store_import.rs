@@ -59,10 +59,6 @@ pub(crate) fn store_import_with(
         return Err(format!("validation errors: {}", errors.join("; ")));
     }
 
-    let cmd = import_command(&config);
-    let origin = origin_ref_string(&config);
-    let capture = capture_method(import_provider);
-
     let ctx = ExecutionContext {
         store_dir: store_dir.to_path_buf(),
         staging_dir: std::env::temp_dir().join("forjar-staging"),
@@ -71,56 +67,57 @@ pub(crate) fn store_import_with(
     };
 
     match run(&config, &ctx) {
-        Ok(result) => {
-            if json {
-                let j = serde_json::json!({
-                    "provider": provider,
-                    "reference": reference,
-                    "version": version,
-                    "command": cmd,
-                    "origin_ref": origin,
-                    "capture_method": capture,
-                    "store_hash": result.store_hash,
-                    "store_path": result.store_path,
-                    "status": "imported",
-                });
-                println!(
-                    "{}",
-                    serde_json::to_string_pretty(&j).unwrap_or_else(|_| "{}".to_string())
-                );
-            } else {
-                println!("Store import complete:");
-                println!("  Provider: {provider}");
-                println!("  Reference: {reference}");
-                println!("  Hash: {}", result.store_hash);
-                println!("  Path: {}", result.store_path);
-            }
-        }
-        Err(e) => {
-            // Fall back to dry-run display on transport failure
-            if json {
-                let j = serde_json::json!({
-                    "provider": provider,
-                    "reference": reference,
-                    "command": cmd,
-                    "origin_ref": origin,
-                    "status": "dry-run",
-                    "error": e,
-                });
-                println!(
-                    "{}",
-                    serde_json::to_string_pretty(&j).unwrap_or_else(|_| "{}".to_string())
-                );
-            } else {
-                println!("Store import (dry-run — transport unavailable):");
-                println!("  Provider: {provider}");
-                println!("  Command: {cmd}");
-                println!("  Origin: {origin}");
-                println!("  Error: {e}");
-            }
-        }
+        Ok(result) => print_imported(provider, &config, &result, json),
+        // Fall back to dry-run display on transport failure
+        Err(e) => print_not_imported(provider, &config, &e, json),
     }
     Ok(())
+}
+
+fn print_json(doc: &serde_json::Value) {
+    let text = serde_json::to_string_pretty(doc);
+    println!("{}", text.unwrap_or_else(|_| "{}".to_string()));
+}
+
+fn print_imported(provider: &str, config: &ImportConfig, result: &ImportResult, json: bool) {
+    let reference = &config.reference;
+    if json {
+        return print_json(&serde_json::json!({
+            "provider": provider,
+            "reference": reference,
+            "version": config.version,
+            "command": import_command(config),
+            "origin_ref": origin_ref_string(config),
+            "capture_method": capture_method(config.provider),
+            "store_hash": result.store_hash,
+            "store_path": result.store_path,
+            "status": "imported",
+        }));
+    }
+    println!("Store import complete:");
+    println!("  Provider: {provider}");
+    println!("  Reference: {reference}");
+    println!("  Hash: {}", result.store_hash);
+    println!("  Path: {}", result.store_path);
+}
+
+fn print_not_imported(provider: &str, config: &ImportConfig, error: &str, json: bool) {
+    let (command, origin) = (import_command(config), origin_ref_string(config));
+    if json {
+        return print_json(&serde_json::json!({
+            "provider": provider,
+            "reference": config.reference,
+            "command": command,
+            "origin_ref": origin,
+            "status": "dry-run",
+            "error": error,
+        }));
+    }
+    println!("Store import (dry-run — transport unavailable):");
+    println!("  Provider: {provider}");
+    println!("  Command: {command}");
+    println!("  Origin: {origin}");
+    println!("  Error: {error}");
 }
 
 /// List all supported providers.
