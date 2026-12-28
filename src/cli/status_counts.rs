@@ -10,11 +10,7 @@ pub(crate) fn cmd_status_convergence_percentage(
     machine: Option<&str>,
     json: bool,
 ) -> Result<(), String> {
-    let machines = discover_machines(state_dir);
-    let targets: Vec<&String> = match machine {
-        Some(m) => machines.iter().filter(|x| x.as_str() == m).collect(),
-        None => machines.iter().collect(),
-    };
+    let targets = asked_machines(state_dir, machine);
     let data: Vec<_> = targets
         .iter()
         .map(|m| {
@@ -44,7 +40,7 @@ pub(crate) fn cmd_status_convergence_percentage(
 /// Shared helper for count-per-machine metrics.
 fn print_count_metric(
     sd: &Path,
-    targets: &[&String],
+    targets: &[String],
     json: bool,
     label: &str,
     extract: fn((usize, usize, usize, usize)) -> usize,
@@ -73,11 +69,7 @@ pub(crate) fn cmd_status_failed_count(
     machine: Option<&str>,
     json: bool,
 ) -> Result<(), String> {
-    let machines = discover_machines(state_dir);
-    let targets: Vec<&String> = match machine {
-        Some(m) => machines.iter().filter(|x| x.as_str() == m).collect(),
-        None => machines.iter().collect(),
-    };
+    let targets = asked_machines(state_dir, machine);
     print_count_metric(state_dir, &targets, json, "failed", |t| t.2)
 }
 
@@ -87,10 +79,6 @@ pub(crate) fn cmd_status_drift_count(
     machine: Option<&str>,
     json: bool,
 ) -> Result<(), String> {
-    let machines = discover_machines(state_dir);
-    let targets: Vec<&String> = match machine {
-        Some(m) => machines.iter().filter(|x| x.as_str() == m).collect(),
-        None => machines.iter().collect(),
-    };
+    let targets = asked_machines(state_dir, machine);
     print_count_metric(state_dir, &targets, json, "drifted", |t| t.3)
 }
