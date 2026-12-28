@@ -208,3 +208,25 @@ fn a_listed_folder_whose_name_a_file_took_is_named() {
     assert_eq!(found, std::slice::from_ref(&a));
     assert_eq!(lost, [a]);
 }
+
+#[test]
+fn a_listed_folder_replaced_before_it_is_read_is_named() {
+    for by_a_link in [false, true] {
+        let (d, root, a) = tree();
+        let (away, other) = (d.path().join("away"), d.path().join("other"));
+        std::fs::create_dir(&other).unwrap();
+        std::fs::write(other.join("g"), b"x").unwrap();
+        let (found, lost) = walk(&root, &|_| false, &|p| {
+            if p == a {
+                std::fs::rename(&a, &away).unwrap();
+                if by_a_link {
+                    std::os::unix::fs::symlink(&other, &a).unwrap();
+                } else {
+                    std::fs::rename(&other, &a).unwrap();
+                }
+            }
+        });
+        assert_eq!(found, std::slice::from_ref(&a), "{by_a_link}");
+        assert_eq!(lost, [a], "{by_a_link}");
+    }
+}
