@@ -3,8 +3,9 @@
 //! Demonstrates environment definitions, resolution (param/machine merging),
 //! and cross-environment diff analysis.
 
-fn main() {
-    let yaml = r#"
+use forjar::core::types::{environment, ForjarConfig};
+
+const ENV_YAML: &str = r#"
 version: "1.0"
 name: my-app
 machines:
@@ -80,15 +81,21 @@ environments:
         percentage_steps: [25, 50, 100]
 "#;
 
-    let config: forjar::core::types::ForjarConfig =
-        serde_yaml_ng::from_str(yaml).expect("valid YAML");
-
-    use forjar::core::types::environment;
+fn main() {
+    let config: ForjarConfig = serde_yaml_ng::from_str(ENV_YAML).expect("valid YAML");
 
     println!("=== Environment Promotion Pipeline ===\n");
     println!("Config: {} ({})", config.name, config.version);
     println!("Environments: {}\n", config.environments.len());
 
+    list_environments(&config);
+    print_resolved_env(&config, "Dev", "dev");
+    print_resolved_env(&config, "Prod", "prod");
+    print_env_diff(&config);
+    print_state_dirs(&config);
+}
+
+fn list_environments(config: &ForjarConfig) {
     // List environments
     for (name, env) in &config.environments {
         let desc = env.description.as_deref().unwrap_or("-");
@@ -106,33 +113,26 @@ environments:
             );
         }
     }
+}
 
-    // Resolve dev environment
-    println!("\n--- Dev Environment ---");
-    let dev = &config.environments["dev"];
-    let dev_params = environment::resolve_env_params(&config.params, dev);
-    let dev_machines = environment::resolve_env_machines(&config.machines, dev);
-    for (k, v) in &dev_params {
+fn print_resolved_env(config: &ForjarConfig, title: &str, key: &str) {
+    println!("\n--- {title} Environment ---");
+    let env = &config.environments[key];
+    let params = environment::resolve_env_params(&config.params, env);
+    let machines = environment::resolve_env_machines(&config.machines, env);
+    for (k, v) in &params {
         println!("  param: {k} = {v:?}");
     }
-    for (name, m) in &dev_machines {
+    for (name, m) in &machines {
         println!("  machine: {name} → {}", m.addr);
     }
+}
 
-    // Resolve prod environment
-    println!("\n--- Prod Environment ---");
-    let prod = &config.environments["prod"];
-    let prod_params = environment::resolve_env_params(&config.params, prod);
-    let prod_machines = environment::resolve_env_machines(&config.machines, prod);
-    for (k, v) in &prod_params {
-        println!("  param: {k} = {v:?}");
-    }
-    for (name, m) in &prod_machines {
-        println!("  machine: {name} → {}", m.addr);
-    }
-
+fn print_env_diff(config: &ForjarConfig) {
     // Diff dev vs prod
     println!("\n--- Diff: dev → prod ---");
+    let dev = &config.environments["dev"];
+    let prod = &config.environments["prod"];
     let diff =
         environment::diff_environments("dev", dev, "prod", prod, &config.params, &config.machines);
     println!("Total differences: {}", diff.total_diffs());
@@ -148,7 +148,9 @@ environments:
             md.machine, md.source_addr, md.target_addr
         );
     }
+}
 
+fn print_state_dirs(config: &ForjarConfig) {
     // State directory isolation
     println!("\n--- State Directories ---");
     let base = std::path::Path::new(".forjar/state");

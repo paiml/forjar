@@ -11,7 +11,12 @@ use forjar::core::shell_provider;
 
 fn main() {
     println!("=== Shell Provider Bridge (FJ-3405) ===\n");
+    demo_script_validation();
+    demo_full_provider();
+    println!("\nDone.");
+}
 
+fn demo_script_validation() {
     // Parse shell provider types
     println!("1. Type Parsing:");
     let types = ["shell:nginx", "shell:postgres", "plugin:foo", "file"];
@@ -45,7 +50,9 @@ fn main() {
             Err(_) => println!("  {label}: BLOCKED (secret leakage detected)"),
         }
     }
+}
 
+fn demo_full_provider() {
     // Create and validate a full provider
     println!("\n4. Full Provider Validation:");
     let dir = tempfile::tempdir().unwrap();
@@ -85,6 +92,4 @@ fn main() {
     for p in &providers {
         println!("  - {p}");
     }
-
-    println!("\nDone.");
 }
