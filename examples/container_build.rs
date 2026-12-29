@@ -6,6 +6,12 @@ use forjar::core::types::{
 };
 
 fn main() {
+    demo_layer_config_and_cache();
+    demo_image_build_plan();
+    demo_multi_tier_and_pipeline();
+}
+
+fn demo_layer_config_and_cache() {
     // OCI layer configuration
     println!("=== OCI Layer Config ===");
     let config = OciLayerConfig::default();
@@ -38,7 +44,9 @@ fn main() {
         "  {} -> {} ({} -> {} bytes)",
         entry.content_hash, entry.store_path, entry.uncompressed_size, entry.compressed_size,
     );
+}
 
+fn demo_image_build_plan() {
     // Image build plan
     println!("\n=== Image Build Plan ===");
     let plan = ImageBuildPlan {
@@ -111,7 +119,9 @@ fn main() {
     };
     println!("  {result}");
     println!("  Size: {:.1} MB", result.size_mb());
+}
 
+fn demo_multi_tier_and_pipeline() {
     // Multi-tier layer stacking
     println!("\n=== Multi-Tier Layer Stacking ===");
     let multi_plan = ImageBuildPlan {
