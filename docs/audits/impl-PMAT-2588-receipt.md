@@ -5,7 +5,7 @@ verdict: PASS for the building blocks, which nothing calls; they have faults to 
 ## Identity
 
 - ticket PMAT-2588 (forjar#2588), a part of forjar#2071, which stays open; kind: code.
-- #2584 (`f3b9fe26`): the walk names what it could not read. #2585 (`d9db0bc5`): the list in one SQLite file. #2586 (`48d04851`): one build at a time, and no short list over a full one.
+- #2584 (`f3b9fe26`): the walk names what it could not read. #2585 (`d9db0bc5`): the list in one SQLite file. #2586 (`48d04851`): one build at a time, and an empty scan does not replace a list that has entries.
 - The ticket was made after the three merges, because they named none and gate T cannot link them to a release. By order of the maintainer it was added to their texts afterwards.
 - `.quorum/`: records for #2584, #2585, #2586 and #2567 (PMAT-2542), of a review made after the merge.
 - The authors of the changes did not write this receipt.
