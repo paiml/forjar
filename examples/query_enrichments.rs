@@ -7,23 +7,30 @@
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
+fn unit_multiplier(unit: &str) -> Option<i64> {
+    match unit {
+        "h" => Some(3600),
+        "d" => Some(86400),
+        "m" => Some(60),
+        "s" => Some(1),
+        _ => None,
+    }
+}
+
+fn parse_relative_secs(s: &str) -> Option<i64> {
+    if s.contains('T') || s.contains('-') {
+        return None;
+    }
+    let (num_str, unit) = s.split_at(s.len().saturating_sub(1));
+    let num: i64 = num_str.parse().ok()?;
+    Some(num * unit_multiplier(unit)?)
+}
+
 /// Convert relative duration string ("1h", "7d", "30m") to ISO 8601 timestamp.
 fn resolve_since(s: &str) -> String {
     let s = s.trim();
-    if s.contains('T') || s.contains('-') {
-        return s.to_string(); // already ISO 8601
-    }
-    let (num_str, unit) = s.split_at(s.len().saturating_sub(1));
-    let num: i64 = match num_str.parse() {
-        Ok(n) => n,
-        Err(_) => return s.to_string(),
-    };
-    let secs = match unit {
-        "h" => num * 3600,
-        "d" => num * 86400,
-        "m" => num * 60,
-        "s" => num,
-        _ => return s.to_string(),
+    let Some(secs) = parse_relative_secs(s) else {
+        return s.to_string();
     };
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
