@@ -20,60 +20,27 @@ use forjar::core::store::repro_score::{compute_score, grade, ReproInput};
 use forjar::core::store::store_diff::{build_sync_plan, compute_diff};
 use std::collections::{BTreeMap, BTreeSet};
 
-fn main() {
-    println!("Forjar Store Purity / Repro / Closure / Ref Falsification");
-    println!("{}", "=".repeat(60));
-
-    // ── FJ-1305: Purity classification ──
-    println!("\n[FJ-1305] Purity Classification:");
-    let levels = vec![
-        (
-            "sandbox-pkg",
-            PuritySignals {
-                has_version: true,
-                has_store: true,
-                has_sandbox: true,
-                has_curl_pipe: false,
-                dep_levels: vec![],
-            },
-        ),
-        (
-            "pinned-pkg",
-            PuritySignals {
-                has_version: true,
-                has_store: true,
-                has_sandbox: false,
-                has_curl_pipe: false,
-                dep_levels: vec![],
-            },
-        ),
-        (
-            "floating-pkg",
-            PuritySignals {
-                has_version: false,
-                has_store: false,
-                has_sandbox: false,
-                has_curl_pipe: false,
-                dep_levels: vec![],
-            },
-        ),
-        (
-            "curl-pkg",
-            PuritySignals {
-                has_version: true,
-                has_store: true,
-                has_sandbox: true,
-                has_curl_pipe: true,
-                dep_levels: vec![],
-            },
-        ),
-    ];
-
-    for (name, signals) in &levels {
-        let result = classify(name, signals);
-        println!("  {}: {}", name, level_label(result.level));
+fn mk_signals(version: bool, store: bool, sandbox: bool, curl: bool) -> PuritySignals {
+    PuritySignals {
+        has_version: version,
+        has_store: store,
+        has_sandbox: sandbox,
+        has_curl_pipe: curl,
+        dep_levels: vec![],
     }
+}
 
+fn verify_purity_and_repro() {
+    println!("\n[FJ-1305] Purity Classification:");
+    let levels = [
+        ("sandbox-pkg", mk_signals(true, true, true, false)),
+        ("pinned-pkg", mk_signals(true, true, false, false)),
+        ("floating-pkg", mk_signals(false, false, false, false)),
+        ("curl-pkg", mk_signals(true, true, true, true)),
+    ];
+    for (name, signals) in &levels {
+        println!("  {name}: {}", level_label(classify(name, signals).level));
+    }
     let recipe_levels: Vec<PurityLevel> =
         levels.iter().map(|(n, s)| classify(n, s).level).collect();
     let recipe = recipe_purity(&recipe_levels);
@@ -85,9 +52,8 @@ fn main() {
     );
     assert!(purity_ok);
 
-    // ── FJ-1329: Reproducibility scoring ──
     println!("\n[FJ-1329] Reproducibility Scoring:");
-    let inputs = vec![
+    let inputs = [
         ReproInput {
             name: "pure-pkg".into(),
             purity: PurityLevel::Pure,
@@ -110,31 +76,24 @@ fn main() {
         if repro_ok { "✓" } else { "✗ FALSIFIED" }
     );
     assert!(repro_ok);
+}
 
-    // ── FJ-1307: Input closure ──
+fn verify_input_closure() {
     println!("\n[FJ-1307] Input Closure:");
     let mut graph = BTreeMap::new();
-    graph.insert(
-        "base".into(),
-        ResourceInputs {
-            input_hashes: vec!["h-base".into()],
-            depends_on: vec![],
-        },
-    );
-    graph.insert(
-        "lib".into(),
-        ResourceInputs {
-            input_hashes: vec!["h-lib".into()],
-            depends_on: vec!["base".into()],
-        },
-    );
-    graph.insert(
-        "app".into(),
-        ResourceInputs {
-            input_hashes: vec!["h-app".into()],
-            depends_on: vec!["lib".into()],
-        },
-    );
+    for (name, hash, deps) in [
+        ("base", "h-base", vec![]),
+        ("lib", "h-lib", vec!["base".into()]),
+        ("app", "h-app", vec!["lib".into()]),
+    ] {
+        graph.insert(
+            name.into(),
+            ResourceInputs {
+                input_hashes: vec![hash.into()],
+                depends_on: deps,
+            },
+        );
+    }
 
     let closure = input_closure("app", &graph);
     let closure_ok = closure.len() == 3;
@@ -153,11 +112,13 @@ fn main() {
         if hash_ok { "✓" } else { "✗ FALSIFIED" }
     );
     assert!(hash_ok);
+    println!(
+        "  All closures computed: {} resources",
+        all_closures(&graph).len()
+    );
+}
 
-    let all = all_closures(&graph);
-    println!("  All closures computed: {} resources", all.len());
-
-    // ── FJ-1304: Reference scanning ──
+fn verify_refs_and_meta() {
     println!("\n[FJ-1304] Reference Scanning:");
     let store_hash = format!("blake3:{}", "a".repeat(64));
     let valid_ok = is_valid_blake3_hash(&store_hash);
@@ -169,10 +130,8 @@ fn main() {
     assert!(valid_ok);
 
     let content = format!("dep: {store_hash}");
-    let mut known = BTreeSet::new();
-    known.insert(store_hash.clone());
-    let refs = scan_file_refs(content.as_bytes(), &known);
-    let ref_ok = refs.contains(&store_hash);
+    let known = BTreeSet::from([store_hash.clone()]);
+    let ref_ok = scan_file_refs(content.as_bytes(), &known).contains(&store_hash);
     println!(
         "  Reference found in content: {} {}",
         if ref_ok { "yes" } else { "no" },
@@ -180,7 +139,6 @@ fn main() {
     );
     assert!(ref_ok);
 
-    // ── FJ-1301: Store metadata ──
     println!("\n[FJ-1301] Store Metadata:");
     let dir = tempfile::tempdir().unwrap();
     let entry_dir = dir.path().join("store/entry");
@@ -194,8 +152,9 @@ fn main() {
         if meta_ok { "✓" } else { "✗ FALSIFIED" }
     );
     assert!(meta_ok);
+}
 
-    // ── FJ-1345: Store diff ──
+fn verify_store_diff() {
     println!("\n[FJ-1345] Store Diff:");
     let mut meta_diff = new_meta("sh2", "rh2", &[], "x86_64", "apt");
     meta_diff.provenance = Some(Provenance {
@@ -222,6 +181,16 @@ fn main() {
         if plan_ok { "✓" } else { "✗ FALSIFIED" }
     );
     assert!(plan_ok);
+}
+
+fn main() {
+    println!("Forjar Store Purity / Repro / Closure / Ref Falsification");
+    println!("{}", "=".repeat(60));
+
+    verify_purity_and_repro();
+    verify_input_closure();
+    verify_refs_and_meta();
+    verify_store_diff();
 
     println!("\n{}", "=".repeat(60));
     println!("All store purity/repro/closure/ref/diff criteria survived.");
