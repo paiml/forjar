@@ -54,86 +54,67 @@ fn dim_score(config: &ForjarConfig, input: &ScoringInput, code: &str) -> u32 {
         .score
 }
 
-fn main() {
-    println!("ForjarScore v{SCORE_VERSION} — Popperian Falsification");
-    println!("{}", "=".repeat(55));
+fn check_dim(label: &str, code: &str, score: u32, spec: &str, ok: bool) {
+    println!(
+        "  {label:<16}→ {code}={score:>3}  ({spec}) {}",
+        if ok { "✓" } else { "✗ FALSIFIED" }
+    );
+    assert!(ok);
+}
 
-    // ── SAF ──
+fn verify_saf() {
     println!("\n[SAF] Safety dimension:");
-
-    // Falsifier: mode:0777 must cap SAF at 40
     let mut cfg = base_config();
     let mut file = Resource::default();
     file.resource_type = ResourceType::File;
     file.mode = Some("0777".into());
     cfg.resources.insert("danger".into(), file);
     let saf = dim_score(&cfg, &base_input(), "SAF");
-    println!(
-        "  mode:0777       → SAF={saf:>3}  (must be ≤40) {}",
-        if saf <= 40 { "✓" } else { "✗ FALSIFIED" }
-    );
-    assert!(saf <= 40);
+    check_dim("mode:0777", "SAF", saf, "must be ≤40", saf <= 40);
 
-    // Boundary: no files → SAF=100
     let mut cfg2 = base_config();
     let mut pkg = Resource::default();
     pkg.resource_type = ResourceType::Package;
     pkg.version = Some("1.0".into());
     cfg2.resources.insert("pkg".into(), pkg);
     let saf2 = dim_score(&cfg2, &base_input(), "SAF");
-    println!(
-        "  no files        → SAF={saf2:>3}  (must be 100) {}",
-        if saf2 == 100 { "✓" } else { "✗ FALSIFIED" }
-    );
-    assert_eq!(saf2, 100);
+    check_dim("no files", "SAF", saf2, "must be 100", saf2 == 100);
+}
 
-    // ── OBS ──
+fn verify_obs() {
     println!("\n[OBS] Observability dimension:");
-
     let mut cfg = base_config();
     cfg.policy.tripwire = true;
     cfg.policy.lock_file = true;
     cfg.policy.notify.on_success = Some("echo ok".into());
     cfg.policy.notify.on_failure = Some("echo fail".into());
     cfg.policy.notify.on_drift = Some("echo drift".into());
-    let out = OutputValue {
-        value: "v".into(),
-        description: Some("desc".into()),
-    };
-    cfg.outputs.insert("r".into(), out);
+    cfg.outputs.insert(
+        "r".into(),
+        OutputValue {
+            value: "v".into(),
+            description: Some("desc".into()),
+        },
+    );
     let mut f = Resource::default();
     f.resource_type = ResourceType::File;
     f.mode = Some("0644".into());
     f.owner = Some("root".into());
     cfg.resources.insert("c".into(), f);
     let obs = dim_score(&cfg, &base_input(), "OBS");
-    println!(
-        "  full policy     → OBS={obs:>3}  (must be ≥90) {}",
-        if obs >= 90 { "✓" } else { "✗ FALSIFIED" }
-    );
-    assert!(obs >= 90);
+    check_dim("full policy", "OBS", obs, "must be ≥90", obs >= 90);
 
     let mut cfg2 = base_config();
     cfg2.policy.tripwire = false;
     cfg2.policy.lock_file = false;
     let obs2 = dim_score(&cfg2, &base_input(), "OBS");
-    println!(
-        "  disabled policy → OBS={obs2:>3}  (must be ≤15) {}",
-        if obs2 <= 15 { "✓" } else { "✗ FALSIFIED" }
-    );
-    assert!(obs2 <= 15);
+    check_dim("disabled policy", "OBS", obs2, "must be ≤15", obs2 <= 15);
+}
 
-    // ── COR ──
+fn verify_cor(input_rt: &ScoringInput) {
     println!("\n[COR] Correctness dimension:");
-
-    let mut input_rt = base_input();
-    input_rt.runtime = Some(full_runtime());
-    let cor = dim_score(&base_config(), &input_rt, "COR");
-    println!(
-        "  full convergence→ COR={cor:>3}  (must be ≥90) {}",
-        if cor >= 90 { "✓" } else { "✗ FALSIFIED" }
-    );
-    assert!(cor >= 90);
+    let cor = dim_score(&base_config(), input_rt, "COR");
+    check_dim("full convergence", "COR", cor, "must be ≥90", cor >= 90);
 
     let mut rt_fail = full_runtime();
     rt_fail.validate_pass = false;
@@ -144,21 +125,13 @@ fn main() {
     let mut input_fail = base_input();
     input_fail.runtime = Some(rt_fail);
     let cor2 = dim_score(&base_config(), &input_fail, "COR");
-    println!(
-        "  nothing passes  → COR={cor2:>3}  (must be   0) {}",
-        if cor2 == 0 { "✓" } else { "✗ FALSIFIED" }
-    );
-    assert_eq!(cor2, 0);
+    check_dim("nothing passes", "COR", cor2, "must be   0", cor2 == 0);
+}
 
-    // ── IDM ──
+fn verify_idm(input_rt: &ScoringInput) {
     println!("\n[IDM] Idempotency dimension:");
-
-    let idm = dim_score(&base_config(), &input_rt, "IDM");
-    println!(
-        "  strong+stable   → IDM={idm:>3}  (must be ≥90) {}",
-        if idm >= 90 { "✓" } else { "✗ FALSIFIED" }
-    );
-    assert!(idm >= 90);
+    let idm = dim_score(&base_config(), input_rt, "IDM");
+    check_dim("strong+stable", "IDM", idm, "must be ≥90", idm >= 90);
 
     let mut rt_bad = full_runtime();
     rt_bad.zero_changes_on_reapply = false;
@@ -168,21 +141,13 @@ fn main() {
     input_bad.idempotency = "eventual".into();
     input_bad.runtime = Some(rt_bad);
     let idm2 = dim_score(&base_config(), &input_bad, "IDM");
-    println!(
-        "  3 changes       → IDM={idm2:>3}  (must be <50) {}",
-        if idm2 < 50 { "✓" } else { "✗ FALSIFIED" }
-    );
-    assert!(idm2 < 50);
+    check_dim("3 changes", "IDM", idm2, "must be <50", idm2 < 50);
+}
 
-    // ── PRF ──
+fn verify_prf(input_rt: &ScoringInput) {
     println!("\n[PRF] Performance dimension:");
-
-    let prf = dim_score(&base_config(), &input_rt, "PRF");
-    println!(
-        "  33% of budget   → PRF={prf:>3}  (must be ≥70) {}",
-        if prf >= 70 { "✓" } else { "✗ FALSIFIED" }
-    );
-    assert!(prf >= 70);
+    let prf = dim_score(&base_config(), input_rt, "PRF");
+    check_dim("33% of budget", "PRF", prf, "must be ≥70", prf >= 70);
 
     let mut rt_slow = full_runtime();
     rt_slow.first_apply_ms = 120_000;
@@ -190,15 +155,11 @@ fn main() {
     let mut input_slow = base_input();
     input_slow.runtime = Some(rt_slow);
     let prf2 = dim_score(&base_config(), &input_slow, "PRF");
-    println!(
-        "  200% of budget  → PRF={prf2:>3}  (must be ≤25) {}",
-        if prf2 <= 25 { "✓" } else { "✗ FALSIFIED" }
-    );
-    assert!(prf2 <= 25);
+    check_dim("200% of budget", "PRF", prf2, "must be ≤25", prf2 <= 25);
+}
 
-    // ── Monotonicity ──
+fn verify_mono_and_format() {
     println!("\n[MONO] Monotonicity invariant:");
-
     let base = compute(&base_config(), &base_input()).static_composite;
     let mut cfg_deny = base_config();
     cfg_deny.policy.deny_paths = vec!["/etc/shadow".into()];
@@ -210,9 +171,7 @@ fn main() {
     );
     assert!(mono_ok);
 
-    // ── Grade Format ──
     println!("\n[FORMAT] Two-tier grade display:");
-
     let mut input_rt2 = base_input();
     input_rt2.runtime = Some(full_runtime());
     let r1 = compute(&base_config(), &input_rt2);
@@ -225,8 +184,22 @@ fn main() {
         r2.grade
     );
     assert!(r2.grade.contains("/pending"));
+}
 
-    // ── Score bar ──
+fn main() {
+    println!("ForjarScore v{SCORE_VERSION} — Popperian Falsification");
+    println!("{}", "=".repeat(55));
+
+    verify_saf();
+    verify_obs();
+
+    let mut input_rt = base_input();
+    input_rt.runtime = Some(full_runtime());
+    verify_cor(&input_rt);
+    verify_idm(&input_rt);
+    verify_prf(&input_rt);
+    verify_mono_and_format();
+
     println!("\n[BAR] Score bar rendering:");
     println!("  0:   {}", score_bar(0));
     println!("  50:  {}", score_bar(50));

@@ -5,8 +5,7 @@
 use forjar::core::{codegen, parser, planner, resolver};
 use std::collections::HashMap;
 
-fn main() {
-    let yaml = r#"
+const USER_YAML: &str = r#"
 version: "1.0"
 name: user-management-demo
 description: "User resource lifecycle: create, configure, remove"
@@ -45,42 +44,14 @@ resources:
     state: absent
 "#;
 
-    println!("=== User Management Example ===\n");
-
-    // Parse config
-    let config = parser::parse_config(yaml).expect("parse failed");
-    println!("Parsed {} resources:", config.resources.len());
-    for (name, resource) in &config.resources {
-        println!(
-            "  {} (type: {:?}, state: {})",
-            name,
-            resource.resource_type,
-            resource.state.as_deref().unwrap_or("present")
-        );
+fn print_script(label: &str, result: Result<String, String>) {
+    match result {
+        Ok(script) => println!("{label}:\n{}\n", indent(&script)),
+        Err(e) => println!("{label}: {e}\n"),
     }
+}
 
-    // Validate
-    let errors = parser::validate_config(&config);
-    if !errors.is_empty() {
-        for e in &errors {
-            eprintln!("  validation error: {}", e.message);
-        }
-        std::process::exit(1);
-    }
-    println!("\nValidation: OK");
-
-    // Resolve and plan
-    let order = resolver::build_execution_order(&config).expect("DAG failed");
-    println!("\nExecution order: {order:?}");
-
-    let plan = planner::plan(&config, &order, &HashMap::new(), None);
-    println!("\nPlan summary:");
-    println!("  create: {}", plan.to_create);
-    println!("  update: {}", plan.to_update);
-    println!("  destroy: {}", plan.to_destroy);
-    println!("  unchanged: {}", plan.unchanged);
-
-    // Show generated scripts for each user resource
+fn print_generated_scripts(config: &forjar::core::types::ForjarConfig) {
     println!("\n=== Generated Scripts ===\n");
     for (name, resource) in &config.resources {
         let resolved =
@@ -92,23 +63,46 @@ resources:
             name,
             resource.state.as_deref().unwrap_or("present")
         );
+        print_script("Check", codegen::check_script(&resolved));
+        print_script("Apply", codegen::apply_script(&resolved));
+        print_script("State Query", codegen::state_query_script(&resolved));
+    }
+}
 
-        match codegen::check_script(&resolved) {
-            Ok(script) => println!("Check:\n{}\n", indent(&script)),
-            Err(e) => println!("Check: {e}\n"),
-        }
+fn main() {
+    println!("=== User Management Example ===\n");
 
-        match codegen::apply_script(&resolved) {
-            Ok(script) => println!("Apply:\n{}\n", indent(&script)),
-            Err(e) => println!("Apply: {e}\n"),
-        }
-
-        match codegen::state_query_script(&resolved) {
-            Ok(script) => println!("State Query:\n{}\n", indent(&script)),
-            Err(e) => println!("State Query: {e}\n"),
-        }
+    let config = parser::parse_config(USER_YAML).expect("parse failed");
+    println!("Parsed {} resources:", config.resources.len());
+    for (name, resource) in &config.resources {
+        println!(
+            "  {} (type: {:?}, state: {})",
+            name,
+            resource.resource_type,
+            resource.state.as_deref().unwrap_or("present")
+        );
     }
 
+    let errors = parser::validate_config(&config);
+    if !errors.is_empty() {
+        for e in &errors {
+            eprintln!("  validation error: {}", e.message);
+        }
+        std::process::exit(1);
+    }
+    println!("\nValidation: OK");
+
+    let order = resolver::build_execution_order(&config).expect("DAG failed");
+    println!("\nExecution order: {order:?}");
+
+    let plan = planner::plan(&config, &order, &HashMap::new(), None);
+    println!("\nPlan summary:");
+    println!("  create: {}", plan.to_create);
+    println!("  update: {}", plan.to_update);
+    println!("  destroy: {}", plan.to_destroy);
+    println!("  unchanged: {}", plan.unchanged);
+
+    print_generated_scripts(&config);
     println!("=== User Management Example Complete ===");
 }
 

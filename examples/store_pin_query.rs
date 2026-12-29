@@ -11,11 +11,7 @@
 use forjar::core::store::pin_resolve::{parse_resolved_version, pin_hash, resolution_command};
 use forjar::core::store::query::{query_drift, query_events, query_health};
 
-fn main() {
-    println!("Forjar Store: Pin Resolution & Query Engine");
-    println!("{}", "=".repeat(50));
-
-    // ── FJ-1364: Pin Resolution ──
+fn demo_pin_resolution() {
     println!("\n[FJ-1364] Pin Resolution Commands:");
     for (provider, pkg) in [
         ("apt", "nginx"),
@@ -29,7 +25,9 @@ fn main() {
             println!("  {provider}/{pkg}: {cmd}");
         }
     }
+}
 
+fn demo_version_parsing() {
     println!("\n[FJ-1364] Version Parsing:");
     let apt_out = "nginx:\n  Installed: (none)\n  Candidate: 1.24.0-2\n  Version table:";
     let cargo_out = r#"serde = "1.0.215"    # A serialization framework"#;
@@ -49,12 +47,13 @@ fn main() {
         );
         assert!(ok);
     }
+}
 
+fn demo_pin_hash() {
     println!("\n[FJ-1364] Pin Hash Determinism:");
     let h1 = pin_hash("apt", "nginx", "1.24.0-2");
     let h2 = pin_hash("apt", "nginx", "1.24.0-2");
     let h3 = pin_hash("apt", "nginx", "1.25.0");
-    let hash_ok = h1 == h2 && h1 != h3;
     println!(
         "  Same inputs → same hash: {}",
         if h1 == h2 { "✓" } else { "✗ FALSIFIED" }
@@ -63,44 +62,32 @@ fn main() {
         "  Different version → different hash: {}",
         if h1 != h3 { "✓" } else { "✗ FALSIFIED" }
     );
-    assert!(hash_ok);
+    assert!(h1 == h2 && h1 != h3);
+}
 
-    // ── FJ-2001: Query Engine ──
-    println!("\n[FJ-2001] Query Engine (in-memory):");
-    let conn = forjar::core::store::db::open_state_db(std::path::Path::new(":memory:")).unwrap();
-
-    // Seed test data
-    conn.execute(
+fn seed_query_db(conn: &rusqlite::Connection) {
+    let stmts = [
         "INSERT INTO machines (name, first_seen, last_seen) VALUES ('web-01', 'now', 'now')",
-        [],
-    )
-    .unwrap();
-    conn.execute(
         "INSERT INTO generations (generation_num, run_id, config_hash, created_at) \
          VALUES (1, 'run-1', 'hash', 'now')",
-        [],
-    )
-    .unwrap();
-    conn.execute(
         "INSERT INTO resources (machine_id, generation_id, resource_id, resource_type, \
          status, content_hash, live_hash, applied_at) \
          VALUES (1, 1, 'nginx-pkg', 'package', 'converged', 'abc', 'abc', 'now')",
-        rusqlite::params![],
-    )
-    .unwrap();
-    conn.execute(
         "INSERT INTO resources (machine_id, generation_id, resource_id, resource_type, \
          status, content_hash, live_hash, applied_at) \
          VALUES (1, 1, 'config-file', 'file', 'drifted', 'aaa', 'bbb', 'now')",
-        rusqlite::params![],
-    )
-    .unwrap();
-    conn.execute(
         "INSERT INTO events (run_id, resource_id, machine, event_type, timestamp) \
          VALUES ('run-1', 'nginx-pkg', 'web-01', 'converged', 'now')",
-        [],
-    )
-    .unwrap();
+    ];
+    for sql in stmts {
+        conn.execute(sql, []).unwrap();
+    }
+}
+
+fn demo_query_engine() {
+    println!("\n[FJ-2001] Query Engine (in-memory):");
+    let conn = forjar::core::store::db::open_state_db(std::path::Path::new(":memory:")).unwrap();
+    seed_query_db(&conn);
 
     let health = query_health(&conn).unwrap();
     println!(
@@ -125,6 +112,16 @@ fn main() {
         if query_ok { "✓" } else { "✗ FALSIFIED" }
     );
     assert!(query_ok);
+}
+
+fn main() {
+    println!("Forjar Store: Pin Resolution & Query Engine");
+    println!("{}", "=".repeat(50));
+
+    demo_pin_resolution();
+    demo_version_parsing();
+    demo_pin_hash();
+    demo_query_engine();
 
     println!("\n{}", "=".repeat(50));
     println!("All pin/query criteria survived.");
