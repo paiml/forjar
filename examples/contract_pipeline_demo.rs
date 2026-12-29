@@ -207,17 +207,18 @@ fn demo_handler_invariants() -> Vec<HandlerInvariantStatus> {
     ]
 }
 
+const TIER_LABELS: [&str; 6] = [
+    "Unlabeled (L0)",
+    "Labeled (L1)",
+    "Runtime (L2)",
+    "Bounded (L3)",
+    "Proved (L4)",
+    "Structural (L5)",
+];
+
 /// Display name for a bucket of `ContractCoverageReport::histogram`.
 fn tier_label(index: usize) -> &'static str {
-    match index {
-        0 => "Unlabeled (L0)",
-        1 => "Labeled (L1)",
-        2 => "Runtime (L2)",
-        3 => "Bounded (L3)",
-        4 => "Proved (L4)",
-        5 => "Structural (L5)",
-        _ => "Unknown",
-    }
+    TIER_LABELS.get(index).copied().unwrap_or("Unknown")
 }
 
 /// Phase 4 — summary, tier histogram and the at-or-above-Bounded count.
