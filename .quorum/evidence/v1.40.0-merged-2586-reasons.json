@@ -1,0 +1,23 @@
+{
+ "a": {
+  "81": "src/core/find_store.rs:132-140 only unlocks on drop and says the lock file stays; no code removes FILE.lock.",
+  "76": "src/core/find_store.rs:76-81 refuses any folder with a .git in an ancestor and never consults git ignore rules.",
+  "42": "src/core/find_store.rs:46-49 returns an error before the rename when entries is 0 and has_entries(file) is true.",
+  "74": "src/core/find_store.rs:149-151 uses the non-blocking try_lock and maps WouldBlock to the error is held by another build.",
+  "32": "src/core/find_store.rs:176 lets PermissionDenied pass in refusal(), and 227-234 insert each lost path into table lost and store lost.len() as not_read."
+ },
+ "b": {
+  "81": "src/core/find_store.rs:133-137 only unlocks on drop, no code removes FILE.lock, and the comment at 139 says the lock file stays.",
+  "76": "src/core/find_store.rs:76-81 refuses any folder with a .git in an ancestor and never consults git ignore rules.",
+  "42": "src/core/find_store.rs:46-49 returns Err before the rename when entries == 0 and has_entries(file), so the old list stays.",
+  "74": "src/core/find_store.rs:149-151 uses the non-blocking try_lock and returns 'is held by another build' on WouldBlock.",
+  "32": "src/core/find_store.rs:176 lets PermissionDenied through, 227-230 insert the path into table lost, and 231-232 store the count as not_read."
+ },
+ "c": {
+  "81": "src/core/find_store.rs:131-139 Drop only unlocks and the comment says the lock file stays; a test lists index.db.lock after a build.",
+  "76": "src/core/find_store.rs:76-81 refuses any folder with a .git in an ancestor and has no check of git ignore rules.",
+  "42": "src/core/find_store.rs:46-49 returns an error before the rename when entries is 0 and has_entries(file) is true, so the old list stays.",
+  "74": "src/core/find_store.rs:149-151 uses try_lock and maps WouldBlock to the error is held by another build, without a wait or retry.",
+  "32": "src/core/find_store.rs:176 refusal() lets PermissionDenied pass, and :227-232 inserts each lost path into table lost and stores lost.len() as not_read."
+ }
+}

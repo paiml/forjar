@@ -1,0 +1,22 @@
+[
+ {
+  "id": "80",
+  "text": "The new list file is created with mode 0644, so that other users can read it."
+ },
+ {
+  "id": "63",
+  "text": "A regular file at the target path that is not a find index is refused and left as it was."
+ },
+ {
+  "id": "81",
+  "text": "The list is written to a sibling file and takes its final name by a rename, after the file was synced."
+ },
+ {
+  "id": "10",
+  "text": "At this commit no command of forjar calls find_store::build outside of tests."
+ },
+ {
+  "id": "26",
+  "text": "Paths that are not valid UTF-8 are stored with replacement characters."
+ }
+]

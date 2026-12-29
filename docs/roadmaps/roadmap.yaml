@@ -9846,6 +9846,68 @@ roadmap:
   - kind:code
   - release:v1.40.0
   notes: null
+- id: PMAT-2588
+  github_issue: 2588
+  item_type: task
+  title: 'find: the saved list of a tree, building blocks (parts 1 to 3 of #2071)'
+  status: completed
+  priority: medium
+  assigned_to: null
+  created: 2026-12-29T05:30:00Z
+  updated: 2026-12-29T05:30:00Z
+  spec: null
+  acceptance_criteria:
+  - '[x] #2584: the walk names what it could not read, or what moved or was replaced; what the review found missing is PMAT-2589'
+  - '[x] #2585: the list of a tree goes to one SQLite file, which takes its place only when complete'
+  - '[x] #2586: one build at a time; no list in a git work tree or behind a link to another file system; an empty scan does not replace a list that has entries'
+  phases: []
+  subtasks: []
+  estimated_effort: null
+  labels:
+  - kind:code
+  - release:v1.40.0
+  notes: null
+- id: PMAT-2589
+  github_issue: 2589
+  item_type: task
+  title: 'find: faults of the saved list to repair before a command builds it'
+  status: planned
+  priority: medium
+  assigned_to: null
+  created: 2026-12-29T05:30:00Z
+  updated: 2026-12-29T05:30:00Z
+  spec: null
+  acceptance_criteria:
+  - '[ ] a folder that is renamed or moved during the scan is found or named, or the limit is stated'
+  - '[ ] a file that appears at the path of the list during the scan is not overwritten'
+  - '[ ] files of another program next to the new list are not deleted'
+  phases: []
+  subtasks: []
+  estimated_effort: null
+  labels:
+  - kind:code
+  - release:v1.40.0
+  notes: null
+- id: PMAT-2590
+  github_issue: 2590
+  item_type: task
+  title: 'package (apt): drift does not see a package that was removed with its settings left'
+  status: planned
+  priority: medium
+  assigned_to: null
+  created: 2026-12-29T05:30:00Z
+  updated: 2026-12-29T05:30:00Z
+  spec: null
+  acceptance_criteria:
+  - '[ ] a test runs the query against a stand-in with ii, hi, rc and no line, and is red on the old code'
+  - '[ ] rc and no line both print MISSING; ii and hi print the version as today'
+  phases: []
+  subtasks: []
+  estimated_effort: null
+  labels:
+  - kind:code
+  - release:v1.40.0
+  notes: null
 - id: PMAT-2542
   github_issue: 2542
   item_type: task
