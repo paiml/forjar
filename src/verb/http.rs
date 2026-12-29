@@ -128,14 +128,13 @@ pub fn route(method: &str, path: &str, body: &[u8]) -> (u16, String) {
     if !listed(path) {
         return error(404, "not_found");
     }
-
+    if let Some(rest) = path.strip_prefix("/v1/verbs/") {
+        return verb_route(method, rest, body);
+    }
     match (method, path) {
         ("GET", "/healthz") => (200, serde_json::json!({ "status": "ok" }).to_string()),
         ("GET", "/v1/verbs") => (200, render_result(&surface())),
-        _ => match path.strip_prefix("/v1/verbs/") {
-            Some(rest) => verb_route(method, rest, body),
-            None => error(404, "not_found"),
-        },
+        _ => error(404, "not_found"),
     }
 }
 

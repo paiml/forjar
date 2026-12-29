@@ -5,6 +5,56 @@
 
 use std::net::{IpAddr, SocketAddr};
 
+fn own_names(bind: &str, local: SocketAddr) -> Vec<String> {
+    let ip = match local.ip().to_canonical() {
+        IpAddr::V4(ip) => ip.to_string(),
+        IpAddr::V6(ip) => format!("[{ip}]"),
+    };
+    let mut names = vec![
+        "localhost".to_string(),
+        "127.0.0.1".to_string(),
+        "[::1]".to_string(),
+        ip,
+    ];
+    // --bind is taken only as a name: an address is covered by the one the
+    // connection arrived on, and "0" is the wildcard in a form that does not parse.
+    let bare = bind.trim_matches(['[', ']']);
+    if bare.parse::<IpAddr>().is_err() && bare != "0" {
+        names.push(bind.to_string());
+    }
+    names
+}
+
+fn authority_is_own(authority: &str, names: &[String], port: &str) -> bool {
+    let authority = authority.to_ascii_lowercase();
+    let host = authority.strip_suffix(port).unwrap_or(&authority);
+    names.iter().any(|n| n.eq_ignore_ascii_case(host))
+}
+
+fn header_values<'a>(headers: &'a [(String, String)], key: &str) -> Vec<&'a str> {
+    headers
+        .iter()
+        .filter(|(k, _)| k == key)
+        .map(|(_, v)| v.as_str())
+        .collect()
+}
+
+fn origin_is_own(
+    headers: &[(String, String)],
+    names: &[String],
+    port: &str,
+    local_port: u16,
+) -> bool {
+    match header_values(headers, "origin")[..] {
+        [] => true,
+        // Without a port an origin means port 80, so only that server may see none.
+        [origin] => origin.strip_prefix("http://").is_some_and(|a| {
+            authority_is_own(a, names, port) && (local_port == 80 || a.ends_with(port))
+        }),
+        _ => false,
+    }
+}
+
 /// `bind` is the `--bind` value; `local` is the address this connection arrived
 /// on, which under `0.0.0.0` or `::` is the one the client really dialled.
 pub(super) fn admits(
@@ -13,36 +63,13 @@ pub(super) fn admits(
     bind: &str,
     local: SocketAddr,
 ) -> bool {
-    let ip = match local.ip().to_canonical() {
-        IpAddr::V4(ip) => ip.to_string(),
-        IpAddr::V6(ip) => format!("[{ip}]"),
-    };
-    let mut names = vec!["localhost", "127.0.0.1", "[::1]", ip.as_str()];
-    // --bind is taken only as a name: an address is covered by the one the
-    // connection arrived on, and "0" is the wildcard in a form that does not parse.
-    let bare = bind.trim_matches(['[', ']']);
-    if bare.parse::<IpAddr>().is_err() && bare != "0" {
-        names.push(bind);
-    }
+    let names = own_names(bind, local);
     let port = format!(":{}", local.port());
-    let own = |authority: &str| {
-        let authority = authority.to_ascii_lowercase();
-        let host = authority.strip_suffix(&port).unwrap_or(&authority);
-        names.iter().any(|n| n.eq_ignore_ascii_case(host))
-    };
-    let all = |key: &str| -> Vec<&str> {
-        let named = headers.iter().filter(|(k, _)| k == key);
-        named.map(|(_, v)| v.as_str()).collect()
-    };
-    let host_is_own = matches!(all("host")[..], [host] if own(host));
-    let page_is_own = match all("origin")[..] {
-        [] => true,
-        // Without a port an origin means port 80, so only that server may see none.
-        [origin] => origin
-            .strip_prefix("http://")
-            .is_some_and(|a| own(a) && (local.port() == 80 || a.ends_with(&port))),
-        _ => false,
-    };
+    let host_is_own = matches!(
+        header_values(headers, "host")[..],
+        [host] if authority_is_own(host, &names, &port)
+    );
+    let page_is_own = origin_is_own(headers, &names, &port, local.port());
     // An absolute target names a host of its own, which would override `Host`.
     target.starts_with('/') && host_is_own && page_is_own
 }
