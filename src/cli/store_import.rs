@@ -79,10 +79,6 @@ pub(crate) fn store_import_with(
         )));
     }
 
-    let cmd = import_command(&config);
-    let origin = origin_ref_string(&config);
-    let capture = capture_method(import_provider);
-
     let ctx = ExecutionContext {
         store_dir: store_dir.to_path_buf(),
         staging_dir: std::env::temp_dir().join("forjar-staging"),
@@ -92,49 +88,62 @@ pub(crate) fn store_import_with(
 
     match run(&config, &ctx) {
         Ok(result) => {
-            if json {
-                let j = serde_json::json!({
-                    "provider": provider,
-                    "reference": reference,
-                    "version": version,
-                    "command": cmd,
-                    "origin_ref": origin,
-                    "capture_method": capture,
-                    "store_hash": result.store_hash,
-                    "store_path": result.store_path,
-                    "status": "imported",
-                });
-                println!(
-                    "{}",
-                    serde_json::to_string_pretty(&j).unwrap_or_else(|_| "{}".to_string())
-                );
-            } else {
-                println!("Store import complete:");
-                println!("  Provider: {provider}");
-                println!("  Reference: {reference}");
-                println!("  Hash: {}", result.store_hash);
-                println!("  Path: {}", result.store_path);
-            }
+            print_imported(provider, &config, &result, json);
+            Ok(())
         }
         Err(e) => {
-            if json {
-                let j = failed_import_json(provider, reference, &cmd, &origin, &e);
-                println!(
-                    "{}",
-                    serde_json::to_string_pretty(&j).unwrap_or_else(|_| "{}".to_string())
-                );
-            } else {
-                println!("Store import failed:");
-                println!("  Provider: {provider}");
-                println!("  Command: {cmd}");
-                println!("  Origin: {origin}");
-            }
-            return Err(ForjarError::other(format!(
+            print_not_imported(provider, &config, &e, json);
+            Err(ForjarError::other(format!(
                 "store-import {provider} {reference} failed: {e}"
-            )));
+            )))
         }
     }
-    Ok(())
+}
+
+fn print_json(j: &serde_json::Value) {
+    println!(
+        "{}",
+        serde_json::to_string_pretty(j).unwrap_or_else(|_| "{}".to_string())
+    );
+}
+
+fn print_imported(provider: &str, config: &ImportConfig, result: &ImportResult, json: bool) {
+    let reference = &config.reference;
+    if json {
+        return print_json(&serde_json::json!({
+            "provider": provider,
+            "reference": reference,
+            "version": config.version,
+            "command": import_command(config),
+            "origin_ref": origin_ref_string(config),
+            "capture_method": capture_method(config.provider),
+            "store_hash": result.store_hash,
+            "store_path": result.store_path,
+            "status": "imported",
+        }));
+    }
+    println!("Store import complete:");
+    println!("  Provider: {provider}");
+    println!("  Reference: {reference}");
+    println!("  Hash: {}", result.store_hash);
+    println!("  Path: {}", result.store_path);
+}
+
+fn print_not_imported(provider: &str, config: &ImportConfig, error: &str, json: bool) {
+    let (cmd, origin) = (import_command(config), origin_ref_string(config));
+    if json {
+        return print_json(&failed_import_json(
+            provider,
+            &config.reference,
+            &cmd,
+            &origin,
+            error,
+        ));
+    }
+    println!("Store import failed:");
+    println!("  Provider: {provider}");
+    println!("  Command: {cmd}");
+    println!("  Origin: {origin}");
 }
 
 /// What `--json` prints for an import that failed.
