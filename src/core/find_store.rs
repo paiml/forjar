@@ -469,3 +469,7 @@ mod tests;
 #[cfg(test)]
 #[path = "find_store_lost_tests.rs"]
 mod lost_tests;
+
+#[cfg(test)]
+#[path = "find_store_read_tests.rs"]
+mod read_tests;
