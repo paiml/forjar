@@ -227,9 +227,33 @@ mod tests {
         ));
         assert!(!check(
             "/healthz",
+            &[("host", "localhost:8737")],
+            "192.0.2.7",
+            "192.0.2.7:8737",
+        ));
+        assert!(!check(
+            "/healthz",
+            &[
+                ("host", "localhost:8737"),
+                ("origin", "http://localhost:8737"),
+            ],
+            "0.0.0.0",
+            "192.0.2.7:8737",
+        ));
+        assert!(!check(
+            "/healthz",
+            &[
+                ("host", "localhost:8737"),
+                ("Origin", "http://evil.example:8737"),
+            ],
+            "127.0.0.1",
+            "127.0.0.1:8737",
+        ));
+        assert!(check(
+            "/healthz",
             &[
                 ("Host", "localhost:8737"),
-                ("Origin", "http://evil.example:8737")
+                ("Origin", "http://localhost:8737"),
             ],
             "127.0.0.1",
             "127.0.0.1:8737",
