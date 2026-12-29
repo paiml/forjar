@@ -1,0 +1,26 @@
+{
+ "a": {
+  "26": "The releases.yaml comment says d3ddeb06 was built against the published 1.39.0 after the release, not before it: qualified LATE.",
+  "64": "The roadmap.yaml diff adds release:v1.40.0 to both rows, and after v1.39.0 PR #2528 names PMAT-2514 while #2529 and #2537 name PMAT-1696.",
+  "39": "git diff --numstat 86162f7d..55b830b1 for the receipt is 6 added and 0 removed lines.",
+  "13": "docs/audits/dogfood-1.39.0-receipt.md says of the second gate D run: exit 0, 98 of 98 cookbook configs validate.",
+  "75": "The new comment in releases.yaml ends with 'Gate D passed on both.', so it did not fail on the old cookbook commit.",
+  "76": "The history.sh diff replaces one line that starts with # in the start-version comment and nothing else."
+ },
+ "b": {
+  "26": "The new releases.yaml comment says d3ddeb06 was built against the published 1.39.0 after the release, not before it.",
+  "64": "The roadmap.yaml diff adds release:v1.40.0 to both rows, and #2528 (PMAT-2514) and #2529 (PMAT-1696) merged after the tag per gh api pulls.",
+  "39": "git diff --numstat for the receipt is 6 added and 0 deleted lines, all placed before the END marker.",
+  "13": "The added receipt text says exit 0 and 98 of 98 cookbook configs validate for the second gate D run.",
+  "75": "The new comment in releases.yaml ends with 'Gate D passed on both.'",
+  "76": "The history.sh diff replaces one line that starts with # and nothing else."
+ },
+ "c": {
+  "26": "The new comment at docs/roadmaps/releases.yaml:326-327 says d3ddeb06 was built against the published 1.39.0 after the release, not before it.",
+  "64": "The roadmap.yaml diff adds release:v1.40.0 to both rows; #2528 names PMAT-2514 and #2529 names PMAT-1696, both merged after the v1.39.0 tag.",
+  "39": "git diff --stat shows 6 insertions and no deletion in docs/audits/dogfood-1.39.0-receipt.md.",
+  "13": "The added receipt section says of the second gate D run: exit 0, 98 of 98 cookbook configs validate.",
+  "75": "The comment at docs/roadmaps/releases.yaml:327 ends with 'Gate D passed on both.'",
+  "76": "The only changed line in scripts/dogfood/lib/history.sh is line 7, which starts with # and is a comment."
+ }
+}

@@ -1,7 +1,7 @@
 //! Phase 98 — Compliance Automation & Drift Intelligence: validate commands.
 
 use crate::core::types;
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 use std::path::Path;
 
 // ============================================================================
@@ -179,9 +179,9 @@ struct FanMetrics {
 }
 
 /// Compute fan-in and fan-out for all resources.
-fn compute_fan_metrics(config: &types::ForjarConfig) -> HashMap<String, (usize, usize)> {
-    let mut fan_in: HashMap<String, usize> = HashMap::new();
-    let mut fan_out: HashMap<String, usize> = HashMap::new();
+fn compute_fan_metrics(config: &types::ForjarConfig) -> BTreeMap<String, (usize, usize)> {
+    let mut fan_in: BTreeMap<String, usize> = BTreeMap::new();
+    let mut fan_out: BTreeMap<String, usize> = BTreeMap::new();
 
     // Initialize all resources to zero.
     for name in config.resources.keys() {
@@ -199,7 +199,7 @@ fn compute_fan_metrics(config: &types::ForjarConfig) -> HashMap<String, (usize, 
         }
     }
 
-    let mut result = HashMap::new();
+    let mut result = BTreeMap::new();
     for name in config.resources.keys() {
         let fi = fan_in.get(name).copied().unwrap_or(0);
         let fo = fan_out.get(name).copied().unwrap_or(0);

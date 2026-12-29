@@ -8,6 +8,7 @@ use super::store_import::*;
 use super::store_ops::*;
 use super::store_pin::*;
 use super::store_verify::*;
+use crate::core::error::ForjarError;
 
 /// Dispatch store-related commands.
 pub(crate) fn dispatch_store_cmd(cmd: Commands) -> Result<(), String> {
@@ -36,19 +37,8 @@ pub(crate) fn dispatch_store_cmd(cmd: Commands) -> Result<(), String> {
             apply,
             json,
         }) => cmd_convert(&file, reproducible, apply, json),
-        Commands::StoreImport(StoreImportArgs {
-            provider,
-            reference,
-            version,
-            store_dir,
-            json,
-            list_providers,
-        }) => {
-            if list_providers {
-                cmd_import_providers(json)
-            } else {
-                cmd_store_import(&provider, &reference, version.as_deref(), &store_dir, json)
-            }
+        Commands::StoreImport(args) => {
+            dispatch_store_import(&args).map_err(ForjarError::into_message)
         }
         _ => Err("unknown store command".to_string()),
     }

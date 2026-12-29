@@ -414,7 +414,7 @@ mod tests {
 
     #[test]
     fn test_find_undefined_vars_skips_secrets() {
-        let params = std::collections::HashSet::new();
+        let params = std::collections::BTreeSet::new();
         let mut undef = Vec::new();
         find_undefined_vars("{{secrets.db_password}}", "r", &params, &mut undef);
         assert!(undef.is_empty(), "secrets.* should be skipped");
@@ -422,7 +422,7 @@ mod tests {
 
     #[test]
     fn test_find_undefined_vars_skips_machine() {
-        let params = std::collections::HashSet::new();
+        let params = std::collections::BTreeSet::new();
         let mut undef = Vec::new();
         find_undefined_vars("{{machine.web.addr}}", "r", &params, &mut undef);
         assert!(undef.is_empty(), "machine.* should be skipped");
@@ -430,7 +430,7 @@ mod tests {
 
     #[test]
     fn test_find_undefined_vars_skips_data() {
-        let params = std::collections::HashSet::new();
+        let params = std::collections::BTreeSet::new();
         let mut undef = Vec::new();
         find_undefined_vars("{{data.hosts}}", "r", &params, &mut undef);
         assert!(undef.is_empty(), "data.* should be skipped");
@@ -438,7 +438,7 @@ mod tests {
 
     #[test]
     fn test_find_undefined_vars_skips_func() {
-        let params = std::collections::HashSet::new();
+        let params = std::collections::BTreeSet::new();
         let mut undef = Vec::new();
         find_undefined_vars("{{timestamp()}}", "r", &params, &mut undef);
         assert!(undef.is_empty(), "func() should be skipped");
@@ -446,7 +446,7 @@ mod tests {
 
     #[test]
     fn test_find_undefined_vars_catches_undefined_param() {
-        let params = std::collections::HashSet::new();
+        let params = std::collections::BTreeSet::new();
         let mut undef = Vec::new();
         find_undefined_vars("{{params.missing}}", "r", &params, &mut undef);
         assert_eq!(undef.len(), 1);
@@ -455,7 +455,7 @@ mod tests {
 
     #[test]
     fn test_find_undefined_vars_passes_defined_param() {
-        let mut params = std::collections::HashSet::new();
+        let mut params = std::collections::BTreeSet::new();
         params.insert("port".to_string());
         let mut undef = Vec::new();
         find_undefined_vars("{{params.port}}", "r", &params, &mut undef);
@@ -464,7 +464,7 @@ mod tests {
 
     #[test]
     fn test_find_undefined_vars_mixed_namespaces() {
-        let mut params = std::collections::HashSet::new();
+        let mut params = std::collections::BTreeSet::new();
         params.insert("env".to_string());
         let mut undef = Vec::new();
         let field = "host={{machine.web.addr}} pass={{secrets.pw}} e={{params.env}} d={{data.f}}";

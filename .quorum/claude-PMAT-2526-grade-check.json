@@ -1,0 +1,284 @@
+{
+  "kind": "code",
+  "issue": "PMAT-2526 — ci: name every new function below grade A in a pull request (PMAT-2526)",
+  "branch": "claude/PMAT-2526-grade-check",
+  "base": "main",
+  "base_commit": "c4696b6be6c364c2fac51bed10bcb00794215ca0",
+  "pull_request": 2532,
+  "reviewed_head": "44b6b8f50af1143006d5852e0e7aa07bb89cd2ee",
+  "recorded_at": "after round 7, before the merge",
+  "quorum": {
+    "rounds": 7,
+    "lanes": [
+      "round 7, view correctness, head 44b6b8f50: FAIL",
+      "round 7, view evidence, head 44b6b8f50: PASS",
+      "round 7, view scope, head 44b6b8f50: FAIL"
+    ],
+    "lane_errors": 0,
+    "judges": 3,
+    "judges_note": "Three separate review lanes with three views, started by the session that wrote the change and working without seeing each other. Each was told to refute every claim, so each counts as a refuter and as a judge of each claim. They are of the same model family as the author. The review by a comment on the pull request is another one and is not counted here.",
+    "kill_rule": "A claim is refuted when one lane shows a case against it. Every one was repaired in the change or in its text, or the text names it as not changed.",
+    "refuters_per_claim": 3,
+    "claims_in_last_round": 2,
+    "claims_refuted": 9,
+    "refuted_claims": [
+      "A new function below grade A is named also when one of the same name was repaired in another file (round 1, three lanes).",
+      "An answer of pmat without grades ends in UNMEASURED (round 1, one lane).",
+      "The same for two functions of one name in one file (rounds 2 and 3, all lanes).",
+      "The script leaves nothing behind: pmat leaves its index in .pmat/ (round 2). The header says so now.",
+      "The receipt and the text make no false statement: they disagreed on how many lanes found what (rounds 2 and 3).",
+      "One old function does not pay for two (round 4, one lane). A total that rises fails now.",
+      "The same when a repair elsewhere keeps the total (round 5, three lanes). A function that is changed in place no longer counts as moved; the evidence lane tried this very change and it names the copy.",
+      "A function that moved was called new when a good one stands in its place, and a signature did not tell namesakes apart (round 6, two lanes). Repaired, with tests.",
+      "A function that only moved is not called new: it is when a namesake below A takes its place (round 7, three lanes). It errs on the strict side; the header names it."
+    ],
+    "not_reviewed_by_the_lanes": "The commits after 44b6b8f50: the repairs of what round 7 found, a merge of main and this record."
+  },
+  "evidence": {
+    "files": [
+      {
+        "path": ".quorum/evidence/v1.40.0-round-1-correctness.md",
+        "roles": [
+          "lanes"
+        ],
+        "blob": "4015ed50955050d286dd3a775f617161de032890",
+        "sha256": "fcb78c33157fd9de44b46548f9d331a8eaccf7da187f42c50687a03be6cb34f0",
+        "bytes": 7362
+      },
+      {
+        "path": ".quorum/evidence/v1.40.0-round-1-evidence.md",
+        "roles": [
+          "lanes"
+        ],
+        "blob": "f4ba92e16dc37325977e8f5f7624570064237708",
+        "sha256": "64a917cbdab8ab59d4f94537d64b3aa6bfa09616c0054dde4e7fd14bbe29ab5e",
+        "bytes": 6975
+      },
+      {
+        "path": ".quorum/evidence/v1.40.0-round-1-scope.md",
+        "roles": [
+          "lanes"
+        ],
+        "blob": "6acac2c42512dc64d90c691599ae4c63cfb8fbe6",
+        "sha256": "5a7dd2565a526292179e885d6f14d0eb42d75be1a2d5cb4427e967191db3403b",
+        "bytes": 6962
+      },
+      {
+        "path": ".quorum/evidence/v1.40.0-round-2-claims.md",
+        "roles": [
+          "claims"
+        ],
+        "blob": "3fa1dab03c87dbbd971d139a53baf0b3643fd2c4",
+        "sha256": "6b4dee74abae8d5e35a2db676b134c65e04fb505746a56ed9907c164010c2afc",
+        "bytes": 2214
+      },
+      {
+        "path": ".quorum/evidence/v1.40.0-round-2-correctness.md",
+        "roles": [
+          "lanes"
+        ],
+        "blob": "c50c9943ad28076b18a732e627c2e2bdc1ee54c0",
+        "sha256": "5ed594789ee62cbb7eba6262398c106b3dadb87c3fa200fafdcc6addf62ecb0b",
+        "bytes": 6412
+      },
+      {
+        "path": ".quorum/evidence/v1.40.0-round-2-evidence.md",
+        "roles": [
+          "lanes"
+        ],
+        "blob": "9b10f7d7dcf1f1053168227f4f861bfb41af2c02",
+        "sha256": "1dc070820abdb29aad1ed6f4b2a7021dca7453a79c1e0c87faecfcde7d453d55",
+        "bytes": 8418
+      },
+      {
+        "path": ".quorum/evidence/v1.40.0-round-2-scope.md",
+        "roles": [
+          "lanes"
+        ],
+        "blob": "4ad210ff5f0fe6be0223b19d5f233dad7fc1ea94",
+        "sha256": "f5b167a128c53603eff540583191ebbc12160bd4c9c0c0853af2ce979d14b99e",
+        "bytes": 6980
+      },
+      {
+        "path": ".quorum/evidence/v1.40.0-round-3-claims.md",
+        "roles": [
+          "claims"
+        ],
+        "blob": "52c22b0da4c9cd6c0e8c09b9fce443ce52faad25",
+        "sha256": "00262791e850af4c8da9c3d9ac42e8653ce10728d09efd8d9d2cdb613c99e05d",
+        "bytes": 2069
+      },
+      {
+        "path": ".quorum/evidence/v1.40.0-round-3-correctness.md",
+        "roles": [
+          "lanes"
+        ],
+        "blob": "dc9003c57629d7d6cefd241178705e7f66ba4ad9",
+        "sha256": "a10213813f64fd76eea1ae3bd7e461c76287566059ba2e4b6e8a1f706d5ba628",
+        "bytes": 5945
+      },
+      {
+        "path": ".quorum/evidence/v1.40.0-round-3-evidence.md",
+        "roles": [
+          "lanes"
+        ],
+        "blob": "65ce5240a1e880de16de25aaab4a524375a91932",
+        "sha256": "5d8b1d678040be1ea8b0ae4802cee55039f6024085a0314df748eb3ee87fa287",
+        "bytes": 7848
+      },
+      {
+        "path": ".quorum/evidence/v1.40.0-round-3-scope.md",
+        "roles": [
+          "lanes"
+        ],
+        "blob": "878089c3842837f77330d7c3d6503393331eef61",
+        "sha256": "1836fd8158365ba52dd33017c031ddc2c9170b29fa590d460dc78c93dbe358a0",
+        "bytes": 6167
+      },
+      {
+        "path": ".quorum/evidence/v1.40.0-round-4-claims.md",
+        "roles": [
+          "claims"
+        ],
+        "blob": "31d57ebd538738826c5c49c6c78d4c79b2b030c0",
+        "sha256": "f7431c9a184179b210b818342a90c5bab39976656cabe62a4c01d7b6cda66c07",
+        "bytes": 2017
+      },
+      {
+        "path": ".quorum/evidence/v1.40.0-round-4-correctness.md",
+        "roles": [
+          "lanes"
+        ],
+        "blob": "58fc7b39fa2a3c5c91ba12b379158bd19a5f2166",
+        "sha256": "457cc2cad0ad5b23ffc51e500b76eb8fd106e2e06cd94ea41875f3a2e448b39b",
+        "bytes": 9533
+      },
+      {
+        "path": ".quorum/evidence/v1.40.0-round-4-evidence.md",
+        "roles": [
+          "lanes"
+        ],
+        "blob": "1bdfae77efab0f01e9b8e044a9110b18c647dc8c",
+        "sha256": "4a26e228741aa906b96cb7a539a864e5c8558f0981e9b6abea48274f5ba2321a",
+        "bytes": 8862
+      },
+      {
+        "path": ".quorum/evidence/v1.40.0-round-4-scope.md",
+        "roles": [
+          "lanes"
+        ],
+        "blob": "4c2bbd0c5e2711b6d6aa5b9f0a2f5f37243d836f",
+        "sha256": "68996a8e02b355ad777c881e44f429cfda4dd78f84b4b0ce5ce77809588f2642",
+        "bytes": 8198
+      },
+      {
+        "path": ".quorum/evidence/v1.40.0-round-5-claims.md",
+        "roles": [
+          "claims"
+        ],
+        "blob": "1c110a6bda49b026232f1ddb18451cdd658c6586",
+        "sha256": "9a295c46cf62d5c90c521968a35f2a5ed1cd493c0115cd1a113016bbf30bd9d4",
+        "bytes": 1006
+      },
+      {
+        "path": ".quorum/evidence/v1.40.0-round-5-correctness.md",
+        "roles": [
+          "lanes"
+        ],
+        "blob": "06c971475574fbb3feb6cca504484e6a42f2d41b",
+        "sha256": "d3d9031341b7f656b91b2e9fea03c2ee796bf375df4fcc3cdb3511dd72c2d553",
+        "bytes": 5523
+      },
+      {
+        "path": ".quorum/evidence/v1.40.0-round-5-evidence.md",
+        "roles": [
+          "lanes"
+        ],
+        "blob": "527846a11e595b14791cabefcacc7526672485bf",
+        "sha256": "fcd9e707d089d55ca94ec04b0dacf2e7757294f1b19866201404139089592c66",
+        "bytes": 8518
+      },
+      {
+        "path": ".quorum/evidence/v1.40.0-round-5-scope.md",
+        "roles": [
+          "lanes"
+        ],
+        "blob": "032cbaa71375ed21dfb27cd802673f1f41a21bbe",
+        "sha256": "e84c36b120fab9af41c76be4d998994afdf2f123d9f923818dadfff25a3de8f5",
+        "bytes": 6097
+      },
+      {
+        "path": ".quorum/evidence/v1.40.0-round-6-claims.md",
+        "roles": [
+          "claims"
+        ],
+        "blob": "03967bb1038fda7e6faa20cb48b968492672d102",
+        "sha256": "fa9b23169e1b149bfc788bf65b4849672f95d8bf8ea61046e55620d752d12eaa",
+        "bytes": 708
+      },
+      {
+        "path": ".quorum/evidence/v1.40.0-round-6-correctness.md",
+        "roles": [
+          "lanes"
+        ],
+        "blob": "3e788f9993171d05eff4e2d86f3a7aed923efad3",
+        "sha256": "6e9ffcee8f6b2a6cd32fc396e998bea9cdb7698bc5c53c9eb0e1ac55dc78f394",
+        "bytes": 6269
+      },
+      {
+        "path": ".quorum/evidence/v1.40.0-round-6-evidence.md",
+        "roles": [
+          "lanes"
+        ],
+        "blob": "ee8eec63daf4e7424c1ee9de25387f2b8758e5bc",
+        "sha256": "be2f02f6d09454946ba8a759d5c59922fe0cbc202a09648d290d2119a829f2b2",
+        "bytes": 6018
+      },
+      {
+        "path": ".quorum/evidence/v1.40.0-round-6-scope.md",
+        "roles": [
+          "lanes"
+        ],
+        "blob": "4a223413c6d53068adfd858b6f8657d4a8ca137e",
+        "sha256": "836c2b448af7db3bdda192e7f26f0cb4216ec75a9bf995471db94b91cf327b69",
+        "bytes": 5509
+      },
+      {
+        "path": ".quorum/evidence/v1.40.0-round-7-claims.md",
+        "roles": [
+          "claims"
+        ],
+        "blob": "26a0807a1f47dc72885fe5f7e65e2f04d4d6aa97",
+        "sha256": "9a489e1f7897d9480d6a94329049605b4b437ce55a356ac8f41393ee67da8a1f",
+        "bytes": 689
+      },
+      {
+        "path": ".quorum/evidence/v1.40.0-round-7-correctness.md",
+        "roles": [
+          "lanes"
+        ],
+        "blob": "76b3797a167fa1b5d0ba3c1b15fe5da4eefb99be",
+        "sha256": "661f2cc1e7ba8cc153acaa82930e1221ce7d0a1ad9166d67752556a897153e92",
+        "bytes": 5229
+      },
+      {
+        "path": ".quorum/evidence/v1.40.0-round-7-evidence.md",
+        "roles": [
+          "lanes"
+        ],
+        "blob": "0daed9fad9b227f0ed83e797403147a09c1013fc",
+        "sha256": "204a9e064d8eed314e145e4f1aa8e760b1df501e815a8541e13233645e393bbf",
+        "bytes": 6266
+      },
+      {
+        "path": ".quorum/evidence/v1.40.0-round-7-scope.md",
+        "roles": [
+          "lanes"
+        ],
+        "blob": "4b7f47b24401d8a1907a0f17c9c36c6311bb8d04",
+        "sha256": "dde1511b3f8377ce6acf39d57f2e16b3aa013c147eaede2fb101019cd942daab",
+        "bytes": 4942
+      }
+    ]
+  }
+}

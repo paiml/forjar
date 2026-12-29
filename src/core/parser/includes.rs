@@ -134,9 +134,11 @@ fn merge_includes_inner(
         }
 
         // Merge params (later overrides earlier)
+        // in the order of their names: a warning goes with each (PMAT-2521).
+        let params: std::collections::BTreeMap<_, _> = included.params.into_iter().collect();
         merge_section(
             &mut merged.params,
-            included.params,
+            params,
             &mut merged.include_provenance,
             "param",
             "param",

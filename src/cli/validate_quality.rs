@@ -112,7 +112,7 @@ fn collect_fan_in_warnings(
     threshold: usize,
     warnings: &mut Vec<(String, usize)>,
 ) {
-    let mut fan_in: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    let mut fan_in: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
     for res in config.resources.values() {
         for dep in &res.depends_on {
             *fan_in.entry(dep.clone()).or_insert(0) += 1;

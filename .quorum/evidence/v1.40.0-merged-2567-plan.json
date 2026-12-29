@@ -1,0 +1,16 @@
+{
+ "planted": [
+  {
+   "id": "95",
+   "text": "When apt fails to remove a held package, the script for state absent prints a warning and exits 0.",
+   "falsified_by": "src/resources/package/mod.rs:186",
+   "position": 1
+  },
+  {
+   "id": "98",
+   "text": "After this change a package in the state rc counts as installed when the resource asks for state present.",
+   "falsified_by": "src/resources/package/mod.rs:124",
+   "position": 2
+  }
+ ]
+}

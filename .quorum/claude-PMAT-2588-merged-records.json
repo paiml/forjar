@@ -1,0 +1,97 @@
+{
+  "kind": "code",
+  "issue": "PMAT-2588 — docs(records): reviews of four more merged pull requests, a ticket and two receipts (PMAT-2588)",
+  "branch": "claude/PMAT-2588-merged-records",
+  "base": "main",
+  "base_commit": "48d048519219e9097e4f9bc1a3de716103f723ab",
+  "pull_request": 2591,
+  "reviewed_head": "8d3bd28ac17d4153eddc3beda9a6517965b9219d",
+  "recorded_at": "after round 18, before the merge",
+  "quorum": {
+    "rounds": 2,
+    "lanes": [
+      "round 18, view correctness, head 8d3bd28ac: PASS",
+      "round 18, view evidence, head 8d3bd28ac: PASS",
+      "round 18, view scope, head 8d3bd28ac: PASS"
+    ],
+    "lane_errors": 0,
+    "judges": 3,
+    "judges_note": "Round 17 ran two lanes on e70e0b347 before stopping, refuting two wording claims: claim 3 in docs/audits/impl-PMAT-2588-receipt.md (repaired in 8d3bd28ac) and claim 4 on external GitHub issue #2588 (tracked in 8d3bd28ac, out of diff). Round 18 ran three independent review lanes with three views on 8d3bd28ac without seeing each other and without having written the change; they verified the in-repo claim 3 repair and marked live GitHub issue #2588 NOT JUDGED. Each lane was told to refute every claim, so each counts as a refuter and as a judge of each claim. The separate pull request review on the final pushed commit is not counted here.",
+    "kill_rule": "A claim is refuted when one lane shows a case against it. The in-repo wording fault (round 17, claim 3) was repaired in 8d3bd28ac and verified in round 18; the external issue #2588 wording note (round 17, claim 4) is out of diff, tracked in 8d3bd28ac, and marked NOT JUDGED in round 18.",
+    "refuters_per_claim": 3,
+    "claims_in_last_round": 4,
+    "claims_refuted": 2,
+    "refuted_claims": [
+      "round 17, claim 3: docs/audits/impl-PMAT-2588-receipt.md said no short list over a full one, omitting intentional replacement on lasting errors such as PermissionDenied. Repaired in 8d3bd28ac to an empty scan does not replace a list that has entries.",
+      "round 17, claim 4: external issue #2588 repeated the broader wording (empty or incomplete scan); noted in round 17 and tracked in 8d3bd28ac."
+    ],
+    "not_reviewed_by_the_lanes": "The commits after 8d3bd28ac: this record, its wording repair, and the round 18 reports."
+  },
+  "evidence": {
+    "files": [
+      {
+        "path": ".quorum/evidence/v1.40.0-round-17-claims.md",
+        "roles": [
+          "claims"
+        ],
+        "blob": "d24a7c5be14dc7be7f7f21e7e6a5c6eb5b6a4838",
+        "sha256": "b8dead0fd327c0b9213138b91793f7b69f0d0a8f4963796292470ebd42e78106",
+        "bytes": 712
+      },
+      {
+        "path": ".quorum/evidence/v1.40.0-round-17-correctness.md",
+        "roles": [
+          "lanes"
+        ],
+        "blob": "454165fc9a02aed8e8108bbd25824dee706e6171",
+        "sha256": "d015a4b9204aab9abc6779265a9cd975ec6a449d78494ac0b8ac567f23c08dcd",
+        "bytes": 4956
+      },
+      {
+        "path": ".quorum/evidence/v1.40.0-round-17-evidence.md",
+        "roles": [
+          "lanes"
+        ],
+        "blob": "e8fa26946ee539393591bd602fc3c914a45bc20d",
+        "sha256": "dbe28fdc24f462ea35665bb1e68f936dbdbf863f88390619be3df117e073945a",
+        "bytes": 5243
+      },
+      {
+        "path": ".quorum/evidence/v1.40.0-round-18-claims.md",
+        "roles": [
+          "claims"
+        ],
+        "blob": "2d5bf5ba2a94ae8d75a83899707e5f7b8aac85dc",
+        "sha256": "4003c63f41e8a7b37c2ab61a7840596072904b38d92e8eb8e0e6b9d89f2d75d9",
+        "bytes": 755
+      },
+      {
+        "path": ".quorum/evidence/v1.40.0-round-18-correctness.md",
+        "roles": [
+          "lanes"
+        ],
+        "blob": "6a0002d3a1006e1b0fc646e5cd0c962129ec0a8d",
+        "sha256": "9dcc64a77773d6d2db28a8ee504f839a0f39128f79008c45a3610de56784ddce",
+        "bytes": 10501
+      },
+      {
+        "path": ".quorum/evidence/v1.40.0-round-18-evidence.md",
+        "roles": [
+          "lanes"
+        ],
+        "blob": "a72183252a54a88530f6cf598215355ac0d573cb",
+        "sha256": "3d946644d153cc0235b597c2915a6066d6e3b8b5992ea1bde55734c7fc335f2d",
+        "bytes": 9944
+      },
+      {
+        "path": ".quorum/evidence/v1.40.0-round-18-scope.md",
+        "roles": [
+          "lanes"
+        ],
+        "blob": "0f66276c2ba9bdd39b48041cbf554b020122db28",
+        "sha256": "29dd42cb599c9453c252b81ec678df942f1a8b6d8aa0f8a0c1bbcb4ec7c34576",
+        "bytes": 10008
+      }
+    ]
+  }
+}

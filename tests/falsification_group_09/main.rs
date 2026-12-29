@@ -1,5 +1,6 @@
 //! Consolidated falsification test group 09 (21 integration test binaries -> 1).
 
+mod a_ring_ends;
 mod comply;
 mod disk_comply;
 mod falsification_415_plan_refresh_consults_the_host;
@@ -29,3 +30,4 @@ mod falsification_drift_verdict_reaches_the_exit_code;
 mod falsification_e09_one_scheduler;
 mod image_comply;
 mod surface_intents;
+mod validate_same_order;

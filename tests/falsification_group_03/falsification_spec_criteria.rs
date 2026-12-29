@@ -246,15 +246,21 @@ fn f3200_3_policy_eval_performance() {
         rules,
     };
 
-    let start = std::time::Instant::now();
-    let result = evaluate_pack(&pack, &resources);
-    let elapsed = start.elapsed();
-
-    assert_eq!(result.results.len(), 100);
+    // Best of up to 20 (#2580, as #647): one sample measures the scheduler, 248ms on a busy
+    // runner. An evaluation that is too slow is slow on every run, so the best is too slow.
+    let mut best = u128::MAX;
+    for _ in 0..20 {
+        let start = std::time::Instant::now();
+        let result = evaluate_pack(&pack, &resources);
+        best = best.min(start.elapsed().as_millis());
+        assert_eq!(result.results.len(), 100);
+        if best < 50 {
+            break;
+        }
+    }
     assert!(
-        elapsed.as_millis() < 50,
-        "REJECT: policy eval took {}ms (> 50ms target)",
-        elapsed.as_millis()
+        best < 50,
+        "REJECT: policy eval took {best}ms at best of 20 (> 50ms target)"
     );
 }
 

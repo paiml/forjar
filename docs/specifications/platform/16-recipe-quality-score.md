@@ -1,3 +1,6 @@
+---
+status: historical
+---
 # Recipe Quality Score (ForjarScore v2)
 
 > Spec ID: FJ-2800 | Status: IMPLEMENTED | Replaces: ForjarScore v1

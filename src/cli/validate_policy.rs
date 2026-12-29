@@ -160,7 +160,7 @@ pub(crate) fn cmd_validate_strict_deps(file: &Path, json: bool) -> Result<(), St
     let mut violations = Vec::new();
 
     let decl_order: Vec<String> = config.resources.keys().cloned().collect();
-    let pos_map: std::collections::HashMap<&str, usize> = decl_order
+    let pos_map: std::collections::BTreeMap<&str, usize> = decl_order
         .iter()
         .enumerate()
         .map(|(i, name)| (name.as_str(), i))

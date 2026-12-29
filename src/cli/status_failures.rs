@@ -326,7 +326,7 @@ pub(crate) fn cmd_status_config_hash(
         for m in &targets {
             let lock_path = state_dir.join(m).join("state.lock.yaml");
             if let Ok(data) = std::fs::read_to_string(&lock_path) {
-                let hash = crate::tripwire::hasher::hash_string(&data);
+                let hash = crate::tripwire::hasher::hash_output(data.as_bytes());
                 entries.push(format!(
                     "{{\"machine\":\"{m}\",\"config_hash\":\"{hash}\"}}"
                 ));
@@ -338,7 +338,7 @@ pub(crate) fn cmd_status_config_hash(
         for m in &targets {
             let lock_path = state_dir.join(m).join("state.lock.yaml");
             if let Ok(data) = std::fs::read_to_string(&lock_path) {
-                let hash = crate::tripwire::hasher::hash_string(&data);
+                let hash = crate::tripwire::hasher::hash_output(data.as_bytes());
                 println!("  {m} — {hash}");
             }
         }

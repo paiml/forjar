@@ -1,7 +1,7 @@
 //! Phase 100 — Extended Security Validation: dependency symmetry, tag namespace, machine capacity.
 
 use crate::core::types;
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::Path;
 
 // ============================================================================
@@ -9,8 +9,8 @@ use std::path::Path;
 // ============================================================================
 
 /// Build an adjacency list from `depends_on` fields.
-fn build_adjacency(config: &types::ForjarConfig) -> HashMap<String, Vec<String>> {
-    let mut adj: HashMap<String, Vec<String>> = HashMap::new();
+fn build_adjacency(config: &types::ForjarConfig) -> BTreeMap<String, Vec<String>> {
+    let mut adj: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for (name, resource) in &config.resources {
         for dep in &resource.depends_on {
             adj.entry(name.clone()).or_default().push(dep.clone());
@@ -25,8 +25,8 @@ fn build_adjacency(config: &types::ForjarConfig) -> HashMap<String, Vec<String>>
 fn enqueue_dependencies(
     node: &str,
     start: &str,
-    adj: &HashMap<String, Vec<String>>,
-    visited: &mut HashSet<String>,
+    adj: &BTreeMap<String, Vec<String>>,
+    visited: &mut BTreeSet<String>,
     queue: &mut VecDeque<String>,
 ) -> bool {
     let Some(deps) = adj.get(node) else {
@@ -44,8 +44,8 @@ fn enqueue_dependencies(
 }
 
 /// Check if `start` appears in its own transitive dependency closure via BFS.
-fn has_cycle_from(start: &str, adj: &HashMap<String, Vec<String>>) -> Option<String> {
-    let mut visited = HashSet::new();
+fn has_cycle_from(start: &str, adj: &BTreeMap<String, Vec<String>>) -> Option<String> {
+    let mut visited = BTreeSet::new();
     let mut queue = VecDeque::new();
 
     // Seed with direct dependencies of start; a hit here is a self-loop.
@@ -215,7 +215,7 @@ fn find_machine_capacity_warnings(
     config: &types::ForjarConfig,
     threshold: usize,
 ) -> Vec<MachineCapacityWarning> {
-    let mut machine_counts: HashMap<String, usize> = HashMap::new();
+    let mut machine_counts: BTreeMap<String, usize> = BTreeMap::new();
     for resource in config.resources.values() {
         for machine in resource.machine.iter() {
             *machine_counts.entry(machine.to_owned()).or_insert(0) += 1;

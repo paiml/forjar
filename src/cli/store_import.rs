@@ -8,6 +8,8 @@
 //! - `forjar import tofu ./infra/`
 //! - `forjar import apr meta-llama/Llama-3`
 
+use super::commands::StoreImportArgs;
+use crate::core::error::ForjarError;
 use crate::core::store::provider::{
     all_providers, capture_method, import_command, origin_ref_string, validate_import,
     ImportConfig, ImportProvider, ImportResult,
@@ -17,6 +19,21 @@ use crate::core::types::Machine;
 use std::collections::BTreeMap;
 use std::path::Path;
 
+/// `forjar store-import`. The class of its error is declared here and not read from the text: that
+/// holds the name of the package, so `connection-pool` used to exit 4 and `ripgrep` 1 (#2575).
+pub(crate) fn dispatch_store_import(args: &StoreImportArgs) -> Result<(), ForjarError> {
+    if args.list_providers {
+        return cmd_import_providers(args.json).map_err(ForjarError::other);
+    }
+    cmd_store_import(
+        &args.provider,
+        &args.reference,
+        args.version.as_deref(),
+        &args.store_dir,
+        args.json,
+    )
+}
+
 /// Import an artifact from a provider into the store.
 pub(crate) fn cmd_store_import(
     provider: &str,
@@ -24,7 +41,7 @@ pub(crate) fn cmd_store_import(
     version: Option<&str>,
     store_dir: &Path,
     json: bool,
-) -> Result<(), String> {
+) -> Result<(), ForjarError> {
     store_import_with(
         provider,
         reference,
@@ -44,8 +61,8 @@ pub(crate) fn store_import_with(
     store_dir: &Path,
     json: bool,
     run: impl FnOnce(&ImportConfig, &ExecutionContext) -> Result<ImportResult, String>,
-) -> Result<(), String> {
-    let import_provider = parse_provider(provider)?;
+) -> Result<(), ForjarError> {
+    let import_provider = parse_provider(provider).map_err(ForjarError::other)?;
     let config = ImportConfig {
         provider: import_provider,
         reference: reference.to_string(),
@@ -56,7 +73,10 @@ pub(crate) fn store_import_with(
 
     let errors = validate_import(&config);
     if !errors.is_empty() {
-        return Err(format!("validation errors: {}", errors.join("; ")));
+        return Err(ForjarError::validation(format!(
+            "validation errors: {}",
+            errors.join("; ")
+        )));
     }
 
     let ctx = ExecutionContext {
@@ -73,7 +93,9 @@ pub(crate) fn store_import_with(
         }
         Err(e) => {
             print_not_imported(provider, &config, &e, json);
-            Err(format!("store-import {provider} {reference} failed: {e}"))
+            Err(ForjarError::other(format!(
+                "store-import {provider} {reference} failed: {e}"
+            )))
         }
     }
 }

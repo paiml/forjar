@@ -1,0 +1,69 @@
+{
+  "kind": "code",
+  "issue": "PMAT-2578 — test(gate-c): the stand-in server reads its input before it answers (PMAT-2578)",
+  "branch": "claude/PMAT-2578-stand-in-reads",
+  "base": "main",
+  "base_commit": "c4696b6be6c364c2fac51bed10bcb00794215ca0",
+  "pull_request": 2579,
+  "reviewed_head": "001f706c63b29f989e8806d6012b1c524ca5d4d6",
+  "recorded_at": "after round 10, before the merge",
+  "quorum": {
+    "rounds": 1,
+    "lanes": [
+      "round 10, view correctness, head 001f706c6: PASS",
+      "round 10, view evidence, head 001f706c6: PASS",
+      "round 10, view scope, head 001f706c6: FAIL"
+    ],
+    "lane_errors": 0,
+    "judges": 3,
+    "judges_note": "Three separate review lanes with three views, started by the session that wrote the change and working without seeing each other. Each was told to refute every claim, so each counts as a refuter and as a judge of each claim. They are of the same model family as the author. The review by a comment on the pull request is another one and is not counted here.",
+    "kill_rule": "A claim is refuted when one lane shows a case against it. Every one was repaired in the change or in its text, or the text names it as not changed.",
+    "refuters_per_claim": 3,
+    "claims_in_last_round": 4,
+    "claims_refuted": 1,
+    "refuted_claims": [
+      "round 10, claim 3: two numbers of the receipt, both without the pause, depend on chance and load and did not come out the same. The receipt says so now."
+    ],
+    "not_reviewed_by_the_lanes": "The merge of main and this record, if they follow."
+  },
+  "evidence": {
+    "files": [
+      {
+        "path": ".quorum/evidence/v1.40.0-round-10-claims.md",
+        "roles": [
+          "claims"
+        ],
+        "blob": "a45e41a2406283e9f5e4bacd82a0a8e58b19e13b",
+        "sha256": "efbb7517417b86c055da75210f62420957ca019b45235590d7f6afb6dfc02ca0",
+        "bytes": 996
+      },
+      {
+        "path": ".quorum/evidence/v1.40.0-round-10-correctness.md",
+        "roles": [
+          "lanes"
+        ],
+        "blob": "56fcb2cdd2c70405a2122acb3f3959ada5b3fade",
+        "sha256": "40ba47e564f855451bece0e97cbc6b44c46b443ab0d96b9a3dbc220f5fcbe264",
+        "bytes": 3806
+      },
+      {
+        "path": ".quorum/evidence/v1.40.0-round-10-evidence.md",
+        "roles": [
+          "lanes"
+        ],
+        "blob": "4911fb4c409beea0d304d920dd38868ad564929f",
+        "sha256": "5f1a1474d278995319d34cabb6915f1110aaf5246746325c2261cf1f3ad7995f",
+        "bytes": 4010
+      },
+      {
+        "path": ".quorum/evidence/v1.40.0-round-10-scope.md",
+        "roles": [
+          "lanes"
+        ],
+        "blob": "59c0b69feae58b1ee518ae755ef9549cc30c81e1",
+        "sha256": "b6faeae84b5e1c42884f3a8d7220192d72a7187e5958be3c04fb20b20f897bdc",
+        "bytes": 4677
+      }
+    ]
+  }
+}

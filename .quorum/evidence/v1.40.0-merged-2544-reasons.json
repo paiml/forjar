@@ -1,0 +1,32 @@
+{
+ "a": {
+  "86": "src/cli/store_import.rs failed_import_json sets status to 'failed', and a test in tests_store_import.rs asserts that value.",
+  "48": "Both modes return Err, but src/main.rs:51 exits with the class from src/core/error.rs legacy_prose_class, so provider stderr with 'connection' or a 'transport timeout' (src/transport/mod.rs:309) exits 4, not 1.",
+  "78": "src/core/store/provider_exec.rs place_in_store returns Ok when the existing content hashes to the address and otherwise Err 'does not match its address'; two tests cover this.",
+  "34": "src/core/store/provider_exec.rs remove_staging returns without removal when folder_id (device and inode) differs from the id recorded after creation.",
+  "74": "src/core/store/provider_exec.rs import_through writes meta.yaml only if it does not exist, and the_same_import_twice_succeeds_and_keeps_the_first_entry asserts that it is kept.",
+  "71": "src/core/store/provider_exec.rs make_folders_writable checks symlink_metadata is_dir before set_permissions and recursion, so symbolic links are skipped.",
+  "30": "src/core/store/provider_exec.rs create_staging calls std::fs::create_dir, which fails on an existing name, on a name made of process id and nanoseconds.",
+  "61": "src/core/store/provider_exec.rs remove_staging returns nothing and only prints a warning with eprintln, and execute_import then returns the import result unchanged."
+ },
+ "b": {
+  "86": "src/cli/store_import.rs failed_import_json sets status to 'failed'; 'error' is only the key of the cause.",
+  "48": "src/cli/store_import.rs returns Err after the json/text branch in the Err arm, so both modes return the error, and the test loops over json false and true.",
+  "78": "provider_exec.rs place_in_store returns Ok when the existing content hashes to the address and otherwise Err 'does not match its address'.",
+  "34": "provider_exec.rs remove_staging returns early unless folder_id (dev, ino from symlink_metadata) equals the id taken right after creation.",
+  "74": "provider_exec.rs import_through writes meta.yaml only if it does not exist, and a test checks that the first meta.yaml is kept.",
+  "71": "provider_exec.rs make_folders_writable checks symlink_metadata().is_dir() before chmod and before each recursion, so links are skipped.",
+  "30": "provider_exec.rs create_staging uses std::fs::create_dir on a pid and nanosecond name, which fails if the name exists.",
+  "61": "provider_exec.rs remove_staging returns nothing and only prints a warning with eprintln, and execute_import returns the import result unchanged."
+ },
+ "c": {
+  "86": "src/cli/store_import.rs:131 sets status to 'failed', and tests_store_import.rs asserts that value.",
+  "48": "src/cli/store_import.rs:112 returns Err after both the json and the text branch, and main.rs exits with the error code, which is 1 for ErrorClass::Other (src/core/error.rs:75).",
+  "78": "src/core/store/provider_exec.rs:226-238 returns Ok when the re-hashed entry matches its address and Err otherwise; two tests cover both cases.",
+  "34": "remove_staging at src/core/store/provider_exec.rs:266-267 returns without removing unless folder_id, the device and inode, equals the one taken after creation.",
+  "74": "src/core/store/provider_exec.rs:103 writes meta.yaml only if it does not exist, and the_same_import_twice_succeeds_and_keeps_the_first_entry asserts it is unchanged.",
+  "71": "make_folders_writable at src/core/store/provider_exec.rs:278-282 uses symlink_metadata and returns for anything that is not a real directory, for the root and each entry.",
+  "30": "create_staging at src/core/store/provider_exec.rs:241-251 makes a new name per import and calls std::fs::create_dir, which fails when the name is taken.",
+  "61": "remove_staging at src/core/store/provider_exec.rs:266-274 returns nothing and only prints a warning, so execute_import still returns the successful result."
+ }
+}

@@ -1,0 +1,26 @@
+{
+ "a": {
+  "42": "gh api issues/2489/comments shows the 'Decided: a failed import is an error' comment at 12:53:33Z, and pulls/2541 merged_at is 12:55:36Z.",
+  "64": "Commit 5fd9a7379 (#2490) is contained in tag v1.39.0, and v1.39.0:src/cli/tests_store_import.rs uses store_import_with and a stand-in provider.",
+  "41": "The roadmap.yaml diff adds PMAT-2540 with four '[ ]' acceptance criteria and the label release:v1.40.0.",
+  "44": "The PMAT-2540 criterion in roadmap.yaml reads 'an import that worked still exits 0, with the same output as before'.",
+  "79": "git diff --stat 55b830b1..f34371d2 lists only docs/roadmaps/roadmap.yaml.",
+  "37": "The ticked PMAT-2489 criterion reads 'Yes, exit 1, built under PMAT-2540', not exit 0 with a warning."
+ },
+ "b": {
+  "42": "gh api issues/2489/comments shows the 'Decided: a failed import is an error' comment at 12:53:33Z, and pulls/2541 merged_at is 12:55:36Z.",
+  "64": "Commit 5fd9a7379 (#2490) is in v1.39.0, and src/core/store/tests_provider_exec.rs:173 at 3ae98eb8 has the stand_in provider tests.",
+  "41": "The roadmap.yaml diff adds PMAT-2540 with four '[ ]' criteria and the label release:v1.40.0.",
+  "44": "The criterion reads 'an import that worked still exits 0, with the same output as before', so changed output is not allowed.",
+  "79": "git diff --stat 55b830b1 f34371d2 lists only docs/roadmaps/roadmap.yaml.",
+  "37": "The ticked criterion says 'Yes, exit 1, built under PMAT-2540', not exit code 0 with a warning."
+ },
+ "c": {
+  "42": "gh api issues/2489/comments shows the 'Decided: a failed import is an error' comment at 12:53:33Z, and pulls/2541 merged_at is 12:55:36Z.",
+  "64": "Commit 5fd9a7379 (#2490), which adds the stand-in provider tests, is an ancestor of v1.39.0 by git merge-base --is-ancestor.",
+  "41": "The roadmap.yaml diff adds PMAT-2540 with four '[ ]' criteria and the label release:v1.40.0.",
+  "44": "The second criterion of PMAT-2540 in roadmap.yaml demands exit 0 'with the same output as before', so the output may not change.",
+  "79": "git diff --stat 55b830b1..f34371d2 lists docs/roadmaps/roadmap.yaml as the only file.",
+  "37": "The ticked criterion of PMAT-2489 in roadmap.yaml says 'Yes, exit 1, built under PMAT-2540', not exit 0 with a warning."
+ }
+}

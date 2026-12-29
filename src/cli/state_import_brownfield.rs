@@ -117,7 +117,8 @@ fn discover_packages(resources: &mut Vec<DiscoveredResource>, _machine: &str) {
 }
 
 /// Installed package names from a dpkg status file (#1403). A stanza is kept only
-/// when its `Status:` is `install ok installed`; a removed package is not imported.
+/// when its `Status:` is `install ok installed`, or `hold ok installed` for a package on hold;
+/// a removed package is not imported.
 pub(crate) fn parse_dpkg_packages(content: &str) -> Vec<String> {
     let mut packages = Vec::new();
     let mut current: Option<String> = None;
@@ -130,7 +131,7 @@ pub(crate) fn parse_dpkg_packages(content: &str) -> Vec<String> {
             current = Some(pkg.trim().to_string());
             installed = false;
         } else if let Some(status) = line.strip_prefix("Status: ") {
-            installed = status.trim() == "install ok installed";
+            installed = matches!(status.trim(), "install ok installed" | "hold ok installed");
         }
     }
     if let (Some(name), true) = (current, installed) {

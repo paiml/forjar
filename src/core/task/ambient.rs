@@ -97,7 +97,7 @@ fn ambient_component(command: &str, cwd: &Path) -> String {
         .output();
     match run {
         Ok(out) if out.status.success() => {
-            let digest = hasher::hash_string(&String::from_utf8_lossy(&out.stdout));
+            let digest = hasher::hash_output(&out.stdout);
             format!("{command}\0{digest}")
         }
         Ok(out) => format!("{command}\0failed:{}", out.status.code().unwrap_or(-1)),

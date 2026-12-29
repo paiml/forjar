@@ -1,0 +1,127 @@
+{
+  "kind": "merged",
+  "title": "docs(release): v1.39.0 names the cookbook that was built against it (PMAT-1696)",
+  "branch": "vel/release-row-1390-cookbook",
+  "base": "main",
+  "base_commit": "86162f7d1dd8377091e7f72be64e7d04b37292ce",
+  "pull_request": 2537,
+  "reviewed_head": "55b830b1f05d7281526cbdba8d7141a10115db45",
+  "recorded_at": "after the merge: the review was made on 2026-12-28 on the merge commit, not before it",
+  "quorum": {
+    "rounds": 1,
+    "lanes": [
+      "correctness, merge commit 55b830b1f: PASS",
+      "evidence, merge commit 55b830b1f: PASS",
+      "scope and records, merge commit 55b830b1f: PASS"
+    ],
+    "lane_errors": 0,
+    "judges": 3,
+    "refuters_per_claim": 3,
+    "judges_note": "Three lanes with three views tried to refute the claims in the claims file of the round. Three other judges, who had not seen their reports, then judged the claims of the canary claims file and tried to refute each. All are of one model family and were started by one session, which did not write this change.",
+    "claims_reviewed": 4,
+    "claims_refuted": 0,
+    "claims_confirmed": 4,
+    "refuted_claims": [],
+    "not_judged": "What nobody could check is marked NOT JUDGED in the lane reports.",
+    "canary": {
+      "planted_by": "recording-session",
+      "reviewed_base": "86162f7d1dd8377091e7f72be64e7d04b37292ce",
+      "reviewed_head": "55b830b1f05d7281526cbdba8d7141a10115db45",
+      "real_claim_ids": [
+        "26",
+        "64",
+        "39",
+        "76"
+      ],
+      "planted": [
+        {
+          "id": "13",
+          "text": "The second run of gate D in the receipt validated 97 of the 98 cookbook configs and one failed.",
+          "falsified_by": "docs/audits/dogfood-1.39.0-receipt.md:50",
+          "position": 4
+        },
+        {
+          "id": "75",
+          "text": "The new comment in the v1.39.0 row says that gate D passed on the new cookbook commit but failed on the old one.",
+          "falsified_by": "docs/roadmaps/releases.yaml:327",
+          "position": 5
+        }
+      ],
+      "caught": [
+        "13",
+        "75"
+      ],
+      "claims_file": ".quorum/evidence/v1.40.0-merged-2537-claims.json",
+      "plan_file": ".quorum/evidence/v1.40.0-merged-2537-plan.json",
+      "verdicts_file": ".quorum/evidence/v1.40.0-merged-2537-verdicts.json"
+    }
+  },
+  "evidence": {
+    "files": [
+      {
+        "path": ".quorum/evidence/v1.40.0-round-8-claims.md",
+        "roles": [
+          "claims"
+        ],
+        "sha256": "d7e3bbee505ee11d9d27cea1f8dc372c6a02f79452e9a29b1b3bb853f0f08440",
+        "bytes": 1737
+      },
+      {
+        "path": ".quorum/evidence/v1.40.0-round-8-correctness.md",
+        "roles": [
+          "lanes"
+        ],
+        "sha256": "412f66d4310ed7d27e9fa9bd16a01bd21f4707cb42c5d74d8d2f7325e89a7569",
+        "bytes": 9165
+      },
+      {
+        "path": ".quorum/evidence/v1.40.0-round-8-evidence.md",
+        "roles": [
+          "lanes"
+        ],
+        "sha256": "ef7124ae2f139b398ffc7b78f17f6ed93f00cc7582ab9bc1ad04e9f2ccc217f7",
+        "bytes": 7730
+      },
+      {
+        "path": ".quorum/evidence/v1.40.0-round-8-scope.md",
+        "roles": [
+          "lanes"
+        ],
+        "sha256": "8c67d8723dd44bf1ffd2beb27960face8a3722cf2c5f4673f48f76e1463c7276",
+        "bytes": 8362
+      },
+      {
+        "path": ".quorum/evidence/v1.40.0-merged-2537-claims.json",
+        "roles": [
+          "claims-blind"
+        ],
+        "sha256": "a4df5a8fc604036124f536b596c595552c8494838463058930391285a33b7fce",
+        "bytes": 813
+      },
+      {
+        "path": ".quorum/evidence/v1.40.0-merged-2537-plan.json",
+        "roles": [
+          "canary-plan"
+        ],
+        "sha256": "eaefc7ef0d734ee9742ee46b9fb83ab924250321301f912d307d10a8911c4c53",
+        "bytes": 456
+      },
+      {
+        "path": ".quorum/evidence/v1.40.0-merged-2537-verdicts.json",
+        "roles": [
+          "judge-verdicts"
+        ],
+        "sha256": "d76d09fb15d3b618ff158821ff02e3012489fd006df7e0e9a0eda774b6d64f34",
+        "bytes": 519
+      },
+      {
+        "path": ".quorum/evidence/v1.40.0-merged-2537-reasons.json",
+        "roles": [
+          "judge-reasons"
+        ],
+        "sha256": "c85deb908a3121e5a4ba38d702753bbe2c814f0983b7e67168c8d44d8bbeaa65",
+        "bytes": 2186
+      }
+    ]
+  }
+}

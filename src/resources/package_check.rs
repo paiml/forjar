@@ -27,7 +27,7 @@ pub fn check_script(resource: &Resource) -> String {
                 .map(|p| {
                     let q = sh_squote(p);
                     verdict::assert_that(
-                        &format!("dpkg -l {q} 2>/dev/null | grep -q '^ii '"),
+                        &format!("dpkg -l {q} 2>/dev/null | grep -q '^[hi]i '"),
                         &format!("installed:{p}"),
                         &format!("missing:{p}"),
                     )

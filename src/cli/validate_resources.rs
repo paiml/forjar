@@ -9,7 +9,7 @@ pub(crate) fn cmd_validate_check_resource_limits(file: &Path, json: bool) -> Res
     let config = parse_and_validate(file)?;
     let max_resources_per_machine = 100;
 
-    let mut counts: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    let mut counts: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
     for (_name, res) in &config.resources {
         let machine_name = match &res.machine {
             crate::core::types::MachineTarget::Single(s) => s.clone(),
@@ -40,7 +40,7 @@ pub(crate) fn cmd_validate_check_resource_limits(file: &Path, json: bool) -> Res
 
 /// Print resource limits as JSON.
 fn print_resource_limits_json(
-    counts: &std::collections::HashMap<String, usize>,
+    counts: &std::collections::BTreeMap<String, usize>,
     limit: usize,
     violation_count: usize,
 ) {
@@ -65,7 +65,7 @@ fn print_resource_limits_json(
 
 /// Print resource limits as text.
 pub(crate) fn print_resource_limits_text(
-    counts: &std::collections::HashMap<String, usize>,
+    counts: &std::collections::BTreeMap<String, usize>,
     violations: &[(String, usize)],
     limit: usize,
 ) {
@@ -86,7 +86,7 @@ pub(crate) fn print_resource_limits_text(
 pub(crate) fn cmd_validate_check_unused(file: &Path, json: bool) -> Result<(), String> {
     let config = parse_and_validate(file)?;
 
-    let mut referenced: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut referenced: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
     for (_name, res) in &config.resources {
         for dep in &res.depends_on {
             referenced.insert(dep.clone());
@@ -124,7 +124,7 @@ pub(crate) fn cmd_validate_check_dependencies(file: &Path, json: bool) -> Result
     let config = parse_and_validate(file)?;
     let mut issues: Vec<(String, String)> = Vec::new();
 
-    let resource_names: std::collections::HashSet<&str> =
+    let resource_names: std::collections::BTreeSet<&str> =
         config.resources.keys().map(|k| k.as_str()).collect();
 
     for (rname, resource) in &config.resources {
@@ -285,8 +285,8 @@ pub(crate) fn cmd_validate_check_owner_consistency(file: &Path, json: bool) -> R
     let config: crate::core::types::ForjarConfig =
         serde_yaml_ng::from_str(&content).map_err(|e| format!("Parse error: {e}"))?;
 
-    let mut machine_owners: std::collections::HashMap<String, Vec<(String, String)>> =
-        std::collections::HashMap::new();
+    let mut machine_owners: std::collections::BTreeMap<String, Vec<(String, String)>> =
+        std::collections::BTreeMap::new();
     for (name, resource) in &config.resources {
         let machine = resource.machine.to_string();
         let owner = resource
@@ -301,7 +301,7 @@ pub(crate) fn cmd_validate_check_owner_consistency(file: &Path, json: bool) -> R
 
     let mut inconsistencies = Vec::new();
     for (machine, resources) in &machine_owners {
-        let owners: std::collections::HashSet<&str> =
+        let owners: std::collections::BTreeSet<&str> =
             resources.iter().map(|(_, o)| o.as_str()).collect();
         if owners.len() > 1 {
             let owner_list: Vec<_> = owners.into_iter().collect();
@@ -339,7 +339,7 @@ pub(crate) fn cmd_validate_check_service_deps(file: &Path, json: bool) -> Result
     let config: crate::core::types::ForjarConfig =
         serde_yaml_ng::from_str(&content).map_err(|e| format!("Parse error: {e}"))?;
 
-    let resource_names: std::collections::HashSet<String> =
+    let resource_names: std::collections::BTreeSet<String> =
         config.resources.keys().cloned().collect();
     let mut missing_deps = Vec::new();
 

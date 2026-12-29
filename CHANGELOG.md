@@ -11,8 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 **`forjar store-import` fails when the import failed (PMAT-2540, #2540).** It
 printed "dry-run — transport unavailable" and exited 0, so a script could not
-see that nothing was imported. It now exits 1 and names the provider and the
-cause. With `--json` the status is `failed`, where it was `dry-run`. **This can
+see that nothing was imported. It now exits 1, whatever the package is called
+(PMAT-2575, #2575), and names the provider and the cause. With `--json` the status is `failed`, where it was `dry-run`. **This can
 break a script** that relied on the exit code 0. An import that worked prints
 and exits as before.
 **This shows that five providers never stored anything:** apt, nix, tofu,
@@ -21,15 +21,26 @@ their import now fails with "staging directory is empty" (#2543).
 
 ### Fixed
 
+**`forjar find` looks twice at a folder renamed while it runs (#2071).** If the
+folder is back at the end, its content is in the answer. The library function
+`find_walker::walk_all` also names what it could not read or what moved under it.
+
 **Importing the same thing twice works (PMAT-2540, #2540).** The second import
 failed because its place in the store was taken. An entry with the same content
 is now left as it is and the import succeeds. One whose content no longer
 matches its address is refused. The re-imports of `store sync --apply` follow
 the same rule.
 
-**Every import has a staging folder of its own (PMAT-2540, #2540).** All imports
-shared one. What a failed import left there, or a second one wrote at the same
-time, could end up in the store as part of another package.
+**Every import has a staging folder of its own (PMAT-2540, #2540).** All
+`store-import` runs shared one. What a failed import left there, or a second one
+wrote at the same time, could end up in the store as part of another package.
+
+**A package on hold counts as installed (PMAT-2542, #2542).** `apt-mark hold`
+changes the state in `dpkg -l` from `ii` to `hi`, and the apt `package` resource
+knew only `ii`. A held package in the right version was reported as missing for
+ever, and one with `state: absent` was reported as gone while it was still
+there. The second now fails, because apt refuses to remove a held package.
+`forjar import` lists held packages too.
 
 ## [1.39.0] - 2026-12-28
 

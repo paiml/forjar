@@ -1,0 +1,16 @@
+{
+ "planted": [
+  {
+   "id": "55",
+   "text": "Release tags are compared as plain text, so v1.4.0 counts as newer than v1.39.0 and is judged.",
+   "falsified_by": "scripts/dogfood/lib/history.sh:16",
+   "position": 5
+  },
+  {
+   "id": "80",
+   "text": "When the start version in history.sh is empty or malformed, all releases are printed as history and the gate passes.",
+   "falsified_by": "scripts/dogfood/lib/history.sh:15",
+   "position": 6
+  }
+ ]
+}

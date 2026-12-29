@@ -170,6 +170,7 @@ pub(crate) fn cmd_graph_resource_dependency_weight_analysis(
     let content = std::fs::read_to_string(file).map_err(|e| e.to_string())?;
     let config: types::ForjarConfig =
         serde_yaml_ng::from_str(&content).map_err(|e| e.to_string())?;
+    crate::core::resolver::refuse_ring(&config).map_err(|e| e.to_string())?;
     if config.resources.is_empty() {
         if json {
             println!("{{\"dependency_weight_analysis\":[]}}");

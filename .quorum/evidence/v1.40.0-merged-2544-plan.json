@@ -1,0 +1,22 @@
+{
+ "planted": [
+  {
+   "id": "86",
+   "text": "With --json a failed import prints the status value error.",
+   "falsified_by": "src/cli/store_import.rs:131",
+   "position": 1
+  },
+  {
+   "id": "74",
+   "text": "A second import of the same content writes the meta.yaml of the existing entry anew.",
+   "falsified_by": "src/core/store/provider_exec.rs:102",
+   "position": 5
+  },
+  {
+   "id": "61",
+   "text": "When the staging folder can not be removed after a successful import, the import returns an error.",
+   "falsified_by": "src/core/store/provider_exec.rs:272",
+   "position": 8
+  }
+ ]
+}

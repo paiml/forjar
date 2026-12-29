@@ -1,3 +1,6 @@
+---
+status: historical
+---
 # Phase H: Import/Convert (FJ-1345–FJ-1349)
 
 **Status**: ✅ Complete — types + --apply execution + CLI wiring

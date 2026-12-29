@@ -1,0 +1,23 @@
+{
+ "a": {
+  "55": "src/core/find_walker.rs:183-185 returns Err when read_dir of the root fails, and root_device at 291-297 errors for a root that cannot be resolved.",
+  "64": "src/core/find_walker.rs:166-174 looks again only once: the again flag is set on the first pass and missed() at 256 then reports instead of queueing.",
+  "29": "src/core/find_walker.rs:87-93 walk_each passes an empty closure for lost, while walk_all takes a lost callback from its caller.",
+  "44": "src/core/find_walker.rs:182-188 does not read a folder whose dev and inode differ, and second_look at 227-230 reports it lost and queues the new folder under its own new id.",
+  "85": "src/core/find_walker.rs:316-318 visit returns Ok(None) for another device and child() at 212 ignores that silently, so lost is not called."
+ },
+ "b": {
+  "55": "src/core/find_walker.rs:183-185 returns Err when read_dir of the root fails, and root_device at 291-297 also returns Err for a root it cannot stat.",
+  "64": "src/core/find_walker.rs:166-174 sets again=true and drains later only once, and missed() at 256 defers only when not again, so there is one second look, not up to three.",
+  "29": "src/core/find_walker.rs:92 has walk_each call walk_all with an empty lost closure, so only walk_all passes unread paths to its caller.",
+  "44": "src/core/find_walker.rs:182-189 does not read a folder whose folder_id differs from the listed one, and 227-230 reports it lost and queues the path only under its new id.",
+  "85": "src/core/find_walker.rs:316-317 returns Ok(None) for another device and child() at 212 ignores Ok(None) without calling lost."
+ },
+ "c": {
+  "55": "src/core/find_walker.rs:183-185 returns Err when read_dir of the root fails, and root_device at :291-297 errors when it cannot be resolved.",
+  "64": "src/core/find_walker.rs:166-174 runs one second look guarded by the bool again, and missed() at :256 reports lost once again is true; there are not three looks.",
+  "29": "src/core/find_walker.rs:92 walk_each calls walk_all with an empty lost closure, so only a walk_all caller receives the paths.",
+  "44": "src/core/find_walker.rs:182-189 does not read a folder whose id differs, and second_look at :227-230 reports it lost and queues the new folder under its new id.",
+  "85": "src/core/find_walker.rs:316-318 visit returns Ok(None) for another device and child() at :212 ignores that silently, so lost is not called."
+ }
+}

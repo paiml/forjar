@@ -105,7 +105,7 @@ fn normalised_hash(script: &str, path: &Path, base_dir: &Path) -> Result<String,
             String::from_utf8_lossy(&out.stderr).trim()
         ));
     }
-    Ok(hasher::hash_string(&String::from_utf8_lossy(&out.stdout)))
+    Ok(hasher::hash_output(&out.stdout))
 }
 
 #[cfg(test)]

@@ -81,6 +81,7 @@ pub(crate) fn cmd_graph_resource_dependency_path_count(
     let content = std::fs::read_to_string(file).map_err(|e| e.to_string())?;
     let config: types::ForjarConfig =
         serde_yaml_ng::from_str(&content).map_err(|e| e.to_string())?;
+    crate::core::resolver::refuse_ring(&config).map_err(|e| e.to_string())?;
     let names: Vec<&String> = config.resources.keys().collect();
     let n = names.len();
     let mut total_paths = 0usize;
@@ -225,6 +226,7 @@ pub(crate) fn cmd_graph_resource_dependency_longest_path(
     let content = std::fs::read_to_string(file).map_err(|e| e.to_string())?;
     let config: types::ForjarConfig =
         serde_yaml_ng::from_str(&content).map_err(|e| e.to_string())?;
+    crate::core::resolver::refuse_ring(&config).map_err(|e| e.to_string())?;
     let names: Vec<String> = config.resources.keys().cloned().collect();
     let mut longest = 0usize;
     let mut longest_path: Vec<String> = Vec::new();

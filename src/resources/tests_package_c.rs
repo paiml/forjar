@@ -201,16 +201,16 @@ fn test_fj51_cargo_multi_package_separate_cache_keys() {
 // GH-90 regression: `dpkg -l <pkg>` exits 0 even when the package is known
 // but not installed (rc/un states), so apt scripts must never trust the
 // dpkg exit code — every install-state probe must pipe through
-// `grep '^ii '` to require the installed state.
-const GH90_II_GUARD: &str = "| grep '^ii ' >/dev/null";
+// `grep '^[hi]i '` to require the installed state.
+const GH90_II_GUARD: &str = "| grep '^[hi]i ' >/dev/null";
 
-/// check_script probes install state via grep '^ii ', not dpkg exit code.
+/// check_script probes install state via grep '^[hi]i ', not dpkg exit code.
 #[test]
 fn gh90_apt_check_script_greps_ii_state() {
     let r = make_apt_resource(&["curl"]);
     let script = check_script(&r);
     assert!(
-        script.contains("dpkg -l 'curl' 2>/dev/null | grep -q '^ii '"),
+        script.contains("dpkg -l 'curl' 2>/dev/null | grep -q '^[hi]i '"),
         "check must grep for '^ii ' state: {script}"
     );
 }
@@ -236,7 +236,7 @@ fn gh90_apt_latest_postcondition_greps_ii() {
     let script = apply_script(&r);
     assert!(
         script.contains(GH90_II_GUARD),
-        "latest postcondition must grep '^ii ': {script}"
+        "latest postcondition must grep '^[hi]i ': {script}"
     );
 }
 
@@ -247,8 +247,8 @@ fn gh90_apt_absent_guard_greps_ii() {
     r.state = Some("absent".to_string());
     let script = apply_script(&r);
     assert!(
-        script.contains("| grep '^ii ' >/dev/null && NEED_REMOVE=1"),
-        "absent guard must grep '^ii ': {script}"
+        script.contains("| grep '^[hi]i ' >/dev/null && NEED_REMOVE=1"),
+        "absent guard must grep '^[hi]i ': {script}"
     );
 }
 

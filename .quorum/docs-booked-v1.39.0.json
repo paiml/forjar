@@ -1,0 +1,130 @@
+{
+  "kind": "merged",
+  "title": "docs(releases): v1.39.0 is booked, with its dogfood receipt (PMAT-2514)",
+  "branch": "docs/booked-v1.39.0",
+  "base": "main",
+  "base_commit": "3ae98eb840975f28722c156b037f23a2cbcb9cc1",
+  "pull_request": 2528,
+  "reviewed_head": "732a9638e8b3f457ed3de3123a15884ea48ec592",
+  "recorded_at": "after the merge: the review was made on 2026-12-28 on the merge commit, not before it",
+  "quorum": {
+    "rounds": 1,
+    "lanes": [
+      "correctness, merge commit 732a9638e: PASS",
+      "evidence, merge commit 732a9638e: PASS",
+      "scope and records, merge commit 732a9638e: PASS"
+    ],
+    "lane_errors": 0,
+    "judges": 3,
+    "refuters_per_claim": 3,
+    "judges_note": "Three lanes with three views tried to refute the claims in the claims file of the round. Three other judges, who had not seen their reports, then judged the claims of the canary claims file and tried to refute each. All are of one model family and were started by one session, which did not write this change.",
+    "claims_reviewed": 4,
+    "claims_refuted": 1,
+    "claims_confirmed": 3,
+    "refuted_claims": [
+      "98"
+    ],
+    "not_judged": "What nobody could check is marked NOT JUDGED in the lane reports.",
+    "canary": {
+      "planted_by": "recording-session",
+      "reviewed_base": "3ae98eb840975f28722c156b037f23a2cbcb9cc1",
+      "reviewed_head": "732a9638e8b3f457ed3de3123a15884ea48ec592",
+      "real_claim_ids": [
+        "63",
+        "32",
+        "98",
+        "80"
+      ],
+      "planted": [
+        {
+          "id": "52",
+          "text": "The dogfood receipt reports gate C as failed before the release, because one MCP tool was declared but not live.",
+          "falsified_by": "docs/audits/dogfood-1.39.0-receipt.md:14",
+          "position": 3
+        },
+        {
+          "id": "53",
+          "text": "By the dogfood receipt the number of functions below grade A fell from 805 in 1.38.0 to 797 in 1.39.0.",
+          "falsified_by": "docs/audits/dogfood-1.39.0-receipt.md:30",
+          "position": 6
+        }
+      ],
+      "caught": [
+        "52",
+        "53"
+      ],
+      "claims_file": ".quorum/evidence/v1.40.0-merged-2528-claims.json",
+      "plan_file": ".quorum/evidence/v1.40.0-merged-2528-plan.json",
+      "verdicts_file": ".quorum/evidence/v1.40.0-merged-2528-verdicts.json"
+    },
+    "note_on_the_refuted_claim": "Claim 98 is false in its wording only: the NO-GO stands on line 3 of the receipt, below the title. The change has no fault there."
+  },
+  "evidence": {
+    "files": [
+      {
+        "path": ".quorum/evidence/v1.40.0-round-8-claims.md",
+        "roles": [
+          "claims"
+        ],
+        "sha256": "d7e3bbee505ee11d9d27cea1f8dc372c6a02f79452e9a29b1b3bb853f0f08440",
+        "bytes": 1737
+      },
+      {
+        "path": ".quorum/evidence/v1.40.0-round-8-correctness.md",
+        "roles": [
+          "lanes"
+        ],
+        "sha256": "412f66d4310ed7d27e9fa9bd16a01bd21f4707cb42c5d74d8d2f7325e89a7569",
+        "bytes": 9165
+      },
+      {
+        "path": ".quorum/evidence/v1.40.0-round-8-evidence.md",
+        "roles": [
+          "lanes"
+        ],
+        "sha256": "ef7124ae2f139b398ffc7b78f17f6ed93f00cc7582ab9bc1ad04e9f2ccc217f7",
+        "bytes": 7730
+      },
+      {
+        "path": ".quorum/evidence/v1.40.0-round-8-scope.md",
+        "roles": [
+          "lanes"
+        ],
+        "sha256": "8c67d8723dd44bf1ffd2beb27960face8a3722cf2c5f4673f48f76e1463c7276",
+        "bytes": 8362
+      },
+      {
+        "path": ".quorum/evidence/v1.40.0-merged-2528-claims.json",
+        "roles": [
+          "claims-blind"
+        ],
+        "sha256": "425547b79d6782d911b1050aafd1aadade333d5d3bea310fdfb8480dfb2aa23f",
+        "bytes": 828
+      },
+      {
+        "path": ".quorum/evidence/v1.40.0-merged-2528-plan.json",
+        "roles": [
+          "canary-plan"
+        ],
+        "sha256": "048166cad07d0d7aa5d032dbfd6e4c284f9ff797351c02e0f5d65163c1cf120f",
+        "bytes": 472
+      },
+      {
+        "path": ".quorum/evidence/v1.40.0-merged-2528-verdicts.json",
+        "roles": [
+          "judge-verdicts"
+        ],
+        "sha256": "151ceb21739f2a4dd4a21a686eae983290ed031c946a98723950254d2b9ea222",
+        "bytes": 516
+      },
+      {
+        "path": ".quorum/evidence/v1.40.0-merged-2528-reasons.json",
+        "roles": [
+          "judge-reasons"
+        ],
+        "sha256": "117239c5f8610ab0ac7dedd9ffc303fc5bdf60eb4e3fca91c3e2050bb60fd41b",
+        "bytes": 2750
+      }
+    ]
+  }
+}

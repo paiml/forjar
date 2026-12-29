@@ -1,7 +1,7 @@
 //! Phase 103 — Fleet Analytics & Configuration Quality: validate commands (FJ-1086, FJ-1089, FJ-1092).
 
 use crate::core::types;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 // ============================================================================
@@ -106,7 +106,7 @@ struct TagConsistencyWarning {
 /// Group resources by type and find tag inconsistencies within each group.
 fn find_tag_consistency_warnings(config: &types::ForjarConfig) -> Vec<TagConsistencyWarning> {
     // Group resources by type
-    let mut by_type: HashMap<String, Vec<(&String, &types::Resource)>> = HashMap::new();
+    let mut by_type: BTreeMap<String, Vec<(&String, &types::Resource)>> = BTreeMap::new();
     for (name, resource) in &config.resources {
         let rt = resource.resource_type.to_string();
         by_type.entry(rt).or_default().push((name, resource));
@@ -196,8 +196,8 @@ pub(crate) fn cmd_validate_check_resource_tag_value_consistency(
 // ============================================================================
 
 /// Collect per-machine resource counts and determine balance.
-fn compute_distribution_balance(config: &types::ForjarConfig) -> (HashMap<String, usize>, bool) {
-    let mut per_machine: HashMap<String, usize> = HashMap::new();
+fn compute_distribution_balance(config: &types::ForjarConfig) -> (BTreeMap<String, usize>, bool) {
+    let mut per_machine: BTreeMap<String, usize> = BTreeMap::new();
     for resource in config.resources.values() {
         for m in resource.machine.iter() {
             *per_machine.entry(m.to_owned()).or_insert(0) += 1;

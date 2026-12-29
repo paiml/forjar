@@ -7,8 +7,8 @@
   "rule": "MAY ONLY SHRINK. A run reporting more findings than the ceiling for any check is a regression and fails gate B by name. Lowering a number is the only permitted edit; raising one is not.",
   "unit": "findings reported by the check",
   "ceiling": {
-    "CB-2110": 49,
-    "CB-2111": 49,
+    "CB-2110": 35,
+    "CB-2111": 35,
     "CB-2112": 35,
     "CB-2114": 34,
     "CB-2115": 43

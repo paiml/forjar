@@ -255,6 +255,19 @@ mod tests {
         let d = make_dir();
         let _ = cmd_status_lock_age(d.path(), Some("web"), true);
     }
+    /// #2515: a lock of no bytes stopped a debug build.
+    #[test]
+    fn config_hash_of_an_empty_lock() {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::create_dir(d.path().join("m")).unwrap();
+        std::fs::write(d.path().join("m/state.lock.yaml"), "").unwrap();
+        for json in [false, true] {
+            assert!(cmd_status_config_hash(d.path(), None, json).is_ok());
+        }
+        use crate::cli::{lock_merge::cmd_lock_sign, lock_security::cmd_lock_verify_sig};
+        cmd_lock_sign(d.path(), "", false).unwrap();
+        cmd_lock_verify_sig(d.path(), "", false).unwrap();
+    }
     #[test]
     fn config_hash_plain() {
         let d = make_dir();
