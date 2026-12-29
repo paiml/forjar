@@ -3,7 +3,6 @@
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
-use std::fmt;
 
 /// Priority lane for a queued pull request (§13 decision 4).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -36,106 +35,49 @@ pub struct MqEntry {
 }
 
 /// Typed rejection reasons for merge-queue entry (N23 / C-25 / C-18).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum MqEntryError {
+    #[error("PR #{0} missing prah-quorum receipt (N23)")]
     MissingReceipt(u64),
+    #[error("PR #{0} has waived quorum receipt (N23)")]
     WaivedReceipt(u64),
-    InsufficientLanes {
-        pr: u64,
-        lanes: usize,
-    },
+    #[error("PR #{pr} has {lanes} distinct quorum lanes (< 3 required)")]
+    InsufficientLanes { pr: u64, lanes: usize },
+    #[error("PR #{0} quorum receipt missing author_model (N23)")]
     EmptyAuthorModel(u64),
-    AuthorModelInQuorum {
-        pr: u64,
-        model: String,
-    },
+    #[error("PR #{pr} quorum includes author model '{model}'")]
+    AuthorModelInQuorum { pr: u64, model: String },
+    #[error("PR #{pr} receipt SHA {reviewed} != head {head}")]
     StaleReceiptSha {
         pr: u64,
         head: String,
         reviewed: String,
     },
+    #[error("PR #{pr} submitted head {submitted} != latest {latest}")]
     StaleHeadSha {
         pr: u64,
         submitted: String,
         latest: String,
     },
+    #[error("PR #{0} missing Pmat-Ticket trailer (C-25)")]
     MissingPmatTicket(u64),
-    InvalidPmatTicket {
-        pr: u64,
-        ticket: String,
-    },
-    QueueFull {
-        pr: u64,
-        max: usize,
-    },
-    TooManyHotfixActors {
-        count: usize,
-        max: usize,
-    },
+    #[error("PR #{pr} invalid Pmat-Ticket format '{ticket}' (C-25)")]
+    InvalidPmatTicket { pr: u64, ticket: String },
+    #[error("PR #{pr} rejected: merge queue at capacity ({max})")]
+    QueueFull { pr: u64, max: usize },
+    #[error("hotfix actor list has {count} entries (max {max})")]
+    TooManyHotfixActors { count: usize, max: usize },
+    #[error("merge queue sequence counter exhausted")]
     SequenceExhausted,
+    #[error("PR #{0} authoritative head SHA must be non-empty")]
     EmptyHeadSha(u64),
+    #[error("PR #{0} is closed; explicit ReopenPr required if reopened")]
     PrClosed(u64),
+    #[error("PR #{0} is not closed; use ReconcileHead for open PRs")]
     PrNotClosed(u64),
+    #[error("PR #{0} head lineage diverged; authoritative ReconcileHead required")]
     ReconcileRequired(u64),
 }
-
-impl fmt::Display for MqEntryError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::MissingReceipt(pr) => write!(f, "PR #{pr} missing prah-quorum receipt (N23)"),
-            Self::WaivedReceipt(pr) => write!(f, "PR #{pr} has waived quorum receipt (N23)"),
-            Self::InsufficientLanes { pr, lanes } => write!(
-                f,
-                "PR #{pr} has {lanes} distinct quorum lanes (< 3 required)"
-            ),
-            Self::EmptyAuthorModel(pr) => {
-                write!(f, "PR #{pr} quorum receipt missing author_model (N23)")
-            }
-            Self::AuthorModelInQuorum { pr, model } => {
-                write!(f, "PR #{pr} quorum includes author model '{model}'")
-            }
-            Self::StaleReceiptSha { pr, head, reviewed } => {
-                write!(f, "PR #{pr} receipt SHA {reviewed} != head {head}")
-            }
-            Self::StaleHeadSha {
-                pr,
-                submitted,
-                latest,
-            } => write!(f, "PR #{pr} submitted head {submitted} != latest {latest}"),
-            Self::MissingPmatTicket(pr) => write!(f, "PR #{pr} missing Pmat-Ticket trailer (C-25)"),
-            Self::InvalidPmatTicket { pr, ticket } => {
-                write!(f, "PR #{pr} invalid Pmat-Ticket format '{ticket}' (C-25)")
-            }
-            Self::QueueFull { pr, max } => {
-                write!(f, "PR #{pr} rejected: merge queue at capacity ({max})")
-            }
-            Self::TooManyHotfixActors { count, max } => {
-                write!(f, "hotfix actor list has {count} entries (max {max})")
-            }
-            Self::SequenceExhausted => write!(f, "merge queue sequence counter exhausted"),
-            Self::EmptyHeadSha(pr) => {
-                write!(f, "PR #{pr} authoritative head SHA must be non-empty")
-            }
-            Self::PrClosed(pr) => {
-                write!(
-                    f,
-                    "PR #{pr} is closed; explicit ReopenPr required if reopened"
-                )
-            }
-            Self::PrNotClosed(pr) => {
-                write!(f, "PR #{pr} is not closed; use ReconcileHead for open PRs")
-            }
-            Self::ReconcileRequired(pr) => {
-                write!(
-                    f,
-                    "PR #{pr} head lineage diverged; authoritative ReconcileHead required"
-                )
-            }
-        }
-    }
-}
-
-impl std::error::Error for MqEntryError {}
 
 /// Webhook or reconciler event folded into per-repository merge-queue state.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
