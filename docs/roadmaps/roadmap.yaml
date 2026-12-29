@@ -5383,6 +5383,26 @@ roadmap:
   notes: null
   release: 1.34.0
   epic: 696
+- id: PMAT-2575
+  github_issue: 2575
+  item_type: task
+  title: 'store-import: the exit code of a failed import depends on words in its error'
+  status: completed
+  priority: medium
+  assigned_to: null
+  created: 2026-12-28T19:20:00Z
+  updated: 2026-12-28T19:20:00Z
+  spec: null
+  acceptance_criteria:
+  - '[x] a failed import exits 1 whatever the name of the package and the words of the provider are'
+  - '[x] a test of the four names is red without the change'
+  phases: []
+  subtasks: []
+  estimated_effort: null
+  labels:
+  - kind:code
+  - release:v1.40.0
+  notes: null
 - id: PMAT-2488
   github_issue: 2488
   item_type: task

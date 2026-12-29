@@ -6,6 +6,7 @@
 
 #[cfg(test)]
 mod tests {
+    use crate::cli::commands::{Commands, StoreImportArgs};
     use crate::cli::store_import::*;
     use crate::core::store::provider::{ImportConfig, ImportProvider, ImportResult};
     use std::path::Path;
@@ -74,10 +75,54 @@ mod tests {
             })
             .unwrap_err();
             assert_eq!(
-                e,
+                e.message(),
                 "store-import apt nginx failed: provider import returned exit code 1"
             );
         }
+    }
+
+    /// The exit code does not depend on words in the name of the package or in what the provider says.
+    #[test]
+    fn a_failed_import_exits_1_whatever_its_error_says() {
+        for name in ["ripgrep", "connection-pool", "transport-core", "partial-borrow"] {
+            for cause in ["exit code 7", "SSH", "drift detected", "YAML parse error"] {
+                let e = store_import_with("cargo", name, None, Path::new("/x"), true, |_, _| {
+                    Err(cause.into())
+                })
+                .unwrap_err();
+                assert_eq!(e.exit_code(), 1, "{name}: {cause}");
+            }
+        }
+    }
+
+    /// A refused argument exits 3 for a bad reference and 1 for an unknown provider, whatever its name.
+    #[test]
+    fn a_refused_import_has_a_fixed_exit_code() {
+        let code = |provider: &str, reference: &str| {
+            cmd_store_import(provider, reference, None, Path::new("/x"), false)
+                .unwrap_err()
+                .exit_code()
+        };
+        assert_eq!(code("docker", "two words"), 3);
+        for provider in ["homebrew", "transport", "partial"] {
+            assert_eq!(code(provider, "nginx"), 1, "{provider}");
+        }
+    }
+
+    /// The way the program takes hands the declared class on; the text of this error says "transport".
+    #[test]
+    fn the_program_exits_with_the_declared_class() {
+        let args = StoreImportArgs {
+            provider: "transport".into(),
+            reference: "nginx".into(),
+            version: None,
+            store_dir: "/x".into(),
+            json: false,
+            list_providers: false,
+        };
+        let e = crate::cli::dispatch_classified(Commands::StoreImport(args), 0, true).unwrap_err();
+        assert!(e.message().contains("transport"), "{e}");
+        assert_eq!(e.exit_code(), 1);
     }
 
     /// The JSON of a failed import says so: it was never a dry run.
@@ -96,6 +141,7 @@ mod tests {
                 panic!("the provider was run")
             })
             .unwrap_err()
+            .into_message()
         };
         assert!(run("homebrew", "nginx").contains("unknown provider"));
         assert!(run("docker", "two words").contains("docker image name cannot contain spaces"));
