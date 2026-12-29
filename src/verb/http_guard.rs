@@ -5,42 +5,64 @@
 
 use std::net::{IpAddr, SocketAddr};
 
+fn is_numeric_ip_shorthand(s: &str) -> bool {
+    !s.is_empty()
+        && s.split('.').all(|part| {
+            !part.is_empty()
+                && (part.bytes().all(|b| b.is_ascii_digit())
+                    || part
+                        .strip_prefix("0x")
+                        .or_else(|| part.strip_prefix("0X"))
+                        .is_some_and(|hex| {
+                            !hex.is_empty() && hex.bytes().all(|b| b.is_ascii_hexdigit())
+                        }))
+        })
+}
+
 fn own_names(bind: &str, local: SocketAddr) -> Vec<String> {
-    let ip = match local.ip().to_canonical() {
+    let canonical = local.ip().to_canonical();
+    let ip = match canonical {
         IpAddr::V4(ip) => ip.to_string(),
         IpAddr::V6(ip) => format!("[{ip}]"),
     };
-    let mut names = vec![
-        "localhost".to_string(),
-        "127.0.0.1".to_string(),
-        "[::1]".to_string(),
-        ip,
-    ];
-    // --bind is taken only as a name: an address is covered by the one the
-    // connection arrived on, and "0" is the wildcard in a form that does not parse.
+    let mut names = vec![ip];
+    if canonical.is_loopback() {
+        names.push("localhost".to_string());
+        if canonical.is_ipv4() {
+            names.push("127.0.0.1".to_string());
+        } else {
+            names.push("[::1]".to_string());
+        }
+    }
+    // --bind is taken only as a name: addresses, empty strings, and numeric
+    // shorthands ("0", "0.0", "0x0") are covered by the dialled socket IP.
     let bare = bind.trim_matches(['[', ']']);
-    if bare.parse::<IpAddr>().is_err() && bare != "0" {
+    if !bare.is_empty() && bare.parse::<IpAddr>().is_err() && !is_numeric_ip_shorthand(bare) {
         names.push(bind.to_string());
     }
     names
 }
 
+fn strip_own_port<'a>(authority: &'a str, port: &str) -> &'a str {
+    authority.strip_suffix(port).unwrap_or(authority)
+}
+
 fn authority_is_own(authority: &str, names: &[String], port: &str) -> bool {
-    let authority = authority.to_ascii_lowercase();
-    let host = authority.strip_suffix(port).unwrap_or(&authority);
+    let host = strip_own_port(authority, port);
     names.iter().any(|n| n.eq_ignore_ascii_case(host))
 }
 
 fn header_values<'a>(headers: &'a [(String, String)], key: &str) -> Vec<&'a str> {
     headers
         .iter()
-        .filter(|(k, _)| k == key)
+        .filter(|(k, _)| k.eq_ignore_ascii_case(key))
         .map(|(_, v)| v.as_str())
         .collect()
 }
 
 fn origin_is_own(
     headers: &[(String, String)],
+    host_only: &str,
     names: &[String],
     port: &str,
     local_port: u16,
@@ -48,8 +70,11 @@ fn origin_is_own(
     match header_values(headers, "origin")[..] {
         [] => true,
         // Without a port an origin means port 80, so only that server may see none.
+        // Origin's host must also match Host's host (a same-origin request never mixes them).
         [origin] => origin.strip_prefix("http://").is_some_and(|a| {
-            authority_is_own(a, names, port) && (local_port == 80 || a.ends_with(port))
+            authority_is_own(a, names, port)
+                && strip_own_port(a, port).eq_ignore_ascii_case(host_only)
+                && (local_port == 80 || a.ends_with(port))
         }),
         _ => false,
     }
@@ -65,13 +90,15 @@ pub(super) fn admits(
 ) -> bool {
     let names = own_names(bind, local);
     let port = format!(":{}", local.port());
-    let host_is_own = matches!(
-        header_values(headers, "host")[..],
-        [host] if authority_is_own(host, &names, &port)
-    );
-    let page_is_own = origin_is_own(headers, &names, &port, local.port());
+    let Some(host_only) = (match header_values(headers, "host")[..] {
+        [host] if authority_is_own(host, &names, &port) => Some(strip_own_port(host, &port)),
+        _ => None,
+    }) else {
+        return false;
+    };
+    let page_is_own = origin_is_own(headers, host_only, &names, &port, local.port());
     // An absolute target names a host of its own, which would override `Host`.
-    target.starts_with('/') && host_is_own && page_is_own
+    target.starts_with('/') && page_is_own
 }
 
 #[cfg(test)]
@@ -88,9 +115,11 @@ mod tests {
     #[test]
     fn only_this_servers_names_and_port_are_admitted() {
         let local = "127.0.0.1:8737";
-        for yes in "localhost LocalHost:8737 127.0.0.1:8737 [::1]:8737".split(' ') {
+        for yes in "localhost LocalHost:8737 127.0.0.1:8737".split(' ') {
             assert!(host(yes, "127.0.0.1", local), "{yes}");
         }
+        assert!(host("[::1]:8737", "::1", "[::1]:8737"));
+        assert!(!host("[::1]:8737", "127.0.0.1", local));
         let refused = "|localhost.|localhost:80|localhost:8737:8737|127.0.0.1.evil.example\
             |a@localhost|localhost evil.example|::1|[0:0:0:0:0:0:0:1]|0.0.0.0";
         for no in refused.split('|') {
@@ -113,7 +142,7 @@ mod tests {
     #[test]
     fn a_bind_that_is_an_address_is_not_a_name_of_its_own() {
         let local = "127.0.0.1:8737";
-        for bind in ["[::]", "::", "0.0.0.0", "::1", "0"] {
+        for bind in ["[::]", "::", "0.0.0.0", "::1", "0", "0.0", "0x0", ""] {
             assert!(!host(bind, bind, local), "{bind}");
             assert!(!host(&format!("{bind}:8737"), bind, local), "{bind}:8737");
         }
@@ -155,5 +184,28 @@ mod tests {
         assert!(!page(&["http://evil.example"], "127.0.0.1:80"));
         assert!(!page(&["https://localhost:8737"], "127.0.0.1:8737"));
         assert!(!page(&[own, "http://evil.example"], "127.0.0.1:8737"));
+    }
+
+    #[test]
+    fn cross_origin_mismatch_and_mixed_case_origin_are_refused() {
+        let lan: SocketAddr = "192.0.2.7:8737".parse().unwrap();
+        let lan_cross = [
+            ("host".to_string(), "192.0.2.7:8737".to_string()),
+            ("origin".to_string(), "http://localhost:8737".to_string()),
+        ];
+        assert!(!admits("/healthz", &lan_cross, "192.0.2.7", lan));
+
+        let v4: SocketAddr = "127.0.0.1:8737".parse().unwrap();
+        let mixed_family = [
+            ("host".to_string(), "127.0.0.1:8737".to_string()),
+            ("origin".to_string(), "http://[::1]:8737".to_string()),
+        ];
+        assert!(!admits("/healthz", &mixed_family, "127.0.0.1", v4));
+
+        let mixed_case = [
+            ("Host".to_string(), "localhost:8737".to_string()),
+            ("Origin".to_string(), "http://evil.example:8737".to_string()),
+        ];
+        assert!(!admits("/healthz", &mixed_case, "127.0.0.1", v4));
     }
 }

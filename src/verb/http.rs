@@ -116,7 +116,7 @@ fn listed(path: &str) -> bool {
         Some((head, tail)) => path
             .strip_prefix(head)
             .and_then(|rest| rest.strip_suffix(tail))
-            .is_some_and(|name| !name.contains('/')),
+            .is_some_and(|name| !name.is_empty() && !name.contains('/')),
         None => *r == path,
     })
 }
@@ -270,7 +270,12 @@ mod tests {
 
     #[test]
     fn a_nested_path_under_the_verbs_is_not_found() {
-        for path in ["/v1/verbs/validate/extra", "/v1/verbs/a/b/schema"] {
+        for path in [
+            "/v1/verbs/",
+            "/v1/verbs//schema",
+            "/v1/verbs/validate/extra",
+            "/v1/verbs/a/b/schema",
+        ] {
             let (status, body) = route("GET", path, b"");
             assert_eq!(status, 404, "{path}");
             assert!(body.contains("not_found"), "{path}: {body}");
