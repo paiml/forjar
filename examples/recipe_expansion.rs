@@ -6,8 +6,7 @@ use forjar::core::recipe;
 use forjar::core::types::MachineTarget;
 use std::collections::HashMap;
 
-fn main() {
-    let recipe_yaml = r#"
+const RECIPE_YAML: &str = r#"
 recipe:
   name: web-server
   version: "1.0"
@@ -53,8 +52,23 @@ resources:
     depends_on: [site-config]
 "#;
 
+fn main() {
     // 1. Parse recipe
-    let recipe_file = recipe::parse_recipe(recipe_yaml).expect("Recipe parse failed");
+    let recipe_file = recipe::parse_recipe(RECIPE_YAML).expect("Recipe parse failed");
+    print_recipe_summary(&recipe_file);
+
+    let user_inputs = build_user_inputs();
+    let resolved =
+        recipe::validate_inputs(&recipe_file.recipe, &user_inputs).expect("Validation failed");
+    println!("\nResolved inputs:");
+    for (k, v) in &resolved {
+        println!("  {k} = {v}");
+    }
+
+    expand_and_print(&recipe_file, &user_inputs);
+}
+
+fn print_recipe_summary(recipe_file: &recipe::RecipeFile) {
     let meta = &recipe_file.recipe;
     println!(
         "Recipe: {} v{}",
@@ -71,7 +85,9 @@ resources:
         println!("  {}: {}{}", name, input.input_type, default);
     }
     println!("Resources: {}", recipe_file.resources.len());
+}
 
+fn build_user_inputs() -> HashMap<String, serde_yaml_ng::Value> {
     // 2. Build provided inputs as HashMap<String, Value>
     let mut user_inputs: HashMap<String, serde_yaml_ng::Value> = HashMap::new();
     user_inputs.insert(
@@ -83,21 +99,20 @@ resources:
         serde_yaml_ng::Value::Number(serde_yaml_ng::Number::from(443)),
     );
     // log_level uses default (warn)
+    user_inputs
+}
 
-    // 3. Validate inputs
-    let resolved = recipe::validate_inputs(meta, &user_inputs).expect("Validation failed");
-    println!("\nResolved inputs:");
-    for (k, v) in &resolved {
-        println!("  {k} = {v}");
-    }
-
+fn expand_and_print(
+    recipe_file: &recipe::RecipeFile,
+    user_inputs: &HashMap<String, serde_yaml_ng::Value>,
+) {
     // 4. Expand into namespaced resources
     let machine = MachineTarget::Single("prod-server".to_string());
     let expanded = recipe::expand_recipe(
         "web",
-        &recipe_file,
+        recipe_file,
         &machine,
-        &user_inputs,
+        user_inputs,
         &[], // no external depends_on
     )
     .expect("Expansion failed");

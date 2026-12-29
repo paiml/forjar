@@ -19,7 +19,14 @@ use std::collections::{BTreeMap, HashMap};
 fn main() {
     println!("Forjar: DAG, Changeset & Template Resolution");
     println!("{}", "=".repeat(50));
+    demo_dag_and_waves();
+    demo_minimal_changeset();
+    demo_template_resolution();
+    println!("\n{}", "=".repeat(50));
+    println!("All DAG/changeset/template criteria survived.");
+}
 
+fn demo_dag_and_waves() {
     // ── FJ-216: DAG Execution Order ──
     println!("\n[FJ-216] DAG Execution Order:");
     let mut resources = IndexMap::new();
@@ -78,7 +85,9 @@ fn main() {
     }
     // monitoring has no deps, runs in wave 0 alongside nginx-pkg
     assert!(waves2[0].contains(&"monitoring".to_string()));
+}
 
+fn demo_minimal_changeset() {
     // ── FJ-046: Minimal Changeset ──
     println!("\n[FJ-046] Minimal Changeset:");
     let resources_list = vec![
@@ -120,7 +129,9 @@ fn main() {
     assert_eq!(cs.changes_needed, 3, "pkg changed -> conf+svc propagated");
     assert!(verify_minimality(&cs));
     println!("  Provably minimal: {}", cs.is_provably_minimal);
+}
 
+fn demo_template_resolution() {
     // ── FJ-003: Template Resolution ──
     println!("\n[FJ-003] Template Resolution:");
     let mut params = HashMap::new();
@@ -169,7 +180,4 @@ fn main() {
     );
     assert_eq!(resolved_r.path.as_deref(), Some("/etc/prod/app.conf"));
     assert_eq!(resolved_r.content.as_deref(), Some("listen 8080"));
-
-    println!("\n{}", "=".repeat(50));
-    println!("All DAG/changeset/template criteria survived.");
 }

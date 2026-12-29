@@ -18,7 +18,14 @@ use std::collections::BTreeSet;
 fn main() {
     println!("Forjar: Contract Coverage, GC Sweep & Registry Push");
     println!("{}", "=".repeat(55));
+    demo_contract_coverage();
+    demo_gc_sweep();
+    demo_registry_and_mutations();
+    println!("\n{}", "=".repeat(55));
+    println!("All contract/gc/registry criteria survived.");
+}
 
+fn demo_contract_coverage() {
     // ── FJ-1351: Contract Coverage ──
     println!("\n[FJ-1351] Contract Coverage:");
     let registry = BindingRegistry {
@@ -93,7 +100,9 @@ fn main() {
     .unwrap();
     let names = scan_contracts_dir(contracts_dir.path()).unwrap();
     println!("  Scanned dir: {} contracts found", names.len());
+}
 
+fn demo_gc_sweep() {
     // ── FJ-1365: GC Sweep ──
     println!("\n[FJ-1365] GC Sweep:");
     let gc_tmp = tempfile::tempdir().unwrap();
@@ -126,7 +135,9 @@ fn main() {
         result.bytes_freed
     );
     println!("  Remaining dir_size: {} bytes", dir_size(store));
+}
 
+fn demo_registry_and_mutations() {
     // ── E14: Registry Push Commands ──
     println!("\n[E14] Registry Push:");
     let cfg = RegistryPushConfig {
@@ -151,7 +162,4 @@ fn main() {
             println!("    {op:?}: {}", script.lines().next().unwrap_or(""));
         }
     }
-
-    println!("\n{}", "=".repeat(55));
-    println!("All contract/gc/registry criteria survived.");
 }
