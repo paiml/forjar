@@ -11,7 +11,13 @@ use forjar::core::cron_source::{self, CronTime};
 
 fn main() {
     println!("=== In-Process Cron Event Source (FJ-3103) ===\n");
+    demo_parse_schedules();
+    demo_schedule_matching();
+    demo_invalid_expressions();
+    println!("\nDone.");
+}
 
+fn demo_parse_schedules() {
     // Parse various cron expressions
     let expressions = [
         ("Every minute", "* * * * *"),
@@ -33,7 +39,9 @@ fn main() {
             Err(e) => println!("  {label:<30} ERROR: {e}"),
         }
     }
+}
 
+fn demo_schedule_matching() {
     // Match against specific times
     println!("\n2. Schedule Matching:");
     let schedule = cron_source::parse_cron("0 9 * * 1-5").unwrap();
@@ -88,7 +96,9 @@ fn main() {
             if matched { "MATCH" } else { "no match" }
         );
     }
+}
 
+fn demo_invalid_expressions() {
     // Invalid expressions
     println!("\n3. Invalid Expressions:");
     let invalid = ["* *", "60 * * * *", "*/0 * * * *", "* 25-30 * * *"];
@@ -98,6 +108,4 @@ fn main() {
             Err(e) => println!("  {expr:<20} → {e}"),
         }
     }
-
-    println!("\nDone.");
 }

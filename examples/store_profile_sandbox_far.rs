@@ -20,7 +20,14 @@ use forjar::core::store::sandbox::{
 fn main() {
     println!("Forjar Store: Profiles / Sandbox / FAR Archive");
     println!("{}", "=".repeat(55));
+    demo_profile_generations();
+    demo_sandbox_config();
+    demo_far_archive();
+    println!("\n{}", "=".repeat(55));
+    println!("All profile/sandbox/FAR criteria survived.");
+}
 
+fn demo_profile_generations() {
     // ── FJ-1302: Profile Generations ──
     println!("\n[FJ-1302] Profile Generations:");
     let dir = tempfile::tempdir().unwrap();
@@ -48,7 +55,9 @@ fn main() {
         if profile_ok { "✓" } else { "✗ FALSIFIED" }
     );
     assert!(profile_ok);
+}
 
+fn demo_sandbox_config() {
     // ── FJ-1315: Sandbox Config ──
     println!("\n[FJ-1315] Sandbox Configuration:");
     for name in &["full", "network-only", "minimal", "gpu"] {
@@ -87,7 +96,9 @@ fn main() {
         if sandbox_ok { "✓" } else { "✗ FALSIFIED" }
     );
     assert!(sandbox_ok);
+}
 
+fn demo_far_archive() {
     // ── FJ-1346: FAR Archive ──
     println!("\n[FJ-1346] FAR Archive:");
     let manifest = FarManifest {
@@ -134,7 +145,4 @@ fn main() {
     );
     println!("  Roundtrip: {}", if far_ok { "✓" } else { "✗ FALSIFIED" });
     assert!(far_ok);
-
-    println!("\n{}", "=".repeat(55));
-    println!("All profile/sandbox/FAR criteria survived.");
 }
