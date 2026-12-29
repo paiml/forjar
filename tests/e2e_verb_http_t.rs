@@ -1,7 +1,8 @@
 //! The HTTP leg of the unified verb surface, proven from OUTSIDE the process.
 //!
 //! Every test here spawns `CARGO_BIN_EXE_forjar` and talks to it over a real
-//! socket. Nothing calls into `forjar::verb::*` in-process, for the same reason
+//! socket. Every HTTP request crosses TCP to the spawned binary (`ROUTES` and
+//! `verbs()` are read only to enumerate the paths to probe), for the same reason
 //! the CLI/MCP e2e does not: a parity suite compares transports to each other,
 //! so it cannot notice that none of them is reachable. rmedia's four-way suite
 //! was green for its entire life while `main.rs` routed only two of its four.
@@ -226,13 +227,17 @@ fn a_foreign_host_or_page_is_403_on_every_route() {
         .iter()
         .flat_map(|r| verbs.iter().map(|v| r.replace("{name}", v.name)))
         .collect();
+    assert!(!paths.is_empty() && paths.contains("/healthz"));
     let foreign = [
         "HTTP/1.0\r\n",
         "HTTP/1.1\r\n",
         "HTTP/1.1\r\nHost: evil.example\r\n",
         "HTTP/1.1\r\nHost: localhost.evil.example\r\n",
         "HTTP/1.1\r\nHost: localhost\r\nHost: evil.example\r\n",
+        "HTTP/1.1\r\nHost: evil.example\r\nHost: localhost\r\n",
+        "HTTP/1.1\r\nHost: localhost\r\nHost: localhost\r\n",
         "HTTP/1.1\r\nHost: localhost\r\nOrigin: https://evil.example\r\n",
+        "HTTP/1.1\r\nHost: localhost\r\nOrigin: http://evil.example\r\nOrigin: http://localhost\r\n",
         "HTTP/1.1\r\nHost: localhost\r\nOrigin: null\r\n",
     ];
     let mut let_through = Vec::new();

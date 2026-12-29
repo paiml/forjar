@@ -29,10 +29,14 @@ fn own_names(bind: &str, local: SocketAddr) -> Vec<String> {
     if canonical.is_loopback() {
         names.push("localhost".to_string());
     }
-    // --bind is taken only as a name: addresses, empty strings, and numeric
-    // shorthands ("0", "0.0", "0x0") are covered by the dialled socket IP.
-    let bare = bind.trim_matches(['[', ']']);
-    if !bare.is_empty() && bare.parse::<IpAddr>().is_err() && !is_numeric_ip_shorthand(bare) {
+    // --bind is taken only as a name: addresses (including scoped IPv6),
+    // empty strings, and numeric shorthands ("0", "0.0", "0x0") are covered
+    // by the dialled socket IP.
+    if !bind.is_empty()
+        && !bind.contains([':', '%', '[', ']'])
+        && bind.parse::<IpAddr>().is_err()
+        && !is_numeric_ip_shorthand(bind)
+    {
         names.push(bind.to_string());
     }
     names
@@ -141,6 +145,9 @@ mod tests {
             assert!(!host(bind, bind, local), "{bind}");
             assert!(!host(&format!("{bind}:8737"), bind, local), "{bind}:8737");
         }
+        assert!(!host("[::%0]:8737", "[::%0]", "[::1]:8737"));
+        assert!(!host("fe80::1%eth0:8737", "fe80::1%eth0", "[fe80::1]:8737"));
+        assert!(host("[fe80::1]:8737", "fe80::1%eth0", "[fe80::1]:8737"));
         assert!(host("box.test:8737", "box.test", local));
     }
 
