@@ -302,14 +302,14 @@ mod tests {
 
     #[test]
     fn test_cov_print_resource_limits_text_empty() {
-        let counts = std::collections::HashMap::new();
+        let counts = std::collections::BTreeMap::new();
         let violations: Vec<(String, usize)> = vec![];
         print_resource_limits_text(&counts, &violations, 100);
     }
 
     #[test]
     fn test_cov_print_resource_limits_text_with_data() {
-        let mut counts = std::collections::HashMap::new();
+        let mut counts = std::collections::BTreeMap::new();
         counts.insert("web".to_string(), 5);
         counts.insert("db".to_string(), 3);
         let violations: Vec<(String, usize)> = vec![];
@@ -318,7 +318,7 @@ mod tests {
 
     #[test]
     fn test_cov_print_resource_limits_text_with_violations() {
-        let mut counts = std::collections::HashMap::new();
+        let mut counts = std::collections::BTreeMap::new();
         counts.insert("web".to_string(), 150);
         let violations = vec![("web".to_string(), 150_usize)];
         print_resource_limits_text(&counts, &violations, 100);

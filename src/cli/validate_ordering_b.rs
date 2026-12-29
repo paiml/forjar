@@ -9,7 +9,7 @@ pub(crate) fn cmd_validate_check_resource_dependency_refs(
     let content = std::fs::read_to_string(file).map_err(|e| e.to_string())?;
     let config: types::ForjarConfig =
         serde_yaml_ng::from_str(&content).map_err(|e| e.to_string())?;
-    let resource_names: std::collections::HashSet<&String> = config.resources.keys().collect();
+    let resource_names: std::collections::BTreeSet<&String> = config.resources.keys().collect();
     let mut missing = Vec::new();
     for (name, res) in &config.resources {
         for dep in &res.depends_on {
@@ -49,7 +49,7 @@ pub(crate) fn cmd_validate_check_resource_trigger_refs(
     let content = std::fs::read_to_string(file).map_err(|e| e.to_string())?;
     let config: types::ForjarConfig =
         serde_yaml_ng::from_str(&content).map_err(|e| e.to_string())?;
-    let resource_names: std::collections::HashSet<&String> = config.resources.keys().collect();
+    let resource_names: std::collections::BTreeSet<&String> = config.resources.keys().collect();
     let mut invalid = Vec::new();
     for (name, res) in &config.resources {
         for trig in &res.triggers {
@@ -117,7 +117,11 @@ pub(crate) fn cmd_validate_check_resource_param_type_safety(
     let config: types::ForjarConfig =
         serde_yaml_ng::from_str(&content).map_err(|e| e.to_string())?;
     let mut warnings = Vec::new();
-    for (name, value) in &config.params {
+    for (name, value) in config
+        .params
+        .iter()
+        .collect::<std::collections::BTreeMap<_, _>>()
+    {
         warnings.extend(param_type_safety_warnings(name, value));
     }
     if json {
@@ -145,7 +149,7 @@ pub(crate) fn cmd_validate_check_resource_machine_balance(
     let content = std::fs::read_to_string(file).map_err(|e| e.to_string())?;
     let config: types::ForjarConfig =
         serde_yaml_ng::from_str(&content).map_err(|e| e.to_string())?;
-    let mut counts: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    let mut counts: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
     for res in config.resources.values() {
         *counts.entry(res.machine.to_string()).or_insert(0) += 1;
     }
@@ -204,7 +208,7 @@ fn is_param_placeholder(var: &str) -> bool {
 /// declares.
 fn undeclared_param_warnings(
     config: &types::ForjarConfig,
-    declared_params: &std::collections::HashSet<String>,
+    declared_params: &std::collections::BTreeSet<String>,
 ) -> Vec<(String, String)> {
     let mut warnings: Vec<(String, String)> = Vec::new();
     for (name, res) in &config.resources {
@@ -228,8 +232,11 @@ pub(crate) fn cmd_validate_check_resource_env_consistency(
     let content = std::fs::read_to_string(file).map_err(|e| e.to_string())?;
     let config: types::ForjarConfig =
         serde_yaml_ng::from_str(&content).map_err(|e| e.to_string())?;
-    let declared_params: std::collections::HashSet<String> =
-        config.params.keys().cloned().collect();
+    let declared_params: std::collections::BTreeSet<String> =
+        super::validate_core::param_names(&config)
+            .into_iter()
+            .cloned()
+            .collect();
     let warnings = undeclared_param_warnings(&config, &declared_params);
     if json {
         let items: Vec<String> = warnings

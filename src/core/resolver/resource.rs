@@ -263,7 +263,10 @@ fn resolve_build_and_overlay_fields(
     r.backup.bandwidth_limit = resolve_opt(&r.backup.bandwidth_limit, params, machines, secrets)?;
     r.backup.token = resolve_opt(&r.backup.token, params, machines, secrets)?;
     r.backup.source = resolve_list(&r.backup.source, params, machines, secrets)?;
-    for v in r.backup.remote_config.values_mut() {
+    // In the order of the names, so that the first fault is the same one each time (PMAT-2521).
+    let mut config: Vec<_> = r.backup.remote_config.iter_mut().collect();
+    config.sort_by(|a, b| a.0.cmp(b.0));
+    for (_, v) in config {
         *v = resolve_template_with_secrets(v, params, machines, secrets)?;
     }
 

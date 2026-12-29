@@ -26,8 +26,8 @@ pub(super) fn check_templates_silent(config: &types::ForjarConfig) -> Result<(),
 }
 
 pub(super) fn check_overlaps_silent(config: &types::ForjarConfig) -> Result<(), String> {
-    let mut paths: std::collections::HashMap<String, Vec<String>> =
-        std::collections::HashMap::new();
+    let mut paths: std::collections::BTreeMap<String, Vec<String>> =
+        std::collections::BTreeMap::new();
     for (name, res) in &config.resources {
         if let Some(ref p) = res.path {
             paths.entry(p.clone()).or_default().push(name.clone());

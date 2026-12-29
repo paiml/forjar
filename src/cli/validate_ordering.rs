@@ -32,7 +32,7 @@ pub(crate) fn cmd_validate_check_resource_dependency_ordering(
 
 pub(super) fn find_ordering_issues(config: &types::ForjarConfig) -> Vec<(String, String)> {
     let mut issues = Vec::new();
-    let names: std::collections::HashSet<&str> =
+    let names: std::collections::BTreeSet<&str> =
         config.resources.keys().map(|k| k.as_str()).collect();
     for (name, res) in &config.resources {
         for dep in &res.depends_on {
@@ -249,7 +249,7 @@ pub(super) fn find_depth_limit_violations(
     let names: Vec<&String> = config.resources.keys().collect();
     let mut violations = Vec::new();
     for name in &names {
-        let depth = compute_depth(config, name, &mut std::collections::HashSet::new());
+        let depth = compute_depth(config, name, &mut std::collections::BTreeSet::new());
         if depth > limit {
             violations.push(((*name).clone(), depth));
         }
@@ -261,7 +261,7 @@ pub(super) fn find_depth_limit_violations(
 pub(super) fn compute_depth(
     config: &types::ForjarConfig,
     name: &str,
-    visited: &mut std::collections::HashSet<String>,
+    visited: &mut std::collections::BTreeSet<String>,
 ) -> usize {
     if visited.contains(name) {
         return 0;
@@ -289,8 +289,11 @@ pub(crate) fn cmd_validate_check_resource_unused_params(
     let content = std::fs::read_to_string(file).map_err(|e| e.to_string())?;
     let config: types::ForjarConfig =
         serde_yaml_ng::from_str(&content).map_err(|e| e.to_string())?;
-    let defined: Vec<String> = config.params.keys().cloned().collect();
-    let mut used = std::collections::HashSet::new();
+    let defined: Vec<String> = super::validate_core::param_names(&config)
+        .into_iter()
+        .cloned()
+        .collect();
+    let mut used = std::collections::BTreeSet::new();
     for res in config.resources.values() {
         if let Some(ref c) = res.content {
             for p in &defined {

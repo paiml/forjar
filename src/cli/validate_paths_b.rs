@@ -1,5 +1,5 @@
 use crate::core::types;
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 use std::path::Path;
 
 /// Find mount point conflicts (overlapping paths).
@@ -198,8 +198,8 @@ pub(crate) fn cmd_validate_check_resource_count(
 }
 
 /// Count resources targeting each machine.
-fn count_resources_per_machine(config: &types::ForjarConfig) -> HashMap<String, usize> {
-    let mut counts: HashMap<String, usize> = HashMap::new();
+fn count_resources_per_machine(config: &types::ForjarConfig) -> BTreeMap<String, usize> {
+    let mut counts: BTreeMap<String, usize> = BTreeMap::new();
     for resource in config.resources.values() {
         for m in resource.machine.iter() {
             *counts.entry(m.to_owned()).or_default() += 1;
@@ -234,7 +234,7 @@ pub(crate) fn cmd_validate_check_duplicate_paths(file: &Path, json: bool) -> Res
 
 /// Find paths claimed by multiple resources.
 fn find_duplicate_paths(config: &types::ForjarConfig) -> Vec<(String, Vec<String>)> {
-    let mut path_map: HashMap<String, Vec<String>> = HashMap::new();
+    let mut path_map: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for (name, resource) in &config.resources {
         if let Some(ref p) = resource.path {
             path_map.entry(p.clone()).or_default().push(name.clone());

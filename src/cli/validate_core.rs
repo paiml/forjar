@@ -56,7 +56,7 @@ fn check_templates_resolve(config: &types::ForjarConfig, errors: &mut Vec<String
 
 /// Warn on unused params.
 fn check_unused_params(config: &types::ForjarConfig, errors: &mut Vec<String>) {
-    let mut used_params = std::collections::HashSet::new();
+    let mut used_params = std::collections::BTreeSet::new();
     // Serialize resources and machines to search for param references
     let mut haystack = String::new();
     for resource in config.resources.values() {
@@ -65,12 +65,12 @@ fn check_unused_params(config: &types::ForjarConfig, errors: &mut Vec<String>) {
     for machine in config.machines.values() {
         haystack.push_str(&serde_yaml_ng::to_string(machine).unwrap_or_default());
     }
-    for key in config.params.keys() {
+    for key in param_names(config) {
         if haystack.contains(&format!("params.{key}")) {
             used_params.insert(key.clone());
         }
     }
-    for key in config.params.keys() {
+    for key in param_names(config) {
         if !used_params.contains(key) {
             errors.push(format!("param '{key}' is defined but never referenced"));
         }
@@ -314,12 +314,19 @@ fn check_resource_refs(config: &types::ForjarConfig, issues: &mut Vec<String>) {
     }
 }
 
+/// The names of the params, in the same order at every run.
+pub(super) fn param_names(config: &types::ForjarConfig) -> Vec<&String> {
+    let mut names: Vec<&String> = config.params.keys().collect();
+    names.sort();
+    names
+}
+
 /// Check for orphaned params (defined but never used).
 pub(crate) fn check_orphaned_params_silent(config: &types::ForjarConfig, issues: &mut Vec<String>) {
     check_orphaned_params(config, issues);
 }
 fn check_orphaned_params(config: &types::ForjarConfig, issues: &mut Vec<String>) {
-    for param_key in config.params.keys() {
+    for param_key in param_names(config) {
         let yaml_str = serde_yaml_ng::to_string(config).unwrap_or_default();
         let needle = format!("{{{{params.{param_key}}}}}");
         if !yaml_str.contains(&needle) {

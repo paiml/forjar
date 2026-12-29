@@ -1,7 +1,7 @@
 //! Resilience validation — lifecycle hook coverage, secret rotation, dependency depth limits.
 
 use crate::core::types;
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::Path;
 
 // ============================================================================
@@ -191,13 +191,13 @@ fn find_depth_limit_violations(config: &types::ForjarConfig) -> Vec<(String, usi
 /// Uses Kahn's algorithm (topological BFS) to handle the DAG efficiently
 /// and safely handle cycles (cyclic resources get depth 0 — cycles are
 /// reported by other validators).
-fn compute_all_depths(config: &types::ForjarConfig) -> HashMap<String, usize> {
-    let names: HashSet<&String> = config.resources.keys().collect();
+fn compute_all_depths(config: &types::ForjarConfig) -> BTreeMap<String, usize> {
+    let names: BTreeSet<&String> = config.resources.keys().collect();
 
     // Build adjacency: for each resource, its valid dependencies.
     // Also track in-degree for topological sort.
-    let mut in_degree: HashMap<&String, usize> = HashMap::new();
-    let mut dependents: HashMap<&String, Vec<&String>> = HashMap::new();
+    let mut in_degree: BTreeMap<&String, usize> = BTreeMap::new();
+    let mut dependents: BTreeMap<&String, Vec<&String>> = BTreeMap::new();
 
     for name in &names {
         in_degree.insert(name, 0);
@@ -216,7 +216,7 @@ fn compute_all_depths(config: &types::ForjarConfig) -> HashMap<String, usize> {
     }
 
     // Kahn's BFS: start from roots (in_degree == 0).
-    let mut depths: HashMap<String, usize> = HashMap::new();
+    let mut depths: BTreeMap<String, usize> = BTreeMap::new();
     let mut queue: VecDeque<&String> = VecDeque::new();
 
     for (name, &deg) in &in_degree {

@@ -1,7 +1,7 @@
 //! Phase 101 — Fleet Insight & Dependency Quality: validate commands (FJ-1070, FJ-1073, FJ-1076).
 
 use crate::core::types;
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 use std::path::Path;
 
 // ============================================================================
@@ -20,7 +20,7 @@ struct FanOutWarning {
 
 /// Count how many other resources depend on each resource (fan-out = dependent count).
 fn find_fan_out_warnings(config: &types::ForjarConfig, threshold: usize) -> Vec<FanOutWarning> {
-    let mut dependent_counts: HashMap<String, usize> = HashMap::new();
+    let mut dependent_counts: BTreeMap<String, usize> = BTreeMap::new();
     for resource in config.resources.values() {
         for dep in &resource.depends_on {
             *dependent_counts.entry(dep.clone()).or_insert(0) += 1;
@@ -196,8 +196,8 @@ fn base_risk_for_type(rt: &types::ResourceType) -> usize {
 }
 
 /// Build a map of resource name to dependent count.
-fn build_dependent_counts(config: &types::ForjarConfig) -> HashMap<String, usize> {
-    let mut counts: HashMap<String, usize> = HashMap::new();
+fn build_dependent_counts(config: &types::ForjarConfig) -> BTreeMap<String, usize> {
+    let mut counts: BTreeMap<String, usize> = BTreeMap::new();
     for resource in config.resources.values() {
         for dep in &resource.depends_on {
             *counts.entry(dep.clone()).or_insert(0) += 1;

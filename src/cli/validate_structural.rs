@@ -176,8 +176,8 @@ pub(crate) fn cmd_validate_check_secrets(file: &Path, json: bool) -> Result<(), 
 }
 
 /// Build adjacency list from config.
-fn build_adj_list(config: &types::ForjarConfig) -> std::collections::HashMap<&str, Vec<&str>> {
-    let mut adj: std::collections::HashMap<&str, Vec<&str>> = std::collections::HashMap::new();
+fn build_adj_list(config: &types::ForjarConfig) -> std::collections::BTreeMap<&str, Vec<&str>> {
+    let mut adj: std::collections::BTreeMap<&str, Vec<&str>> = std::collections::BTreeMap::new();
     for (name, res) in &config.resources {
         adj.entry(name.as_str()).or_default();
         for dep in &res.depends_on {
@@ -190,10 +190,10 @@ fn build_adj_list(config: &types::ForjarConfig) -> std::collections::HashMap<&st
 /// Compute transitive closure via Floyd-Warshall and find self-reachable nodes.
 fn find_deep_cycles<'a>(
     names: &[&'a str],
-    adj: &std::collections::HashMap<&str, Vec<&'a str>>,
+    adj: &std::collections::BTreeMap<&str, Vec<&'a str>>,
 ) -> Vec<String> {
-    let mut reachable: std::collections::HashMap<(&str, &str), bool> =
-        std::collections::HashMap::new();
+    let mut reachable: std::collections::BTreeMap<(&str, &str), bool> =
+        std::collections::BTreeMap::new();
     for &n in names {
         for dep in adj.get(n).unwrap_or(&vec![]) {
             reachable.insert((n, dep), true);

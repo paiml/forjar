@@ -1,7 +1,7 @@
 //! Phase 104 — Operational Maturity & Dependency Governance: validate commands (FJ-1094, FJ-1097, FJ-1100).
 
 use crate::core::types;
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 use std::path::Path;
 
 // ============================================================================
@@ -177,7 +177,7 @@ fn machine_names(resource: &types::Resource) -> Vec<String> {
 
 /// Group resources by machine and check which expected types are present.
 fn compute_type_coverage(config: &types::ForjarConfig) -> Vec<TypeCoverageEntry> {
-    let mut machine_types: HashMap<String, Vec<String>> = HashMap::new();
+    let mut machine_types: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for resource in config.resources.values() {
         let rtype = resource.resource_type.to_string();
         for m in machine_names(resource) {
