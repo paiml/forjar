@@ -7,7 +7,14 @@ use forjar::core::types::*;
 fn main() {
     println!("Forjar: Security, Container Builds & Generations");
     println!("{}", "=".repeat(55));
+    demo_security_types();
+    demo_container_builds();
+    demo_generations_and_git();
+    println!("\n{}", "=".repeat(55));
+    println!("All security/container/generation criteria survived.");
+}
 
+fn demo_security_types() {
     // ── Secret Providers ──
     println!("\n[FJ-2300] Secret Providers:");
     for p in [
@@ -77,7 +84,9 @@ fn main() {
     let from_env = OperatorIdentity::from_env();
     println!("  From flag: {from_flag} (source: {:?})", from_flag.source);
     println!("  From env:  {from_env} (source: {:?})", from_env.source);
+}
 
+fn demo_container_builds() {
     // ── Dual Digest ──
     println!("\n[FJ-2101] Dual Digest:");
     let digest = DualDigest {
@@ -158,7 +167,9 @@ fn main() {
     for entry in &entries {
         println!("  {:?} → {}", entry, entry.oci_path());
     }
+}
 
+fn demo_generations_and_git() {
     // ── Generation Metadata ──
     println!("\n[FJ-2002] Generation Metadata:");
     let mut meta = GenerationMeta::new(42, "2026-03-09T10:00:00Z".into());
@@ -218,7 +229,4 @@ fn main() {
         None => println!("  HEAD: (not in git repo)"),
     }
     println!("  Dirty: {}", git_is_dirty());
-
-    println!("\n{}", "=".repeat(55));
-    println!("All security/container/generation criteria survived.");
 }
