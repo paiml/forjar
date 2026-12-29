@@ -293,7 +293,6 @@ pub(crate) fn which_runtime(name: &str) -> bool {
 pub(crate) use super::oci_pack::cmd_oci_pack;
 
 /// Decide which search term `state-query` should run with, or refuse.
-///
 /// A bare `--history`/`--timing`/`--reversibility`/`--git-history` run is an
 /// enrichment listing over every resource, so it may omit the term (`Ok(None)`);
 /// every other termless invocation is a user error. Exists so
@@ -312,6 +311,39 @@ fn resolve_state_query_term(
         None if needs_enrichment => Ok(None),
         None => Err("query term required (e.g. forjar state-query \"nginx\")".into()),
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn try_state_query_report(
+    query: Option<&str>,
+    state_dir: &std::path::Path,
+    resource_type: Option<&str>,
+    health: bool,
+    json: bool,
+    sql: bool,
+    events: bool,
+    failures: bool,
+    since: Option<&str>,
+    run: Option<&str>,
+) -> Option<Result<(), String>> {
+    if sql {
+        super::query_format::print_sql(query.unwrap_or("*"), resource_type);
+        return Some(Ok(()));
+    }
+    if health {
+        return Some(cmd_query_health(state_dir, json));
+    }
+    if events {
+        return Some(super::query_format::cmd_query_events(
+            state_dir, since, run, json,
+        ));
+    }
+    if failures {
+        return Some(super::query_format::cmd_query_failures(
+            state_dir, since, json,
+        ));
+    }
+    None
 }
 
 /// Route state-query subcommand to the right handler.
@@ -336,23 +368,19 @@ fn dispatch_state_query(args: QueryArgs) -> Result<(), String> {
         status,
         run,
     } = args;
-    if sql {
-        super::query_format::print_sql(query.as_deref().unwrap_or("*"), resource_type.as_deref());
-        return Ok(());
-    }
-    if health {
-        return cmd_query_health(&state_dir, json);
-    }
-    if events {
-        return super::query_format::cmd_query_events(
-            &state_dir,
-            since.as_deref(),
-            run.as_deref(),
-            json,
-        );
-    }
-    if failures {
-        return super::query_format::cmd_query_failures(&state_dir, since.as_deref(), json);
+    if let Some(res) = try_state_query_report(
+        query.as_deref(),
+        &state_dir,
+        resource_type.as_deref(),
+        health,
+        json,
+        sql,
+        events,
+        failures,
+        since.as_deref(),
+        run.as_deref(),
+    ) {
+        return res;
     }
     if drift && query.is_none() {
         return super::query_format::cmd_query_drift(&state_dir, json);

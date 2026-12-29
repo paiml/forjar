@@ -50,6 +50,62 @@ pub struct DerivationPlan {
     pub input_paths: BTreeMap<String, PathBuf>,
 }
 
+fn push_skipped_build_steps(steps: &mut Vec<DerivationStep>) {
+    for (i, desc) in [
+        "Create pepita namespace",
+        "Bind inputs read-only",
+        "Execute bashrs script",
+        "Compute output hash",
+        "Atomic move to store",
+        "Write meta.yaml",
+        "Destroy namespace",
+    ]
+    .iter()
+    .enumerate()
+    {
+        steps.push(DerivationStep {
+            step: (i + 4) as u8,
+            description: desc.to_string(),
+            skipped: true,
+        });
+    }
+}
+
+fn push_active_build_steps(
+    steps: &mut Vec<DerivationStep>,
+    namespace_id: &str,
+    input_count: usize,
+) {
+    let entries: [(u8, String); 7] = [
+        (4, format!("Create pepita namespace ({namespace_id})")),
+        (5, format!("Bind {input_count} input(s) read-only")),
+        (
+            6,
+            "Execute bashrs-purified build script — refused by name until sandbox execution exists (#410)"
+                .to_string(),
+        ),
+        (
+            7,
+            "Compute BLAKE3 hash of $out directory — implemented by sandbox_seal::seal_output; NOT EXECUTED: no execution path calls it while execute_sandbox_plan refuses (#410)"
+                .to_string(),
+        ),
+        (
+            8,
+            "Atomic move output to <store>/<hash>/content — implemented by sandbox_seal::seal_output; NOT EXECUTED: no execution path calls it while execute_sandbox_plan refuses (#410)"
+                .to_string(),
+        ),
+        (9, "Write meta.yaml with closure + provenance".to_string()),
+        (10, "Destroy namespace and clean up".to_string()),
+    ];
+    for (step, description) in entries {
+        steps.push(DerivationStep {
+            step,
+            description,
+            skipped: false,
+        });
+    }
+}
+
 /// Plan the full derivation lifecycle.
 ///
 /// Resolves inputs, computes closure hash, checks for store hit,
@@ -65,9 +121,6 @@ pub fn plan_derivation(
         return Err(format!("derivation validation: {}", errors.join("; ")));
     }
 
-    let mut steps = Vec::new();
-
-    // Step 1: Resolve inputs
     let input_hashes = collect_input_hashes(derivation, resolved_resources)?;
     let input_paths: BTreeMap<String, PathBuf> = input_hashes
         .iter()
@@ -76,57 +129,36 @@ pub fn plan_derivation(
             (name.clone(), store_dir.join(hash_bare).join("content"))
         })
         .collect();
-
-    steps.push(DerivationStep {
-        step: 1,
-        description: format!("Resolve {} input(s)", input_hashes.len()),
-        skipped: false,
-    });
-
-    // Step 2: Compute closure hash
     let closure_hash = derivation_closure_hash(derivation, &input_hashes);
-    steps.push(DerivationStep {
-        step: 2,
-        description: format!(
-            "Compute closure hash: {}",
-            &closure_hash[..32.min(closure_hash.len())]
-        ),
-        skipped: false,
-    });
-
-    // Step 3: Check store
     let store_hit = local_store_entries.contains(&closure_hash);
-    steps.push(DerivationStep {
-        step: 3,
-        description: if store_hit {
-            "Store HIT — skip build (substitute)".to_string()
-        } else {
-            "Store MISS — build required".to_string()
+
+    let mut steps = vec![
+        DerivationStep {
+            step: 1,
+            description: format!("Resolve {} input(s)", input_hashes.len()),
+            skipped: false,
         },
-        skipped: false,
-    });
+        DerivationStep {
+            step: 2,
+            description: format!(
+                "Compute closure hash: {}",
+                &closure_hash[..32.min(closure_hash.len())]
+            ),
+            skipped: false,
+        },
+        DerivationStep {
+            step: 3,
+            description: if store_hit {
+                "Store HIT — skip build (substitute)".to_string()
+            } else {
+                "Store MISS — build required".to_string()
+            },
+            skipped: false,
+        },
+    ];
 
     if store_hit {
-        // Steps 4-10 skipped
-        for (i, desc) in [
-            "Create pepita namespace",
-            "Bind inputs read-only",
-            "Execute bashrs script",
-            "Compute output hash",
-            "Atomic move to store",
-            "Write meta.yaml",
-            "Destroy namespace",
-        ]
-        .iter()
-        .enumerate()
-        {
-            steps.push(DerivationStep {
-                step: (i + 4) as u8,
-                description: desc.to_string(),
-                skipped: true,
-            });
-        }
-
+        push_skipped_build_steps(&mut steps);
         return Ok(DerivationPlan {
             steps,
             closure_hash,
@@ -136,12 +168,10 @@ pub fn plan_derivation(
         });
     }
 
-    // Steps 4-10: Generate sandbox build plan
     let sandbox_config = derivation
         .sandbox
         .clone()
         .unwrap_or_else(default_sandbox_config);
-
     let sandbox_plan = plan_sandbox_build(
         &sandbox_config,
         &closure_hash,
@@ -149,52 +179,7 @@ pub fn plan_derivation(
         &derivation.script,
         store_dir,
     );
-
-    steps.push(DerivationStep {
-        step: 4,
-        description: format!("Create pepita namespace ({})", sandbox_plan.namespace_id),
-        skipped: false,
-    });
-
-    steps.push(DerivationStep {
-        step: 5,
-        description: format!("Bind {} input(s) read-only", input_paths.len()),
-        skipped: false,
-    });
-
-    steps.push(DerivationStep {
-        step: 6,
-        description: "Execute bashrs-purified build script — refused by name until sandbox execution exists (#410)".to_string(),
-        skipped: false,
-    });
-
-    steps.push(DerivationStep {
-        step: 7,
-        description:
-            "Compute BLAKE3 hash of $out directory — implemented by sandbox_seal::seal_output; NOT EXECUTED: no execution path calls it while execute_sandbox_plan refuses (#410)"
-                .to_string(),
-        skipped: false,
-    });
-
-    steps.push(DerivationStep {
-        step: 8,
-        description:
-            "Atomic move output to <store>/<hash>/content — implemented by sandbox_seal::seal_output; NOT EXECUTED: no execution path calls it while execute_sandbox_plan refuses (#410)"
-                .to_string(),
-        skipped: false,
-    });
-
-    steps.push(DerivationStep {
-        step: 9,
-        description: "Write meta.yaml with closure + provenance".to_string(),
-        skipped: false,
-    });
-
-    steps.push(DerivationStep {
-        step: 10,
-        description: "Destroy namespace and clean up".to_string(),
-        skipped: false,
-    });
+    push_active_build_steps(&mut steps, &sandbox_plan.namespace_id, input_paths.len());
 
     Ok(DerivationPlan {
         steps,

@@ -242,6 +242,67 @@ pub(super) fn apply_config_gates(
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
+fn confirm_destructive_gate(
+    config: &types::ForjarConfig,
+    state_dir: &Path,
+    machine_filter: Option<&str>,
+    tag_filter: Option<&str>,
+    resource_filter: Option<&str>,
+    confirm_destructive: bool,
+    dry_run: bool,
+    yes: bool,
+) -> Result<(), String> {
+    if !confirm_destructive || dry_run || yes {
+        return Ok(());
+    }
+    let order = resolver::build_execution_order(config)?;
+    let cd_locks = load_machine_locks(config, state_dir, machine_filter)?;
+    let plan = planner::plan(config, &order, &cd_locks, tag_filter);
+    // GH-253: scoped, so `-r` on a non-destructive resource is not blocked
+    // by destroys the operator did not select and apply would not perform.
+    let (_, _, destroy_count) =
+        super::apply_gates::scoped_action_counts(&plan.changes, resource_filter);
+    if let Some(msg) = super::apply_gates::should_block_destructive(
+        destroy_count,
+        confirm_destructive,
+        dry_run,
+        yes,
+    ) {
+        eprintln!("WARNING: {destroy_count} resource(s) will be DESTROYED. Use --yes to confirm.");
+        return Err(msg);
+    }
+    Ok(())
+}
+
+fn confirm_apply_preview(
+    config: &types::ForjarConfig,
+    state_dir: &Path,
+    machine_filter: Option<&str>,
+    tag_filter: Option<&str>,
+    resource_filter: Option<&str>,
+    seed_lockless: bool,
+) -> Result<(), String> {
+    let execution_order = resolver::build_execution_order(config)?;
+    let preview_locks = load_machine_locks(config, state_dir, machine_filter)?;
+    // forjar#615: preview what the executor will plan, not the bare lock.
+    let preview_locks = if seed_lockless {
+        crate::core::executor::lockless_check::seeded(
+            config,
+            machine_filter,
+            tag_filter,
+            &preview_locks,
+        )
+    } else {
+        preview_locks
+    };
+    // forjar#615: preview what the executor will plan, not the bare lock.
+    let preview_plan = planner::plan(config, &execution_order, &preview_locks, tag_filter);
+    let (to_create, to_update, to_destroy) =
+        super::apply_gates::scoped_action_counts(&preview_plan.changes, resource_filter);
+    confirm_changes(to_create, to_update, to_destroy)
+}
+
 /// Pre-apply validation: policies, confirmation, hooks.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn apply_pre_validate(
@@ -258,16 +319,15 @@ pub(super) fn apply_pre_validate(
     yes: bool,
     verbose: bool,
 ) -> Result<Vec<super::apply_drift::DriftRepair>, String> {
-    // forjar#847: refuse to apply onto a host that is out of inodes; a dry run
-    // only warns.
-    // Only the machines this run reaches (-m/-r/-t/-g), as the drift gate does.
-    let reached = super::apply_drift::GateScope {
+    let scope = super::apply_drift::GateScope {
         machine: machine_filter,
         resource: resource_filter,
         tag: tag_filter,
         group: group_filter,
-    }
-    .machines_in_scope(config);
+    };
+    // forjar#847: refuse to apply onto a host that is out of inodes; a dry run
+    // only warns. Only the machines this run reaches (-m/-r/-t/-g).
+    let reached = scope.machines_in_scope(config);
     super::inode_gate::machines_pre_check(config, &reached, dry_run)?;
     apply_state_gates(
         config,
@@ -295,62 +355,32 @@ pub(super) fn apply_pre_validate(
     // `status: drifted` behind for it. The executor filters on resource id, tag
     // AND group (`resource_ops::resource_filtered_out`), so the gate does too.
     let observed_drift = super::apply_drift::check_pre_apply_drift(
+        config, state_dir, scope, force, dry_run, verbose,
+    )?;
+    // FJ-335: Confirm destructive actions
+    // GH-253: scoped, so `-r` on a non-destructive resource is not blocked
+    // by destroys the operator did not select and apply would not perform.
+    confirm_destructive_gate(
         config,
         state_dir,
-        super::apply_drift::GateScope {
-            machine: machine_filter,
-            resource: resource_filter,
-            tag: tag_filter,
-            group: group_filter,
-        },
-        force,
+        machine_filter,
+        tag_filter,
+        resource_filter,
+        confirm_destructive,
         dry_run,
-        verbose,
+        yes,
     )?;
-
-    // FJ-335: Confirm destructive actions
-    if confirm_destructive && !dry_run && !yes {
-        let order = resolver::build_execution_order(config)?;
-        let cd_locks = load_machine_locks(config, state_dir, machine_filter)?;
-        let plan = planner::plan(config, &order, &cd_locks, tag_filter);
-        // GH-253: scoped, so `-r` on a non-destructive resource is not blocked
-        // by destroys the operator did not select and apply would not perform.
-        let (_, _, destroy_count) =
-            super::apply_gates::scoped_action_counts(&plan.changes, resource_filter);
-        if let Some(msg) = super::apply_gates::should_block_destructive(
-            destroy_count,
-            confirm_destructive,
-            dry_run,
-            yes,
-        ) {
-            eprintln!(
-                "WARNING: {destroy_count} resource(s) will be DESTROYED. Use --yes to confirm."
-            );
-            return Err(msg);
-        }
-    }
-
     apply_config_gates(config, dry_run, verbose)?;
-
     // FJ-286: Confirmation prompt
     if !yes && !dry_run {
-        let execution_order = resolver::build_execution_order(config)?;
-        let preview_locks = load_machine_locks(config, state_dir, machine_filter)?;
-        // forjar#615: preview what the executor will plan, not the bare lock.
-        let preview_locks = if seed_lockless {
-            crate::core::executor::lockless_check::seeded(
-                config,
-                machine_filter,
-                tag_filter,
-                &preview_locks,
-            )
-        } else {
-            preview_locks
-        };
-        let preview_plan = planner::plan(config, &execution_order, &preview_locks, tag_filter);
-        let (to_create, to_update, to_destroy) =
-            super::apply_gates::scoped_action_counts(&preview_plan.changes, resource_filter);
-        confirm_changes(to_create, to_update, to_destroy)?;
+        confirm_apply_preview(
+            config,
+            state_dir,
+            machine_filter,
+            tag_filter,
+            resource_filter,
+            seed_lockless,
+        )?;
     }
 
     Ok(observed_drift)

@@ -34,6 +34,54 @@ pub(crate) fn cmd_apply_dry_run_graph(file: &Path) -> Result<(), String> {
     Ok(())
 }
 
+fn apply_canary_leg(
+    file: &Path,
+    state_dir: &Path,
+    machine: &str,
+    params: &[String],
+    timeout: Option<u64>,
+    yes: bool,
+) -> Result<(), String> {
+    cmd_apply(
+        file,
+        state_dir,
+        Some(machine),
+        None,
+        None,
+        None,
+        false,
+        false,
+        false,
+        params,
+        false,
+        timeout,
+        false,
+        false,
+        None,
+        None,
+        false,
+        false,
+        None,
+        false,
+        false,
+        0,
+        yes,
+        false,
+        None,
+        false,
+        None,
+        None,
+        None,
+        false,
+        None,
+        false,
+        None,
+        false,
+        None,
+        &[],
+    )
+}
+
 /// FJ-510: Canary machine — apply to single machine first, then remaining.
 ///
 /// # `yes` is the operator's, not ours (forjar#374)
@@ -67,45 +115,7 @@ pub(crate) fn cmd_apply_canary_machine(
     }
 
     println!("=== Canary: applying to '{canary}' first ===\n");
-    cmd_apply(
-        file,
-        state_dir,
-        Some(canary),
-        None,
-        None,
-        None,
-        false,
-        false,
-        false,
-        params,
-        false,
-        timeout,
-        false,
-        false,
-        None,
-        None,
-        false,
-        false,
-        None,
-        false,
-        false,
-        0,
-        yes,
-        false,
-        None,
-        false,
-        None,
-        None,
-        None,
-        false,
-        None,
-        false,
-        None,  // telemetry_endpoint
-        false, // refresh
-        None,  // force_tag
-        &[],
-    )?;
-
+    apply_canary_leg(file, state_dir, canary, params, timeout, yes)?;
     println!("\n{} Canary '{}' succeeded.", green("✓"), canary);
 
     let remaining: Vec<String> = config
@@ -114,7 +124,6 @@ pub(crate) fn cmd_apply_canary_machine(
         .filter(|k| *k != canary)
         .cloned()
         .collect();
-
     if remaining.is_empty() {
         println!("No remaining machines. Canary deploy complete.");
         return Ok(());
@@ -132,44 +141,7 @@ pub(crate) fn cmd_apply_canary_machine(
         confirm_fleet_rollout(remaining.len())?;
     }
     for machine_name in &remaining {
-        cmd_apply(
-            file,
-            state_dir,
-            Some(machine_name),
-            None,
-            None,
-            None,
-            false,
-            false,
-            false,
-            params,
-            false,
-            timeout,
-            false,
-            false,
-            None,
-            None,
-            false,
-            false,
-            None,
-            false,
-            false,
-            0,
-            true, // confirmed once above, or --yes was typed
-            false,
-            None,
-            false,
-            None,
-            None,
-            None,
-            false,
-            None,
-            false,
-            None,  // telemetry_endpoint
-            false, // refresh
-            None,  // force_tag
-            &[],
-        )?;
+        apply_canary_leg(file, state_dir, machine_name, params, timeout, true)?;
     }
 
     println!(

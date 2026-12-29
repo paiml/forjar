@@ -126,106 +126,105 @@ pub enum SubstitutionOutcome {
     },
 }
 
+fn check_ssh_caches(
+    ctx: &SubstitutionContext<'_>,
+    steps: &mut Vec<SubstitutionStep>,
+) -> Option<SubstitutionOutcome> {
+    let closure_hash = ctx.closure_hash;
+    for (i, source) in ctx.cache_config.sources.iter().enumerate() {
+        let CacheSource::Ssh { host, user, .. } = source else {
+            continue;
+        };
+        let found = ctx
+            .cache_inventories
+            .get(i)
+            .is_some_and(|inv| inv.entries.contains_key(closure_hash));
+        steps.push(SubstitutionStep::CheckSshCache {
+            host: host.clone(),
+            user: user.clone(),
+            store_hash: closure_hash.to_string(),
+            found,
+        });
+        if found {
+            steps.push(SubstitutionStep::PullFromCache {
+                source: format!("{user}@{host}"),
+                store_hash: closure_hash.to_string(),
+                command: ssh_pull_command(source, closure_hash, ctx.store_dir),
+            });
+            return Some(SubstitutionOutcome::CacheHit {
+                source: format!("{user}@{host}"),
+                store_hash: closure_hash.to_string(),
+            });
+        }
+    }
+    None
+}
+
+fn push_cache_miss_steps(ctx: &SubstitutionContext<'_>, steps: &mut Vec<SubstitutionStep>) {
+    let closure_hash = ctx.closure_hash;
+    let sandbox_level = ctx
+        .sandbox
+        .map(|s| format!("{:?}", s.level))
+        .unwrap_or_else(|| "none".to_string());
+    steps.push(SubstitutionStep::BuildFromScratch {
+        store_hash: closure_hash.to_string(),
+        sandbox_level,
+    });
+    let hash_bare = closure_hash.strip_prefix("blake3:").unwrap_or(closure_hash);
+    steps.push(SubstitutionStep::StoreResult {
+        store_hash: closure_hash.to_string(),
+        store_path: format!("{}/{hash_bare}/content", ctx.store_dir.display()),
+    });
+    if ctx.cache_config.auto_push {
+        if let Some(ssh_source) = first_ssh_source(&ctx.cache_config.sources) {
+            let (host, user) = ssh_host_user(ssh_source);
+            steps.push(SubstitutionStep::PushToCache {
+                source: format!("{user}@{host}"),
+                store_hash: closure_hash.to_string(),
+                command: ssh_push_command(ssh_source, closure_hash, ctx.store_dir),
+            });
+        }
+    }
+}
+
 /// Plan the full substitution protocol for a given store hash.
 ///
 /// Does NOT execute I/O — produces a step-by-step plan.
 #[allow(clippy::too_many_arguments)]
 pub fn plan_substitution(ctx: &SubstitutionContext<'_>) -> SubstitutionPlan {
     let closure_hash = ctx.closure_hash;
-    let store_dir = ctx.store_dir;
-    let mut steps = Vec::new();
-
-    // Step 1: Record closure hash computation
-    steps.push(SubstitutionStep::ComputeClosureHash {
-        input_hashes: ctx.input_hashes.to_vec(),
-        closure_hash: closure_hash.to_string(),
-    });
-
-    // Step 2: Check local store
     let local_hit = ctx.local_entries.contains(&closure_hash.to_string());
-    steps.push(SubstitutionStep::CheckLocalStore {
-        store_hash: closure_hash.to_string(),
-        found: local_hit,
-    });
+    let mut steps = vec![
+        SubstitutionStep::ComputeClosureHash {
+            input_hashes: ctx.input_hashes.to_vec(),
+            closure_hash: closure_hash.to_string(),
+        },
+        SubstitutionStep::CheckLocalStore {
+            store_hash: closure_hash.to_string(),
+            found: local_hit,
+        },
+    ];
 
     if local_hit {
         let hash_bare = closure_hash.strip_prefix("blake3:").unwrap_or(closure_hash);
-        let store_path = format!("{}/{hash_bare}/content", store_dir.display());
         return SubstitutionPlan {
             steps,
-            outcome: SubstitutionOutcome::LocalHit { store_path },
+            outcome: SubstitutionOutcome::LocalHit {
+                store_path: format!("{}/{hash_bare}/content", ctx.store_dir.display()),
+            },
             store_hash: closure_hash.to_string(),
         };
     }
 
-    // Step 3: Check SSH caches in order
-    for (i, source) in ctx.cache_config.sources.iter().enumerate() {
-        if let CacheSource::Ssh { host, user, .. } = source {
-            let found = ctx
-                .cache_inventories
-                .get(i)
-                .map(|inv| inv.entries.contains_key(closure_hash))
-                .unwrap_or(false);
-
-            steps.push(SubstitutionStep::CheckSshCache {
-                host: host.clone(),
-                user: user.clone(),
-                store_hash: closure_hash.to_string(),
-                found,
-            });
-
-            if found {
-                let pull_cmd = ssh_pull_command(source, closure_hash, store_dir);
-                steps.push(SubstitutionStep::PullFromCache {
-                    source: format!("{user}@{host}"),
-                    store_hash: closure_hash.to_string(),
-                    command: pull_cmd,
-                });
-
-                return SubstitutionPlan {
-                    steps,
-                    outcome: SubstitutionOutcome::CacheHit {
-                        source: format!("{user}@{host}"),
-                        store_hash: closure_hash.to_string(),
-                    },
-                    store_hash: closure_hash.to_string(),
-                };
-            }
-        }
+    if let Some(outcome) = check_ssh_caches(ctx, &mut steps) {
+        return SubstitutionPlan {
+            steps,
+            outcome,
+            store_hash: closure_hash.to_string(),
+        };
     }
 
-    // Step 4: Cache miss — build from scratch
-    let sandbox_level = ctx
-        .sandbox
-        .map(|s| format!("{:?}", s.level))
-        .unwrap_or_else(|| "none".to_string());
-
-    steps.push(SubstitutionStep::BuildFromScratch {
-        store_hash: closure_hash.to_string(),
-        sandbox_level,
-    });
-
-    // Step 5: Store result
-    let hash_bare = closure_hash.strip_prefix("blake3:").unwrap_or(closure_hash);
-    let store_path = format!("{}/{hash_bare}/content", store_dir.display());
-    steps.push(SubstitutionStep::StoreResult {
-        store_hash: closure_hash.to_string(),
-        store_path,
-    });
-
-    // Step 6: Auto-push to first SSH source (if configured)
-    if ctx.cache_config.auto_push {
-        if let Some(ssh_source) = first_ssh_source(&ctx.cache_config.sources) {
-            let push_cmd = ssh_push_command(ssh_source, closure_hash, store_dir);
-            let (host, user) = ssh_host_user(ssh_source);
-            steps.push(SubstitutionStep::PushToCache {
-                source: format!("{user}@{host}"),
-                store_hash: closure_hash.to_string(),
-                command: push_cmd,
-            });
-        }
-    }
-
+    push_cache_miss_steps(ctx, &mut steps);
     SubstitutionPlan {
         steps,
         outcome: SubstitutionOutcome::CacheMiss {

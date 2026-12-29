@@ -141,63 +141,12 @@ fn resolve_lambda_fields(
     Ok(())
 }
 
-/// Resolve the build, isolation and overlay fields.
-///
-/// FJ-2721 (PMAT-199): these were all silently unresolved — a hand-maintained
-/// assignment list has no way to notice a field it omits. The worst was
-/// `task_inputs`, the field v1.11's whole incremental-build release is about:
-/// its sibling `output_artifacts` was resolved, it was not, so a config that
-/// templated its inputs got `Apply complete: 0 converged, 1 unchanged` over a
-/// stale artifact. `resolver::tests_completeness` now discovers the field set
-/// by reflection so the next omission fails a test instead of shipping.
-fn resolve_build_and_overlay_fields(
+fn resolve_cloud_and_aws_fields(
     r: &mut Resource,
     params: &HashMap<String, serde_yaml_ng::Value>,
     machines: &indexmap::IndexMap<String, Machine>,
     secrets: &SecretsConfig,
 ) -> Result<(), String> {
-    // Build I/O — consumed by the staleness probe and the executor.
-    r.task_inputs = resolve_list(&r.task_inputs, params, machines, secrets)?;
-    r.ambient_inputs = resolve_list(&r.ambient_inputs, params, machines, secrets)?;
-    r.scatter = resolve_list(&r.scatter, params, machines, secrets)?;
-    r.gather = resolve_list(&r.gather, params, machines, secrets)?;
-    r.cache_dir = resolve_opt(&r.cache_dir, params, machines, secrets)?;
-    r.when = resolve_opt(&r.when, params, machines, secrets)?;
-
-    // Dispatch/selection strings consumed by the generators.
-    r.state = resolve_opt(&r.state, params, machines, secrets)?;
-    r.provider = resolve_opt(&r.provider, params, machines, secrets)?;
-    r.fs_type = resolve_opt(&r.fs_type, params, machines, secrets)?;
-    r.groups = resolve_list(&r.groups, params, machines, secrets)?;
-    r.ssh_authorized_keys = resolve_list(&r.ssh_authorized_keys, params, machines, secrets)?;
-    r.arch = resolve_list(&r.arch, params, machines, secrets)?;
-
-    // Model fields.
-    r.checksum = resolve_opt(&r.checksum, params, machines, secrets)?;
-    r.format = resolve_opt(&r.format, params, machines, secrets)?;
-    r.quantization = resolve_opt(&r.quantization, params, machines, secrets)?;
-
-    // Isolation (pepita).
-    r.chroot_dir = resolve_opt(&r.chroot_dir, params, machines, secrets)?;
-    r.cpuset = resolve_opt(&r.cpuset, params, machines, secrets)?;
-
-    // Fleet overlay — a templated overlay IP would otherwise be configured
-    // literally on the interface.
-    r.overlay_ip = resolve_opt(&r.overlay_ip, params, machines, secrets)?;
-    r.overlay_iface = resolve_opt(&r.overlay_iface, params, machines, secrets)?;
-    r.overlay_lower = resolve_opt(&r.overlay_lower, params, machines, secrets)?;
-    r.overlay_upper = resolve_opt(&r.overlay_upper, params, machines, secrets)?;
-    r.overlay_work = resolve_opt(&r.overlay_work, params, machines, secrets)?;
-    r.overlay_merged = resolve_opt(&r.overlay_merged, params, machines, secrets)?;
-
-    // Disk budget — the cadence, and every reclaim root. Roots are the paths
-    // the reaper DELETES under, so an unexpanded `{{params.home}}` there is not
-    // a cosmetic bug: the literal would simply never match and the rule would
-    // silently reclaim nothing, which is the exact silent-inertness this
-    // resource exists to prevent.
-    r.budget.schedule = resolve_opt(&r.budget.schedule, params, machines, secrets)?;
-    // tmp_reaper: the age and glob decide what gets deleted.
-    r.max_age = resolve_opt(&r.max_age, params, machines, secrets)?;
     // FJ-861: cloud_instance fields feed the provider call and the gates.
     r.cloud.region = resolve_opt(&r.cloud.region, params, machines, secrets)?;
     r.cloud.instance_type = resolve_opt(&r.cloud.instance_type, params, machines, secrets)?;
@@ -228,6 +177,15 @@ fn resolve_build_and_overlay_fields(
     if r.resource_type == ResourceType::LambdaFunction {
         validate_lambda_spec(&r.lambda).map_err(|e| e.to_string())?;
     }
+    Ok(())
+}
+
+fn resolve_serverless_and_backup_fields(
+    r: &mut Resource,
+    params: &HashMap<String, serde_yaml_ng::Value>,
+    machines: &indexmap::IndexMap<String, Machine>,
+    secrets: &SecretsConfig,
+) -> Result<(), String> {
     // W08d: every lambda_url string reaches the aws command line.
     r.lambda_url.url_function = resolve_opt(&r.lambda_url.url_function, params, machines, secrets)?;
     r.lambda_url.url_region = resolve_opt(&r.lambda_url.url_region, params, machines, secrets)?;
@@ -242,10 +200,14 @@ fn resolve_build_and_overlay_fields(
     r.sqs.queue = resolve_opt(&r.sqs.queue, params, machines, secrets)?;
     r.sqs.region = resolve_opt(&r.sqs.region, params, machines, secrets)?;
     r.sqs.dlq = resolve_opt(&r.sqs.dlq, params, machines, secrets)?;
+    // Disk budget — the cadence, and every reclaim root. Roots are the paths
+    // the reaper DELETES under, so an unexpanded `{{params.home}}` there is not
+    // a cosmetic bug: the literal would simply never match and the rule would
+    // silently reclaim nothing, which is the exact silent-inertness this
+    // resource exists to prevent.
     for rule in &mut r.budget.reclaim {
         rule.roots = resolve_list(&rule.roots, params, machines, secrets)?;
     }
-
     // Backup sync. `backup_token` is the important one: it arrives as
     // `{{secrets.NAME}}` and an unresolved value would be written into
     // rclone.conf as the literal credential. The sources matter for the same
@@ -269,8 +231,59 @@ fn resolve_build_and_overlay_fields(
     for (_, v) in config {
         *v = resolve_template_with_secrets(v, params, machines, secrets)?;
     }
-
     Ok(())
+}
+
+/// Resolve the build, isolation and overlay fields.
+///
+/// FJ-2721 (PMAT-199): these were all silently unresolved — a hand-maintained
+/// assignment list has no way to notice a field it omits. The worst was
+/// `task_inputs`, the field v1.11's whole incremental-build release is about:
+/// its sibling `output_artifacts` was resolved, it was not, so a config that
+/// templated its inputs got `Apply complete: 0 converged, 1 unchanged` over a
+/// stale artifact. `resolver::tests_completeness` now discovers the field set
+/// by reflection so the next omission fails a test instead of shipping.
+fn resolve_build_and_overlay_fields(
+    r: &mut Resource,
+    params: &HashMap<String, serde_yaml_ng::Value>,
+    machines: &indexmap::IndexMap<String, Machine>,
+    secrets: &SecretsConfig,
+) -> Result<(), String> {
+    // Build I/O — consumed by the staleness probe and the executor.
+    r.task_inputs = resolve_list(&r.task_inputs, params, machines, secrets)?;
+    r.ambient_inputs = resolve_list(&r.ambient_inputs, params, machines, secrets)?;
+    r.scatter = resolve_list(&r.scatter, params, machines, secrets)?;
+    r.gather = resolve_list(&r.gather, params, machines, secrets)?;
+    r.cache_dir = resolve_opt(&r.cache_dir, params, machines, secrets)?;
+    // Dispatch/selection strings consumed by the generators.
+    r.when = resolve_opt(&r.when, params, machines, secrets)?;
+    r.state = resolve_opt(&r.state, params, machines, secrets)?;
+    r.provider = resolve_opt(&r.provider, params, machines, secrets)?;
+    r.fs_type = resolve_opt(&r.fs_type, params, machines, secrets)?;
+    r.groups = resolve_list(&r.groups, params, machines, secrets)?;
+    r.ssh_authorized_keys = resolve_list(&r.ssh_authorized_keys, params, machines, secrets)?;
+    r.arch = resolve_list(&r.arch, params, machines, secrets)?;
+    // Model fields.
+    r.checksum = resolve_opt(&r.checksum, params, machines, secrets)?;
+    r.format = resolve_opt(&r.format, params, machines, secrets)?;
+    r.quantization = resolve_opt(&r.quantization, params, machines, secrets)?;
+    // Isolation (pepita).
+    r.chroot_dir = resolve_opt(&r.chroot_dir, params, machines, secrets)?;
+    r.cpuset = resolve_opt(&r.cpuset, params, machines, secrets)?;
+    // Fleet overlay — a templated overlay IP would otherwise be configured
+    // literally on the interface.
+    r.overlay_ip = resolve_opt(&r.overlay_ip, params, machines, secrets)?;
+    r.overlay_iface = resolve_opt(&r.overlay_iface, params, machines, secrets)?;
+    r.overlay_lower = resolve_opt(&r.overlay_lower, params, machines, secrets)?;
+    r.overlay_upper = resolve_opt(&r.overlay_upper, params, machines, secrets)?;
+    r.overlay_work = resolve_opt(&r.overlay_work, params, machines, secrets)?;
+    r.overlay_merged = resolve_opt(&r.overlay_merged, params, machines, secrets)?;
+    r.budget.schedule = resolve_opt(&r.budget.schedule, params, machines, secrets)?;
+    // tmp_reaper: the age and glob decide what gets deleted.
+    r.max_age = resolve_opt(&r.max_age, params, machines, secrets)?;
+
+    resolve_cloud_and_aws_fields(r, params, machines, secrets)?;
+    resolve_serverless_and_backup_fields(r, params, machines, secrets)
 }
 
 /// Resolve pipeline stages.

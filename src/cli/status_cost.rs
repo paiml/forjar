@@ -3,50 +3,34 @@
 use super::helpers::*;
 use std::path::Path;
 
-/// FJ-537: Staleness report — show resources not applied within window.
-pub(crate) fn cmd_status_staleness_report(
+fn collect_stale_resources(
     state_dir: &Path,
-    machine: Option<&str>,
-    window: &str,
-    json: bool,
-) -> Result<(), String> {
-    let machines = asked_machines(state_dir, machine);
-
-    // Parse window as days
-    let days: u64 = window.trim_end_matches('d').parse().unwrap_or(7);
-
-    let threshold_secs = days * 86400;
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs();
-
-    let mut stale: Vec<(String, String, String)> = Vec::new(); // (machine, resource, last_applied)
-
-    for m in &machines {
+    machines: &[String],
+    threshold_secs: u64,
+    now: u64,
+) -> Vec<(String, String, String)> {
+    let mut stale = Vec::new();
+    for m in machines {
         let Some(lock) = read_lock(state_dir, m) else {
             continue;
         };
-
-        // Check file modification time as proxy for last apply
         let mod_time = std::fs::metadata(state_dir.join(m).join("state.lock.yaml"))
-            .and_then(|m| m.modified())
+            .and_then(|meta| meta.modified())
             .ok()
             .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
             .map(|d| d.as_secs())
             .unwrap_or(0);
-
         if now.saturating_sub(mod_time) > threshold_secs {
+            let age = format!("{}d ago", now.saturating_sub(mod_time) / 86400);
             for resource_name in lock.resources.keys() {
-                stale.push((
-                    m.clone(),
-                    resource_name.clone(),
-                    format!("{}d ago", now.saturating_sub(mod_time) / 86400),
-                ));
+                stale.push((m.clone(), resource_name.clone(), age.clone()));
             }
         }
     }
+    stale
+}
 
+fn print_staleness_report(stale: &[(String, String, String)], days: u64, json: bool) {
     if json {
         let entries: Vec<String> = stale
             .iter()
@@ -63,10 +47,27 @@ pub(crate) fn cmd_status_staleness_report(
         );
     } else {
         println!("Stale resources (not applied within {days}d):\n");
-        for (m, r, age) in &stale {
+        for (m, r, age) in stale {
             println!("  {} {}:{} — last applied {}", yellow("⚠"), m, r, age);
         }
     }
+}
+
+/// FJ-537: Staleness report — show resources not applied within window.
+pub(crate) fn cmd_status_staleness_report(
+    state_dir: &Path,
+    machine: Option<&str>,
+    window: &str,
+    json: bool,
+) -> Result<(), String> {
+    let machines = asked_machines(state_dir, machine);
+    let days: u64 = window.trim_end_matches('d').parse().unwrap_or(7);
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs();
+    let stale = collect_stale_resources(state_dir, &machines, days * 86400, now);
+    print_staleness_report(&stale, days, json);
     Ok(())
 }
 

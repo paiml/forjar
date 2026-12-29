@@ -2,30 +2,8 @@ use super::commands::*;
 use super::dispatch_status::*;
 use super::dispatch_status_ext::*;
 
-#[allow(clippy::too_many_arguments)]
-pub(super) fn dispatch_status_cmd_tail(args: StatusArgs) -> Result<(), String> {
-    // GH-211: FJ-742 was hidden behind a `..` rest pattern — accepted, never
-    // read, and invisible to rustc. Refuse rather than print a normal status
-    // report that silently omits what was asked for.
-    //
-    // The underscore binding is KEPT rather than reading the field through the
-    // `args` binding: `tests_flag_consumer_guard` classifies a field reached
-    // that way as CONSUMED, so it would make this refused flag look
-    // implemented while `--help` says [UNIMPLEMENTED].
-    let StatusArgs {
-        dependency_count: _dependency_count,
-        ..
-    } = &args;
-    super::inert_flags::reject_inert_flag("--dependency-count", *_dependency_count)?;
-    let m = args.machine.as_deref();
-    // FJ-2300/E19: Active machine connectivity probing
-    if args.connectivity {
-        if let Some(ref f) = args.file {
-            return super::status_connectivity::cmd_status_connectivity(f, args.json);
-        }
-        return Err("--connectivity requires -f <config file>".to_string());
-    }
-    if let Some(r) = try_status_phases_94_96(
+fn try_status_phases_94_99_args(args: &StatusArgs, m: Option<&str>) -> Option<Result<(), String>> {
+    try_status_phases_94_96(
         &args.state_dir,
         m,
         args.json,
@@ -37,26 +15,30 @@ pub(super) fn dispatch_status_cmd_tail(args: StatusArgs) -> Result<(), String> {
         args.machine_ssh_connection_health,
         args.lock_file_staleness_report,
         args.fleet_transport_method_summary,
-    ) {
-        return r;
-    }
-    if let Some(r) = try_status_phases_97_99(
-        &args.state_dir,
-        m,
-        args.json,
-        args.fleet_state_churn_analysis,
-        args.config_maturity_score,
-        args.fleet_capacity_utilization,
-        args.fleet_drift_velocity_trend,
-        args.machine_convergence_window,
-        args.fleet_resource_age_histogram,
-        args.fleet_security_posture_summary,
-        args.machine_resource_freshness_index,
-        args.fleet_resource_type_coverage,
-    ) {
-        return r;
-    }
-    if let Some(r) = try_status_phases_100_103(
+    )
+    .or_else(|| {
+        try_status_phases_97_99(
+            &args.state_dir,
+            m,
+            args.json,
+            args.fleet_state_churn_analysis,
+            args.config_maturity_score,
+            args.fleet_capacity_utilization,
+            args.fleet_drift_velocity_trend,
+            args.machine_convergence_window,
+            args.fleet_resource_age_histogram,
+            args.fleet_security_posture_summary,
+            args.machine_resource_freshness_index,
+            args.fleet_resource_type_coverage,
+        )
+    })
+}
+
+fn try_status_phases_100_107_args(
+    args: &StatusArgs,
+    m: Option<&str>,
+) -> Option<Result<(), String>> {
+    try_status_phases_100_103(
         &args.state_dir,
         m,
         args.json,
@@ -91,10 +73,11 @@ pub(super) fn dispatch_status_cmd_tail(args: StatusArgs) -> Result<(), String> {
             args.machine_resource_drift_pattern_classification,
             args.fleet_resource_convergence_window_analysis,
         )
-    }) {
-        return r;
-    }
-    if let Some(r) = try_status_phase75(
+    })
+}
+
+fn try_status_phase75_args(args: &StatusArgs, m: Option<&str>) -> Option<Result<(), String>> {
+    try_status_phase75(
         &args.state_dir,
         m,
         args.json,
@@ -110,7 +93,36 @@ pub(super) fn dispatch_status_cmd_tail(args: StatusArgs) -> Result<(), String> {
         args.machine_resource_dependency_health,
         args.fleet_resource_type_health,
         args.machine_resource_convergence_rate,
-    ) {
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn dispatch_status_cmd_tail(args: StatusArgs) -> Result<(), String> {
+    // GH-211: FJ-742 was hidden behind a `..` rest pattern — accepted, never
+    // read, and invisible to rustc. Refuse rather than print a normal status
+    // report that silently omits what was asked for.
+    //
+    // The underscore binding is KEPT rather than reading the field through the
+    // `args` binding: `tests_flag_consumer_guard` classifies a field reached
+    // that way as CONSUMED, so it would make this refused flag look
+    // implemented while `--help` says [UNIMPLEMENTED].
+    let StatusArgs {
+        dependency_count: _dependency_count,
+        ..
+    } = &args;
+    super::inert_flags::reject_inert_flag("--dependency-count", *_dependency_count)?;
+    let m = args.machine.as_deref();
+    // FJ-2300/E19: Active machine connectivity probing
+    if args.connectivity {
+        return match args.file {
+            Some(ref f) => super::status_connectivity::cmd_status_connectivity(f, args.json),
+            None => Err("--connectivity requires -f <config file>".to_string()),
+        };
+    }
+    if let Some(r) = try_status_phases_94_99_args(&args, m)
+        .or_else(|| try_status_phases_100_107_args(&args, m))
+        .or_else(|| try_status_phase75_args(&args, m))
+    {
         return r;
     }
     status_tail_to_early(&args, m)

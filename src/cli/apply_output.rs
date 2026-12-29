@@ -189,22 +189,12 @@ pub(super) fn print_timing(
     println!("  {:<20} {:>10.3}s", bold("Total"), dur_total.as_secs_f64());
 }
 
-/// Post-apply actions: state update, auto-commit, hooks, notifications.
-#[allow(clippy::too_many_arguments)]
-pub(super) fn apply_post_actions(
+fn update_global_lock_and_outputs(
     state_dir: &Path,
     file: &Path,
     config: &types::ForjarConfig,
     results: &[types::ApplyResult],
-    total_converged: u32,
-    auto_commit: bool,
-    verbose: bool,
-    notify: Option<&str>,
-    t_total: &std::time::Instant,
 ) -> Result<(), String> {
-    let total_failed: u32 = results.iter().map(|r| r.resources_failed).sum();
-    let total_unchanged: u32 = results.iter().map(|r| r.resources_unchanged).sum();
-
     let machine_results: Vec<_> = results
         .iter()
         .map(|r| {
@@ -247,6 +237,26 @@ pub(super) fn apply_post_actions(
         let resolved = state::resolve_outputs(config);
         state::persist_outputs(state_dir, &stack, &resolved, config.secrets.ephemeral)?;
     }
+    Ok(())
+}
+
+/// Post-apply actions: state update, auto-commit, hooks, notifications.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn apply_post_actions(
+    state_dir: &Path,
+    file: &Path,
+    config: &types::ForjarConfig,
+    results: &[types::ApplyResult],
+    total_converged: u32,
+    auto_commit: bool,
+    verbose: bool,
+    notify: Option<&str>,
+    t_total: &std::time::Instant,
+) -> Result<(), String> {
+    let total_failed: u32 = results.iter().map(|r| r.resources_failed).sum();
+    let total_unchanged: u32 = results.iter().map(|r| r.resources_unchanged).sum();
+
+    update_global_lock_and_outputs(state_dir, file, config, results)?;
 
     // FJ-1200: Run post-apply check blocks
     if !config.checks.is_empty() && total_failed == 0 {

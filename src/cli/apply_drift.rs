@@ -228,6 +228,46 @@ pub(super) fn check_pre_apply_drift(
     Ok(observed)
 }
 
+fn persist_machine_drift(
+    state_dir: &Path,
+    machine_name: &str,
+    lock: &types::StateLock,
+    observed: &[DriftRepair],
+    dry_run: bool,
+    verbose: bool,
+) -> Result<(), String> {
+    // The SAME function the dry run plans through — see `overlay_drift`.
+    // A DRY RUN MUST NOT WRITE THE LOCK. #307 persisted here
+    // unconditionally, so `apply --dry-run` — documented as making no
+    // changes — mutated state, and that write was itself what silenced
+    // `forjar drift` afterwards (forjar#310). The findings are still
+    // PRINTED above, which is the whole job of a dry run.
+    if dry_run {
+        if verbose {
+            eprintln!(
+                "  (dry run: {} drifted resource(s) on {machine_name} NOT recorded in the lock)",
+                observed.len()
+            );
+        }
+        return Ok(());
+    }
+    // RECORD IT, so the planner acts on it. `Drifted` is a status the
+    // planner already honours and nothing ever set. Persisting it also
+    // makes the lock honest between runs: forjar observed drift, and
+    // the lock now says so until an apply reconciles it.
+    let mut updated = lock.clone();
+    mark_drifted(&mut updated, machine_name, observed);
+    // A failure to persist must not be silent: the apply would then
+    // proceed against a lock that still says Converged and would
+    // report "unchanged" over the very drift just printed.
+    crate::core::state::save_lock(state_dir, &updated).map_err(|e| {
+        format!(
+            "observed {} drifted resource(s) on {machine_name} but could not record it in the lock: {e}",
+            observed.len()
+        )
+    })
+}
+
 /// The per-machine half: detect, print, record, and hand the findings back.
 ///
 /// Extracted so `check_pre_apply_drift` stays inside the repo's complexity cap
@@ -244,21 +284,6 @@ pub(super) fn record_machine_drift(
         dry_run,
         verbose,
     } = run;
-    // FJ-1378-fix: Pass the machine object so container transports use
-    // docker exec instead of checking the host filesystem.
-    // USE THE SAME DETECTOR `forjar drift` USES.
-    //
-    // This called `detect_drift_with_machine`, which routes to
-    // `detect_drift_impl` — the bytes-only `content_hash` path. A `source:`
-    // file never gets a `content_hash`, so the gate could not see drift on
-    // it even after drift/mod.rs stopped excluding files, and apply kept
-    // reporting "unchanged" while `forjar drift` reported DRIFTED. Two
-    // shipped surfaces contradicting each other is worse than one that is
-    // merely blind.
-    //
-    // `detect_drift_full` is what `forjar drift` calls (cli/drift.rs), and
-    // it needs the resolved resources so template-bearing paths compare
-    // against what was actually deployed. (forjar#305.)
     // PMAT-197, REGRESSED BY #307 AND FIXED AGAIN HERE (forjar#310).
     //
     // This passed `&config.resources` — RAW, unresolved. cli/drift.rs has
@@ -290,6 +315,21 @@ pub(super) fn record_machine_drift(
     // narrowed clone would delete every out-of-scope resource from
     // `state.lock.yaml`, turning a `-r` apply into state amputation.
     let narrowed = scope.narrow(lock, &config.resources);
+    // FJ-1378-fix: Pass the machine object so container transports use
+    // docker exec instead of checking the host filesystem.
+    // USE THE SAME DETECTOR `forjar drift` USES.
+    //
+    // This called `detect_drift_with_machine`, which routes to
+    // `detect_drift_impl` — the bytes-only `content_hash` path. A `source:`
+    // file never gets a `content_hash`, so the gate could not see drift on
+    // it even after drift/mod.rs stopped excluding files, and apply kept
+    // reporting "unchanged" while `forjar drift` reported DRIFTED. Two
+    // shipped surfaces contradicting each other is worse than one that is
+    // merely blind.
+    //
+    // `detect_drift_full` is what `forjar drift` calls (cli/drift.rs), and
+    // it needs the resolved resources so template-bearing paths compare
+    // against what was actually deployed. (forjar#305.)
     let findings = match config.machines.get(machine_name) {
         Some(m) => crate::tripwire::drift::detect_drift_full(&narrowed, m, &resolved),
         None => crate::tripwire::drift::detect_drift(&narrowed),
@@ -297,10 +337,6 @@ pub(super) fn record_machine_drift(
     if findings.is_empty() {
         return Ok(Vec::new());
     }
-    // RECORD IT, so the planner acts on it. `Drifted` is a status the
-    // planner already honours and nothing ever set. Persisting it also
-    // makes the lock honest between runs: forjar observed drift, and
-    // the lock now says so until an apply reconciles it.
     let observed: Vec<DriftRepair> = findings
         .iter()
         .map(|f| DriftRepair {
@@ -309,29 +345,7 @@ pub(super) fn record_machine_drift(
             detail: f.detail.clone(),
         })
         .collect();
-    // The SAME function the dry run plans through — see `overlay_drift`.
-    let mut updated = lock.clone();
-    mark_drifted(&mut updated, machine_name, &observed);
-    // A DRY RUN MUST NOT WRITE THE LOCK. #307 persisted here
-    // unconditionally, so `apply --dry-run` — documented as making no
-    // changes — mutated state, and that write was itself what silenced
-    // `forjar drift` afterwards (forjar#310). The findings are still
-    // PRINTED above, which is the whole job of a dry run.
-    if dry_run {
-        if verbose {
-            eprintln!(
-                "  (dry run: {} drifted resource(s) on {machine_name} NOT recorded in the lock)",
-                findings.len()
-            );
-        }
-    } else {
-        // A failure to persist must not be silent: the apply would then
-        // proceed against a lock that still says Converged and would
-        // report "unchanged" over the very drift just printed.
-        crate::core::state::save_lock(state_dir, &updated).map_err(|e| {
-                    format!("observed {} drifted resource(s) on {machine_name} but could not record it in the lock: {e}", findings.len())
-                })?;
-    }
+    persist_machine_drift(state_dir, machine_name, lock, &observed, dry_run, verbose)?;
     Ok(observed)
 }
 

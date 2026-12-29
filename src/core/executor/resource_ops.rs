@@ -25,17 +25,11 @@ pub(crate) struct RecordCtx<'a> {
     pub timeout_secs: Option<u64>,
 }
 
-/// Record a successful resource application into the lock and event log.
-pub(crate) fn record_success(
-    ctx: &mut RecordCtx,
-    resource_id: &str,
-    resource: &Resource,
+fn query_live_hash(
     resolved: &Resource,
     machine: &Machine,
-    duration: f64,
-) {
-    let desired_hash = planner::hash_desired_state(resolved);
-
+    timeout_secs: Option<u64>,
+) -> Option<String> {
     // Live state hash for drift detection. Query stdout may legitimately
     // be empty when the queried file/service doesn't exist yet — use the
     // sentinel wrapper to uphold the STRONG `!input.is_empty()` precondition
@@ -46,15 +40,26 @@ pub(crate) fn record_success(
     // nothing else. Empty mask => the stdout verbatim, so no resource without
     // the key moves. All three writers of this digest apply the same mask; see
     // `core::observation_mask`.
-    let live_hash = match codegen::state_query_script(resolved) {
-        Ok(query) => match transport::exec_script_timeout(machine, &query, ctx.timeout_secs) {
-            Ok(qout) if qout.success() => Some(hasher::hash_string_or_sentinel(
-                &observation_mask::masked_for(&qout.stdout, resolved),
-            )),
-            _ => None,
-        },
-        Err(_) => None,
-    };
+    let query = codegen::state_query_script(resolved).ok()?;
+    match transport::exec_script_timeout(machine, &query, timeout_secs) {
+        Ok(qout) if qout.success() => Some(hasher::hash_string_or_sentinel(
+            &observation_mask::masked_for(&qout.stdout, resolved),
+        )),
+        _ => None,
+    }
+}
+
+/// Record a successful resource application into the lock and event log.
+pub(crate) fn record_success(
+    ctx: &mut RecordCtx,
+    resource_id: &str,
+    resource: &Resource,
+    resolved: &Resource,
+    machine: &Machine,
+    duration: f64,
+) {
+    let desired_hash = planner::hash_desired_state(resolved);
+    let live_hash = query_live_hash(resolved, machine, ctx.timeout_secs);
 
     let mut details = build_resource_details(resolved, machine);
     // The mask this baseline was taken under, so drift can tell a stale
@@ -73,7 +78,6 @@ pub(crate) fn record_success(
             serde_yaml_ng::Value::String(lh.clone()),
         );
     }
-
     // FJ-2710 (PMAT-197): record observed I/O so the NEXT plan can detect
     // staleness. See core::task::probe::record_io_hashes. forjar#501: it
     // records nothing for a machine this host does not answer for — the
@@ -95,7 +99,7 @@ pub(crate) fn record_success(
             //   observed = digest of the state query's stdout, from the TARGET
             // Reading one where you meant the other is forjar#305.
             hash: desired_hash.clone(),
-            observed: live_hash.clone(),
+            observed: live_hash,
             details,
         },
     );
