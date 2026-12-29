@@ -13,7 +13,7 @@ mod secret_sources;
 pub(crate) mod staleness;
 pub(crate) mod template;
 
-pub use dag::{build_execution_order, compute_parallel_waves, goal_closure};
+pub use dag::{build_execution_order, compute_parallel_waves, goal_closure, refuse_ring};
 pub use data::{
     dependents_of_failures, resolve_data_sources, resolve_data_sources_isolated, DataSourceFailure,
 };

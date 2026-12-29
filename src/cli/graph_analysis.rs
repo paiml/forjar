@@ -296,6 +296,7 @@ pub(crate) fn cmd_graph_dependency_depth(file: &Path, json: bool) -> Result<(), 
     let content = std::fs::read_to_string(file).map_err(|e| format!("Read error: {e}"))?;
     let config: crate::core::types::ForjarConfig =
         serde_yaml_ng::from_str(&content).map_err(|e| format!("Parse error: {e}"))?;
+    crate::core::resolver::refuse_ring(&config).map_err(|e| e.to_string())?;
 
     let depths = compute_dependency_depths(&config);
 
