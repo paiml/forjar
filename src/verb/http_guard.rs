@@ -19,6 +19,13 @@ fn is_numeric_ip_shorthand(s: &str) -> bool {
         })
 }
 
+fn is_bind_hostname(bind: &str) -> bool {
+    !bind.is_empty()
+        && !bind.contains([':', '%', '[', ']'])
+        && bind.parse::<IpAddr>().is_err()
+        && !is_numeric_ip_shorthand(bind)
+}
+
 fn own_names(bind: &str, local: SocketAddr) -> Vec<String> {
     let canonical = local.ip().to_canonical();
     let ip = match canonical {
@@ -32,11 +39,7 @@ fn own_names(bind: &str, local: SocketAddr) -> Vec<String> {
     // --bind is taken only as a name: addresses (including scoped IPv6),
     // empty strings, and numeric shorthands ("0", "0.0", "0x0") are covered
     // by the dialled socket IP.
-    if !bind.is_empty()
-        && !bind.contains([':', '%', '[', ']'])
-        && bind.parse::<IpAddr>().is_err()
-        && !is_numeric_ip_shorthand(bind)
-    {
+    if is_bind_hostname(bind) {
         names.push(bind.to_string());
     }
     names
