@@ -108,15 +108,15 @@ fn findings(rule: &str, doc: &Value) -> Option<Vec<String>> {
 
 /// The verdict on one flag, from its exit code and what it printed.
 pub fn judge(rule: &str, exit: Option<i32>, stdout: &str) -> (Verdict, Vec<String>) {
-    let Some(code @ (0 | 1)) = exit else {
-        let how = exit.map_or("was killed".to_string(), |c| format!("exited {c}"));
-        let verdict = if exit.is_none() {
-            Verdict::Broken
-        } else {
-            Verdict::NoVerdict
-        };
-        return (verdict, vec![how]);
-    };
+    match exit {
+        Some(code @ (0 | 1)) => judge_text(rule, code, stdout),
+        Some(code) => (Verdict::NoVerdict, vec![format!("exited {code}")]),
+        None => (Verdict::Broken, vec!["was killed".to_string()]),
+    }
+}
+
+/// [`judge`] for a flag that ended with 0 or 1.
+fn judge_text(rule: &str, code: i32, stdout: &str) -> (Verdict, Vec<String>) {
     let Ok(doc) = serde_json::from_str::<Value>(stdout) else {
         return (Verdict::Broken, vec!["--json printed no JSON".to_string()]);
     };

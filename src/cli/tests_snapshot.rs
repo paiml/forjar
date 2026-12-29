@@ -199,24 +199,12 @@ fn falsify_920_a_snapshot_restore_waits_for_the_global_lock() {
 /// other, never for a folder that went away, and a restore ends well.
 #[test]
 fn falsify_920_restores_and_a_new_machine_do_not_break_each_other() {
-    use crate::core::state::{hold_every_machine, hold_machine_locks};
+    use crate::core::state::hold_every_machine;
     use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
     let dir = tempfile::tempdir().unwrap();
     let sd = dir.path();
     let (done, restoring) = (AtomicBool::new(false), AtomicBool::new(false));
-    let fault = |e: String| (!e.contains("locked by PID")).then_some(e);
-    let applies = |machines: &[&str]| {
-        let machines: Vec<String> = machines.iter().map(|m| m.to_string()).collect();
-        let (mut held, mut faults) = (0, Vec::new());
-        while !done.load(SeqCst) {
-            match hold_machine_locks(sd, &machines, false) {
-                Ok(_guard) if restoring.load(SeqCst) => faults.push("beside".to_string()),
-                Ok(_guard) => held += 1,
-                Err(e) => faults.extend(fault(e)),
-            }
-        }
-        (held, faults)
-    };
+    let applies = |machines: &[&str]| applies_until(sd, machines, &done, &restoring);
     std::thread::scope(|s| {
         let one = s.spawn(|| applies(&["a"]));
         let two = s.spawn(|| applies(&["a", "b"]));
@@ -230,7 +218,7 @@ fn falsify_920_restores_and_a_new_machine_do_not_break_each_other() {
                     cleared += 1;
                     restoring.store(false, SeqCst);
                 }
-                Err(e) => faults.extend(fault(e.into_message())),
+                Err(e) => faults.extend(fault_920(e.into_message())),
             }
         }
         done.store(true, SeqCst);
@@ -241,6 +229,32 @@ fn falsify_920_restores_and_a_new_machine_do_not_break_each_other() {
         assert!(cleared > 0, "no restore got the locks");
         assert!(faults.is_empty(), "{} faults: {faults:?}", faults.len());
     });
+}
+
+/// What went wrong, unless it is that another one holds the lock.
+fn fault_920(e: String) -> Option<String> {
+    (!e.contains("locked by PID")).then_some(e)
+}
+
+/// Take the locks of `machines` again and again until `done`: how often that
+/// worked, and what went wrong.
+fn applies_until(
+    sd: &std::path::Path,
+    machines: &[&str],
+    done: &std::sync::atomic::AtomicBool,
+    restoring: &std::sync::atomic::AtomicBool,
+) -> (usize, Vec<String>) {
+    use std::sync::atomic::Ordering::SeqCst;
+    let machines: Vec<String> = machines.iter().map(|m| m.to_string()).collect();
+    let (mut held, mut faults) = (0, Vec::new());
+    while !done.load(SeqCst) {
+        match crate::core::state::hold_machine_locks(sd, &machines, false) {
+            Ok(_guard) if restoring.load(SeqCst) => faults.push("beside".to_string()),
+            Ok(_guard) => held += 1,
+            Err(e) => faults.extend(fault_920(e)),
+        }
+    }
+    (held, faults)
 }
 
 /// #920: a restore removed the lock of a running `apply`, and a snapshot or a

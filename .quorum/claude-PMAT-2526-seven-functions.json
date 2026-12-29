@@ -1,0 +1,97 @@
+{
+  "kind": "code",
+  "issue": "PMAT-2526 — refactor: seven functions of 1.39.0 below grade A are split (PMAT-2526)",
+  "branch": "claude/PMAT-2526-seven-functions",
+  "base": "main",
+  "base_commit": "732a9638e8b3f457ed3de3123a15884ea48ec592",
+  "pull_request": 2533,
+  "reviewed_head": "41abcc368161cd13c64c7e9a08d9c5fa24c7ebcf",
+  "recorded_at": "after round 2, before the merge",
+  "quorum": {
+    "rounds": 2,
+    "lanes": [
+      "round 2, view correctness, head 41abcc368: PASS",
+      "round 2, view evidence, head 41abcc368: PASS",
+      "round 2, view scope, head 41abcc368: PASS"
+    ],
+    "lane_errors": 0,
+    "judges": 3,
+    "judges_note": "Three separate review lanes with three views, started by the session that wrote the change and working without seeing each other. Each was told to refute every claim, so each counts as a refuter and as a judge of each claim. They are of the same model family as the author. The review by a comment on the pull request is another one and is not counted here.",
+    "kill_rule": "A claim is refuted when one lane shows a case against it. Every one was repaired in the change or in its text, or the text names it as not changed.",
+    "refuters_per_claim": 3,
+    "claims_in_last_round": 2,
+    "claims_refuted": 2,
+    "refuted_claims": [
+      "These are the functions of 1.39.0 below grade A: it added ten, three were left (round 1, one lane). Text corrected; #2539 splits the three.",
+      "24 tests run image comply and disk comply: five do (round 1, one lane). Text corrected."
+    ],
+    "not_reviewed_by_the_lanes": "The merge of main and this record, if they follow."
+  },
+  "evidence": {
+    "files": [
+      {
+        "path": ".quorum/evidence/v1.40.0-round-1-correctness.md",
+        "roles": [
+          "lanes"
+        ],
+        "blob": "4015ed50955050d286dd3a775f617161de032890",
+        "sha256": "fcb78c33157fd9de44b46548f9d331a8eaccf7da187f42c50687a03be6cb34f0",
+        "bytes": 7362
+      },
+      {
+        "path": ".quorum/evidence/v1.40.0-round-1-evidence.md",
+        "roles": [
+          "lanes"
+        ],
+        "blob": "f4ba92e16dc37325977e8f5f7624570064237708",
+        "sha256": "64a917cbdab8ab59d4f94537d64b3aa6bfa09616c0054dde4e7fd14bbe29ab5e",
+        "bytes": 6975
+      },
+      {
+        "path": ".quorum/evidence/v1.40.0-round-1-scope.md",
+        "roles": [
+          "lanes"
+        ],
+        "blob": "6acac2c42512dc64d90c691599ae4c63cfb8fbe6",
+        "sha256": "5a7dd2565a526292179e885d6f14d0eb42d75be1a2d5cb4427e967191db3403b",
+        "bytes": 6962
+      },
+      {
+        "path": ".quorum/evidence/v1.40.0-round-2-claims.md",
+        "roles": [
+          "claims"
+        ],
+        "blob": "3fa1dab03c87dbbd971d139a53baf0b3643fd2c4",
+        "sha256": "6b4dee74abae8d5e35a2db676b134c65e04fb505746a56ed9907c164010c2afc",
+        "bytes": 2214
+      },
+      {
+        "path": ".quorum/evidence/v1.40.0-round-2-correctness.md",
+        "roles": [
+          "lanes"
+        ],
+        "blob": "c50c9943ad28076b18a732e627c2e2bdc1ee54c0",
+        "sha256": "5ed594789ee62cbb7eba6262398c106b3dadb87c3fa200fafdcc6addf62ecb0b",
+        "bytes": 6412
+      },
+      {
+        "path": ".quorum/evidence/v1.40.0-round-2-evidence.md",
+        "roles": [
+          "lanes"
+        ],
+        "blob": "9b10f7d7dcf1f1053168227f4f861bfb41af2c02",
+        "sha256": "1dc070820abdb29aad1ed6f4b2a7021dca7453a79c1e0c87faecfcde7d453d55",
+        "bytes": 8418
+      },
+      {
+        "path": ".quorum/evidence/v1.40.0-round-2-scope.md",
+        "roles": [
+          "lanes"
+        ],
+        "blob": "4ad210ff5f0fe6be0223b19d5f233dad7fc1ea94",
+        "sha256": "f5b167a128c53603eff540583191ebbc12160bd4c9c0c0853af2ce979d14b99e",
+        "bytes": 6980
+      }
+    ]
+  }
+}

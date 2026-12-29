@@ -37,15 +37,26 @@ fn ask(id: &str, resource: &Resource) -> Judged {
     if let Some(why) = not_asked(resource) {
         return Judged::unknown(id, why);
     }
-    let script = match codegen::check_script(resource) {
-        Ok(s) => s,
-        Err(e) => return Judged::unknown(id, e),
-    };
-    match crate::transport::exec_script(&localhost_machine(), &script) {
-        Ok(out) if out.exit_code == 0 => Judged::found(id, Vec::new()),
-        Ok(out) if out.exit_code == 1 => Judged::found(id, answer(resource, &out.stdout)),
-        Ok(out) => Judged::unknown(id, format!("the check exited {}", out.exit_code)),
+    match codegen::check_script(resource) {
+        Ok(script) => ask_with(id, resource, &script),
         Err(e) => Judged::unknown(id, e),
+    }
+}
+
+/// The verdict of the check `script`, run on this computer.
+fn ask_with(id: &str, resource: &Resource, script: &str) -> Judged {
+    match crate::transport::exec_script(&localhost_machine(), script) {
+        Ok(out) => said(id, resource, out.exit_code, &out.stdout),
+        Err(e) => Judged::unknown(id, e),
+    }
+}
+
+/// The verdict on what the check of `resource` said.
+fn said(id: &str, resource: &Resource, exit: i32, stdout: &str) -> Judged {
+    match exit {
+        0 => Judged::found(id, Vec::new()),
+        1 => Judged::found(id, answer(resource, stdout)),
+        other => Judged::unknown(id, format!("the check exited {other}")),
     }
 }
 
