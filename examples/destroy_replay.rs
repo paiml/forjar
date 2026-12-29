@@ -12,8 +12,16 @@ use forjar::core::types::DestroyLogEntry;
 fn main() {
     println!("=== FJ-2005: Undo-Destroy Replay ===\n");
 
+    let entries = sample_entries();
+    print_classification(&entries);
+    print_replay_plan(&entries);
+    print_machine_summary(&entries);
+    print_jsonl_roundtrip(&entries[0]);
+}
+
+fn sample_entries() -> Vec<DestroyLogEntry> {
     // Simulate destroy-log.jsonl entries
-    let entries = vec![
+    vec![
         make_entry("nginx-config", "file", "web-01", true, Some(NGINX_FRAGMENT)),
         make_entry(
             "monitoring-pkg",
@@ -31,8 +39,10 @@ fn main() {
             Some("type: cron\nschedule: '0 * * * *'\ncommand: /usr/local/bin/cleanup.sh\n"),
         ),
         make_entry("custom-task", "task", "db-01", false, None),
-    ];
+    ]
+}
 
+fn print_classification(entries: &[DestroyLogEntry]) {
     // Classify entries
     let reliable: Vec<_> = entries.iter().filter(|e| e.reliable_recreate).collect();
     let unreliable: Vec<_> = entries.iter().filter(|e| !e.reliable_recreate).collect();
@@ -59,6 +69,11 @@ fn main() {
         "  No fragment:    {} (cannot reconstruct)\n",
         no_fragment.len()
     );
+}
+
+fn print_replay_plan(entries: &[DestroyLogEntry]) {
+    let reliable: Vec<_> = entries.iter().filter(|e| e.reliable_recreate).collect();
+    let unreliable: Vec<_> = entries.iter().filter(|e| !e.reliable_recreate).collect();
 
     // Show replay plan
     println!("=== Replay Plan (--dry-run) ===\n");
@@ -100,7 +115,9 @@ fn main() {
         "  Would skip:   {} entries (no config_fragment)",
         skip_count
     );
+}
 
+fn print_machine_summary(entries: &[DestroyLogEntry]) {
     // Machine grouping
     println!("\n=== By Machine ===\n");
     let mut machines: std::collections::BTreeMap<&str, Vec<&DestroyLogEntry>> =
@@ -112,10 +129,12 @@ fn main() {
         let r = entries.iter().filter(|e| e.reliable_recreate).count();
         println!("  {machine}: {} entries ({r} reliable)", entries.len());
     }
+}
 
+fn print_jsonl_roundtrip(entry: &DestroyLogEntry) {
     // JSONL roundtrip
     println!("\n=== JSONL Serialization ===\n");
-    let jsonl = serde_json::to_string(&entries[0]).unwrap();
+    let jsonl = serde_json::to_string(entry).unwrap();
     println!("  {jsonl}");
     let parsed: DestroyLogEntry = serde_json::from_str(&jsonl).unwrap();
     println!(
