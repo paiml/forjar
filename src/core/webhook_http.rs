@@ -259,24 +259,72 @@ fn find_head_end(buf: &[u8]) -> Option<usize> {
     buf.windows(4).position(|w| w == b"\r\n\r\n")
 }
 
-/// Split the request line and headers.
-fn parse_head(head: &str) -> Option<ParsedHead> {
-    let mut lines = head.lines();
-    let request_line = lines.next()?;
-    let mut parts = request_line.split_whitespace();
-    let method = parts.next()?.to_string();
-    let path = parts.next()?.to_string();
+fn is_http_tchar(b: u8) -> bool {
+    b.is_ascii_alphanumeric()
+        || matches!(
+            b,
+            b'!' | b'#'
+                | b'$'
+                | b'%'
+                | b'&'
+                | b'\''
+                | b'*'
+                | b'+'
+                | b'-'
+                | b'.'
+                | b'^'
+                | b'_'
+                | b'`'
+                | b'|'
+                | b'~'
+        )
+}
 
-    let mut headers = Vec::new();
-    for line in lines {
-        let line = line.trim_end();
-        if line.is_empty() {
-            break;
-        }
-        if let Some((k, v)) = line.split_once(':') {
-            headers.push((k.trim().to_lowercase(), v.trim().to_string()));
-        }
+fn is_valid_token(s: &str) -> bool {
+    !s.is_empty() && s.bytes().all(is_http_tchar)
+}
+
+fn is_valid_target(s: &str) -> bool {
+    !s.is_empty() && !s.bytes().any(|b| b <= 0x20 || b == 0x7f)
+}
+
+fn parse_request_line(line: &str) -> Option<(String, String)> {
+    let [method, path, version]: [&str; 3] = line.split(' ').collect::<Vec<_>>().try_into().ok()?;
+    let ok = is_valid_token(method)
+        && is_valid_target(path)
+        && matches!(version, "HTTP/1.0" | "HTTP/1.1");
+    ok.then(|| (method.to_string(), path.to_string()))
+}
+
+fn parse_header_line(line: &str) -> Option<(String, String)> {
+    let (name, value) = line.split_once(':')?;
+    let valid_val = !value.bytes().any(|b| (b < 0x20 && b != b'\t') || b == 0x7f);
+    if !is_valid_token(name) || !valid_val {
+        return None;
     }
+    let trimmed = value.trim_matches([' ', '\t']);
+    Some((name.to_ascii_lowercase(), trimmed.to_string()))
+}
+
+/// Split the request line and headers strictly on CRLF.
+///
+/// Rejects bare CR/LF, extra request-line tokens, empty/whitespace-only lines
+/// inside the head, obs-fold continuations, colon-less lines, and header names
+/// with whitespace or non-token characters (RFC 9112 §5.1).
+fn parse_head(head: &str) -> Option<ParsedHead> {
+    let mut lines = head.split("\r\n");
+    let request_line = lines.next()?;
+    if request_line.contains(['\r', '\n']) {
+        return None;
+    }
+    let (method, path) = parse_request_line(request_line)?;
+    let headers = lines
+        .map(|line| {
+            (!line.contains(['\r', '\n']))
+                .then(|| parse_header_line(line))
+                .flatten()
+        })
+        .collect::<Option<Vec<_>>>()?;
     Some((method, path, headers))
 }
 

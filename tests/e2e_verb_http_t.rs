@@ -228,6 +228,14 @@ fn a_foreign_host_or_page_is_403_on_every_route() {
         .flat_map(|r| verbs.iter().map(|v| r.replace("{name}", v.name)))
         .collect();
     assert!(!paths.is_empty() && paths.contains("/healthz"));
+    let dup_origin_rev = format!(
+        "HTTP/1.1\r\nHost: localhost\r\nOrigin: http://evil.example\r\nOrigin: http://localhost:{}\r\n",
+        srv.port
+    );
+    let dup_origin_same = format!(
+        "HTTP/1.1\r\nHost: localhost\r\nOrigin: http://localhost:{}\r\nOrigin: http://localhost:{}\r\n",
+        srv.port, srv.port
+    );
     let foreign = [
         "HTTP/1.0\r\n",
         "HTTP/1.1\r\n",
@@ -237,7 +245,8 @@ fn a_foreign_host_or_page_is_403_on_every_route() {
         "HTTP/1.1\r\nHost: evil.example\r\nHost: localhost\r\n",
         "HTTP/1.1\r\nHost: localhost\r\nHost: localhost\r\n",
         "HTTP/1.1\r\nHost: localhost\r\nOrigin: https://evil.example\r\n",
-        "HTTP/1.1\r\nHost: localhost\r\nOrigin: http://evil.example\r\nOrigin: http://localhost\r\n",
+        dup_origin_rev.as_str(),
+        dup_origin_same.as_str(),
         "HTTP/1.1\r\nHost: localhost\r\nOrigin: null\r\n",
     ];
     let mut let_through = Vec::new();
@@ -245,8 +254,10 @@ fn a_foreign_host_or_page_is_403_on_every_route() {
         for method in ["GET", "POST", "OPTIONS", "DELETE"] {
             let absolute =
                 format!("{method} http://evil.example{path} HTTP/1.1\r\nHost: localhost\r\n");
+            let scheme_rel =
+                format!("{method} //evil.example{path} HTTP/1.1\r\nHost: localhost\r\n");
             let heads = foreign.iter().map(|f| format!("{method} {path} {f}"));
-            for head in heads.chain([absolute]) {
+            for head in heads.chain([absolute, scheme_rel]) {
                 let status = status_of(srv.port, &head);
                 if status != 403 {
                     let_through.push((status, head));
@@ -260,6 +271,13 @@ fn a_foreign_host_or_page_is_403_on_every_route() {
         let_through.len(),
         paths.len(),
         let_through.first()
+    );
+    assert_eq!(
+        status_of(
+            srv.port,
+            "GET /healthz HTTP/1.1\r\nHost: localhost\r\n \r\nOrigin: https://evil.example\r\n",
+        ),
+        400,
     );
 }
 

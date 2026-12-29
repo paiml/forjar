@@ -189,6 +189,8 @@ mod tests {
         assert!(!page(&["http://evil.example"], "127.0.0.1:80"));
         assert!(!page(&["https://localhost:8737"], "127.0.0.1:8737"));
         assert!(!page(&[own, "http://evil.example"], "127.0.0.1:8737"));
+        assert!(!page(&["http://evil.example:8737", own], "127.0.0.1:8737"));
+        assert!(!page(&[own, own], "127.0.0.1:8737"));
     }
 
     #[test]
