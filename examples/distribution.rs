@@ -9,6 +9,13 @@ use forjar::core::types::{
 };
 
 fn main() {
+    demo_targets();
+    demo_registry_push();
+    let arches = demo_multi_arch();
+    demo_build_report(arches);
+}
+
+fn demo_targets() {
     // Distribution targets
     let targets = vec![
         DistTarget::Load {
@@ -29,7 +36,9 @@ fn main() {
         println!("  {}", t.description());
     }
     println!();
+}
 
+fn demo_registry_push() {
     // Simulate registry push
     let push_results = vec![
         PushResult {
@@ -72,7 +81,9 @@ fn main() {
         );
     }
     println!();
+}
 
+fn demo_multi_arch() -> Vec<ArchBuild> {
     // Multi-arch build
     let arches = vec![
         ArchBuild {
@@ -97,7 +108,10 @@ fn main() {
         );
     }
     println!();
+    arches
+}
 
+fn demo_build_report(architectures: Vec<ArchBuild>) {
     // Complete build report
     let report = BuildReport {
         image_ref: "ghcr.io/myorg/training:2.1.0-cuda12.4.1".into(),
@@ -137,7 +151,7 @@ fn main() {
             duration_secs: 15.6,
             error: None,
         }],
-        architectures: arches,
+        architectures,
     };
 
     println!("=== Build Report ===");
