@@ -1,4 +1,5 @@
 use super::*;
+use nix::errno::Errno;
 use std::cell::Cell;
 use std::io::Error;
 
@@ -52,7 +53,8 @@ fn a_first_list_is_written_and_says_that_it_is_incomplete() {
 #[test]
 fn only_a_lasting_reason_lets_a_short_list_take_the_place_of_a_full_one() {
     let of = |errno| vec![(PathBuf::from("/r/d"), Error::from_raw_os_error(errno))];
-    let (denied, too_long, missing, io) = (13, 36, 2, 5);
+    let (denied, too_long) = (Errno::EACCES as i32, Errno::ENAMETOOLONG as i32);
+    let (missing, io) = (Errno::ENOENT as i32, Errno::EIO as i32);
     for old in [false, true] {
         assert_eq!(refusal(&of(denied), old), None);
         assert_eq!(refusal(&of(too_long), old), None);

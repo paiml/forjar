@@ -25,7 +25,11 @@ CREATE TABLE snapshot (root BLOB NOT NULL, mark TEXT NOT NULL, started INTEGER N
 
 /// Lists `root` into `file` without what `skip` names; returns the count. An error keeps `file`.
 /// A root that is skipped or is a secret path gives an empty list.
+/// `root` must be absolute: the rules for secret paths look at the folders above a file too.
 pub fn build(root: &Path, file: &Path, skip: &dyn Fn(&Path) -> bool) -> Result<u64, ForjarError> {
+    if !root.is_absolute() {
+        return Err(fail(root, "is not an absolute path"));
+    }
     check_place(file)?;
     let tmp = sibling(file, ".new");
     // Refused before the lock is made and again under it. True: a FILE.new to take over.
@@ -40,31 +44,51 @@ pub fn build(root: &Path, file: &Path, skip: &dyn Fn(&Path) -> bool) -> Result<u
     if look()? {
         std::fs::remove_file(&tmp).map_err(|e| fail(&tmp, e))?;
     }
-    create_new(&tmp).map_err(|e| fail(&tmp, e))?;
+    let made = create_new(&tmp).map_err(|e| fail(&tmp, e))?;
     let built = fill(&tmp, root, file, skip).and_then(|entries| {
         // An unmounted disk leaves an empty folder, which must not replace what was listed.
-        if entries == 0 && has_entries(file) {
+        if entries == 0 && has_entries(file)? {
             let why = "holds nothing, so the list that has entries is kept (is the disk mounted?)";
             return Err(fail(root, why));
         }
-        let synced = File::open(&tmp).and_then(|f| f.sync_all());
-        synced.map_err(|e| fail(&tmp, e))?;
+        made.sync_all().map_err(|e| fail(&tmp, e))?;
+        if !is_ours(&made, &tmp) {
+            return Err(fail(&tmp, "was replaced meanwhile, so it is left alone"));
+        }
         std::fs::rename(&tmp, file).map_err(|e| fail(file, e))?;
         Ok(entries)
     });
-    if built.is_err() {
+    if built.is_err() && is_ours(&made, &tmp) {
         let _ = std::fs::remove_file(&tmp);
     }
     built
 }
 
-/// True when a list with entries is at `file`.
-fn has_entries(file: &Path) -> bool {
-    let count =
-        |c: Connection| c.query_row("SELECT entries FROM snapshot", [], |r| r.get::<_, i64>(0));
+/// True while `tmp` is the file this build made. The open handle keeps its inode from reuse.
+fn is_ours(made: &File, tmp: &Path) -> bool {
+    match (made.metadata(), tmp.symlink_metadata()) {
+        (Ok(a), Ok(b)) => (a.dev(), a.ino()) == (b.dev(), b.ino()),
+        _ => false,
+    }
+}
+
+/// True when a list with entries is at `file`. One of another layout counts as none. One that
+/// can not be read is an error, so that it is kept.
+fn has_entries(file: &Path) -> Result<bool, ForjarError> {
+    if !existing(file, "is not a find index", |p, _| is_index(p))? {
+        return Ok(false);
+    }
+    let count = |c: Connection| {
+        let layout: i32 = c.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+        if layout != LAYOUT {
+            return Ok(0);
+        }
+        c.query_row("SELECT entries FROM snapshot", [], |r| r.get::<_, i64>(0))
+    };
     open(file, OpenFlags::SQLITE_OPEN_READ_ONLY)
         .and_then(count)
-        .is_ok_and(|n| n > 0)
+        .map(|n| n > 0)
+        .map_err(|e| fail(file, format!("can not be read, so it is kept: {e}")))
 }
 
 /// Refuses a folder for `file` that lies in a git work tree, or that a link moves to another
@@ -221,7 +245,9 @@ fn fill(
         lost.push((p.to_path_buf(), e))
     })?;
     stored.map_err(db)?;
-    if let Some(why) = refusal(&lost, has_entries(file)) {
+    // Asked only when it matters: a list that can not be read may be replaced by a full scan.
+    let old = lost.iter().any(|(_, e)| gone(e)) && has_entries(file)?;
+    if let Some(why) = refusal(&lost, old) {
         return Err(fail(root, why));
     }
     for (path, _) in &lost {

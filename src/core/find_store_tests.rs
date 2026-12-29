@@ -29,7 +29,13 @@ fn assert_refused(root: &Path, file: &Path, why: &str) {
 #[test]
 fn every_field_of_an_entry_is_stored_and_a_name_keeps_its_bytes() {
     let (_d, root, file) = setup();
-    let path = root.join(OsStr::from_bytes(b"d\xff"));
+    // macOS takes no name that is not UTF-8.
+    let name: &[u8] = if cfg!(target_os = "macos") {
+        b"d"
+    } else {
+        b"d\xff"
+    };
+    let path = root.join(OsStr::from_bytes(name));
     std::fs::write(&path, vec![7; 5000]).unwrap();
     std::fs::hard_link(&path, root.join("second")).unwrap();
     build_at(&root, &file).unwrap();
@@ -332,4 +338,47 @@ fn the_lock_is_free_after_a_build_even_while_a_copy_of_its_handle_lives() {
     let _copy = held.0.try_clone().unwrap();
     drop(held);
     build_at(&root, &file).unwrap();
+}
+
+#[test]
+fn a_relative_root_is_refused() {
+    let (_d, _root, file) = setup();
+    assert_refused(Path::new("."), &file, "is not an absolute path");
+    assert!(!sibling(&file, ".lock").exists());
+}
+
+/// Overwrites all of the list but its header, which still names it a list.
+fn damage(file: &Path) {
+    let mut held = std::fs::read(file).unwrap();
+    held[100..].fill(0xff);
+    std::fs::write(file, held).unwrap();
+}
+
+#[test]
+fn an_unreadable_list_is_kept_when_the_scan_finds_nothing() {
+    let (_d, root, file) = setup();
+    std::fs::write(root.join("f"), b"x").unwrap();
+    build_at(&root, &file).unwrap();
+    damage(&file);
+    std::fs::rename(root.join("f"), root.with_file_name("f")).unwrap();
+    assert_refused(&root, &file, "can not be read, so it is kept");
+    std::fs::rename(root.with_file_name("f"), root.join("f")).unwrap();
+    assert_eq!(build_at(&root, &file).unwrap(), 1);
+}
+
+#[test]
+fn a_new_file_that_another_program_put_there_is_neither_used_nor_removed() {
+    let (d, root, file) = setup();
+    std::fs::write(root.join("f"), b"x").unwrap();
+    build_at(&root, &file).unwrap();
+    let (before, new) = (std::fs::read(&file).unwrap(), sibling(&file, ".new"));
+    let swap = |_: &Path| {
+        std::fs::rename(&new, d.path().join("aside")).unwrap();
+        std::fs::write(&new, b"of another").unwrap();
+        false
+    };
+    let err = build(&root, &file, &swap).unwrap_err().to_string();
+    assert!(err.contains("was replaced meanwhile"), "{err}");
+    assert_eq!(std::fs::read(&new).unwrap(), b"of another");
+    assert_eq!(std::fs::read(&file).unwrap(), before);
 }
