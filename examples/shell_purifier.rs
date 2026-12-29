@@ -4,19 +4,23 @@
 
 fn main() {
     println!("=== FJ-036: bashrs Shell Purification ===\n");
-    demo_validate_and_purify();
+    demo_validate();
+    demo_lint();
+    demo_purify();
     demo_codegen_validation();
     println!("\n=== bashrs integration complete ===");
 }
 
-fn demo_validate_and_purify() {
+fn demo_validate() {
     // 1. Validate a clean script
     let clean = "#!/bin/bash\nset -euo pipefail\nmkdir -p /tmp/test\n";
     match forjar::core::purifier::validate_script(clean) {
         Ok(()) => println!("[PASS] Clean script validated"),
         Err(e) => println!("[FAIL] Clean script: {e}"),
     }
+}
 
+fn demo_lint() {
     // 2. Lint a script and show diagnostics
     let script = "#!/bin/bash\nset -euo pipefail\necho hello\n";
     let result = forjar::core::purifier::lint_script(script);
@@ -31,7 +35,9 @@ fn demo_validate_and_purify() {
     // 3. Count errors only
     let errors = forjar::core::purifier::lint_error_count(script);
     println!("\n[ERRORS] {errors} error-level diagnostics");
+}
 
+fn demo_purify() {
     // 4. Purify a script through the full pipeline
     let raw = "echo hello world";
     match forjar::core::purifier::purify_script(raw) {

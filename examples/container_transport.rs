@@ -69,7 +69,8 @@ fn main() {
     );
 
     print_machine_details(&config);
-    validate_and_plan(&config);
+    validate_or_exit(&config);
+    print_plan(&config);
 
     // 6. Show lifecycle summary
     println!("\nContainer lifecycle (what `apply` would do):");
@@ -95,7 +96,7 @@ fn print_machine_details(config: &forjar::core::types::ForjarConfig) {
     }
 }
 
-fn validate_and_plan(config: &forjar::core::types::ForjarConfig) {
+fn validate_or_exit(config: &forjar::core::types::ForjarConfig) {
     // 3. Validate
     let errors = parser::validate_config(config);
     if errors.is_empty() {
@@ -106,7 +107,9 @@ fn validate_and_plan(config: &forjar::core::types::ForjarConfig) {
         }
         std::process::exit(1);
     }
+}
 
+fn print_plan(config: &forjar::core::types::ForjarConfig) {
     // 4. Resolve DAG
     let order = resolver::build_execution_order(config).expect("DAG resolution failed");
     println!("Execution order: {order:?}");

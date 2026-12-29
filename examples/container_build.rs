@@ -8,7 +8,9 @@ use forjar::core::types::{
 fn main() {
     demo_layer_config_and_cache();
     demo_image_build_plan();
-    demo_multi_tier_and_pipeline();
+    demo_multi_tier();
+    demo_oci_layout();
+    demo_layer_pipeline();
 }
 
 fn demo_layer_config_and_cache() {
@@ -121,7 +123,7 @@ fn demo_image_build_plan() {
     println!("  Size: {:.1} MB", result.size_mb());
 }
 
-fn demo_multi_tier_and_pipeline() {
+fn demo_multi_tier() {
     // Multi-tier layer stacking
     println!("\n=== Multi-Tier Layer Stacking ===");
     let multi_plan = ImageBuildPlan {
@@ -151,7 +153,9 @@ fn demo_multi_tier_and_pipeline() {
         };
         println!("  Tier {tier}: {desc}");
     }
+}
 
+fn demo_oci_layout() {
     // OCI layout plan generation
     println!("\n=== OCI Layout Plan ===");
     let layout_steps = forjar::core::store::sandbox_exec::oci_layout_plan(
@@ -164,7 +168,9 @@ fn demo_multi_tier_and_pipeline() {
             println!("    cmd: {cmd}");
         }
     }
+}
 
+fn demo_layer_pipeline() {
     // SHA-256 + gzip compression (OCI layer pipeline)
     println!("\n=== OCI Layer Pipeline ===");
     let layer_data = b"sample layer content for OCI image";
