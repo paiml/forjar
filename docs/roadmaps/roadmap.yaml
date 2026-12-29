@@ -9909,3 +9909,25 @@ roadmap:
   - kind:code
   - release:v1.40.0
   notes: null
+- id: PMAT-2542
+  github_issue: 2542
+  item_type: task
+  title: 'package (apt): a held package counts as not installed'
+  status: completed
+  priority: medium
+  assigned_to: null
+  created: 2026-12-28T13:22:04Z
+  updated: 2026-12-28T13:22:04Z
+  spec: null
+  acceptance_criteria:
+  - '[x] a held, installed package counts as installed in the check, before the install and after it'
+  - '[x] a held package with state absent is not reported as gone; the apply fails with the words of apt'
+  - '[x] a removed package whose settings remain (rc) still counts as not installed'
+  - '[x] the generated scripts run against a stand-in dpkg with ii, hi, rc and no line'
+  phases: []
+  subtasks: []
+  estimated_effort: null
+  labels:
+  - kind:code
+  - release:v1.40.0
+  notes: null

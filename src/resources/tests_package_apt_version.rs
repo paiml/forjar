@@ -24,11 +24,11 @@ fn apt_present_with_version_checks_the_installed_version() {
 fn apt_present_without_version_is_unchanged() {
     let r = make_apt_resource(&["tmux"]);
     let expected = "set -euo pipefail\nNEED_INSTALL=0\nfor pkg in 'tmux'; do\n\
-dpkg -l \"$pkg\" 2>/dev/null | grep '^ii ' >/dev/null || NEED_INSTALL=1\ndone\n\
+dpkg -l \"$pkg\" 2>/dev/null | grep '^[hi]i ' >/dev/null || NEED_INSTALL=1\ndone\n\
 if [ \"$NEED_INSTALL\" = \"1\" ]; then\nif [ \"$(id -u)\" -ne 0 ]; then\n\
 sudo apt-get update -qq\nDEBIAN_FRONTEND=noninteractive sudo apt-get install -y -qq 'tmux'\n\
 else\napt-get update -qq\nDEBIAN_FRONTEND=noninteractive apt-get install -y -qq 'tmux'\n\
 fi\nfi\n# Postcondition: all packages installed\nfor pkg in 'tmux'; do\n\
-if ! dpkg -l \"$pkg\" 2>/dev/null | grep '^ii ' >/dev/null; then echo \"forjar: $pkg is not installed\" >&2; exit 1; fi\ndone";
+if ! dpkg -l \"$pkg\" 2>/dev/null | grep '^[hi]i ' >/dev/null; then echo \"forjar: $pkg is not installed\" >&2; exit 1; fi\ndone";
     assert_eq!(apply_script(&r), expected);
 }

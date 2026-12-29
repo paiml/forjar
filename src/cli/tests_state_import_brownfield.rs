@@ -18,6 +18,12 @@ mod tests {
     }
 
     #[test]
+    fn a_held_package_is_imported_and_a_removed_one_not() {
+        let content = "Package: jre\nStatus: hold ok installed\n\nPackage: gone\nStatus: deinstall ok config-files\n";
+        assert_eq!(parse_dpkg_packages(content), ["jre"]);
+    }
+
+    #[test]
     fn test_parse_dpkg_empty() {
         let pkgs = parse_dpkg_packages("");
         assert!(pkgs.is_empty());
