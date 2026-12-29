@@ -428,9 +428,16 @@ pub(crate) fn cmd_check_selected(
         check_one_resource(config, &ctx, resource_id, tag_filter, &mut tally)?;
     }
 
+    let CheckTally {
+        pass: total_pass,
+        fail: total_fail,
+        skip: total_skip,
+        unmeasured: total_unmeasured,
+        results: check_results,
+    } = tally;
     let lock_paths = check_lock_paths(config, &ctx.state, state_dir);
-    let counts = (tally.pass, tally.fail, tally.skip, tally.unmeasured);
-    report_check(&config.name, &tally.results, counts, &lock_paths, json)
+    let counts = (total_pass, total_fail, total_skip, total_unmeasured);
+    report_check(&config.name, &check_results, counts, &lock_paths, json)
 }
 
 /// Print the check report (JSON or text) and map the tally to the exit verdict.

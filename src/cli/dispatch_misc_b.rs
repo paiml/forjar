@@ -314,30 +314,34 @@ fn resolve_state_query_term(
     }
 }
 
-fn try_state_query_report(args: &QueryArgs) -> Option<Result<(), String>> {
-    if args.sql {
-        super::query_format::print_sql(
-            args.query.as_deref().unwrap_or("*"),
-            args.resource_type.as_deref(),
-        );
+#[allow(clippy::too_many_arguments)]
+fn try_state_query_report(
+    query: Option<&str>,
+    state_dir: &std::path::Path,
+    resource_type: Option<&str>,
+    health: bool,
+    json: bool,
+    sql: bool,
+    events: bool,
+    failures: bool,
+    since: Option<&str>,
+    run: Option<&str>,
+) -> Option<Result<(), String>> {
+    if sql {
+        super::query_format::print_sql(query.unwrap_or("*"), resource_type);
         return Some(Ok(()));
     }
-    if args.health {
-        return Some(cmd_query_health(&args.state_dir, args.json));
+    if health {
+        return Some(cmd_query_health(state_dir, json));
     }
-    if args.events {
+    if events {
         return Some(super::query_format::cmd_query_events(
-            &args.state_dir,
-            args.since.as_deref(),
-            args.run.as_deref(),
-            args.json,
+            state_dir, since, run, json,
         ));
     }
-    if args.failures {
+    if failures {
         return Some(super::query_format::cmd_query_failures(
-            &args.state_dir,
-            args.since.as_deref(),
-            args.json,
+            state_dir, since, json,
         ));
     }
     None
@@ -345,34 +349,65 @@ fn try_state_query_report(args: &QueryArgs) -> Option<Result<(), String>> {
 
 /// Route state-query subcommand to the right handler.
 fn dispatch_state_query(args: QueryArgs) -> Result<(), String> {
-    if let Some(res) = try_state_query_report(&args) {
+    let QueryArgs {
+        query,
+        state_dir,
+        resource_type,
+        history,
+        drift,
+        health,
+        timing,
+        churn,
+        reversibility,
+        git_history,
+        json,
+        csv,
+        sql,
+        events,
+        failures,
+        since,
+        status,
+        run,
+    } = args;
+    if let Some(res) = try_state_query_report(
+        query.as_deref(),
+        &state_dir,
+        resource_type.as_deref(),
+        health,
+        json,
+        sql,
+        events,
+        failures,
+        since.as_deref(),
+        run.as_deref(),
+    ) {
         return res;
     }
-    if args.drift && args.query.is_none() {
-        return super::query_format::cmd_query_drift(&args.state_dir, args.json);
+    if drift && query.is_none() {
+        return super::query_format::cmd_query_drift(&state_dir, json);
     }
-    if args.churn && args.query.is_none() {
-        return super::query_format::cmd_query_churn(&args.state_dir, args.json);
+    if churn && query.is_none() {
+        return super::query_format::cmd_query_churn(&state_dir, json);
     }
     let q = resolve_state_query_term(
-        args.query.as_deref(),
-        args.history,
-        args.timing,
-        args.reversibility,
-        args.git_history,
+        query.as_deref(),
+        history,
+        timing,
+        reversibility,
+        git_history,
     )?;
     cmd_query_state(
         q,
-        &args.state_dir,
-        args.resource_type.as_deref(),
-        args.status.as_deref(),
-        args.history,
-        args.drift,
-        args.timing,
-        args.reversibility,
-        args.git_history,
-        args.json,
-        args.csv,
+        &state_dir,
+        resource_type.as_deref(),
+        status.as_deref(),
+        history,
+        drift,
+        timing,
+        reversibility,
+        git_history,
+        json,
+        csv,
     )
 }
 

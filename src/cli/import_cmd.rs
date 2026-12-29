@@ -311,6 +311,8 @@ fn get_base_manifest_packages(
     }
 }
 
+type ImportScanner = fn(&types::Machine, &str, bool) -> (String, usize);
+
 fn run_import_scans(
     machine: &types::Machine,
     machine_name: &str,
@@ -327,7 +329,7 @@ fn run_import_scans(
         resources_yaml.push_str(&yaml);
         resource_count += count;
     }
-    let scanners: [(&str, fn(&types::Machine, &str, bool) -> (String, usize)); 4] = [
+    let scanners: [(&str, ImportScanner); 4] = [
         ("services", scan_services),
         ("files", scan_files),
         ("users", scan_users),
