@@ -24,29 +24,17 @@ fn demo_all_providers() {
     println!("--- 1. Provider CLI Commands ---");
 
     let configs = [
-        ("apt", "curl", Some("7.88.1")),
-        ("cargo", "ripgrep", Some("14.1.0")),
-        ("uv", "requests", Some("2.31.0")),
-        ("nix", "nixpkgs#ripgrep", None),
-        ("docker", "alpine", Some("3.18")),
-        ("tofu", "./infra", None),
-        ("terraform", "./infra", None),
-        ("apr", "mistral-7b", None),
+        (ImportProvider::Apt, "apt", "curl", Some("7.88.1")),
+        (ImportProvider::Cargo, "cargo", "ripgrep", Some("14.1.0")),
+        (ImportProvider::Uv, "uv", "requests", Some("2.31.0")),
+        (ImportProvider::Nix, "nix", "nixpkgs#ripgrep", None),
+        (ImportProvider::Docker, "docker", "alpine", Some("3.18")),
+        (ImportProvider::Tofu, "tofu", "./infra", None),
+        (ImportProvider::Terraform, "terraform", "./infra", None),
+        (ImportProvider::Apr, "apr", "mistral-7b", None),
     ];
 
-    for (provider_str, reference, version) in configs {
-        let provider = match provider_str {
-            "apt" => ImportProvider::Apt,
-            "cargo" => ImportProvider::Cargo,
-            "uv" => ImportProvider::Uv,
-            "nix" => ImportProvider::Nix,
-            "docker" => ImportProvider::Docker,
-            "tofu" => ImportProvider::Tofu,
-            "terraform" => ImportProvider::Terraform,
-            "apr" => ImportProvider::Apr,
-            _ => unreachable!(),
-        };
-
+    for (provider, provider_str, reference, version) in configs {
         let config = ImportConfig {
             provider,
             reference: reference.to_string(),
