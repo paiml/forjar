@@ -25,6 +25,20 @@ pub(crate) struct RecordCtx<'a> {
     pub timeout_secs: Option<u64>,
 }
 
+fn query_live_hash(
+    resolved: &Resource,
+    machine: &Machine,
+    timeout_secs: Option<u64>,
+) -> Option<String> {
+    let query = codegen::state_query_script(resolved).ok()?;
+    match transport::exec_script_timeout(machine, &query, timeout_secs) {
+        Ok(qout) if qout.success() => Some(hasher::hash_string_or_sentinel(
+            &observation_mask::masked_for(&qout.stdout, resolved),
+        )),
+        _ => None,
+    }
+}
+
 /// Record a successful resource application into the lock and event log.
 pub(crate) fn record_success(
     ctx: &mut RecordCtx,
@@ -35,53 +49,18 @@ pub(crate) fn record_success(
     duration: f64,
 ) {
     let desired_hash = planner::hash_desired_state(resolved);
-
-    // Live state hash for drift detection. Query stdout may legitimately
-    // be empty when the queried file/service doesn't exist yet — use the
-    // sentinel wrapper to uphold the STRONG `!input.is_empty()` precondition
-    // without losing the drift signal.
-    //
-    // forjar#360: the digest is taken over the stdout MINUS the fields
-    // `lifecycle.ignore_drift` names, so `["mode"]` suppresses the mode and
-    // nothing else. Empty mask => the stdout verbatim, so no resource without
-    // the key moves. All three writers of this digest apply the same mask; see
-    // `core::observation_mask`.
-    let live_hash = match codegen::state_query_script(resolved) {
-        Ok(query) => match transport::exec_script_timeout(machine, &query, ctx.timeout_secs) {
-            Ok(qout) if qout.success() => Some(hasher::hash_string_or_sentinel(
-                &observation_mask::masked_for(&qout.stdout, resolved),
-            )),
-            _ => None,
-        },
-        Err(_) => None,
-    };
+    let live_hash = query_live_hash(resolved, machine, ctx.timeout_secs);
 
     let mut details = build_resource_details(resolved, machine);
-    // The mask this baseline was taken under, so drift can tell a stale
-    // unmasked baseline from a comparable one instead of reporting the
-    // difference as drift on the ignored field.
     observation_mask::record_mask(&mut details, &observation_mask::mask_key(resolved));
-    // NOTE: `live_hash` is inserted into `details` here rather than through
-    // `ResourceLock::set_observed_state`, because the lock struct is not built
-    // until further down this function. The typed field is populated from this
-    // same value at construction; see the `observed:` field below. Both are
-    // written from ONE source — the state query that actually reached the
-    // target — which is what distinguishes this from forjar#305.
     if let Some(ref lh) = live_hash {
         details.insert(
             "live_hash".to_string(),
             serde_yaml_ng::Value::String(lh.clone()),
         );
     }
-
-    // FJ-2710 (PMAT-197): record observed I/O so the NEXT plan can detect
-    // staleness. See core::task::probe::record_io_hashes. forjar#501: it
-    // records nothing for a machine this host does not answer for — the
-    // hashes are of THIS host's tree.
     crate::core::task::probe::record_io_hashes(resolved, machine, &mut details);
 
-    // FJ-266: `insert` returns the entry it displaced, which is the
-    // before-state this converge overwrote. Free — no extra read.
     let previous = ctx.lock.resources.insert(
         resource_id.to_string(),
         ResourceLock {
@@ -89,13 +68,8 @@ pub(crate) fn record_success(
             status: ResourceStatus::Converged,
             applied_at: Some(eventlog::now_iso8601()),
             duration_seconds: Some(duration),
-            // SPEC and STATUS, side by side, so the difference is legible at
-            // the one site that writes both.
-            //   hash     = hash_desired_state(resource) — the CONFIG, never a host
-            //   observed = digest of the state query's stdout, from the TARGET
-            // Reading one where you meant the other is forjar#305.
             hash: desired_hash.clone(),
-            observed: live_hash.clone(),
+            observed: live_hash,
             details,
         },
     );

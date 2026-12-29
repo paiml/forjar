@@ -98,6 +98,84 @@ fn include_declares_policy(path: &Path) -> bool {
         .is_some_and(|v| v.get("policy").is_some())
 }
 
+fn merge_one_include(
+    merged: &mut ForjarConfig,
+    base_dir: &Path,
+    include_path: &str,
+    visited: &mut HashSet<PathBuf>,
+    policy_from: &mut Option<String>,
+) -> Result<(), String> {
+    let full_path = base_dir.join(include_path);
+    let canonical = full_path
+        .canonicalize()
+        .unwrap_or_else(|_| full_path.clone());
+    if !visited.insert(canonical) {
+        return Err(format!(
+            "circular include detected: '{include_path}' already included"
+        ));
+    }
+
+    let included = super::parse_config_file(&full_path)
+        .map_err(|e| format!("include '{include_path}': {e}"))?;
+    if !included.includes.is_empty() {
+        eprintln!(
+            "warning: include '{include_path}' has its own includes (ignored — only single-level includes supported)"
+        );
+    }
+
+    let params: std::collections::BTreeMap<_, _> = included.params.into_iter().collect();
+    merge_section(
+        &mut merged.params,
+        params,
+        &mut merged.include_provenance,
+        "param",
+        "param",
+        include_path,
+    );
+    merge_section(
+        &mut merged.machines,
+        included.machines,
+        &mut merged.include_provenance,
+        "machine",
+        "machine",
+        include_path,
+    );
+    merge_section(
+        &mut merged.resources,
+        included.resources,
+        &mut merged.include_provenance,
+        "resource",
+        "resource",
+        include_path,
+    );
+    if include_declares_policy(&full_path) {
+        if let Some(prev) = policy_from.replace(include_path.to_string()) {
+            eprintln!(
+                "warning: include '{include_path}' overwrites the policy block set by '{prev}'"
+            );
+        }
+        merged.policy = included.policy;
+    }
+    merge_section(
+        &mut merged.outputs,
+        included.outputs,
+        &mut merged.include_provenance,
+        "output",
+        "output",
+        include_path,
+    );
+    merged.policies.extend(included.policies);
+    merge_section(
+        &mut merged.data,
+        included.data,
+        &mut merged.include_provenance,
+        "data source",
+        "data",
+        include_path,
+    );
+    Ok(())
+}
+
 fn merge_includes_inner(
     base: ForjarConfig,
     base_dir: &Path,
@@ -105,110 +183,16 @@ fn merge_includes_inner(
 ) -> Result<ForjarConfig, String> {
     let mut merged = base.clone();
     merged.includes = vec![];
-    // Which include last supplied a policy block, so a second one that also
-    // does is reported the way an overwritten resource key is.
     let mut policy_from: Option<String> = None;
 
     for include_path in &base.includes {
-        let full_path = base_dir.join(include_path);
-        let canonical = full_path
-            .canonicalize()
-            .unwrap_or_else(|_| full_path.clone());
-
-        // FJ-2502: Circular include detection
-        if !visited.insert(canonical.clone()) {
-            return Err(format!(
-                "circular include detected: '{}' already included",
-                include_path
-            ));
-        }
-
-        let included = super::parse_config_file(&full_path)
-            .map_err(|e| format!("include '{include_path}': {e}"))?;
-
-        // FJ-2502: Warn on nested includes (not supported)
-        if !included.includes.is_empty() {
-            eprintln!(
-                "warning: include '{include_path}' has its own includes (ignored — only single-level includes supported)"
-            );
-        }
-
-        // Merge params (later overrides earlier)
-        // in the order of their names: a warning goes with each (PMAT-2521).
-        let params: std::collections::BTreeMap<_, _> = included.params.into_iter().collect();
-        merge_section(
-            &mut merged.params,
-            params,
-            &mut merged.include_provenance,
-            "param",
-            "param",
+        merge_one_include(
+            &mut merged,
+            base_dir,
             include_path,
-        );
-
-        // Merge machines (later overrides earlier)
-        merge_section(
-            &mut merged.machines,
-            included.machines,
-            &mut merged.include_provenance,
-            "machine",
-            "machine",
-            include_path,
-        );
-
-        // Merge resources (later overrides earlier)
-        merge_section(
-            &mut merged.resources,
-            included.resources,
-            &mut merged.include_provenance,
-            "resource",
-            "resource",
-            include_path,
-        );
-
-        // Policy: replace wholesale from an include THAT DECLARES ONE.
-        //
-        // This was unconditional, and `Policy` has a `Default`. An include that
-        // said nothing about policy therefore handed over a default-constructed
-        // block that silently replaced the base's — so ANY config using
-        // `includes:` lost its whole policy: `snapshot_generations` (no
-        // generation is recorded, so `undo` and `rollback` are dead), and
-        // `tripwire` (drift detection quietly off). Silently, and unlike every
-        // merge_section above, without the overwrite warning.
-        //
-        // Found via #376: an `includes:` stack recorded no generations at all,
-        // so undo refused with "no generations found" and blamed a
-        // `snapshot_generations` the operator had in fact set.
-        if include_declares_policy(&full_path) {
-            if let Some(prev) = policy_from.replace(include_path.clone()) {
-                eprintln!(
-                    "warning: include '{include_path}' overwrites the policy block set by '{prev}'"
-                );
-            }
-            merged.policy = included.policy;
-        }
-
-        // Merge outputs
-        merge_section(
-            &mut merged.outputs,
-            included.outputs,
-            &mut merged.include_provenance,
-            "output",
-            "output",
-            include_path,
-        );
-
-        // Merge policy rules
-        merged.policies.extend(included.policies);
-
-        // Merge data sources
-        merge_section(
-            &mut merged.data,
-            included.data,
-            &mut merged.include_provenance,
-            "data source",
-            "data",
-            include_path,
-        );
+            visited,
+            &mut policy_from,
+        )?;
     }
 
     Ok(merged)
