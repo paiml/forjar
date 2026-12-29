@@ -3652,6 +3652,27 @@ roadmap:
   - kind:code
   - release:v1.29.0
   notes: 'Measured 2026-09-11 on main: `GATE T FAIL grep exited 141 looking PMAT-225 up in the ticket registry — UNMEASURED` on one run, PASS on the next two. 141 is 128+13, SIGPIPE: `printf … | grep -q` has grep exit at the first match and close the pipe, printf takes the signal, and pipefail makes that the pipeline''s status. The gate was right to refuse an unmeasured read; the read should not have been unmeasurable.'
+- id: PMAT-2582
+  github_issue: 2582
+  item_type: task
+  title: 'store-import: the package name and version go into the shell without quotes'
+  status: completed
+  priority: medium
+  assigned_to: null
+  created: 2026-12-28T21:30:00Z
+  updated: 2026-12-28T21:30:00Z
+  spec: null
+  acceptance_criteria:
+  - '[x] each provider gets the name and the version as one word, whatever they hold'
+  - '[x] a name or version that begins with - is refused, because the provider would read it as an option'
+  - '[x] ordinary names give the same command as before'
+  phases: []
+  subtasks: []
+  estimated_effort: null
+  labels:
+  - kind:code
+  - release:v1.40.0
+  notes: null
 - id: PMAT-240
   github_issue: 530
   item_type: task

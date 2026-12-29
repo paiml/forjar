@@ -4,6 +4,7 @@
 //! native CLI, captures outputs, BLAKE3-hashes them, and stores the result.
 //! After import, all store entries are identical — provider-agnostic.
 
+use crate::core::shell_escape::sh_squote;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -80,62 +81,57 @@ pub struct ImportResult {
     pub cli_command: String,
 }
 
-/// Generate the CLI command for a provider import.
+/// `text` as one word for the shell. What needs no quotes gets none, so ordinary names stay as
+/// they are typed.
+fn shell_word(text: &str) -> String {
+    let bare = |c: char| c.is_ascii_alphanumeric() || "._-/=:@,+#".contains(c);
+    if !text.is_empty() && !text.starts_with('#') && text.chars().all(bare) {
+        return text.to_string();
+    }
+    sh_squote(text)
+}
+
+/// The reference and, after `sep`, the version, as one word for the shell.
+fn versioned_word(config: &ImportConfig, sep: &str) -> String {
+    match &config.version {
+        Some(v) => shell_word(&format!("{}{sep}{v}", config.reference)),
+        None => shell_word(&config.reference),
+    }
+}
+
+/// Generate the CLI command for a provider import. The reference and the version are data: each
+/// is one word in the command, whatever it holds.
 pub fn import_command(config: &ImportConfig) -> String {
+    let name = shell_word(&config.reference);
     match config.provider {
-        ImportProvider::Apt => {
-            let ver = config
-                .version
-                .as_deref()
-                .map_or(String::new(), |v| format!("={v}"));
-            format!(
-                "apt-get install -y --download-only {}{ver}",
-                config.reference
-            )
-        }
+        ImportProvider::Apt => format!(
+            "apt-get install -y --download-only {}",
+            versioned_word(config, "=")
+        ),
         ImportProvider::Cargo => {
             let ver = config
                 .version
                 .as_deref()
-                .map_or(String::new(), |v| format!(" --version {v}"));
-            format!("cargo install{ver} --root $STAGING {}", config.reference)
+                .map_or(String::new(), |v| format!(" --version {}", shell_word(v)));
+            format!("cargo install{ver} --root $STAGING {name}")
         }
-        ImportProvider::Uv => {
-            let ver = config
-                .version
-                .as_deref()
-                .map_or(config.reference.clone(), |v| {
-                    format!("{}=={v}", config.reference)
-                });
-            format!("uv pip install --target $STAGING {ver}")
-        }
-        ImportProvider::Nix => {
-            format!("nix build --print-out-paths {}", config.reference)
-        }
-        ImportProvider::Docker => {
-            let tag = config
-                .version
-                .as_deref()
-                .map_or(String::new(), |v| format!(":{v}"));
-            // Remove the container this import creates, success or failure (#621:
-            // an unremoved `Created` container leaked on every call). `pipefail`
-            // in the subshell makes `rc` the export's status: without it `rc` is
-            // tar's, and tar exits 0 on a stream cut at a block boundary, so a
-            // failed export would stage a partial rootfs as a success.
-            format!(
-                "cid=$(docker create {}{tag}) && {{ (set -o pipefail; docker export \"$cid\" | tar -x -C \"$STAGING\"); rc=$?; docker rm \"$cid\" >/dev/null; exit $rc; }}",
-                config.reference
-            )
-        }
-        ImportProvider::Tofu => {
-            format!("tofu -chdir={} output -json", config.reference)
-        }
-        ImportProvider::Terraform => {
-            format!("terraform -chdir={} output -json", config.reference)
-        }
-        ImportProvider::Apr => {
-            format!("apr pull {}", config.reference)
-        }
+        ImportProvider::Uv => format!(
+            "uv pip install --target $STAGING {}",
+            versioned_word(config, "==")
+        ),
+        ImportProvider::Nix => format!("nix build --print-out-paths {name}"),
+        // Remove the container this import creates, success or failure (#621:
+        // an unremoved `Created` container leaked on every call). `pipefail`
+        // in the subshell makes `rc` the export's status: without it `rc` is
+        // tar's, and tar exits 0 on a stream cut at a block boundary, so a
+        // failed export would stage a partial rootfs as a success.
+        ImportProvider::Docker => format!(
+            "cid=$(docker create {}) && {{ (set -o pipefail; docker export \"$cid\" | tar -x -C \"$STAGING\"); rc=$?; docker rm \"$cid\" >/dev/null; exit $rc; }}",
+            versioned_word(config, ":")
+        ),
+        ImportProvider::Tofu => format!("tofu -chdir={name} output -json"),
+        ImportProvider::Terraform => format!("terraform -chdir={name} output -json"),
+        ImportProvider::Apr => format!("apr pull {name}"),
     }
 }
 
@@ -157,6 +153,17 @@ pub fn origin_ref_string(config: &ImportConfig) -> String {
     }
 }
 
+/// Why `text` cannot be a reference or a version, if so. A provider would read a leading `-` as
+/// an option, and quotes do not help against that. Control characters are refused and not left
+/// out, because a `-` behind one would then come first.
+fn not_a_name(text: &str) -> Option<String> {
+    if text.starts_with('-') {
+        return Some("import reference and version cannot begin with '-'".to_string());
+    }
+    let control = text.chars().any(char::is_control);
+    control.then(|| "import reference and version cannot hold control characters".to_string())
+}
+
 /// Validate an import configuration.
 pub fn validate_import(config: &ImportConfig) -> Vec<String> {
     let mut errors = Vec::new();
@@ -167,6 +174,13 @@ pub fn validate_import(config: &ImportConfig) -> Vec<String> {
     if config.arch.is_empty() {
         errors.push("arch cannot be empty".to_string());
     }
+
+    let version = config.version.as_deref().unwrap_or_default();
+    errors.extend(
+        [config.reference.as_str(), version]
+            .into_iter()
+            .filter_map(not_a_name),
+    );
 
     // Provider-specific validation
     match config.provider {
