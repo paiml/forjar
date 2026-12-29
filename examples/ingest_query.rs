@@ -16,7 +16,22 @@ fn main() {
     // Create test state directory
     let tmp = tempfile::tempdir().unwrap();
     let state_dir = tmp.path().join("state");
+    seed_sample_state(&state_dir);
 
+    // ── Ingest ──
+    println!("\n[Ingest]");
+    let conn = db::open_state_db(Path::new(":memory:")).unwrap();
+    let result = ingest_state_dir(&conn, &state_dir).unwrap();
+    println!("  {result}");
+
+    print_health_and_drift(&conn);
+    print_events_failures_churn(&conn);
+
+    println!("\n{}", "=".repeat(45));
+    println!("All ingest/query criteria survived.");
+}
+
+fn seed_sample_state(state_dir: &Path) {
     // Machine: web-01
     let web01 = state_dir.join("web-01");
     std::fs::create_dir_all(&web01).unwrap();
@@ -56,16 +71,12 @@ resources:
 "#,
     )
     .unwrap();
+}
 
-    // ── Ingest ──
-    println!("\n[Ingest]");
-    let conn = db::open_state_db(Path::new(":memory:")).unwrap();
-    let result = ingest_state_dir(&conn, &state_dir).unwrap();
-    println!("  {result}");
-
+fn print_health_and_drift(conn: &rusqlite::Connection) {
     // ── Health ──
     println!("\n[Health]");
-    let health = query_health(&conn).unwrap();
+    let health = query_health(conn).unwrap();
     for m in &health.machines {
         println!(
             "  {}: {} resources ({} converged, {} drifted, {} failed)",
@@ -81,7 +92,7 @@ resources:
 
     // ── Drift ──
     println!("\n[Drift]");
-    let drift = query_drift(&conn).unwrap();
+    let drift = query_drift(conn).unwrap();
     if drift.is_empty() {
         println!("  No drift detected.");
     } else {
@@ -92,10 +103,12 @@ resources:
             );
         }
     }
+}
 
+fn print_events_failures_churn(conn: &rusqlite::Connection) {
     // ── Events ──
     println!("\n[Events]");
-    let events = query_events(&conn, None, None, 10).unwrap();
+    let events = query_events(conn, None, None, 10).unwrap();
     for ev in &events {
         println!(
             "  [{}] {} ({}ms)",
@@ -107,7 +120,7 @@ resources:
 
     // ── Failures ──
     println!("\n[Failures]");
-    let failures = query_failures(&conn, None, 10).unwrap();
+    let failures = query_failures(conn, None, 10).unwrap();
     if failures.is_empty() {
         println!("  No failures.");
     } else {
@@ -124,14 +137,11 @@ resources:
 
     // ── Churn ──
     println!("\n[Churn]");
-    let churn = query_churn(&conn).unwrap();
+    let churn = query_churn(conn).unwrap();
     for c in &churn {
         println!(
             "  {}: {} events across {} runs",
             c.resource_id, c.event_count, c.distinct_runs
         );
     }
-
-    println!("\n{}", "=".repeat(45));
-    println!("All ingest/query criteria survived.");
 }

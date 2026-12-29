@@ -12,7 +12,13 @@ use std::collections::BTreeMap;
 fn main() {
     println!("Forjar: Lock Files & Binary Cache");
     println!("{}", "=".repeat(55));
+    demo_lock_files();
+    demo_binary_cache();
+    println!("\n{}", "=".repeat(55));
+    println!("All lockfile/cache criteria survived.");
+}
 
+fn demo_lock_files() {
     // ── Lock Files ──
     println!("\n[FJ-1310] Lock File Parsing:");
     let yaml = "schema: '1'\npins:\n  nginx:\n    provider: apt\n    hash: blake3:abc123\n    version: '1.24'\n  curl:\n    provider: apt\n    hash: blake3:def456\n";
@@ -36,7 +42,9 @@ fn main() {
     println!("\n[FJ-1310] Completeness Check:");
     let missing = check_completeness(&lf, &["nginx".into(), "curl".into(), "wget".into()]);
     println!("  Missing: {:?}", missing);
+}
 
+fn demo_binary_cache() {
     // ── Binary Cache ──
     println!("\n[FJ-1320] Cache Config:");
     let config = CacheConfig {
@@ -89,7 +97,4 @@ fn main() {
     println!("\n[FJ-1320] Entry Verification:");
     println!("  Correct hash: {}", verify_entry(&entry, "blake3:abc"));
     println!("  Wrong hash:   {}", verify_entry(&entry, "blake3:wrong"));
-
-    println!("\n{}", "=".repeat(55));
-    println!("All lockfile/cache criteria survived.");
 }

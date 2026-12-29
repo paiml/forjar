@@ -19,6 +19,17 @@ fn main() {
     println!("Forjar: Lock Files, Profiles, References & Cache");
     println!("{}", "=".repeat(55));
 
+    let tmp = tempfile::tempdir().unwrap();
+    demo_lock_files(tmp.path());
+    demo_profile_generations(tmp.path());
+    demo_reference_scanning(tmp.path());
+    demo_cache_config();
+
+    println!("\n{}", "=".repeat(55));
+    println!("All lockfile/profile/reference/cache criteria survived.");
+}
+
+fn demo_lock_files(tmp: &std::path::Path) {
     // ── FJ-1310: Lock Files ──
     println!("\n[FJ-1310] Lock Files:");
     let yaml = "schema: '1.0'\npins:\n  nginx:\n    provider: apt\n    hash: blake3:abc\n    version: '1.24'\n  curl:\n    provider: apt\n    hash: blake3:def\n";
@@ -37,13 +48,14 @@ fn main() {
     let missing = check_completeness(&lf, &["nginx".into(), "curl".into(), "openssl".into()]);
     println!("  Missing pins: {:?}", missing);
 
-    let tmp = tempfile::tempdir().unwrap();
-    write_lockfile(&tmp.path().join("lock.yaml"), &lf).unwrap();
+    write_lockfile(&tmp.join("lock.yaml"), &lf).unwrap();
     println!("  Roundtrip: OK");
+}
 
+fn demo_profile_generations(tmp: &std::path::Path) {
     // ── FJ-1302: Profile Generations ──
     println!("\n[FJ-1302] Profile Generations:");
-    let profiles = tmp.path().join("profiles");
+    let profiles = tmp.join("profiles");
     let g0 = create_generation(&profiles, "/store/hash-v1").unwrap();
     let g1 = create_generation(&profiles, "/store/hash-v2").unwrap();
     println!("  Created: gen {g0}, gen {g1}");
@@ -60,7 +72,9 @@ fn main() {
         "  Current after rollback: {:?}",
         current_generation(&profiles)
     );
+}
 
+fn demo_reference_scanning(tmp: &std::path::Path) {
     // ── FJ-1304: Reference Scanning ──
     println!("\n[FJ-1304] Reference Scanning:");
     let h1 = format!("blake3:{}", "a".repeat(64));
@@ -73,12 +87,14 @@ fn main() {
     let refs = scan_file_refs(content.as_bytes(), &known);
     println!("  File scan: {} refs found (1 known)", refs.len());
 
-    let ref_dir = tmp.path().join("refs");
+    let ref_dir = tmp.join("refs");
     std::fs::create_dir_all(&ref_dir).unwrap();
     std::fs::write(ref_dir.join("config"), format!("store: {h1}")).unwrap();
     let dir_refs = scan_directory_refs(&ref_dir, &known).unwrap();
     println!("  Dir scan: {} refs found", dir_refs.len());
+}
 
+fn demo_cache_config() {
     // ── FJ-1320: Cache Config ──
     println!("\n[FJ-1320] Cache Configuration:");
     let cache_yaml = "sources:\n  - type: ssh\n    host: cache.example.com\n    user: forjar\n    path: /var/lib/forjar/cache\n  - type: local\n    path: /tmp/local-cache\nauto_push: true\n";
@@ -110,7 +126,4 @@ fn main() {
         };
         println!("  {hash}: {label}");
     }
-
-    println!("\n{}", "=".repeat(55));
-    println!("All lockfile/profile/reference/cache criteria survived.");
 }
