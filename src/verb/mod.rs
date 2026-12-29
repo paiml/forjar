@@ -16,6 +16,7 @@
 
 pub mod cli;
 pub mod http;
+mod http_guard;
 pub mod intent;
 pub mod partition;
 pub mod registry;

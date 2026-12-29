@@ -381,3 +381,26 @@ fn previously_unreachable_statuses_have_reasons() {
         );
     }
 }
+
+#[test]
+fn strict_crlf_head_rejects_smuggling_primitives() {
+    let cases = [
+        "GET /healthz HTTP/1.1\r\nHost: localhost\r\n \r\nOrigin: https://evil.example\r\n\r\n",
+        "GET /healthz HTTP/1.1\r\nHost: localhost\r\n\nOrigin: https://evil.example\r\n\r\n",
+        "GET /healthz HTTP/1.1\rHost: evil.example\r\nHost: localhost\r\n\r\n",
+        "GET /healthz HTTP/1.1\r\nX-A: b\rOrigin: https://evil.example\r\nHost: localhost\r\n\r\n",
+        "GET /healthz HTTP/1.1\r\nHost: localhost\r\n .evil.example\r\n\r\n",
+        "GET /healthz HTTP/1.1\r\nHost : localhost\r\n\r\n",
+    ];
+    for raw in cases {
+        let mut r = ChunkReader::new(&[raw.as_bytes()]);
+        assert_eq!(
+            read_request(&mut r, 4096, deadline()),
+            ReadOutcome::Rejected {
+                status: 400,
+                code: "malformed_request_line",
+            },
+            "must reject malformed head: {raw:?}"
+        );
+    }
+}

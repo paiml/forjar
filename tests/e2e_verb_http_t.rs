@@ -1,7 +1,8 @@
 //! The HTTP leg of the unified verb surface, proven from OUTSIDE the process.
 //!
 //! Every test here spawns `CARGO_BIN_EXE_forjar` and talks to it over a real
-//! socket. Nothing calls into `forjar::verb::*` in-process, for the same reason
+//! socket. Every HTTP request crosses TCP to the spawned binary (`ROUTES` and
+//! `verbs()` are read only to enumerate the paths to probe), for the same reason
 //! the CLI/MCP e2e does not: a parity suite compares transports to each other,
 //! so it cannot notice that none of them is reachable. rmedia's four-way suite
 //! was green for its entire life while `main.rs` routed only two of its four.
@@ -202,4 +203,98 @@ fn get_on_invoke_is_405() {
     let srv = start_server();
     let (status, _) = request(srv.port, "GET", "/v1/verbs/validate", None);
     assert_eq!(status, 405);
+}
+
+/// The status line's code for one raw request.
+fn status_of(port: u16, head: &str) -> u16 {
+    let mut s = TcpStream::connect(("127.0.0.1", port)).expect("connect");
+    s.set_read_timeout(Some(Duration::from_secs(20))).ok();
+    // A body no verb accepts, so nothing runs even if a request gets through.
+    let raw = format!("{head}Content-Length: 1\r\n\r\n0");
+    s.write_all(raw.as_bytes()).expect("write request");
+    let mut answer = String::new();
+    s.read_to_string(&mut answer).expect("read response");
+    let code = answer.split_whitespace().nth(1);
+    code.and_then(|c| c.parse().ok()).unwrap_or(0)
+}
+
+/// A foreign host name or page is refused on every listed route and method.
+#[test]
+fn a_foreign_host_or_page_is_403_on_every_route() {
+    let srv = start_server();
+    let verbs = forjar::verb::verbs();
+    let paths: std::collections::BTreeSet<String> = forjar::verb::http::ROUTES
+        .iter()
+        .flat_map(|r| verbs.iter().map(|v| r.replace("{name}", v.name)))
+        .collect();
+    assert!(!paths.is_empty() && paths.contains("/healthz"));
+    let dup_origin_rev = format!(
+        "HTTP/1.1\r\nHost: localhost\r\nOrigin: http://evil.example\r\nOrigin: http://localhost:{}\r\n",
+        srv.port
+    );
+    let dup_origin_same = format!(
+        "HTTP/1.1\r\nHost: localhost\r\nOrigin: http://localhost:{}\r\nOrigin: http://localhost:{}\r\n",
+        srv.port, srv.port
+    );
+    let foreign = [
+        "HTTP/1.0\r\n",
+        "HTTP/1.1\r\n",
+        "HTTP/1.1\r\nHost: evil.example\r\n",
+        "HTTP/1.1\r\nHost: localhost.evil.example\r\n",
+        "HTTP/1.1\r\nHost: localhost\r\nHost: evil.example\r\n",
+        "HTTP/1.1\r\nHost: evil.example\r\nHost: localhost\r\n",
+        "HTTP/1.1\r\nHost: localhost\r\nHost: localhost\r\n",
+        "HTTP/1.1\r\nHost: localhost\r\nOrigin: https://evil.example\r\n",
+        dup_origin_rev.as_str(),
+        dup_origin_same.as_str(),
+        "HTTP/1.1\r\nHost: localhost\r\nOrigin: null\r\n",
+    ];
+    let mut let_through = Vec::new();
+    for path in &paths {
+        for method in ["GET", "POST", "OPTIONS", "DELETE"] {
+            let absolute =
+                format!("{method} http://evil.example{path} HTTP/1.1\r\nHost: localhost\r\n");
+            let scheme_rel =
+                format!("{method} //evil.example{path} HTTP/1.1\r\nHost: localhost\r\n");
+            let heads = foreign.iter().map(|f| format!("{method} {path} {f}"));
+            for head in heads.chain([absolute, scheme_rel]) {
+                let status = status_of(srv.port, &head);
+                if status != 403 {
+                    let_through.push((status, head));
+                }
+            }
+        }
+    }
+    assert!(
+        let_through.is_empty(),
+        "{} requests over {} paths were not 403, first: {:?}",
+        let_through.len(),
+        paths.len(),
+        let_through.first()
+    );
+    assert_eq!(
+        status_of(
+            srv.port,
+            "GET /healthz HTTP/1.1\r\nHost: localhost\r\n \r\nOrigin: https://evil.example\r\n",
+        ),
+        400,
+    );
+}
+
+/// This server's own names and its own page still pass.
+#[test]
+fn own_host_names_and_pages_are_answered() {
+    let srv = start_server();
+    let port = srv.port;
+    for head in [
+        "Host: localhost\r\n".to_string(),
+        format!("Host: LOCALHOST:{port}\r\n"),
+        format!("Host: 127.0.0.1:{port}\r\n"),
+        format!("Host: localhost:{port}\r\nOrigin: http://localhost:{port}\r\n"),
+    ] {
+        let status = status_of(port, &format!("GET /healthz HTTP/1.1\r\n{head}"));
+        assert_eq!(status, 200, "{head:?}");
+    }
+    let wrong_family = format!("GET /healthz HTTP/1.1\r\nHost: [::1]:{port}\r\n");
+    assert_eq!(status_of(port, &wrong_family), 403);
 }
