@@ -41,7 +41,15 @@ fn start_ssh_mux_if_needed(cfg: &ApplyConfig, machine_name: &str, machine: &Mach
     if cfg.dry_run || !transport::is_ssh_transport(machine) {
         return false;
     }
-    // forjar#404: only own and stop a ControlMaster this frame started.
+    // FJ-252: Start SSH ControlMaster for connection multiplexing.
+    //
+    // forjar#404: `Ok(_) => true` claimed ownership of a master this frame did
+    // NOT open — `start_control_master` returns `Ok(false)` for "one is already
+    // running". Since the E02 fix opens the fleet's masters in `cmd_apply`
+    // (before the drift gate), that stale `true` made the FIRST machine to
+    // finish tear down a socket the run-level guard still owns and later
+    // machines, hooks and the readback would then have to re-handshake for.
+    // Only stop what this frame started.
     match transport::ssh::start_control_master(machine) {
         Ok(started) => started,
         Err(e) => {
@@ -52,6 +60,10 @@ fn start_ssh_mux_if_needed(cfg: &ApplyConfig, machine_name: &str, machine: &Mach
 }
 
 fn log_apply_started(cfg: &ApplyConfig, machine_name: &str, run_id: &str) {
+    // FJ-2002: Compute config hash for provenance tracking
+    // GH-212: the audit trail's config_hash must be reproducible. The plain
+    // serialisation ordered `HashMap` fields by iteration order, so two runs
+    // over the same file recorded different provenance hashes.
     let config_hash = crate::core::config_hash::config_hash(cfg.config).ok();
     log_tripwire(
         cfg.state_dir,
@@ -76,8 +88,14 @@ pub(crate) fn apply_machine(
     locks: &mut HashMap<String, StateLock>,
 ) -> Result<ApplyResult, String> {
     let machine_start = Instant::now();
+    // Dogfood #208 (family #212, logs-run-id-disagrees-with-history-audit-state-query):
+    // the run id MUST be minted once per apply invocation and threaded to every
+    // writer. Previously the event/audit stream minted its own id here while the
+    // run-log directory used `cfg.run_id`, so one apply produced two ids and a run
+    // id copied out of `history`/`audit` was unusable with `logs --run`.
     let run_id = cfg.run_id.clone().unwrap_or_else(eventlog::generate_run_id);
 
+    // Container lifecycle: ensure container is running before apply
     if machine.is_container_transport() && !cfg.dry_run {
         transport::container::ensure_container(machine)?;
     }
@@ -113,11 +131,15 @@ pub(crate) fn apply_machine(
         machine_name,
         &mut counters,
     );
+    // FJ-252: Tear down SSH ControlMaster after apply completes
     if ssh_mux {
         let _ = transport::ssh::stop_control_master(machine);
     }
     result?;
 
+    // plan-apply-equivalence-v1 contract: the executor records at most one
+    // outcome per planned change — it never executes an action the plan did
+    // not predict (filters, cascades, and jidoka stops may record fewer).
     debug_assert!(
         (counters.converged + counters.unchanged + counters.failed) as usize
             <= machine_changes.len(),

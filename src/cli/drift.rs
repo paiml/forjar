@@ -336,6 +336,9 @@ pub(crate) fn cmd_drift(
     // PMAT-562 (forjar#562, paiml/infra#605): accepted and ignored. The verdict
     // reaches the exit code on EVERY run now; `--tripwire` stays parseable so
     // no cron line on the fleet breaks, and it changes nothing.
+    // PMAT-562 (forjar#562, paiml/infra#605): accepted and ignored. The verdict
+    // reaches the exit code on EVERY run now; `--tripwire` stays parseable so
+    // no cron line on the fleet breaks, and it changes nothing.
     _tripwire_compat: bool,
     alert_cmd: Option<&str>,
     auto_remediate: bool,
@@ -371,6 +374,7 @@ fn collect_inode_and_check_scope(
     json: bool,
 ) -> Result<(usize, usize), String> {
     // forjar#847: inode pressure is drift too (the host, not a resource).
+    // forjar#847: inode pressure is drift too (the host, not a resource).
     let counts = match config {
         Some(cfg) => super::inode_gate::machines_drift_count(cfg, machine_filter, json)?,
         None => (0, 0),
@@ -390,6 +394,9 @@ pub(crate) fn cmd_drift_offline(
     config_path: Option<&Path>,
     state_dir: &Path,
     machine_filter: Option<&str>,
+    // PMAT-562 (forjar#562, paiml/infra#605): accepted and ignored. The verdict
+    // reaches the exit code on EVERY run now; `--tripwire` stays parseable so
+    // no cron line on the fleet breaks, and it changes nothing.
     _tripwire_compat: bool,
     alert_cmd: Option<&str>,
     auto_remediate: bool,

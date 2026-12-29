@@ -287,10 +287,17 @@ pub(crate) fn which_runtime(name: &str) -> bool {
         .is_ok_and(|s| s.success())
 }
 
-// FJ-2101 / Refs #210: re-exported for dispatcher and coverage tests.
+// FJ-2101 / Refs #210: `oci-pack` is a real implementation in `oci_pack.rs`
+// now, not a stub that exits 0 having written nothing. Re-exported here so the
+// dispatcher and the existing coverage tests keep their call site.
 pub(crate) use super::oci_pack::cmd_oci_pack;
 
 /// Decide which search term `state-query` should run with, or refuse.
+/// A bare `--history`/`--timing`/`--reversibility`/`--git-history` run is an
+/// enrichment listing over every resource, so it may omit the term (`Ok(None)`);
+/// every other termless invocation is a user error. Exists so
+/// `dispatch_state_query` stays a flat list of report modes instead of also
+/// carrying this four-way decision.
 fn resolve_state_query_term(
     query: Option<&str>,
     history: bool,

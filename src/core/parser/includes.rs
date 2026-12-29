@@ -109,6 +109,7 @@ fn merge_one_include(
     let canonical = full_path
         .canonicalize()
         .unwrap_or_else(|_| full_path.clone());
+    // FJ-2502: Circular include detection
     if !visited.insert(canonical) {
         return Err(format!(
             "circular include detected: '{include_path}' already included"
@@ -117,12 +118,15 @@ fn merge_one_include(
 
     let included = super::parse_config_file(&full_path)
         .map_err(|e| format!("include '{include_path}': {e}"))?;
+    // FJ-2502: Warn on nested includes (not supported)
     if !included.includes.is_empty() {
         eprintln!(
             "warning: include '{include_path}' has its own includes (ignored — only single-level includes supported)"
         );
     }
 
+    // Merge params (later overrides earlier)
+    // in the order of their names: a warning goes with each (PMAT-2521).
     let params: std::collections::BTreeMap<_, _> = included.params.into_iter().collect();
     merge_section(
         &mut merged.params,
@@ -148,6 +152,19 @@ fn merge_one_include(
         "resource",
         include_path,
     );
+    // Policy: replace wholesale from an include THAT DECLARES ONE.
+    //
+    // This was unconditional, and `Policy` has a `Default`. An include that
+    // said nothing about policy therefore handed over a default-constructed
+    // block that silently replaced the base's — so ANY config using
+    // `includes:` lost its whole policy: `snapshot_generations` (no
+    // generation is recorded, so `undo` and `rollback` are dead), and
+    // `tripwire` (drift detection quietly off). Silently, and unlike every
+    // merge_section above, without the overwrite warning.
+    //
+    // Found via #376: an `includes:` stack recorded no generations at all,
+    // so undo refused with "no generations found" and blamed a
+    // `snapshot_generations` the operator had in fact set.
     if include_declares_policy(&full_path) {
         if let Some(prev) = policy_from.replace(include_path.to_string()) {
             eprintln!(
@@ -183,6 +200,8 @@ fn merge_includes_inner(
 ) -> Result<ForjarConfig, String> {
     let mut merged = base.clone();
     merged.includes = vec![];
+    // Which include last supplied a policy block, so a second one that also
+    // does is reported the way an overwritten resource key is.
     let mut policy_from: Option<String> = None;
 
     for include_path in &base.includes {

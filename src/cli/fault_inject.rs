@@ -109,7 +109,13 @@ fn scenarios_for_resource(id: &str, res: &crate::core::types::Resource) -> Vec<F
         .map(|(_, name, cat, desc, expected)| make_scenario(id, name, cat, desc, expected, true))
         .collect();
 
-    // Scenario 6: Idempotency violation (FJ-2725: phony resources have no idempotency obligation).
+    // Scenario 6: Idempotency violation.
+    //
+    // FJ-2725: a phony resource has no idempotency obligation — it names an
+    // ACTION and re-runs every time it is requested. Bulk apply drops it
+    // entirely, so it never runs twice within one apply. Asserting the
+    // property here would report a permanent failure for behaving exactly
+    // as designed.
     if !res.phony {
         scenarios.push(make_scenario(
             id,

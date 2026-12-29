@@ -98,8 +98,17 @@ fn print_apply_summary_json(
             "total_converged": total_converged,
             "total_unchanged": total_unchanged,
             "total_failed": total_failed,
+            // FJ-129: forced_noop_count is the C3-observable extension.
+            // Always present so JSON consumers can branch on > 0;
+            // 0 means either --force wasn't used or every forced
+            // resource genuinely needed work.
             "forced_noop_count": forced_noop_count,
             "actual_changes": actual_changes,
+            // GH-336: the `drift:` lines go to STDERR and the JSON to
+            // stdout, so before this a `--json` consumer got ZERO drift
+            // signal — a strictly worse form of the defect than the text
+            // mode the issue describes. Always present, so a parser can
+            // branch on > 0.
             "drift_repaired_count": drift_repaired.len(),
             "drift_repaired": drift_repaired
                 .iter()
@@ -121,9 +130,27 @@ fn print_apply_summary_json(
 }
 
 fn print_forced_noop_note(forced_noop_count: u32, actual_changes: u32) {
+    // FJ-129: When --force re-ran resources the lock reported as
+    // unchanged, surface that explicitly so claim C3 is observable.
+    // `actual_changes == 0` AND `forced_noop_count > 0` is the
+    // C3-PASS shape; it's worth calling out unambiguously.
     if forced_noop_count == 0 {
         return;
     }
+    // SAY WHAT WAS MEASURED. Both counts are LOCK-relative, per
+    // contract apply-summary-distinguishability-v1
+    // (forced_noop_count = shadow_plan(config, real_locks).unchanged).
+    // The old wording — "{n} actual change(s)" — read as "nothing on
+    // the machine changed", so `--force` restoring a file that had
+    // been tampered with on disk announced "0 actual change(s)".
+    // That is the LOCK's answer, and it is correct; the phrasing
+    // claimed the MACHINE's answer, which this count never measured.
+    //
+    // The count itself is deliberately NOT changed: subtracting live
+    // drift here was tried and reverted as a regression (GH-208,
+    // FJ-129 shape 4 went 2 -> 1), and `forjar drift` is the command
+    // that answers the live question. See the ledger note on
+    // force-and-rollback-report-zero-actual-changes.
     println!(
         "{}",
         yellow(&format!(
@@ -198,13 +225,30 @@ pub(super) fn print_apply_summary_with_locks(
     json: bool,
     locks: &std::collections::BTreeMap<String, String>,
 ) -> Result<(), String> {
-    // FJ-129 / GH-336 contracts: forced_noop and drift_repaired are subsets of total_converged.
+    // FJ-129 contract: forced_noop must not exceed converged. If --force
+    // wasn't used, the caller passes 0.
+    //
+    // Refs #378: the second half of this comment used to read "if --force WAS
+    // used, every forced no-op is by definition counted in `total_converged`
+    // (the executor ran the resource)". That premise was FALSE, and it was the
+    // defect. The count came from a shadow plan the planner built without
+    // `resource_filter` or `group_filter`, so a resource the executor then
+    // SKIPPED (`-r`, `-g`) or FAILED was still counted — neither reaches
+    // `converged`, and this assert duly aborted the debug binary with
+    // `forced_noop (2) > converged (1)` and zero stdout.
+    //
+    // It holds now because the caller RECONCILES: `apply::forced_noops_that_ran`
+    // keeps only candidates the post-apply lock reports as converged, so the
+    // count is a subset of `total_converged` by construction rather than by
+    // assumption. The assert stays as the tripwire that caught it.
     debug_assert!(
         forced_noop_count <= total_converged,
         "C3-FORCE-DISTINGUISHABLE violated: forced_noop ({}) > converged ({})",
         forced_noop_count,
         total_converged
     );
+    // GH-336: a repair is a convergence, so it is already inside
+    // `total_converged`. The same shape as the FJ-129 assert above.
     debug_assert!(
         drift_repaired.len() as u32 <= total_converged,
         "drift_repaired ({}) > converged ({})",

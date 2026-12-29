@@ -120,6 +120,24 @@ fn validate_moved_entry<'a>(
             "moved block has colliding 'to: {to}' — two moves target the same resource id"
         )));
     }
+    // NO config-time "collides with an existing resource" check here.
+    //
+    // It used to reject `to` whenever the config declared a resource by
+    // that name — which is the CANONICAL usage and the only correct one:
+    // after a rename the resource IS declared under its new name, and a
+    // `to` that is not declared would point the rename at nothing.
+    //
+    // The stated concern ("would overwrite its converged state") is a claim
+    // about the LOCK, and config-contains-`to` cannot decide it:
+    //
+    //   canonical rename   config has `to`: YES   lock has `to`: no   safe
+    //   genuine clobber    config has `to`: YES   lock has `to`: YES  destructive
+    //
+    // True in both, so it discriminated nothing and forbade the feature's
+    // only working shape — paiml/forjar-cookbook recipes/34-moved-blocks.yaml
+    // (the documented example) failed validation. The real collision is
+    // detected against the lock in `rename_lock`, which has it.
+    // Chained move: this entry's `to` is some other entry's `from`.
     if froms.contains(to) {
         errors.push(err(format!(
             "moved block is chained: 'to: {to}' is also a 'from' — \
@@ -130,6 +148,17 @@ fn validate_moved_entry<'a>(
 }
 
 /// FJ-154 (#23): Reject moved blocks that would silently corrupt lock state.
+///
+/// Errors are pushed for: duplicate `from`, duplicate `to`, a `to` that
+/// collides with an existing (managed) resource id, and chains where a `to`
+/// is also used as a `from` (transitive moves). `from == to` no-ops are
+/// rejected as redundant.
+///
+/// Note (#165): the managed-resource collision check here runs against the
+/// *pre-expansion* `config.resources`, so it catches collisions with literal
+/// resources only. Collisions with recipe-expanded keys (e.g. `to:
+/// myrecipe/foo`) are caught by [`validate_moved_targets`], which the parser
+/// runs *after* `expand_recipes` / `expand_resources`.
 pub(crate) fn validate_moved_blocks(config: &ForjarConfig, errors: &mut Vec<ValidationError>) {
     let moved = &config.moved;
     if moved.is_empty() {

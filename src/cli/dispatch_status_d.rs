@@ -98,8 +98,14 @@ fn try_status_phase75_args(args: &StatusArgs, m: Option<&str>) -> Option<Result<
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn dispatch_status_cmd_tail(args: StatusArgs) -> Result<(), String> {
-    // GH-211: keep underscore binding so `tests_flag_consumer_guard` does not
-    // classify this refused flag as consumed.
+    // GH-211: FJ-742 was hidden behind a `..` rest pattern — accepted, never
+    // read, and invisible to rustc. Refuse rather than print a normal status
+    // report that silently omits what was asked for.
+    //
+    // The underscore binding is KEPT rather than reading the field through the
+    // `args` binding: `tests_flag_consumer_guard` classifies a field reached
+    // that way as CONSUMED, so it would make this refused flag look
+    // implemented while `--help` says [UNIMPLEMENTED].
     let StatusArgs {
         dependency_count: _dependency_count,
         ..
