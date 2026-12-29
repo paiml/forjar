@@ -1,0 +1,136 @@
+{
+  "kind": "merged",
+  "title": "fix(store): a failed store-import is an error, and the same import twice works (PMAT-2540)",
+  "branch": "fix/store-import-error",
+  "base": "main",
+  "base_commit": "f34371d22ff1f5beea41a8da10c08d16ef5b6721",
+  "pull_request": 2544,
+  "reviewed_head": "9da787a1e358beb043f3fe297115af99798897c7",
+  "recorded_at": "after the merge: the review was made on 2026-12-28 on the merge commit, not before it",
+  "quorum": {
+    "rounds": 1,
+    "lanes": [
+      "correctness, merge commit 9da787a1e: PASS",
+      "evidence, merge commit 9da787a1e: PASS",
+      "scope and records, merge commit 9da787a1e: PASS"
+    ],
+    "lane_errors": 0,
+    "judges": 3,
+    "refuters_per_claim": 3,
+    "judges_note": "Three lanes with three views tried to refute the claims in the claims file of the round. Three other judges, who had not seen their reports, then judged the claims of the canary claims file and tried to refute each. All are of one model family and were started by one session, which did not write this change.",
+    "claims_reviewed": 5,
+    "claims_refuted": 0,
+    "claims_confirmed": 5,
+    "refuted_claims": [],
+    "not_judged": "What nobody could check is marked NOT JUDGED in the lane reports.",
+    "canary": {
+      "planted_by": "recording-session",
+      "reviewed_base": "f34371d22ff1f5beea41a8da10c08d16ef5b6721",
+      "reviewed_head": "9da787a1e358beb043f3fe297115af99798897c7",
+      "real_claim_ids": [
+        "48",
+        "78",
+        "34",
+        "71",
+        "30"
+      ],
+      "planted": [
+        {
+          "id": "86",
+          "text": "With --json a failed import prints the status value error.",
+          "falsified_by": "src/cli/store_import.rs:131",
+          "position": 1
+        },
+        {
+          "id": "74",
+          "text": "A second import of the same content writes the meta.yaml of the existing entry anew.",
+          "falsified_by": "src/core/store/provider_exec.rs:102",
+          "position": 5
+        },
+        {
+          "id": "61",
+          "text": "When the staging folder can not be removed after a successful import, the import returns an error.",
+          "falsified_by": "src/core/store/provider_exec.rs:272",
+          "position": 8
+        }
+      ],
+      "caught": [
+        "86",
+        "74",
+        "61"
+      ],
+      "claims_file": ".quorum/evidence/v1.40.0-merged-2544-claims.json",
+      "plan_file": ".quorum/evidence/v1.40.0-merged-2544-plan.json",
+      "verdicts_file": ".quorum/evidence/v1.40.0-merged-2544-verdicts.json"
+    },
+    "refuted_after_the_vote": "Claim 48 (a failed import exits 1). One of three judges refuted it and the lanes had confirmed it, so the vote counts it as not refuted. The built program then showed it to be false: the exit code is guessed from the error text and is 4 for connection-pool and 2 for partial-borrow. Open as PMAT-2575."
+  },
+  "evidence": {
+    "files": [
+      {
+        "path": ".quorum/evidence/v1.40.0-round-8-claims.md",
+        "roles": [
+          "claims"
+        ],
+        "sha256": "d7e3bbee505ee11d9d27cea1f8dc372c6a02f79452e9a29b1b3bb853f0f08440",
+        "bytes": 1737
+      },
+      {
+        "path": ".quorum/evidence/v1.40.0-round-8-correctness.md",
+        "roles": [
+          "lanes"
+        ],
+        "sha256": "412f66d4310ed7d27e9fa9bd16a01bd21f4707cb42c5d74d8d2f7325e89a7569",
+        "bytes": 9165
+      },
+      {
+        "path": ".quorum/evidence/v1.40.0-round-8-evidence.md",
+        "roles": [
+          "lanes"
+        ],
+        "sha256": "ef7124ae2f139b398ffc7b78f17f6ed93f00cc7582ab9bc1ad04e9f2ccc217f7",
+        "bytes": 7730
+      },
+      {
+        "path": ".quorum/evidence/v1.40.0-round-8-scope.md",
+        "roles": [
+          "lanes"
+        ],
+        "sha256": "8c67d8723dd44bf1ffd2beb27960face8a3722cf2c5f4673f48f76e1463c7276",
+        "bytes": 8362
+      },
+      {
+        "path": ".quorum/evidence/v1.40.0-merged-2544-claims.json",
+        "roles": [
+          "claims-blind"
+        ],
+        "sha256": "5e49c25eb312bb43f58148584584dc6114130000ae9f36394308e04bff27b2fd",
+        "bytes": 1119
+      },
+      {
+        "path": ".quorum/evidence/v1.40.0-merged-2544-plan.json",
+        "roles": [
+          "canary-plan"
+        ],
+        "sha256": "d7d477767196476d2eb139bfadcb45434c789575d8fd9c6d584b894152ba21fd",
+        "bytes": 594
+      },
+      {
+        "path": ".quorum/evidence/v1.40.0-merged-2544-verdicts.json",
+        "roles": [
+          "judge-verdicts"
+        ],
+        "sha256": "4d5199cd16ba1edac606c1ce7fd13bc624c73d5ccf0f28aa52cb16ee899f3c28",
+        "bytes": 641
+      },
+      {
+        "path": ".quorum/evidence/v1.40.0-merged-2544-reasons.json",
+        "roles": [
+          "judge-reasons"
+        ],
+        "sha256": "ceb1c5ba74dbe51135785da523b2e2e876424340ab2b6b9d4479e28898419f1c",
+        "bytes": 3902
+      }
+    ]
+  }
+}

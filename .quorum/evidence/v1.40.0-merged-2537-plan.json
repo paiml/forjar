@@ -1,0 +1,16 @@
+{
+ "planted": [
+  {
+   "id": "13",
+   "text": "The second run of gate D in the receipt validated 97 of the 98 cookbook configs and one failed.",
+   "falsified_by": "docs/audits/dogfood-1.39.0-receipt.md:50",
+   "position": 4
+  },
+  {
+   "id": "75",
+   "text": "The new comment in the v1.39.0 row says that gate D passed on the new cookbook commit but failed on the old one.",
+   "falsified_by": "docs/roadmaps/releases.yaml:327",
+   "position": 5
+  }
+ ]
+}

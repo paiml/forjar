@@ -1,0 +1,23 @@
+{
+ "a": {
+  "80": "src/core/find_store.rs:88 creates the file with mode(0o600), for this user only, and nothing widens it later.",
+  "63": "src/core/find_store.rs:32 and 54-66 return an error when is_index is false, before anything is written, removed or renamed.",
+  "81": "src/core/find_store.rs:29 and 40-44 fill the sibling FILE.new, call sync_all on it and then rename it to the final name.",
+  "10": "git grep find_store d9db0bc5 finds only the module declaration in src/core/mod.rs:23 and the test path attribute, no caller in a command.",
+  "26": "src/core/find_store.rs:19 and 165-167 store paths as BLOB from the raw as_bytes(), with no lossy conversion."
+ },
+ "b": {
+  "80": "src/core/find_store.rs:88 creates the file with create_new(true).mode(0o600), for this user only.",
+  "63": "src/core/find_store.rs:32 and 63-65 return the error 'is not a find index, so it is left alone' before anything is written.",
+  "81": "src/core/find_store.rs:29 and 40-44 fill the sibling FILE.new, call sync_all on it, then rename it to the final name.",
+  "10": "git grep find_store d9db0bc5 -- src shows only the mod declaration at src/core/mod.rs:23 and the test path attribute, so no command calls build.",
+  "26": "src/core/find_store.rs:19 stores path as BLOB and bytes() at 165-167 uses as_os_str().as_bytes(), so raw bytes are kept without replacement."
+ },
+ "c": {
+  "80": "src/core/find_store.rs:86-89 create_new opens the new file with mode(0o600), for this user only.",
+  "63": "src/core/find_store.rs:32 calls existing(file, is_index) before anything is written, and :63-66 returns an error saying it is left alone.",
+  "81": "src/core/find_store.rs:29 names a sibling with .new, and :42-44 calls sync_all and then renames it to the final name.",
+  "10": "git grep find_store d9db0bc5 over src, tests, benches and examples finds only the mod declaration at src/core/mod.rs:23 and the test path attribute, so no command calls build.",
+  "26": "src/core/find_store.rs:165-167 bytes() returns the raw as_os_str().as_bytes() and the path column is a BLOB, so nothing is replaced."
+ }
+}

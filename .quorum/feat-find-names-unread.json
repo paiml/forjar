@@ -1,0 +1,130 @@
+{
+  "kind": "merged",
+  "title": "fix(find): name what a scan could not read",
+  "branch": "feat/find-names-unread",
+  "base": "main",
+  "base_commit": "830ef57eb4a4a2c3a973ad41b9d0b74476d23426",
+  "pull_request": 2584,
+  "reviewed_head": "f3b9fe26c6a1faf07b92e7beb9698ba214ce35f9",
+  "recorded_at": "after the merge: the review was made on 2026-12-29 on the merge commit, not before it",
+  "quorum": {
+    "rounds": 1,
+    "lanes": [
+      "correctness, merge commit f3b9fe26c: FAIL",
+      "evidence, merge commit f3b9fe26c: FAIL",
+      "scope, merge commit f3b9fe26c: FAIL"
+    ],
+    "lane_errors": 0,
+    "judges": 3,
+    "refuters_per_claim": 3,
+    "judges_note": "Three lanes with three views tried to refute the claims in the claims file of the round. Three other judges, who had not seen their reports, judged the claims of the canary claims file and tried to refute each. All are of one model family and were started by one session, which did not write this change.",
+    "claims_refuted": 3,
+    "refuted_claims": [
+      "claim 1: three lanes. A folder that is moved or renamed during the scan can be neither found nor named. PMAT-2589.",
+      "claim 2: three lanes. A folder swapped for a link is no longer followed; the new behaviour is the better one, the text does not say it.",
+      "claim 9: three lanes. Two sentences of the text are too strong for these two reasons."
+    ],
+    "refuted_note": "Refuted by the lanes, with a case for each. Nothing was repaired yet: this change was merged before the review. The judges refuted none of the real claims of the canary claims file; those are other sentences than the claims of the round.",
+    "not_judged": "What nobody could check stands in the lane reports.",
+    "judges_round": {
+      "note": "Not a quorum.canary block: that block counts only what the judges refuted, and here the lanes refuted real claims.",
+      "planted_by": "recording-session",
+      "reviewed_base": "830ef57eb4a4a2c3a973ad41b9d0b74476d23426",
+      "reviewed_head": "f3b9fe26c6a1faf07b92e7beb9698ba214ce35f9",
+      "real_claim_ids": [
+        "55",
+        "29",
+        "44"
+      ],
+      "planted": [
+        {
+          "id": "64",
+          "text": "What went away during the walk is looked at again up to three times before it is reported as lost.",
+          "falsified_by": "src/core/find_walker.rs:166",
+          "position": 2
+        },
+        {
+          "id": "85",
+          "text": "A sub-folder on another device is reported as lost.",
+          "falsified_by": "src/core/find_walker.rs:316",
+          "position": 5
+        }
+      ],
+      "caught": [
+        "64",
+        "85"
+      ],
+      "claims_file": ".quorum/evidence/v1.40.0-merged-2584-claims.json",
+      "plan_file": ".quorum/evidence/v1.40.0-merged-2584-plan.json",
+      "verdicts_file": ".quorum/evidence/v1.40.0-merged-2584-verdicts.json"
+    }
+  },
+  "evidence": {
+    "files": [
+      {
+        "path": ".quorum/evidence/v1.40.0-round-16-claims.md",
+        "roles": [
+          "claims"
+        ],
+        "sha256": "6ca92c736b073650cae3ad03fe93fb02c57833ffdaded280a352af69da93e08b",
+        "bytes": 1689
+      },
+      {
+        "path": ".quorum/evidence/v1.40.0-round-16-correctness.md",
+        "roles": [
+          "lanes"
+        ],
+        "sha256": "bb525d30f8a6486b0283507a9338cbe7a41b3fe9c9a9e135e53af5e1e737078d",
+        "bytes": 8682
+      },
+      {
+        "path": ".quorum/evidence/v1.40.0-round-16-evidence.md",
+        "roles": [
+          "lanes"
+        ],
+        "sha256": "fbca6564da0b20ad583b2dc4c139325d282f3149837a4f7f24eeef1c5e22974f",
+        "bytes": 8009
+      },
+      {
+        "path": ".quorum/evidence/v1.40.0-round-16-scope.md",
+        "roles": [
+          "lanes"
+        ],
+        "sha256": "f73a692d83591d93c8c0aa985e667f4afcbf720affd14d7d7aa2f3b92ab77ac2",
+        "bytes": 8693
+      },
+      {
+        "path": ".quorum/evidence/v1.40.0-merged-2584-claims.json",
+        "roles": [
+          "claims-blind"
+        ],
+        "sha256": "ff47722518276ad12f0860f1c0c292875a426c3ed744a7575034da56596acc2e",
+        "bytes": 663
+      },
+      {
+        "path": ".quorum/evidence/v1.40.0-merged-2584-plan.json",
+        "roles": [
+          "canary-plan"
+        ],
+        "sha256": "5f0e476a91439d46a0e45241274d3f681ff2844747276ca5d423ffaccac2c4bb",
+        "bytes": 381
+      },
+      {
+        "path": ".quorum/evidence/v1.40.0-merged-2584-verdicts.json",
+        "roles": [
+          "judge-verdicts"
+        ],
+        "sha256": "34131461da5d92977fa48dd00d02bc43675c666a0c1784172b844a858a465775",
+        "bytes": 456
+      },
+      {
+        "path": ".quorum/evidence/v1.40.0-merged-2584-reasons.json",
+        "roles": [
+          "judge-reasons"
+        ],
+        "sha256": "13bbc6bbc6d8304fd56b8d72267afbc5b7ea4130e8a4c23b533bc048dfc7f339",
+        "bytes": 2416
+      }
+    ]
+  }
+}

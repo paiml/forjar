@@ -1,0 +1,22 @@
+[
+ {
+  "id": "81",
+  "text": "The lock file is deleted at the end of a build."
+ },
+ {
+  "id": "76",
+  "text": "A list may be written into a git work tree as long as the folder is ignored by git."
+ },
+ {
+  "id": "42",
+  "text": "When a scan finds no entry and the old list has entries, the old list is kept and the build returns an error."
+ },
+ {
+  "id": "74",
+  "text": "A second build that finds the lock held fails at once and does not wait."
+ },
+ {
+  "id": "32",
+  "text": "A folder that may not be read does not stop the build; its path is stored in the table lost and counted in not_read."
+ }
+]

@@ -1,0 +1,16 @@
+{
+ "planted": [
+  {
+   "id": "64",
+   "text": "What went away during the walk is looked at again up to three times before it is reported as lost.",
+   "falsified_by": "src/core/find_walker.rs:166",
+   "position": 2
+  },
+  {
+   "id": "85",
+   "text": "A sub-folder on another device is reported as lost.",
+   "falsified_by": "src/core/find_walker.rs:316",
+   "position": 5
+  }
+ ]
+}

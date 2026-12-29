@@ -1,0 +1,130 @@
+{
+  "kind": "merged",
+  "title": "feat(find): protect the saved list from a second build and a short scan",
+  "branch": "feat/find-list-build-2",
+  "base": "main",
+  "base_commit": "d9db0bc568f00fa0a93cf3265f8f96826ad5c613",
+  "pull_request": 2586,
+  "reviewed_head": "48d048519219e9097e4f9bc1a3de716103f723ab",
+  "recorded_at": "after the merge: the review was made on 2026-12-29 on the merge commit, not before it",
+  "quorum": {
+    "rounds": 1,
+    "lanes": [
+      "correctness, merge commit 48d048519: FAIL",
+      "evidence, merge commit 48d048519: FAIL",
+      "scope, merge commit 48d048519: FAIL"
+    ],
+    "lane_errors": 0,
+    "judges": 3,
+    "refuters_per_claim": 3,
+    "judges_note": "Three lanes with three views tried to refute the claims in the claims file of the round. Three other judges, who had not seen their reports, judged the claims of the canary claims file and tried to refute each. All are of one model family and were started by one session, which did not write this change.",
+    "claims_refuted": 3,
+    "refuted_claims": [
+      "claim 1: three lanes. The foreign files of #2585 are still not safe. PMAT-2589.",
+      "claim 3: three lanes. After a move that the walk does not see, a shorter list replaces the full one and says not_read 0. PMAT-2589.",
+      "claim 9: three lanes. The text and its limits do not name these cases."
+    ],
+    "refuted_note": "Refuted by the lanes, with a case for each. Nothing was repaired yet: this change was merged before the review. The judges refuted none of the real claims of the canary claims file; those are other sentences than the claims of the round.",
+    "not_judged": "What nobody could check stands in the lane reports.",
+    "judges_round": {
+      "note": "Not a quorum.canary block: that block counts only what the judges refuted, and here the lanes refuted real claims.",
+      "planted_by": "recording-session",
+      "reviewed_base": "d9db0bc568f00fa0a93cf3265f8f96826ad5c613",
+      "reviewed_head": "48d048519219e9097e4f9bc1a3de716103f723ab",
+      "real_claim_ids": [
+        "42",
+        "74",
+        "32"
+      ],
+      "planted": [
+        {
+          "id": "81",
+          "text": "The lock file is deleted at the end of a build.",
+          "falsified_by": "src/core/find_store.rs:139",
+          "position": 1
+        },
+        {
+          "id": "76",
+          "text": "A list may be written into a git work tree as long as the folder is ignored by git.",
+          "falsified_by": "src/core/find_store.rs:80",
+          "position": 2
+        }
+      ],
+      "caught": [
+        "81",
+        "76"
+      ],
+      "claims_file": ".quorum/evidence/v1.40.0-merged-2586-claims.json",
+      "plan_file": ".quorum/evidence/v1.40.0-merged-2586-plan.json",
+      "verdicts_file": ".quorum/evidence/v1.40.0-merged-2586-verdicts.json"
+    }
+  },
+  "evidence": {
+    "files": [
+      {
+        "path": ".quorum/evidence/v1.40.0-round-16-claims.md",
+        "roles": [
+          "claims"
+        ],
+        "sha256": "6ca92c736b073650cae3ad03fe93fb02c57833ffdaded280a352af69da93e08b",
+        "bytes": 1689
+      },
+      {
+        "path": ".quorum/evidence/v1.40.0-round-16-correctness.md",
+        "roles": [
+          "lanes"
+        ],
+        "sha256": "bb525d30f8a6486b0283507a9338cbe7a41b3fe9c9a9e135e53af5e1e737078d",
+        "bytes": 8682
+      },
+      {
+        "path": ".quorum/evidence/v1.40.0-round-16-evidence.md",
+        "roles": [
+          "lanes"
+        ],
+        "sha256": "fbca6564da0b20ad583b2dc4c139325d282f3149837a4f7f24eeef1c5e22974f",
+        "bytes": 8009
+      },
+      {
+        "path": ".quorum/evidence/v1.40.0-round-16-scope.md",
+        "roles": [
+          "lanes"
+        ],
+        "sha256": "f73a692d83591d93c8c0aa985e667f4afcbf720affd14d7d7aa2f3b92ab77ac2",
+        "bytes": 8693
+      },
+      {
+        "path": ".quorum/evidence/v1.40.0-merged-2586-claims.json",
+        "roles": [
+          "claims-blind"
+        ],
+        "sha256": "f5ca81f8b314fe83ccfee3e65e1a8b5cf0bfc4c41d92a5c928c58ab78cdde854",
+        "bytes": 600
+      },
+      {
+        "path": ".quorum/evidence/v1.40.0-merged-2586-plan.json",
+        "roles": [
+          "canary-plan"
+        ],
+        "sha256": "d30b3b25cebef232c7159add0e305aff71361f26c9348c3e8777610480b3e8cb",
+        "bytes": 359
+      },
+      {
+        "path": ".quorum/evidence/v1.40.0-merged-2586-verdicts.json",
+        "roles": [
+          "judge-verdicts"
+        ],
+        "sha256": "989adf5bd96ed43bdc86ac3ce78cf47d6a91dfedc4708ff3ec8b7ee053bf30e3",
+        "bytes": 456
+      },
+      {
+        "path": ".quorum/evidence/v1.40.0-merged-2586-reasons.json",
+        "roles": [
+          "judge-reasons"
+        ],
+        "sha256": "96305bd67203ca0d0878d452ae525de5a3e9a20bd9bc5e7415f57060f3e8684e",
+        "bytes": 2091
+      }
+    ]
+  }
+}

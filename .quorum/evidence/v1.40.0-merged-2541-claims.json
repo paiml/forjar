@@ -1,0 +1,26 @@
+[
+ {
+  "id": "42",
+  "text": "The decision that closes PMAT-2489 stands in a comment on issue 2489 that is older than the merge of this pull request."
+ },
+ {
+  "id": "64",
+  "text": "The tests that PMAT-2489 asks for, with a stand-in for the provider, are part of the commit tagged v1.39.0."
+ },
+ {
+  "id": "41",
+  "text": "PMAT-2540 is added with four open acceptance criteria and the label release:v1.40.0."
+ },
+ {
+  "id": "44",
+  "text": "One acceptance criterion of PMAT-2540 lets a working import change its output, as long as the exit code stays 0."
+ },
+ {
+  "id": "79",
+  "text": "The pull request changes no file but docs/roadmaps/roadmap.yaml."
+ },
+ {
+  "id": "37",
+  "text": "The ticked criterion of PMAT-2489 records the decision that a failed import keeps exit code 0 and prints a warning."
+ }
+]

@@ -1,0 +1,16 @@
+{
+ "planted": [
+  {
+   "id": "81",
+   "text": "The lock file is deleted at the end of a build.",
+   "falsified_by": "src/core/find_store.rs:139",
+   "position": 1
+  },
+  {
+   "id": "76",
+   "text": "A list may be written into a git work tree as long as the folder is ignored by git.",
+   "falsified_by": "src/core/find_store.rs:80",
+   "position": 2
+  }
+ ]
+}

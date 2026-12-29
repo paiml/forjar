@@ -9811,7 +9811,7 @@ roadmap:
   priority: medium
   assigned_to: null
   created: 2026-12-27T14:20:00Z
-  updated: 2026-12-28T15:15:25Z
+  updated: 2026-12-28T19:20:00Z
   spec: null
   acceptance_criteria:
   - '[x] the tests hand in a stand-in and check what the provider was asked for'
@@ -9822,6 +9822,69 @@ roadmap:
   labels:
   - kind:code
   - release:v1.39.0
+  - release:v1.40.0
+  notes: null
+- id: PMAT-2572
+  github_issue: 2572
+  item_type: task
+  title: 'store-import: every import fails when the temp folder and the store are on different file systems'
+  status: planned
+  priority: medium
+  assigned_to: null
+  created: 2026-12-28T19:20:00Z
+  updated: 2026-12-28T19:20:00Z
+  spec: null
+  acceptance_criteria:
+  - '[ ] a test with the staging folder and the store on two file systems is red without the change'
+  - '[ ] the import works there, and the entry still appears in the store in one step'
+  - '[ ] nothing but the staging folder of this import is removed'
+  phases: []
+  subtasks: []
+  estimated_effort: null
+  labels:
+  - kind:code
+  - release:v1.40.0
+  notes: null
+- id: PMAT-2573
+  github_issue: 2573
+  item_type: task
+  title: 'store-import: an import that differs only in modes, empty folders or dangling links is taken for the same one'
+  status: planned
+  priority: medium
+  assigned_to: null
+  created: 2026-12-28T19:20:00Z
+  updated: 2026-12-28T19:20:00Z
+  spec: null
+  acceptance_criteria:
+  - '[ ] a file whose execute bit differs does not count as the same content, or the output says what is not stored'
+  - '[ ] the same for empty folders and links'
+  - '[ ] two equal imports at once both exit 0'
+  phases: []
+  subtasks: []
+  estimated_effort: null
+  labels:
+  - kind:code
+  - release:v1.40.0
+  notes: null
+- id: PMAT-2574
+  github_issue: 2574
+  item_type: task
+  title: 'records for the pull requests merged after v1.39.0: review records, a label and a receipt'
+  status: completed
+  priority: medium
+  assigned_to: null
+  created: 2026-12-28T19:20:00Z
+  updated: 2026-12-28T19:20:00Z
+  spec: null
+  acceptance_criteria:
+  - '[x] gate E: a record of a real review for each of the six, which says that it was made after the merge'
+  - '[x] gate T: PMAT-2489 carries the label release:v1.40.0, because the title of #2541 names it'
+  - '[x] gate A: docs/audits/impl-PMAT-2540-receipt.md exists'
+  phases: []
+  subtasks: []
+  estimated_effort: null
+  labels:
+  - kind:docs
   - release:v1.40.0
   notes: null
 - id: PMAT-2540
@@ -9839,6 +9902,68 @@ roadmap:
   - '[x] an import that worked still exits 0, with the same output as before'
   - '[x] a test with a stand-in provider that fails is red without the change'
   - '[x] the changelog of 1.40.0 names it under the things that can break a script'
+  phases: []
+  subtasks: []
+  estimated_effort: null
+  labels:
+  - kind:code
+  - release:v1.40.0
+  notes: null
+- id: PMAT-2588
+  github_issue: 2588
+  item_type: task
+  title: 'find: the saved list of a tree, building blocks (parts 1 to 3 of #2071)'
+  status: completed
+  priority: medium
+  assigned_to: null
+  created: 2026-12-29T05:30:00Z
+  updated: 2026-12-29T05:30:00Z
+  spec: null
+  acceptance_criteria:
+  - '[x] #2584: the walk names what it could not read, or what moved or was replaced; what the review found missing is PMAT-2589'
+  - '[x] #2585: the list of a tree goes to one SQLite file, which takes its place only when complete'
+  - '[x] #2586: one build at a time; no list in a git work tree or behind a link to another file system; an empty scan does not replace a list that has entries'
+  phases: []
+  subtasks: []
+  estimated_effort: null
+  labels:
+  - kind:code
+  - release:v1.40.0
+  notes: null
+- id: PMAT-2589
+  github_issue: 2589
+  item_type: task
+  title: 'find: faults of the saved list to repair before a command builds it'
+  status: planned
+  priority: medium
+  assigned_to: null
+  created: 2026-12-29T05:30:00Z
+  updated: 2026-12-29T05:30:00Z
+  spec: null
+  acceptance_criteria:
+  - '[ ] a folder that is renamed or moved during the scan is found or named, or the limit is stated'
+  - '[ ] a file that appears at the path of the list during the scan is not overwritten'
+  - '[ ] files of another program next to the new list are not deleted'
+  phases: []
+  subtasks: []
+  estimated_effort: null
+  labels:
+  - kind:code
+  - release:v1.40.0
+  notes: null
+- id: PMAT-2590
+  github_issue: 2590
+  item_type: task
+  title: 'package (apt): drift does not see a package that was removed with its settings left'
+  status: planned
+  priority: medium
+  assigned_to: null
+  created: 2026-12-29T05:30:00Z
+  updated: 2026-12-29T05:30:00Z
+  spec: null
+  acceptance_criteria:
+  - '[ ] a test runs the query against a stand-in with ii, hi, rc and no line, and is red on the old code'
+  - '[ ] rc and no line both print MISSING; ii and hi print the version as today'
   phases: []
   subtasks: []
   estimated_effort: null

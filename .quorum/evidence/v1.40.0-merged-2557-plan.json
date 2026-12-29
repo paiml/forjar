@@ -1,0 +1,16 @@
+{
+ "planted": [
+  {
+   "id": "48",
+   "text": "The test of a failed provider expects that the store folder was created and is empty.",
+   "falsified_by": "src/core/store/tests_provider_exec_run.rs:68",
+   "position": 2
+  },
+  {
+   "id": "82",
+   "text": "The move dropped the test that runs the same import twice.",
+   "falsified_by": "src/core/store/tests_provider_exec_run.rs:72",
+   "position": 4
+  }
+ ]
+}
