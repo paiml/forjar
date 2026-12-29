@@ -1,3 +1,4 @@
+use super::dispatch_validate::first_enabled_check;
 use super::validate_analytics::*;
 use super::validate_audit::*;
 use super::validate_compliance_ext::*;
@@ -17,25 +18,6 @@ use super::validate_topology::*;
 use super::validate_transport::*;
 use std::path::Path;
 
-/// One `validate --check-*` check. Every flag-selected check has the same
-/// shape: it re-reads the config file and reports its own findings, honouring
-/// `--json`.
-type ValidateCheck = fn(&Path, bool) -> Result<(), String>;
-
-/// Run the first check whose flag is set, in table order, and return its
-/// result; `None` when none of the flags in the table is set. Table order is
-/// the precedence order, and only the selected check is called.
-fn first_enabled_check(
-    file: &Path,
-    json: bool,
-    checks: &[(bool, ValidateCheck)],
-) -> Option<Result<(), String>> {
-    checks
-        .iter()
-        .find(|(enabled, _)| *enabled)
-        .map(|(_, check)| check(file, json))
-}
-
 #[allow(clippy::too_many_arguments)]
 pub(super) fn try_validate_phases_94_96(
     file: &Path,
@@ -49,41 +31,23 @@ pub(super) fn try_validate_phases_94_96(
     b2: bool,
     b3: bool,
 ) -> Option<Result<(), String>> {
-    if x1 {
-        return Some(cmd_validate_check_resource_gpu_backend_consistency(
-            file, json,
-        ));
-    }
-    if x2 {
-        return Some(cmd_validate_check_resource_when_condition_syntax(
-            file, json,
-        ));
-    }
-    if a1 {
-        return Some(cmd_validate_check_resource_lifecycle_hook_coverage(
-            file, json,
-        ));
-    }
-    if a2 {
-        return Some(cmd_validate_check_resource_secret_rotation_age(file, json));
-    }
-    if a3 {
-        return Some(cmd_validate_check_resource_dependency_chain_depth(
-            file, json,
-        ));
-    }
-    if b1 {
-        return Some(cmd_validate_check_recipe_input_completeness(file, json));
-    }
-    if b2 {
-        return Some(cmd_validate_check_resource_cross_machine_content_duplicates(file, json));
-    }
-    if b3 {
-        return Some(cmd_validate_check_resource_machine_reference_validity(
-            file, json,
-        ));
-    }
-    None
+    first_enabled_check(
+        file,
+        json,
+        &[
+            (x1, cmd_validate_check_resource_gpu_backend_consistency),
+            (x2, cmd_validate_check_resource_when_condition_syntax),
+            (a1, cmd_validate_check_resource_lifecycle_hook_coverage),
+            (a2, cmd_validate_check_resource_secret_rotation_age),
+            (a3, cmd_validate_check_resource_dependency_chain_depth),
+            (b1, cmd_validate_check_recipe_input_completeness),
+            (
+                b2,
+                cmd_validate_check_resource_cross_machine_content_duplicates,
+            ),
+            (b3, cmd_validate_check_resource_machine_reference_validity),
+        ],
+    )
 }
 #[allow(clippy::too_many_arguments)]
 pub(super) fn try_validate_checks_early_a(
@@ -136,28 +100,25 @@ pub(super) fn try_validate_checks_early_b(
     check_duplicate_names: bool,
     check_resource_groups: bool,
 ) -> Option<Result<(), String>> {
-    if check_state_values {
-        return Some(cmd_validate_check_state_values(file, json));
-    }
-    if check_unused_machines {
-        return Some(cmd_validate_check_unused_machines(file, json));
-    }
-    if check_tag_consistency {
-        return Some(cmd_validate_check_tag_consistency(file, json));
-    }
-    if check_dependency_exists {
-        return Some(cmd_validate_check_dependency_exists(file, json));
-    }
-    if check_path_conflicts_strict {
-        return Some(cmd_validate_check_path_conflicts_strict(file, json));
-    }
-    if check_duplicate_names {
-        return Some(cmd_validate_check_duplicate_names(file, json));
-    }
-    if check_resource_groups {
-        return Some(cmd_validate_check_resource_groups(file, json));
-    }
-    None
+    first_enabled_check(
+        file,
+        json,
+        &[
+            (check_state_values, cmd_validate_check_state_values),
+            (check_unused_machines, cmd_validate_check_unused_machines),
+            (check_tag_consistency, cmd_validate_check_tag_consistency),
+            (
+                check_dependency_exists,
+                cmd_validate_check_dependency_exists,
+            ),
+            (
+                check_path_conflicts_strict,
+                cmd_validate_check_path_conflicts_strict,
+            ),
+            (check_duplicate_names, cmd_validate_check_duplicate_names),
+            (check_resource_groups, cmd_validate_check_resource_groups),
+        ],
+    )
 }
 #[allow(clippy::too_many_arguments)]
 pub(super) fn try_validate_phases_97_100(
