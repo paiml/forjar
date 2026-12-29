@@ -33,15 +33,10 @@ pub(crate) struct PinRow {
     detail: String,
 }
 
-/// Measure every versioned binary the plan covers. `None` when skipped.
-pub(crate) fn measure(
+fn collect_versioned_by_machine<'a>(
     config: &ForjarConfig,
-    plan: &ExecutionPlan,
-    mode: PlanVersionPins,
-) -> Option<Vec<PinRow>> {
-    let PlanVersionPins::Check { upstream } = mode else {
-        return None;
-    };
+    plan: &'a ExecutionPlan,
+) -> indexmap::IndexMap<&'a str, indexmap::IndexMap<String, crate::core::types::Resource>> {
     let resolved = crate::core::resolver::resolve_all(
         &config.resources,
         &config.params,
@@ -65,6 +60,49 @@ pub(crate) fn measure(
                 .insert(c.resource_id.clone(), r.clone());
         }
     }
+    per_machine
+}
+
+fn append_machine_pin_rows(
+    machine_name: &str,
+    machine: &crate::core::types::Machine,
+    resources: &indexmap::IndexMap<String, crate::core::types::Resource>,
+    upstream: bool,
+    rows: &mut Vec<PinRow>,
+) {
+    let v = version_pin::check_version_pins(machine_name, machine, resources, upstream);
+    for f in v.findings {
+        rows.push(PinRow {
+            machine: machine_name.to_string(),
+            verdict: if f.is_unmeasured() {
+                "UNMEASURED"
+            } else {
+                "DRIFTED"
+            },
+            resource_id: f.resource_id,
+            detail: f.detail,
+        });
+    }
+    for (id, why) in v.not_checked {
+        rows.push(PinRow {
+            machine: machine_name.to_string(),
+            resource_id: id,
+            verdict: "NOT CHECKED",
+            detail: why,
+        });
+    }
+}
+
+/// Measure every versioned binary the plan covers. `None` when skipped.
+pub(crate) fn measure(
+    config: &ForjarConfig,
+    plan: &ExecutionPlan,
+    mode: PlanVersionPins,
+) -> Option<Vec<PinRow>> {
+    let PlanVersionPins::Check { upstream } = mode else {
+        return None;
+    };
+    let per_machine = collect_versioned_by_machine(config, plan);
     let mut rows = Vec::new();
     for (machine_name, resources) in per_machine {
         let Some(machine) = config.machines.get(machine_name) else {
@@ -76,27 +114,7 @@ pub(crate) fn measure(
             }));
             continue;
         };
-        let v = version_pin::check_version_pins(machine_name, machine, &resources, upstream);
-        for f in v.findings {
-            rows.push(PinRow {
-                machine: machine_name.to_string(),
-                verdict: if f.is_unmeasured() {
-                    "UNMEASURED"
-                } else {
-                    "DRIFTED"
-                },
-                resource_id: f.resource_id,
-                detail: f.detail,
-            });
-        }
-        for (id, why) in v.not_checked {
-            rows.push(PinRow {
-                machine: machine_name.to_string(),
-                resource_id: id,
-                verdict: "NOT CHECKED",
-                detail: why,
-            });
-        }
+        append_machine_pin_rows(machine_name, machine, &resources, upstream, &mut rows);
     }
     Some(rows)
 }

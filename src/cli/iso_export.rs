@@ -25,6 +25,56 @@ pub struct IsoFile {
     pub category: String,
 }
 
+fn copy_config_to_iso(
+    file: &Path,
+    output: &Path,
+    files: &mut Vec<IsoFile>,
+    total_size: &mut u64,
+) -> Result<(), String> {
+    let config_dest = output.join("config").join("forjar.yaml");
+    std::fs::copy(file, &config_dest).map_err(|e| format!("copy config: {e}"))?;
+    let size = std::fs::metadata(&config_dest)
+        .map(|m| m.len())
+        .unwrap_or(0);
+    files.push(IsoFile {
+        path: "config/forjar.yaml".to_string(),
+        size,
+        blake3: hash_file_blake3(&config_dest),
+        category: "config".to_string(),
+    });
+    *total_size += size;
+    Ok(())
+}
+
+fn copy_artifacts_to_iso(
+    config: &crate::core::types::ForjarConfig,
+    output: &Path,
+    files: &mut Vec<IsoFile>,
+    total_size: &mut u64,
+) -> Result<(), String> {
+    for res in config.resources.values() {
+        for artifact in &res.output_artifacts {
+            let artifact_path = Path::new(artifact);
+            if !artifact_path.exists() {
+                continue;
+            }
+            let fname = artifact_path.file_name().unwrap_or_default();
+            let dest = output.join("store").join(fname);
+            std::fs::copy(artifact_path, &dest)
+                .map_err(|e| format!("copy artifact {artifact}: {e}"))?;
+            let size = std::fs::metadata(&dest).map(|m| m.len()).unwrap_or(0);
+            files.push(IsoFile {
+                path: format!("store/{}", fname.to_string_lossy()),
+                size,
+                blake3: hash_file_blake3(&dest),
+                category: "artifact".to_string(),
+            });
+            *total_size += size;
+        }
+    }
+    Ok(())
+}
+
 /// Generate an ISO-ready distribution directory.
 pub fn cmd_iso_export(
     file: &Path,
@@ -34,32 +84,13 @@ pub fn cmd_iso_export(
     json: bool,
 ) -> Result<(), String> {
     let config = parse_and_validate(file)?;
-
-    // Create output directory structure
-    std::fs::create_dir_all(output.join("config"))
-        .map_err(|e| format!("create config dir: {e}"))?;
-    std::fs::create_dir_all(output.join("state")).map_err(|e| format!("create state dir: {e}"))?;
-    std::fs::create_dir_all(output.join("store")).map_err(|e| format!("create store dir: {e}"))?;
+    for sub in ["config", "state", "store"] {
+        std::fs::create_dir_all(output.join(sub)).map_err(|e| format!("create {sub} dir: {e}"))?;
+    }
 
     let mut files = Vec::new();
     let mut total_size = 0u64;
-
-    // Copy config file
-    let config_dest = output.join("config").join("forjar.yaml");
-    std::fs::copy(file, &config_dest).map_err(|e| format!("copy config: {e}"))?;
-    let config_size = std::fs::metadata(&config_dest)
-        .map(|m| m.len())
-        .unwrap_or(0);
-    let config_hash = hash_file_blake3(&config_dest);
-    files.push(IsoFile {
-        path: "config/forjar.yaml".to_string(),
-        size: config_size,
-        blake3: config_hash,
-        category: "config".to_string(),
-    });
-    total_size += config_size;
-
-    // Copy state directory if it exists
+    copy_config_to_iso(file, output, &mut files, &mut total_size)?;
     if state_dir.exists() {
         copy_state_dir(
             state_dir,
@@ -68,46 +99,19 @@ pub fn cmd_iso_export(
             &mut total_size,
         )?;
     }
-
-    // Collect store artifacts from resources
-    for (_id, res) in &config.resources {
-        for artifact in &res.output_artifacts {
-            let artifact_path = Path::new(artifact);
-            if artifact_path.exists() {
-                let fname = artifact_path.file_name().unwrap_or_default();
-                let dest = output.join("store").join(fname);
-                std::fs::copy(artifact_path, &dest)
-                    .map_err(|e| format!("copy artifact {artifact}: {e}"))?;
-                let size = std::fs::metadata(&dest).map(|m| m.len()).unwrap_or(0);
-                let hash = hash_file_blake3(&dest);
-                files.push(IsoFile {
-                    path: format!("store/{}", fname.to_string_lossy()),
-                    size,
-                    blake3: hash,
-                    category: "artifact".to_string(),
-                });
-                total_size += size;
-            }
-        }
-    }
-
-    // Optionally include forjar binary
+    copy_artifacts_to_iso(&config, output, &mut files, &mut total_size)?;
     if include_binary {
         copy_binary(output, &mut files, &mut total_size);
     }
 
-    // Compute root hash from all file hashes
-    let root_hash = compute_root_hash(&files);
-
-    // Write manifest
+    let blake3_root = compute_root_hash(&files);
     let manifest = IsoManifest {
         name: config.name.clone(),
         version: config.version.clone(),
         files,
         total_size,
-        blake3_root: root_hash,
+        blake3_root,
     };
-
     let manifest_json =
         serde_json::to_string_pretty(&manifest).map_err(|e| format!("JSON error: {e}"))?;
     std::fs::write(output.join("manifest.json"), &manifest_json)
@@ -124,7 +128,6 @@ pub fn cmd_iso_export(
             &manifest.blake3_root[..16]
         );
     }
-
     Ok(())
 }
 

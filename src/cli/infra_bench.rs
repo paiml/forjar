@@ -231,117 +231,71 @@ fn setup_bench_state(dir: &std::path::Path) -> Result<std::path::PathBuf, String
     Ok(state_dir)
 }
 
+fn time_bench<F>(
+    name: &'static str,
+    target: &'static str,
+    iterations: usize,
+    mut f: F,
+) -> Result<BenchResult, String>
+where
+    F: FnMut() -> Result<(), String>,
+{
+    let mut samples = Vec::with_capacity(iterations);
+    let start = Instant::now();
+    for _ in 0..iterations {
+        let s = Instant::now();
+        f()?;
+        samples.push(s.elapsed().as_micros());
+    }
+    Ok(BenchResult {
+        name,
+        target,
+        iterations,
+        total_us: start.elapsed().as_micros(),
+        samples,
+    })
+}
+
 fn run_benchmarks(
     config_path: &std::path::Path,
     state_dir: &std::path::Path,
     iterations: usize,
 ) -> Result<Vec<BenchResult>, String> {
-    let mut results = Vec::new();
-
-    // 1. Validate
-    let mut samples = Vec::with_capacity(iterations);
-    let start = Instant::now();
-    for _ in 0..iterations {
-        let s = Instant::now();
-        let _ = parser::parse_and_validate(config_path)?;
-        samples.push(s.elapsed().as_micros());
-    }
-    results.push(BenchResult {
-        name: "validate (3m, 20r)",
-        target: "< 10ms",
-        iterations,
-        total_us: start.elapsed().as_micros(),
-        samples,
-    });
-
-    // 2. Plan
-    let mut samples = Vec::with_capacity(iterations);
-    let start = Instant::now();
-    for _ in 0..iterations {
-        let s = Instant::now();
-        let config = parser::parse_and_validate(config_path)?;
-        let order = resolver::build_execution_order(&config)?;
-        let locks = std::collections::HashMap::new();
-        let _ = planner::plan(&config, &order, &locks, None);
-        samples.push(s.elapsed().as_micros());
-    }
-    results.push(BenchResult {
-        name: "plan (3m, 20r)",
-        target: "< 2s",
-        iterations,
-        total_us: start.elapsed().as_micros(),
-        samples,
-    });
-
-    // 3. Drift
-    let mut samples = Vec::with_capacity(iterations);
-    let start = Instant::now();
-    for _ in 0..iterations {
-        let s = Instant::now();
-        let lock_data = state::load_lock(state_dir, "bench-host")?.ok_or("bench lock not found")?;
-        let _ = tripwire_drift::detect_drift(&lock_data);
-        samples.push(s.elapsed().as_micros());
-    }
-    results.push(BenchResult {
-        name: "drift (100 resources)",
-        target: "< 1s",
-        iterations,
-        total_us: start.elapsed().as_micros(),
-        samples,
-    });
-
-    // 4. BLAKE3 hash (4KB)
     let data = "x".repeat(4096);
-    let mut samples = Vec::with_capacity(iterations);
-    let start = Instant::now();
-    for _ in 0..iterations {
-        let s = Instant::now();
-        let _ = hasher::hash_string(&data);
-        samples.push(s.elapsed().as_micros());
-    }
-    results.push(BenchResult {
-        name: "blake3 hash (4KB)",
-        target: "< 2µs",
-        iterations,
-        total_us: start.elapsed().as_micros(),
-        samples,
-    });
-
-    // 5. Topo sort
     let topo_config = parser::parse_and_validate(config_path)?;
-    let mut samples = Vec::with_capacity(iterations);
-    let start = Instant::now();
-    for _ in 0..iterations {
-        let s = Instant::now();
-        let _ = resolver::build_execution_order(&topo_config)?;
-        samples.push(s.elapsed().as_micros());
-    }
-    results.push(BenchResult {
-        name: "topo sort (20 nodes)",
-        target: "< 100µs",
-        iterations,
-        total_us: start.elapsed().as_micros(),
-        samples,
-    });
-
-    // 6. BLAKE3 hash (1MB)
     let big_data = "x".repeat(1_048_576);
-    let mut samples = Vec::with_capacity(iterations);
-    let start = Instant::now();
-    for _ in 0..iterations {
-        let s = Instant::now();
-        let _ = hasher::hash_string(&big_data);
-        samples.push(s.elapsed().as_micros());
-    }
-    results.push(BenchResult {
-        name: "blake3 hash (1MB)",
-        target: "< 500µs",
-        iterations,
-        total_us: start.elapsed().as_micros(),
-        samples,
-    });
 
-    Ok(results)
+    Ok(vec![
+        time_bench("validate (3m, 20r)", "< 10ms", iterations, || {
+            let _ = parser::parse_and_validate(config_path)?;
+            Ok(())
+        })?,
+        time_bench("plan (3m, 20r)", "< 2s", iterations, || {
+            let config = parser::parse_and_validate(config_path)?;
+            let order = resolver::build_execution_order(&config)?;
+            let locks = std::collections::HashMap::new();
+            let _ = planner::plan(&config, &order, &locks, None);
+            Ok(())
+        })?,
+        time_bench("drift (100 resources)", "< 1s", iterations, || {
+            let lock_data =
+                state::load_lock(state_dir, "bench-host")?.ok_or("bench lock not found")?;
+            let _ = tripwire_drift::detect_drift(&lock_data);
+            Ok(())
+        })?,
+        time_bench("blake3 hash (4KB)", "< 2µs", iterations, || {
+            let _ = hasher::hash_string(&data);
+            Ok(())
+        })?,
+        time_bench("topo sort (20 nodes)", "< 100µs", iterations, || {
+            let _ = resolver::build_execution_order(&topo_config)?;
+            Ok(())
+        })?,
+        time_bench("blake3 hash (1MB)", "< 500µs", iterations, || {
+            let _ = hasher::hash_string(&big_data);
+            Ok(())
+        })?,
+    ])
 }
 
 fn format_us(us: f64) -> String {
