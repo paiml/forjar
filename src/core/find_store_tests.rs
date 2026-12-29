@@ -111,6 +111,28 @@ fn a_row_that_cannot_be_stored_fails_the_build() {
     assert!(!new.exists());
 }
 
+/// Looks at the files in the middle of a build: what a reader, a second build and a kill meet.
+#[test]
+fn a_running_build_keeps_the_old_list_whole_and_a_kill_leaves_a_file_the_next_build_takes() {
+    let (d, root, file) = setup();
+    build_at(&root, &file).unwrap();
+    let old = std::fs::read(&file).unwrap();
+    std::fs::write(root.join("x"), b"x").unwrap();
+    let killed = d.path().join("killed");
+    let look = |_: &Path| {
+        let lock = File::open(sibling(&file, ".lock")).unwrap();
+        assert!(matches!(lock.try_lock(), Err(TryLockError::WouldBlock)));
+        let new = sibling(&file, ".new");
+        assert_eq!(new.metadata().unwrap().mode() & 0o777, 0o600);
+        assert_eq!(std::fs::read(&file).unwrap(), old);
+        std::fs::copy(&new, &killed).unwrap();
+        false
+    };
+    build(&root, &file, &look).unwrap();
+    std::fs::rename(&killed, sibling(&file, ".new")).unwrap();
+    assert_eq!(build_at(&root, &file).unwrap(), 1);
+}
+
 #[test]
 fn files_of_other_programs_are_refused_and_unchanged() {
     let (_d, root, file) = setup();
@@ -154,6 +176,61 @@ fn a_list_of_an_older_layout_is_replaced() {
 }
 
 #[test]
+fn a_list_may_sit_inside_the_folder_it_describes() {
+    let (_d, root, _) = setup();
+    let file = root.join("index.db");
+    std::fs::write(root.join("x"), b"x").unwrap();
+    build_at(&root, &file).unwrap();
+    let built = build_at(&root, &file).unwrap();
+    let conn = Connection::open(&file).unwrap();
+    let mut rows = conn
+        .prepare("SELECT path FROM entry ORDER BY path")
+        .unwrap();
+    let paths: Vec<Vec<u8>> = rows
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    // FILE.new is gone after the build, so it is not listed.
+    let want = ["index.db", "index.db.lock", "x"].map(|n| bytes(&root.join(n)).to_vec());
+    assert_eq!(paths, want);
+    assert_eq!(built, 3);
+}
+
+#[test]
+fn only_this_user_can_read_the_list_and_the_lock() {
+    let (_d, root, file) = setup();
+    build_at(&root, &file).unwrap();
+    for f in [file.clone(), sibling(&file, ".lock")] {
+        let mode = f.metadata().unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600, "{f:?}");
+    }
+}
+
+#[test]
+fn a_second_build_is_refused_while_the_lock_is_held() {
+    let (_d, root, file) = setup();
+    let held = File::create(sibling(&file, ".lock")).unwrap();
+    held.try_lock().unwrap();
+    assert_refused(&root, &file, "is held by another build");
+    drop(held);
+    build_at(&root, &file).unwrap();
+}
+
+#[test]
+fn a_lock_that_is_a_link_or_holds_data_is_refused() {
+    let (d, root, file) = setup();
+    let (lock, target) = (sibling(&file, ".lock"), d.path().join("other"));
+    std::fs::write(&target, b"").unwrap();
+    symlink(&target, &lock).unwrap();
+    assert_refused(&root, &file, "is not a lock file");
+    std::fs::remove_file(&lock).unwrap();
+    std::fs::write(&lock, b"data").unwrap();
+    assert_refused(&root, &file, "is not a lock file");
+    assert!(!sibling(&file, ".new").exists());
+}
+
+#[test]
 fn a_leftover_new_file_is_replaced_only_when_it_is_empty_or_a_list() {
     let (_d, root, file) = setup();
     let new = sibling(&file, ".new");
@@ -190,4 +267,69 @@ fn a_list_that_cannot_be_read_is_not_called_foreign() {
     }
     let err = build_at(&root, &file).unwrap_err().to_string();
     assert!(err.contains("Permission denied"), "{err}");
+}
+
+#[test]
+fn a_list_is_never_written_into_a_git_work_tree() {
+    for dot_git_is_a_file in [false, true] {
+        let (d, root, _) = setup();
+        let tree = d.path().join("tree");
+        std::fs::create_dir_all(tree.join("sub")).unwrap();
+        match dot_git_is_a_file {
+            true => std::fs::write(tree.join(".git"), b"gitdir: x").unwrap(),
+            false => std::fs::create_dir(tree.join(".git")).unwrap(),
+        }
+        for file in [tree.join("i.db"), tree.join("sub/i.db")] {
+            assert_refused(&root, &file, "lies in a git work tree");
+            assert!(!sibling(&file, ".lock").exists());
+        }
+        // The work tree itself, named with a slash, gets no lock inside it.
+        let slashed = PathBuf::from(format!("{}/", tree.display()));
+        assert_refused(&root, &slashed, "is not a find index");
+        assert!(!tree.join(".lock").exists());
+        // A link from outside does not hide the work tree.
+        let link = d.path().join("link");
+        symlink(tree.join("sub"), &link).unwrap();
+        assert_refused(&root, &link.join("i.db"), "lies in a git work tree");
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_link_that_leaves_the_named_file_system_is_refused() {
+    let (d, root, _) = setup();
+    let other = tempfile::tempdir_in("/dev/shm").unwrap();
+    let here = d.path().metadata().unwrap().dev();
+    assert_ne!(here, other.path().metadata().unwrap().dev(), "control");
+    let link = d.path().join("link");
+    symlink(other.path(), &link).unwrap();
+    assert_refused(&root, &link.join("i.db"), "another file system");
+    assert_eq!(std::fs::read_dir(other.path()).unwrap().count(), 0);
+    // Control: the folder named by its own path is taken.
+    build_at(&root, &other.path().join("i.db")).unwrap();
+}
+
+/// An unmounted disk leaves an empty folder where the files were.
+#[test]
+fn a_scan_that_finds_nothing_does_not_replace_a_list_that_has_entries() {
+    let (d, root, file) = setup();
+    build_at(&root, &file).unwrap();
+    // Control: empty over empty is taken.
+    assert_eq!(build_at(&root, &file).unwrap(), 0);
+    std::fs::write(root.join("x"), b"x").unwrap();
+    build_at(&root, &file).unwrap();
+    std::fs::remove_file(root.join("x")).unwrap();
+    assert_refused(&root, &file, "holds nothing");
+    assert!(!sibling(&file, ".new").exists());
+    assert_eq!(build_at(&root, &d.path().join("first.db")).unwrap(), 0);
+}
+
+/// A child that was just forked shares the open lock file until it runs its program.
+#[test]
+fn the_lock_is_free_after_a_build_even_while_a_copy_of_its_handle_lives() {
+    let (_d, root, file) = setup();
+    let held = lock_build(&file).unwrap();
+    let _copy = held.0.try_clone().unwrap();
+    drop(held);
+    build_at(&root, &file).unwrap();
 }
