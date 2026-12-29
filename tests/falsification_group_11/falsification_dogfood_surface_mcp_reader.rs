@@ -14,6 +14,7 @@ fn script() -> String {
 }
 
 /// Run the gate's own parity program against a stand-in binary whose `mcp` arm is `mcp`.
+/// It reads the two requests first: one that exits before they are written breaks the pipe (#2578).
 fn parity(mcp: &str) -> String {
     parity_of(&script(), mcp)
 }
@@ -27,7 +28,7 @@ fn parity_of(script: &str, mcp: &str) -> String {
     let bin = dir.path().join("fake-forjar");
     let body = format!(
         "#!/usr/bin/env bash\ncase \"$1\" in\nvalidate) echo 'OK: valid' ;;\n\
-         verb) echo '{{\"valid\": true}}' ;;\nmcp) {mcp} ;;\nesac\n"
+         verb) echo '{{\"valid\": true}}' ;;\nmcp) read -r _; read -r _; {mcp} ;;\nesac\n"
     );
     fs::write(&bin, body).expect("write stand-in");
     fs::set_permissions(&bin, fs::Permissions::from_mode(0o755)).expect("chmod");
