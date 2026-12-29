@@ -78,6 +78,142 @@ pub struct SandboxResult {
     pub steps_executed: Vec<String>,
 }
 
+fn push_mount_and_bind_steps(
+    overlay: &OverlayConfig,
+    input_paths: &BTreeMap<String, PathBuf>,
+    steps: &mut Vec<SandboxStep>,
+) {
+    let lower = overlay
+        .lower_dirs
+        .iter()
+        .map(|p| p.display().to_string())
+        .collect::<Vec<_>>()
+        .join(":");
+    steps.push(SandboxStep {
+        step: 2,
+        description: "Mount overlayfs (lower=inputs, upper=tmpfs)".to_string(),
+        command: Some(format!(
+            "mount -t overlay overlay -o lowerdir={lower},upperdir={},workdir={} {}",
+            overlay.upper_dir.display(),
+            overlay.work_dir.display(),
+            overlay.merged_dir.display(),
+        )),
+    });
+    for (name, path) in input_paths {
+        steps.push(SandboxStep {
+            step: 3,
+            description: format!("Bind input '{name}' read-only"),
+            command: Some(format!(
+                "mount --bind --read-only {} {}/inputs/{name}",
+                path.display(),
+                overlay.merged_dir.display(),
+            )),
+        });
+    }
+}
+
+fn push_limits_and_seccomp_steps(
+    config: &SandboxConfig,
+    cgroup_path: &str,
+    seccomp_rules: &[SeccompRule],
+    steps: &mut Vec<SandboxStep>,
+) {
+    steps.push(SandboxStep {
+        step: 4,
+        description: format!(
+            "Apply cgroup limits (memory={}MB, cpus={})",
+            config.memory_mb, config.cpus
+        ),
+        command: Some(format!(
+            "mkdir -p {cgroup_path} && echo {mem} > {cgroup_path}/memory.max && echo {cpu_quota} 100000 > {cgroup_path}/cpu.max",
+            mem = config.memory_mb * 1024 * 1024,
+            cpu_quota = (config.cpus * 100_000.0) as u64,
+        )),
+    });
+    if !seccomp_rules.is_empty() {
+        let denied: Vec<&str> = seccomp_rules.iter().map(|r| r.syscall.as_str()).collect();
+        steps.push(SandboxStep {
+            step: 5,
+            // Refs #410 (CRUX E07): `seccomp-bpf` is not a binary on any host.
+            // The step stays in the plan so the lifecycle is documented, but
+            // it carries no command — execution refuses by name instead of
+            // emitting a script that would fail or, worse, be skipped silently.
+            description: format!(
+                "Apply seccomp BPF (deny: {}) — NOT EXECUTABLE: seccomp-bpf does not exist (#410)",
+                denied.join(", ")
+            ),
+            command: None,
+        });
+    }
+}
+
+fn push_exec_and_extract_steps(
+    config: &SandboxConfig,
+    script: &str,
+    out_dir: &Path,
+    steps: &mut Vec<SandboxStep>,
+) {
+    let script_hash = blake3::hash(script.as_bytes());
+    steps.push(SandboxStep {
+        step: 6,
+        description: format!(
+            "Execute bashrs-purified build (script hash: {})",
+            &script_hash.to_hex()[..16]
+        ),
+        command: Some(format!(
+            "timeout {}s nsenter --target $PID --pid --mount --net -- /bin/sh -c '{}'",
+            config.timeout,
+            // `'\''` is what forjar's own I8 gate rejects (#350); this plan
+            // text is not executed, but the idiom must not be copied back out
+            // of here. Not `sh_squote`: it strips the script's newlines.
+            script.replace('\'', "'\"'\"'"),
+        )),
+    });
+    steps.push(SandboxStep {
+        step: 7,
+        description: "Extract outputs from $out".to_string(),
+        command: Some(format!("test -d {}", out_dir.display())),
+    });
+}
+
+fn push_seal_and_cleanup_steps(
+    out_dir: &Path,
+    store_dir: &Path,
+    merged_dir: &Path,
+    build_root: &Path,
+    steps: &mut Vec<SandboxStep>,
+) {
+    // Steps 8–9 (#410): no shell. `sandbox_seal::seal_output` hashes $out and
+    // renames it to <store>/<hash>/content; the hash is not known until then.
+    // Nothing calls it yet: execute_sandbox_plan still refuses, so both steps
+    // say NOT EXECUTED.
+    steps.push(SandboxStep {
+        step: 8,
+        description: format!(
+            "Compute BLAKE3 hash of output directory {} — implemented by sandbox_seal::seal_output; NOT EXECUTED: no execution path calls it while execute_sandbox_plan refuses (#410)",
+            out_dir.display()
+        ),
+        command: None,
+    });
+    steps.push(SandboxStep {
+        step: 9,
+        description: format!(
+            "Atomic move to {}/<hash>/content — implemented by sandbox_seal::seal_output; NOT EXECUTED: no execution path calls it while execute_sandbox_plan refuses (#410)",
+            store_dir.display()
+        ),
+        command: None,
+    });
+    steps.push(SandboxStep {
+        step: 10,
+        description: "Destroy namespace and clean up".to_string(),
+        command: Some(format!(
+            "umount {merged} && rm -rf {root}",
+            merged = merged_dir.display(),
+            root = build_root.display(),
+        )),
+    });
+}
+
 /// Generate the full sandbox execution plan for a build.
 ///
 /// This produces a plan but does NOT execute it. The plan describes
@@ -100,141 +236,26 @@ pub fn plan_sandbox_build(
         work_dir: build_root.join("work"),
         merged_dir: build_root.join("merged"),
     };
-
     let seccomp_rules = seccomp_rules_for_level(config.level);
+    let out_dir = overlay.merged_dir.join("out");
 
-    let mut steps = Vec::new();
-
-    // Step 1: Create namespace
-    steps.push(SandboxStep {
+    let mut steps = vec![SandboxStep {
         step: 1,
         description: "Create PID/mount/net namespace".to_string(),
         command: Some(format!(
             "unshare --pid --mount --net --fork --map-root-user -- /bin/true # ns={namespace_id}"
         )),
-    });
-
-    // Step 2: Overlay mount
-    let lower = overlay
-        .lower_dirs
-        .iter()
-        .map(|p| p.display().to_string())
-        .collect::<Vec<_>>()
-        .join(":");
-    steps.push(SandboxStep {
-        step: 2,
-        description: "Mount overlayfs (lower=inputs, upper=tmpfs)".to_string(),
-        command: Some(format!(
-            "mount -t overlay overlay -o lowerdir={lower},upperdir={},workdir={} {}",
-            overlay.upper_dir.display(),
-            overlay.work_dir.display(),
-            overlay.merged_dir.display(),
-        )),
-    });
-
-    // Step 3: Bind inputs read-only
-    for (name, path) in input_paths {
-        steps.push(SandboxStep {
-            step: 3,
-            description: format!("Bind input '{name}' read-only"),
-            command: Some(format!(
-                "mount --bind --read-only {} {}/inputs/{name}",
-                path.display(),
-                overlay.merged_dir.display(),
-            )),
-        });
-    }
-
-    // Step 4: cgroup limits
-    steps.push(SandboxStep {
-        step: 4,
-        description: format!(
-            "Apply cgroup limits (memory={}MB, cpus={})",
-            config.memory_mb, config.cpus
-        ),
-        command: Some(format!(
-            "mkdir -p {cg} && echo {mem} > {cg}/memory.max && echo {cpu_quota} 100000 > {cg}/cpu.max",
-            cg = cgroup_path,
-            mem = config.memory_mb * 1024 * 1024,
-            cpu_quota = (config.cpus * 100_000.0) as u64,
-        )),
-    });
-
-    // Step 5: Seccomp BPF (Full level only)
-    if !seccomp_rules.is_empty() {
-        let denied: Vec<&str> = seccomp_rules.iter().map(|r| r.syscall.as_str()).collect();
-        steps.push(SandboxStep {
-            step: 5,
-            // Refs #410 (CRUX E07): `seccomp-bpf` is not a binary on any host.
-            // The step stays in the plan so the lifecycle is documented, but
-            // it carries no command — execution refuses by name instead of
-            // emitting a script that would fail or, worse, be skipped silently.
-            description: format!(
-                "Apply seccomp BPF (deny: {}) — NOT EXECUTABLE: seccomp-bpf does not exist (#410)",
-                denied.join(", ")
-            ),
-            command: None,
-        });
-    }
-
-    // Step 6: Execute build script
-    let script_hash = blake3::hash(script.as_bytes());
-    steps.push(SandboxStep {
-        step: 6,
-        description: format!(
-            "Execute bashrs-purified build (script hash: {})",
-            &script_hash.to_hex()[..16]
-        ),
-        command: Some(format!(
-            "timeout {}s nsenter --target $PID --pid --mount --net -- /bin/sh -c '{}'",
-            config.timeout,
-            // `'\''` is what forjar's own I8 gate rejects (#350); this plan
-            // text is not executed, but the idiom must not be copied back out
-            // of here. Not `sh_squote`: it strips the script's newlines.
-            script.replace('\'', "'\"'\"'"),
-        )),
-    });
-
-    // Step 7: Extract outputs
-    let out_dir = overlay.merged_dir.join("out");
-    steps.push(SandboxStep {
-        step: 7,
-        description: "Extract outputs from $out".to_string(),
-        command: Some(format!("test -d {}", out_dir.display())),
-    });
-
-    // Steps 8–9 (#410): no shell. `sandbox_seal::seal_output` hashes $out and
-    // renames it to <store>/<hash>/content; the hash is not known until then.
-    // Nothing calls it yet: execute_sandbox_plan still refuses, so both steps
-    // say NOT EXECUTED.
-    steps.push(SandboxStep {
-        step: 8,
-        description: format!(
-            "Compute BLAKE3 hash of output directory {} — implemented by sandbox_seal::seal_output; NOT EXECUTED: no execution path calls it while execute_sandbox_plan refuses (#410)",
-            out_dir.display()
-        ),
-        command: None,
-    });
-
-    steps.push(SandboxStep {
-        step: 9,
-        description: format!(
-            "Atomic move to {}/<hash>/content — implemented by sandbox_seal::seal_output; NOT EXECUTED: no execution path calls it while execute_sandbox_plan refuses (#410)",
-            store_dir.display()
-        ),
-        command: None,
-    });
-
-    // Step 10: Destroy namespace
-    steps.push(SandboxStep {
-        step: 10,
-        description: "Destroy namespace and clean up".to_string(),
-        command: Some(format!(
-            "umount {merged} && rm -rf {root}",
-            merged = overlay.merged_dir.display(),
-            root = build_root.display(),
-        )),
-    });
+    }];
+    push_mount_and_bind_steps(&overlay, input_paths, &mut steps);
+    push_limits_and_seccomp_steps(config, &cgroup_path, &seccomp_rules, &mut steps);
+    push_exec_and_extract_steps(config, script, &out_dir, &mut steps);
+    push_seal_and_cleanup_steps(
+        &out_dir,
+        store_dir,
+        &overlay.merged_dir,
+        &build_root,
+        &mut steps,
+    );
 
     SandboxPlan {
         steps,
