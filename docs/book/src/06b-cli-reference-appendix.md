@@ -71,7 +71,7 @@ prints nothing. A file that is missing, cannot be read or is not a list ends wit
 does a damaged list: one that lost rows, was cut short or has a file of another program beside it
 (`FILE-wal`, `FILE-journal`) prints nothing, other damage may show after some rows.
 Today's secret and mount rules also hold for the saved rows: what lies below a mount made since
-then is left out, as in a live search.
+then, or below a folder that became secret since then, is left out, as in a live search.
 
 ### forjar find-index
 
@@ -85,7 +85,11 @@ link count, device, inode), one `lost` row per path it could not read, and one `
 with the root, a mark of its folder and file system, the start time and both numbers. A store
 (such as `target`) has one row, with the size of the folder entry itself, not of its contents;
 the files inside it have no rows. A folder that went away while the scan ran is looked at once
-more at the end. A list with paths that could not be read is incomplete: `find-index` says how
+more at the end, and each folder that changed since it was read is read again, so that a folder
+moved during the scan is found under its new name. A single file moved from a folder still to be
+read into one already read can be missing without a word: the list is no snapshot.
+`find-index` refuses to start when a file of another program (`-wal`, `-journal`, `-shm`) is
+beside `FILE` or `FILE.new`, or when `FILE.new` is itself a finished list. A list with paths that could not be read is incomplete: `find-index` says how
 many and names the first 20, and `forjar find --db` says how many in its first line. Three
 rules decide whether the new list takes the place of the old one:
 

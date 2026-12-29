@@ -243,6 +243,9 @@ fn a_leftover_new_file_is_replaced_only_when_it_is_empty_or_a_list() {
     File::create(&new).unwrap();
     build_at(&root, &file).unwrap();
     std::fs::copy(&file, &new).unwrap();
+    let conn = Connection::open(&new).unwrap();
+    conn.execute("DELETE FROM snapshot", []).unwrap();
+    drop(conn);
     build_at(&root, &file).unwrap();
     assert!(!new.exists());
     std::fs::write(&new, b"not ours").unwrap();

@@ -268,3 +268,111 @@ fn a_folder_that_was_deleted_before_its_entry_is_named() {
     assert!(found.is_empty(), "{found:?}");
     assert_eq!(lost, [a]);
 }
+
+/// `x` is moved from the folder that is read second into the one that is being read.
+#[test]
+fn a_folder_moved_into_one_already_read_is_found_there() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("root");
+    for name in ["a", "b"] {
+        std::fs::create_dir_all(root.join(name).join(format!("x{name}/deep"))).unwrap();
+        std::fs::write(root.join(name).join("f"), b"x").unwrap();
+    }
+    let moved = Cell::new(false);
+    let skip = |p: &Path| {
+        if p.ends_with("a/f") || p.ends_with("b/f") {
+            let (here, there) = match p.ends_with("a/f") {
+                true => ("a", "xb"),
+                false => ("b", "xa"),
+            };
+            let from = root.join(&there[1..]).join(there);
+            if !moved.replace(true) {
+                std::fs::rename(from, root.join(here).join("in")).unwrap();
+            }
+        }
+        false
+    };
+    let (found, lost) = walk(&root, &skip, &|_| {});
+    let is_in = |end: &str| found.iter().filter(|p| p.ends_with(end)).count();
+    assert_eq!((is_in("in"), is_in("in/deep")), (1, 1), "{found:?}");
+    assert_eq!(found.len(), 8, "{found:?}");
+    assert!(lost.is_empty(), "{lost:?}");
+}
+
+/// The names of the folder were already asked for when `in` came, so only its time shows it.
+#[test]
+fn a_folder_that_came_while_its_parent_was_read_is_found_and_nothing_twice() {
+    let (d, root, a) = tree();
+    let side = d.path().join("side");
+    std::fs::create_dir_all(side.join("deep")).unwrap();
+    let skip = |p: &Path| {
+        if p == a.join("f") && side.exists() {
+            std::fs::rename(&side, a.join("in")).unwrap();
+        }
+        false
+    };
+    let (found, lost) = walk(&root, &skip, &|_| {});
+    let (f, new) = (a.join("f"), a.join("in"));
+    assert_eq!(found, [a, f, new.clone(), new.join("deep")]);
+    assert!(lost.is_empty(), "{lost:?}");
+}
+
+#[test]
+fn a_folder_moved_in_at_the_end_is_skipped_by_the_same_rules() {
+    let (d, root, a) = tree();
+    let side = d.path().join("side");
+    std::fs::create_dir(&side).unwrap();
+    let skip = |p: &Path| {
+        if p == a.join("f") && side.exists() {
+            std::fs::rename(&side, a.join("in")).unwrap();
+        }
+        p.ends_with("in")
+    };
+    let (found, _) = walk(&root, &skip, &|_| {});
+    assert_eq!(found, [a.clone(), a.join("f")]);
+}
+
+#[test]
+fn a_folder_changed_a_moment_ago_is_not_trusted() {
+    let (_d, root, _) = tree();
+    let fresh = std::fs::metadata(&root).unwrap();
+    assert_eq!(stamp(&fresh), None);
+}
+
+#[test]
+fn an_error_while_a_folder_is_listed_is_named() {
+    let (_d, root, a) = tree();
+    let mut lost = Vec::new();
+    let mut walk = Walk {
+        root: &root,
+        root_dev: id_of(&std::fs::metadata(&root).unwrap()).unwrap().0,
+        skip: &|_| false,
+        on_entry: &mut |_| ControlFlow::Continue(()),
+        lost: &mut |p, e| lost.push((p.to_path_buf(), e.kind())),
+        stack: Vec::new(),
+        later: Vec::new(),
+        again: false,
+        seen: HashSet::new(),
+        read: BTreeMap::new(),
+    };
+    let broken = std::io::ErrorKind::InvalidData;
+    let mut items = std::iter::once(Err(broken.into()));
+    assert!(walk.children(&a, folder_id(&a), &mut items).is_continue());
+    assert_eq!(lost, [(a, broken)]);
+}
+
+#[test]
+fn a_path_through_a_file_counts_as_gone() {
+    let (_d, _root, a) = tree();
+    let through = std::fs::symlink_metadata(a.join("f/below")).unwrap_err();
+    assert_eq!(through.kind(), std::io::ErrorKind::NotADirectory);
+    assert!(gone(&through));
+}
+
+#[test]
+fn a_file_that_came_back_is_not_taken_for_deleted() {
+    let (_d, _root, a) = tree();
+    let id = folder_id(&a);
+    assert!(!is_deleted_file(&a.join("f"), id));
+    assert!(is_deleted_file(&a.join("g"), id));
+}

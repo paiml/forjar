@@ -242,6 +242,23 @@ fn a_saved_row_is_judged_by_the_names_of_today() {
     assert!(!out.contains("auth.json"), "{out}");
 }
 
+/// The folder `vault` is later also shown as `/run/secrets`; the file in it has a harmless name.
+#[cfg(unix)]
+#[test]
+fn nothing_below_a_folder_that_became_secret_is_printed() {
+    let dir = tempfile::tempdir().unwrap();
+    let (root, db) = (dir.path().join("root"), dir.path().join("index.db"));
+    std::fs::create_dir_all(root.join("vault/deep")).unwrap();
+    for name in ["vault/deep/pw", "open"] {
+        std::fs::write(root.join(name), b"x").unwrap();
+    }
+    assert_eq!(rows_under_mounts(&root, &db, "").len(), 2);
+    let rows = "40 1 8:2 /srv/plain/vault /run/secrets rw - ext4 /dev/sda2 rw\n";
+    let shown = rows_under_mounts(&root, &db, rows);
+    assert_eq!(shown.len(), 1, "{shown:?}");
+    assert!(shown[0].ends_with("open"), "{shown:?}");
+}
+
 /// What the list of `root` prints today, when `rows` are the mounts made since it was saved.
 #[cfg(unix)]
 fn rows_under_mounts(root: &Path, db: &Path, rows: &str) -> Vec<String> {

@@ -3,7 +3,7 @@
 use crate::core::error::ForjarError;
 #[cfg(unix)]
 use crate::core::find_exclude::is_excluded_secret_path;
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 
@@ -98,7 +98,12 @@ pub fn walk_each(
 /// A `root` that is skipped or is a secret path yields no entries, whether it is given as is
 /// or is a symlink to a skipped or secret directory. A dangling or unreadable `root` is an
 /// error. What else cannot be read, or changed place while it was read, goes to `lost`; a
-/// folder that went away before that is looked at once more at the end first.
+/// folder that went away before that is looked at once more at the end first. Then each folder
+/// that changed since it was read is read again, for folders that were moved into it.
+///
+/// A walk by path is no snapshot. It does not see, and does not name, a file moved from a folder
+/// still to be read into one already read, nor a folder that is moved like that again in every
+/// one of the `ROUNDS` at the end. What was deleted after its turn is still handed out.
 #[cfg(unix)]
 pub fn walk_all(
     root: &Path,
@@ -118,6 +123,8 @@ pub fn walk_all(
         stack: vec![(root.to_path_buf(), folder_id(root))],
         later: Vec::new(),
         again: false,
+        seen: HashSet::new(),
+        read: BTreeMap::new(),
     };
     walk.run().map(|_| ())
 }
@@ -137,6 +144,10 @@ struct Walk<'a> {
     later: Vec<(PathBuf, bool, FolderId)>,
     /// True once what went away is looked at for the second time.
     again: bool,
+    /// Every folder that was handed out, under whatever name.
+    seen: HashSet<(u64, u64)>,
+    /// Every folder that was read, as it was just before that.
+    read: BTreeMap<PathBuf, Stamp>,
 }
 
 /// Device and inode of a folder, if it could be asked.
@@ -157,27 +168,46 @@ fn id_of(m: &std::fs::Metadata) -> FolderId {
 #[cfg(unix)]
 impl Walk<'_> {
     fn run(&mut self) -> Result<ControlFlow<()>, ForjarError> {
-        loop {
-            while let Some((dir, id)) = self.stack.pop() {
-                if self.folder(&dir, id)?.is_break() {
-                    return Ok(ControlFlow::Break(()));
-                }
+        if self.drain()?.is_break() {
+            return Ok(ControlFlow::Break(()));
+        }
+        self.again = true;
+        for (path, listed, id) in std::mem::take(&mut self.later) {
+            if self.second_look(path, listed, id).is_break() {
+                return Ok(ControlFlow::Break(()));
             }
-            if self.again {
-                return Ok(ControlFlow::Continue(()));
+        }
+        for _ in 0..ROUNDS {
+            if self.drain()?.is_break() {
+                return Ok(ControlFlow::Break(()));
             }
-            self.again = true;
-            for (path, listed, id) in std::mem::take(&mut self.later) {
-                if self.second_look(path, listed, id).is_break() {
+            for dir in self.changed() {
+                if self.moved_in(&dir).is_break() {
                     return Ok(ControlFlow::Break(()));
                 }
             }
         }
+        self.drain()
+    }
+
+    fn drain(&mut self) -> Result<ControlFlow<()>, ForjarError> {
+        while let Some((dir, id)) = self.stack.pop() {
+            if self.folder(&dir, id)?.is_break() {
+                return Ok(ControlFlow::Break(()));
+            }
+        }
+        Ok(ControlFlow::Continue(()))
+    }
+
+    /// Keeps a folder to be read.
+    fn keep(&mut self, path: PathBuf, m: &std::fs::Metadata) {
+        self.seen.extend(id_of(m));
+        self.stack.push((path, id_of(m)));
     }
 
     /// Reads one folder. Only a `root` that cannot be read is an error.
     fn folder(&mut self, dir: &Path, id: FolderId) -> Result<ControlFlow<()>, ForjarError> {
-        let rd = match std::fs::read_dir(dir) {
+        let mut rd = match std::fs::read_dir(dir) {
             // Asked once it is open: another folder, or a link to one, may have taken the name.
             Ok(rd) if folder_id(dir) == id => rd,
             Err(e) if dir == self.root => {
@@ -189,20 +219,32 @@ impl Walk<'_> {
                 return Ok(ControlFlow::Continue(()));
             }
         };
-        for item in rd {
-            match item {
-                Ok(item) if self.child(dir, id, &item).is_break() => {
-                    return Ok(ControlFlow::Break(()));
-                }
-                Ok(_) => {}
-                Err(e) => (self.lost)(dir, e),
-            }
+        // Taken before its names are read: a change after that shows at the end.
+        let as_it_is = self.folder_at(dir).as_ref().and_then(stamp);
+        self.read.insert(dir.to_path_buf(), as_it_is);
+        if self.children(dir, id, &mut rd).is_break() {
+            return Ok(ControlFlow::Break(()));
         }
         // Its entries were looked at by path: if that led elsewhere meanwhile, some may be missing.
         if folder_id(dir) != id {
             (self.lost)(dir, std::io::ErrorKind::NotFound.into());
         }
         Ok(ControlFlow::Continue(()))
+    }
+
+    fn children(
+        &mut self,
+        dir: &Path,
+        id: FolderId,
+        items: &mut dyn Iterator<Item = std::io::Result<std::fs::DirEntry>>,
+    ) -> ControlFlow<()> {
+        for item in items {
+            match item {
+                Ok(item) => self.child(dir, id, &item)?,
+                Err(e) => (self.lost)(dir, e),
+            }
+        }
+        ControlFlow::Continue(())
     }
 
     fn child(&mut self, dir: &Path, id: FolderId, item: &std::fs::DirEntry) -> ControlFlow<()> {
@@ -227,7 +269,7 @@ impl Walk<'_> {
                 if id_of(&m) != id {
                     (self.lost)(&path, std::io::ErrorKind::NotFound.into());
                 }
-                self.stack.push((path, id_of(&m)));
+                self.keep(path, &m);
             }
             Ok(_) => (self.lost)(&path, std::io::ErrorKind::NotFound.into()),
             Err(e) => self.missed(&path, listed, id, e),
@@ -244,8 +286,10 @@ impl Walk<'_> {
         kind: EntryKind,
     ) -> ControlFlow<()> {
         (self.on_entry)(walk_entry(path.clone(), parent, m, kind))?;
-        if kind == EntryKind::Dir {
-            self.stack.push((path, id_of(m)));
+        match kind {
+            EntryKind::Dir => self.keep(path, m),
+            EntryKind::OpaqueStore => self.seen.extend(id_of(m)),
+            _ => {}
         }
         ControlFlow::Continue(())
     }
@@ -377,97 +421,15 @@ pub fn walk_each(
     ))
 }
 
+#[cfg(unix)]
+#[path = "find_walker_moved.rs"]
+mod moved;
+#[cfg(unix)]
+use moved::{stamp, Stamp, ROUNDS};
+
 #[cfg(all(test, unix))]
-mod tests {
-    use super::*;
-    use std::os::unix::fs::MetadataExt;
-
-    #[test]
-    fn mount_point_slash_is_never_a_mirror() {
-        // A btrfs subvolume root has root "/@" and mount point "/".
-        let skips = parse_bind_mirrors("30 1 0:5 /@ / rw - btrfs /dev/sdc rw\n");
-        assert!(skips.is_empty());
-        // A repeated device number on mount point "/" is not a mirror either.
-        let skips = parse_bind_mirrors(
-            "20 1 8:1 / / rw - ext4 /dev/sda1 rw\n\
-             31 20 8:1 /@ / rw - btrfs /dev/sda1 rw\n",
-        );
-        assert!(!skips.contains(Path::new("/")));
-    }
-
-    #[test]
-    fn visit_returns_none_for_a_different_device_and_some_for_the_root_device() {
-        let dir = tempfile::tempdir().unwrap();
-        let child = dir.path().join("plain.txt");
-        std::fs::write(&child, b"x").unwrap();
-        let dev = std::fs::symlink_metadata(&child).unwrap().dev();
-        let none = |_: &Path| false;
-        assert!(visit(&child, &none, dev + 1, None).unwrap().is_none());
-        let seen = visit(&child, &none, dev, None).unwrap();
-        let (m, kind) = seen.expect("same device is recorded");
-        assert_eq!(m.dev(), dev);
-        assert_eq!(kind, EntryKind::File);
-    }
-
-    #[test]
-    fn opaque_store_names_are_opaque_under_any_parent() {
-        assert!(is_opaque_store("sccache", None));
-        assert!(is_opaque_store("target", Some("project")));
-        assert!(is_opaque_store("node_modules", None));
-        assert!(is_opaque_store("overlay2", Some("docker")));
-        assert!(!is_opaque_store("targets", None));
-        assert!(!is_opaque_store("src", Some("project")));
-    }
-
-    #[test]
-    fn objects_and_registry_are_opaque_only_under_their_owner_dir() {
-        assert!(is_opaque_store("objects", Some(".git")));
-        assert!(!is_opaque_store("objects", Some("src")));
-        assert!(!is_opaque_store("objects", None));
-        assert!(is_opaque_store("registry", Some(".cargo")));
-        assert!(!is_opaque_store("registry", Some(".git")));
-        assert!(!is_opaque_store("registry", None));
-    }
-
-    #[test]
-    fn bind_mirror_mount_points_decode_the_space_escape() {
-        let mirrors = parse_bind_mirrors(concat!(
-            "40 30 0:9 /srv /mnt/a\\040b rw - ext4 /dev/sdb1 rw\n",
-            "41 30 0:10 /srv /srv/media\\040one rw - ext4 /dev/sdc1 rw\n",
-        ));
-        assert_eq!(mirrors.len(), 2, "{mirrors:?}");
-        assert!(mirrors.contains(Path::new("/mnt/a b")), "{mirrors:?}");
-        assert!(mirrors.contains(Path::new("/srv/media one")), "{mirrors:?}");
-    }
-
-    #[test]
-    fn decode_mount_path_restores_tab_newline_and_backslash() {
-        assert_eq!(
-            decode_mount_path(r"/srv/x\011y"),
-            PathBuf::from("/srv/x\ty")
-        );
-        assert_eq!(
-            decode_mount_path(r"/srv/x\012y"),
-            PathBuf::from("/srv/x\ny")
-        );
-        assert_eq!(
-            decode_mount_path(r"/srv/back\134slash"),
-            PathBuf::from("/srv/back\\slash")
-        );
-    }
-
-    #[test]
-    fn decode_mount_path_matches_whole_escapes_only() {
-        // One character short of an escape, or one character off it, is left as is.
-        assert_eq!(
-            decode_mount_path(r"/a\04/b\041"),
-            PathBuf::from(r"/a\04/b\041")
-        );
-        // A whole escape decodes; the digit after it stays.
-        assert_eq!(decode_mount_path(r"/a\0400"), PathBuf::from("/a 0"));
-        assert_eq!(decode_mount_path("/srv/media"), PathBuf::from("/srv/media"));
-    }
-}
+#[path = "find_walker_tests.rs"]
+mod tests;
 
 #[cfg(all(test, unix))]
 #[path = "find_walker_lost_tests.rs"]

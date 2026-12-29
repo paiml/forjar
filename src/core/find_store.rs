@@ -27,42 +27,54 @@ CREATE TABLE snapshot (root BLOB NOT NULL, mark TEXT NOT NULL, started INTEGER N
 /// Lists `root` into `file` without what `skip` names; returns the count. An error keeps `file`.
 /// A root that is skipped or is a secret path gives an empty list.
 /// `root` must be absolute: the rules for secret paths look at the folders above a file too.
+///
+/// The list is no snapshot: what `walk_all` cannot see is missing here without a word. A file that
+/// another program puts at `file` in the moment between the last look and the rename is lost.
 pub fn build(root: &Path, file: &Path, skip: &dyn Fn(&Path) -> bool) -> Result<u64, ForjarError> {
     if !root.is_absolute() {
         return Err(fail(root, "is not an absolute path"));
     }
     check_place(file)?;
     let tmp = sibling(file, ".new");
-    // Refused before the lock is made and again under it. True: a FILE.new to take over.
-    let look = || {
-        existing(file, "is not a find index", |p, _| is_index(p))?;
-        existing(&tmp, "is not a find index", |p, len| {
-            Ok(len == 0 || is_index(p)?)
-        })
-    };
-    look()?;
+    look(file, &tmp)?; // before the lock file is made
     let _lock = lock_build(file)?;
-    if look()? {
-        std::fs::remove_file(&tmp).map_err(|e| fail(&tmp, e))?;
+    build_locked(root, file, &tmp, skip)
+}
+
+/// The build once the lock is held. It looks again: the files may have changed since.
+fn build_locked(
+    root: &Path,
+    file: &Path,
+    tmp: &Path,
+    skip: &dyn Fn(&Path) -> bool,
+) -> Result<u64, ForjarError> {
+    if look(file, tmp)? {
+        std::fs::remove_file(tmp).map_err(|e| fail(tmp, e))?;
     }
-    let made = create_new(&tmp).map_err(|e| fail(&tmp, e))?;
-    let built = fill(&tmp, root, file, skip).and_then(|entries| {
+    let made = create_new(tmp).map_err(|e| fail(tmp, e))?;
+    let built = fill(tmp, root, file, skip).and_then(|entries| {
         // An unmounted disk leaves an empty folder, which must not replace what was listed.
         if entries == 0 && has_entries(file)? {
             let why = "holds nothing, so the list that has entries is kept (is the disk mounted?)";
             return Err(fail(root, why));
         }
-        made.sync_all().map_err(|e| fail(&tmp, e))?;
-        if !is_ours(&made, &tmp) {
-            return Err(fail(&tmp, "was replaced meanwhile, so it is left alone"));
-        }
-        std::fs::rename(&tmp, file).map_err(|e| fail(file, e))?;
+        put_in_place(&made, tmp, file)?;
         Ok(entries)
     });
-    if built.is_err() && is_ours(&made, &tmp) {
-        let _ = std::fs::remove_file(&tmp);
+    if built.is_err() && is_ours(&made, tmp) {
+        let _ = std::fs::remove_file(tmp);
     }
     built
+}
+
+/// Renames the whole list to `file`, unless another program put a file of its own at either name.
+fn put_in_place(made: &File, tmp: &Path, file: &Path) -> Result<(), ForjarError> {
+    made.sync_all().map_err(|e| fail(tmp, e))?;
+    if !is_ours(made, tmp) {
+        return Err(fail(tmp, "was replaced meanwhile, so it is left alone"));
+    }
+    existing(file, "is not a find index", |p, _| is_index(p))?;
+    std::fs::rename(tmp, file).map_err(|e| fail(file, e))
 }
 
 /// A saved list, open for reading. A rebuild does not change what an open list holds.
@@ -89,11 +101,7 @@ impl List {
         }
         // SQLite would mix what another program left here into the list. A build leaves neither.
         let real = std::fs::canonicalize(file).map_err(|e| fail(file, e))?;
-        for left in ["-wal", "-journal"].map(|ext| sibling(&real, ext)) {
-            if left.symlink_metadata().is_ok() {
-                return Err(fail(&left, "was left by another program"));
-            }
-        }
+        no_strangers(&real)?;
         let db = |e: rusqlite::Error| fail(file, e);
         let conn = open(file, OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(db)?;
         let layout: i32 = conn
@@ -244,45 +252,6 @@ fn has_entries(file: &Path) -> Result<bool, ForjarError> {
         .map_err(|e| fail(file, format!("can not be read, so it is kept: {e}")))
 }
 
-/// Refuses a folder for `file` that lies in a git work tree, or that a link moves to another
-/// file system than the one the path names.
-fn check_place(file: &Path) -> Result<(), ForjarError> {
-    let named = std::path::absolute(file).map_err(|e| fail(file, e))?;
-    let folder = named.parent().unwrap_or(&named);
-    let real = std::fs::canonicalize(folder).map_err(|e| fail(folder, e))?;
-    if real
-        .ancestors()
-        .any(|a| a.join(".git").symlink_metadata().is_ok())
-    {
-        return Err(fail(file, "lies in a git work tree"));
-    }
-    for step in folder.ancestors() {
-        let link = step.symlink_metadata().map_err(|e| fail(step, e))?;
-        if link.is_symlink()
-            && std::fs::metadata(step).map_err(|e| fail(step, e))?.dev() != link.dev()
-        {
-            return Err(fail(step, "is a link to another file system"));
-        }
-    }
-    Ok(())
-}
-
-/// True: a regular file that `keep` accepts. False: nothing there. Anything else is an error.
-fn existing(
-    path: &Path,
-    why: &str,
-    keep: impl Fn(&Path, u64) -> std::io::Result<bool>,
-) -> Result<bool, ForjarError> {
-    let meta = match std::fs::symlink_metadata(path) {
-        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(false),
-        found => found.map_err(|e| fail(path, e))?,
-    };
-    match meta.is_file() && keep(path, meta.len()).map_err(|e| fail(path, e))? {
-        true => Ok(true),
-        false => Err(fail(path, format!("{why}, so it is left alone"))),
-    }
-}
-
 /// Reads the header bytes: opening a database of another program could add files next to it.
 fn is_index(path: &Path) -> std::io::Result<bool> {
     let mut head = [0; 72];
@@ -309,37 +278,6 @@ fn is_whole(path: &Path) -> std::io::Result<bool> {
 fn open(path: &Path, flags: OpenFlags) -> rusqlite::Result<Connection> {
     let path = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
     Connection::open_with_flags(path, flags)
-}
-
-/// Creates `path` for this user only; never opens a file that is already there.
-fn create_new(path: &Path) -> std::io::Result<File> {
-    let mut new = OpenOptions::new();
-    new.write(true).create_new(true).mode(0o600).open(path)
-}
-
-/// A held build lock. Released by hand: a child forked meanwhile shares the open file.
-struct Lock(File);
-impl Drop for Lock {
-    fn drop(&mut self) {
-        let _ = self.0.unlock();
-    }
-}
-
-/// Takes the build lock, or fails at once when another build holds it. The lock file stays.
-fn lock_build(file: &Path) -> Result<Lock, ForjarError> {
-    let lock = sibling(file, ".lock");
-    match create_new(&lock) {
-        Err(e) if e.kind() != ErrorKind::AlreadyExists => return Err(fail(&lock, e)),
-        _ => existing(&lock, "is not a lock file", |_, len| Ok(len == 0))?,
-    };
-    // Open for writing too: an exclusive lock on NFS needs that.
-    let held = OpenOptions::new().read(true).write(true).open(&lock);
-    let held = held.map_err(|e| fail(&lock, e))?;
-    match held.try_lock() {
-        Ok(()) => Ok(Lock(held)),
-        Err(TryLockError::WouldBlock) => Err(fail(&lock, "is held by another build")),
-        Err(TryLockError::Error(e)) => Err(fail(&lock, e)),
-    }
 }
 
 /// Tells the folder `root` from one on another disk that was given the same device number, when
@@ -461,6 +399,10 @@ fn now() -> i64 {
 fn fail(path: &Path, why: impl std::fmt::Display) -> ForjarError {
     ForjarError::other(format!("find list: {} {why}", path.display()))
 }
+
+#[path = "find_store_files.rs"]
+mod files;
+use files::*;
 
 #[cfg(test)]
 #[path = "find_store_tests.rs"]

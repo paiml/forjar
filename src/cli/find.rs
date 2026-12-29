@@ -140,14 +140,14 @@ fn from_list(
     let mut written = writeln!(out, "{head}");
     if written.is_ok() {
         let covered = names.covered()?;
-        // The walk does not enter a covered folder, so a listed path is asked for each folder above it.
-        let is_covered = |path: &Path| {
-            let mut above = path.ancestors().take_while(|p| *p != names.root);
-            !covered.is_empty() && above.any(|p| covered.contains(p))
+        // The secret and mount rules of today also hold for what was listed before. The walk does
+        // not enter a hidden folder, so a listed path is asked for each folder above it too.
+        let is_left_out = |path: &Path| {
+            let mut names_above = path.ancestors().take_while(|p| *p != names.root);
+            names_above.any(|p| names.is_hidden(p) || covered.contains(p))
         };
         list.each(&mut |e| {
-            // The secret and mount rules of today also hold for what was listed before.
-            if query.matches(&e) && (names.is_hidden(&e.path) || is_covered(&e.path)) {
+            if query.matches(&e) && is_left_out(&e.path) {
                 return ControlFlow::Continue(());
             }
             print(out, &mut written, query, args.json, &e)
