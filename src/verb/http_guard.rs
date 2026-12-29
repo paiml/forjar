@@ -28,11 +28,6 @@ fn own_names(bind: &str, local: SocketAddr) -> Vec<String> {
     let mut names = vec![ip];
     if canonical.is_loopback() {
         names.push("localhost".to_string());
-        if canonical.is_ipv4() {
-            names.push("127.0.0.1".to_string());
-        } else {
-            names.push("[::1]".to_string());
-        }
     }
     // --bind is taken only as a name: addresses, empty strings, and numeric
     // shorthands ("0", "0.0", "0x0") are covered by the dialled socket IP.
@@ -97,8 +92,8 @@ pub(super) fn admits(
         return false;
     };
     let page_is_own = origin_is_own(headers, host_only, &names, &port, local.port());
-    // An absolute target names a host of its own, which would override `Host`.
-    target.starts_with('/') && page_is_own
+    // An absolute or scheme-relative target names a host of its own, which would override `Host`.
+    target.starts_with('/') && !target.starts_with("//") && page_is_own
 }
 
 #[cfg(test)]
@@ -188,24 +183,62 @@ mod tests {
 
     #[test]
     fn cross_origin_mismatch_and_mixed_case_origin_are_refused() {
-        let lan: SocketAddr = "192.0.2.7:8737".parse().unwrap();
-        let lan_cross = [
-            ("host".to_string(), "192.0.2.7:8737".to_string()),
-            ("origin".to_string(), "http://localhost:8737".to_string()),
-        ];
-        assert!(!admits("/healthz", &lan_cross, "192.0.2.7", lan));
-
-        let v4: SocketAddr = "127.0.0.1:8737".parse().unwrap();
-        let mixed_family = [
-            ("host".to_string(), "127.0.0.1:8737".to_string()),
-            ("origin".to_string(), "http://[::1]:8737".to_string()),
-        ];
-        assert!(!admits("/healthz", &mixed_family, "127.0.0.1", v4));
-
-        let mixed_case = [
-            ("Host".to_string(), "localhost:8737".to_string()),
-            ("Origin".to_string(), "http://evil.example:8737".to_string()),
-        ];
-        assert!(!admits("/healthz", &mixed_case, "127.0.0.1", v4));
+        let check = |target: &str, headers: &[(&str, &str)], bind: &str, local: &str| {
+            let owned: Vec<(String, String)> = headers
+                .iter()
+                .map(|(k, v)| ((*k).to_string(), (*v).to_string()))
+                .collect();
+            local
+                .parse()
+                .is_ok_and(|addr| admits(target, &owned, bind, addr))
+        };
+        assert!(!check(
+            "/healthz",
+            &[
+                ("host", "192.0.2.7:8737"),
+                ("origin", "http://localhost:8737")
+            ],
+            "192.0.2.7",
+            "192.0.2.7:8737",
+        ));
+        assert!(!check(
+            "/healthz",
+            &[("host", "127.0.0.1:8737"), ("origin", "http://[::1]:8737")],
+            "127.0.0.1",
+            "127.0.0.1:8737",
+        ));
+        assert!(!check(
+            "/healthz",
+            &[
+                ("host", "127.0.0.1:8737"),
+                ("origin", "http://localhost:8737")
+            ],
+            "127.0.0.1",
+            "127.0.0.1:8737",
+        ));
+        assert!(!check(
+            "/healthz",
+            &[
+                ("host", "box.test:8737"),
+                ("origin", "http://192.0.2.7:8737")
+            ],
+            "box.test",
+            "192.0.2.7:8737",
+        ));
+        assert!(!check(
+            "/healthz",
+            &[
+                ("Host", "localhost:8737"),
+                ("Origin", "http://evil.example:8737")
+            ],
+            "127.0.0.1",
+            "127.0.0.1:8737",
+        ));
+        assert!(!check(
+            "//evil.example/healthz",
+            &[("host", "localhost:8737")],
+            "127.0.0.1",
+            "127.0.0.1:8737",
+        ));
     }
 }

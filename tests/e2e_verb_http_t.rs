@@ -267,10 +267,11 @@ fn own_host_names_and_pages_are_answered() {
         "Host: localhost\r\n".to_string(),
         format!("Host: LOCALHOST:{port}\r\n"),
         format!("Host: 127.0.0.1:{port}\r\n"),
-        format!("Host: [::1]:{port}\r\n"),
         format!("Host: localhost:{port}\r\nOrigin: http://localhost:{port}\r\n"),
     ] {
         let status = status_of(port, &format!("GET /healthz HTTP/1.1\r\n{head}"));
         assert_eq!(status, 200, "{head:?}");
     }
+    let wrong_family = format!("GET /healthz HTTP/1.1\r\nHost: [::1]:{port}\r\n");
+    assert_eq!(status_of(port, &wrong_family), 403);
 }

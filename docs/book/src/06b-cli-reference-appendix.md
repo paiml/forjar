@@ -216,9 +216,11 @@ address is a deliberate choice and prints a warning. Because every verb is
 read-only, exposure leaks configuration rather than granting control — a real
 distinction, and not a reason to relax it.
 
-A request gets `403` when its `Host` does not name this server, or when it sends
-an `Origin` other than the server's own. This also refuses a proxy or port
-forward that sends another name or port in `Host`.
+A request gets `403` when its `Host` does not name this server (the dialled
+socket IP, `localhost` on loopback connections, or `--bind` when it is a
+hostname, optionally with the served port), or when it sends an `Origin` other
+than `http://` with the same host and the served port (port omission allowed
+only on port 80).
 
 `forjar rules serve` is a different thing entirely: an HMAC-authenticated
 *inbound webhook receiver*. It accepts events; it does not expose forjar's
