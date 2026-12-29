@@ -30,7 +30,7 @@ use std::time::Duration;
 
 use crate::core::webhook_http::{json_response, read_request, ReadOutcome};
 
-use super::{registry, render_result};
+use super::{http_guard, registry, render_result};
 
 /// Largest request body accepted. Verb params are small; a generous cap here
 /// only buys an attacker memory.
@@ -66,19 +66,32 @@ pub fn serve(cfg: HttpConfig) -> Result<(), String> {
             // One connection at a time is deliberate: this is a local
             // introspection surface, and a thread per connection would be an
             // unbounded spawn on an unauthenticated port.
-            Ok(s) => handle_connection(s),
+            Ok(s) => handle_connection(s, &cfg.bind),
             Err(e) => eprintln!("accept failed: {e}"),
         }
     }
     Ok(())
 }
 
-fn handle_connection(mut stream: TcpStream) {
+fn handle_connection(mut stream: TcpStream, bind: &str) {
     let _ = stream.set_read_timeout(Some(READ_DEADLINE));
     let (status, body) = match read_request(&mut stream, MAX_BODY_BYTES, READ_DEADLINE) {
         ReadOutcome::Complete {
-            method, path, body, ..
-        } => route(&method, &path, &body),
+            method,
+            path,
+            headers,
+            body,
+        } => {
+            // The one place every route passes. No address, no answer.
+            let ours = stream
+                .local_addr()
+                .is_ok_and(|local| http_guard::admits(&path, &headers, bind, local));
+            if ours {
+                route(&method, &path, &body)
+            } else {
+                error(403, "foreign_host_or_origin")
+            }
+        }
         // The client closed before sending anything; no response is owed.
         ReadOutcome::Empty => return,
         ReadOutcome::Rejected { status, code } => {
@@ -89,18 +102,39 @@ fn handle_connection(mut stream: TcpStream) {
     let _ = stream.flush();
 }
 
+/// Every path `route` answers, `{name}` standing for one path segment. `route`
+/// answers 404 to a path that matches none, so a new shape of path goes here first.
+pub const ROUTES: [&str; 4] = [
+    "/healthz",
+    "/v1/verbs",
+    "/v1/verbs/{name}",
+    "/v1/verbs/{name}/schema",
+];
+
+fn listed(path: &str) -> bool {
+    ROUTES.iter().any(|r| match r.split_once("{name}") {
+        Some((head, tail)) => path
+            .strip_prefix(head)
+            .and_then(|rest| rest.strip_suffix(tail))
+            .is_some_and(|name| !name.is_empty() && !name.contains('/')),
+        None => *r == path,
+    })
+}
+
 /// Route one request. Split out from the socket so it is testable without one.
 pub fn route(method: &str, path: &str, body: &[u8]) -> (u16, String) {
     // Strip a query string; no route here reads one.
     let path = path.split('?').next().unwrap_or(path);
-
+    if !listed(path) {
+        return error(404, "not_found");
+    }
+    if let Some(rest) = path.strip_prefix("/v1/verbs/") {
+        return verb_route(method, rest, body);
+    }
     match (method, path) {
         ("GET", "/healthz") => (200, serde_json::json!({ "status": "ok" }).to_string()),
         ("GET", "/v1/verbs") => (200, render_result(&surface())),
-        _ => match path.strip_prefix("/v1/verbs/") {
-            Some(rest) => verb_route(method, rest, body),
-            None => error(404, "not_found"),
-        },
+        _ => error(404, "not_found"),
     }
 }
 
@@ -232,5 +266,19 @@ mod tests {
     #[test]
     fn a_query_string_does_not_break_routing() {
         assert_eq!(route("GET", "/v1/verbs?limit=1", b"").0, 200);
+    }
+
+    #[test]
+    fn a_nested_path_under_the_verbs_is_not_found() {
+        for path in [
+            "/v1/verbs/",
+            "/v1/verbs//schema",
+            "/v1/verbs/validate/extra",
+            "/v1/verbs/a/b/schema",
+        ] {
+            let (status, body) = route("GET", path, b"");
+            assert_eq!(status, 404, "{path}");
+            assert!(body.contains("not_found"), "{path}: {body}");
+        }
     }
 }
