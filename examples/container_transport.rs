@@ -9,8 +9,7 @@
 use forjar::core::{parser, planner, resolver};
 use std::collections::HashMap;
 
-fn main() {
-    let yaml = r#"
+const CONTAINER_YAML: &str = r#"
 version: "1.0"
 name: container-demo
 description: "Container transport: parse → validate → plan"
@@ -59,8 +58,9 @@ policy:
   lock_file: true
 "#;
 
+fn main() {
     // 1. Parse
-    let config = parser::parse_config(yaml).expect("YAML parse failed");
+    let config = parser::parse_config(CONTAINER_YAML).expect("YAML parse failed");
     println!("Parsed: {}", config.name);
     println!(
         "  {} machine(s), {} resource(s)",
@@ -68,6 +68,17 @@ policy:
         config.resources.len()
     );
 
+    print_machine_details(&config);
+    validate_and_plan(&config);
+
+    // 6. Show lifecycle summary
+    println!("\nContainer lifecycle (what `apply` would do):");
+    println!("  1. ensure_container: docker run -d --name forjar-example --init ubuntu:22.04 sleep infinity");
+    println!("  2. exec_container:   docker exec -i forjar-example bash <<< <script>");
+    println!("  3. cleanup_container: docker rm -f forjar-example (ephemeral=true)");
+}
+
+fn print_machine_details(config: &forjar::core::types::ForjarConfig) {
     // 2. Show container machine details
     let machine = config.machines.get("test-box").expect("machine not found");
     println!("\nMachine: test-box");
@@ -82,9 +93,11 @@ policy:
         println!("  ephemeral: {}", c.ephemeral);
         println!("  init: {}", c.init);
     }
+}
 
+fn validate_and_plan(config: &forjar::core::types::ForjarConfig) {
     // 3. Validate
-    let errors = parser::validate_config(&config);
+    let errors = parser::validate_config(config);
     if errors.is_empty() {
         println!("\nValidation: OK");
     } else {
@@ -95,12 +108,12 @@ policy:
     }
 
     // 4. Resolve DAG
-    let order = resolver::build_execution_order(&config).expect("DAG resolution failed");
+    let order = resolver::build_execution_order(config).expect("DAG resolution failed");
     println!("Execution order: {order:?}");
 
     // 5. Plan (no existing state → everything is Create)
     let locks = HashMap::new();
-    let plan = planner::plan(&config, &order, &locks, None);
+    let plan = planner::plan(config, &order, &locks, None);
     println!("\nPlan: {}", plan.name);
     for change in &plan.changes {
         let symbol = match change.action {
@@ -111,10 +124,4 @@ policy:
         };
         println!("  {} {}", symbol, change.description);
     }
-
-    // 6. Show lifecycle summary
-    println!("\nContainer lifecycle (what `apply` would do):");
-    println!("  1. ensure_container: docker run -d --name forjar-example --init ubuntu:22.04 sleep infinity");
-    println!("  2. exec_container:   docker exec -i forjar-example bash <<< <script>");
-    println!("  3. cleanup_container: docker rm -f forjar-example (ephemeral=true)");
 }

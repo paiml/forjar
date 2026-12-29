@@ -20,7 +20,15 @@ use std::collections::HashMap;
 fn main() {
     println!("Forjar: Planner Proof, SAT, Reversibility & Why");
     println!("{}", "=".repeat(50));
+    demo_proof_obligations();
+    demo_reversibility();
+    demo_sat_deps();
+    demo_why_explanation();
+    println!("\n{}", "=".repeat(50));
+    println!("All planner proof/SAT/reversibility/why criteria survived.");
+}
 
+fn demo_proof_obligations() {
     // ── FJ-1385: Proof Obligation Taxonomy ──
     println!("\n[FJ-1385] Proof Obligation Taxonomy:");
     let cases: &[(ResourceType, PlanAction)] = &[
@@ -52,7 +60,9 @@ fn main() {
         ProofObligation::Monotonic
     );
     assert!(!proof_obligation::is_safe(&ProofObligation::Destructive));
+}
 
+fn demo_reversibility() {
     // ── FJ-1382: Reversibility ──
     println!("\n[FJ-1382] Reversibility Classification:");
     let file_with_content = Resource {
@@ -128,7 +138,9 @@ fn main() {
         println!("    ⚠ {w}");
     }
     assert_eq!(count, 2);
+}
 
+fn demo_sat_deps() {
     // ── FJ-045: SAT Dependency Resolution ──
     println!("\n[FJ-045] SAT Dependency Resolution:");
     let resources = vec![
@@ -161,7 +173,9 @@ fn main() {
             panic!("should be satisfiable");
         }
     }
+}
 
+fn demo_why_explanation() {
     // ── FJ-1379: Why Explanation ──
     println!("\n[FJ-1379] Change Explanation:");
     let file_res = Resource {
@@ -208,7 +222,4 @@ fn main() {
     println!("\n  Unchanged:");
     println!("  {}", format_why(&reason2));
     assert_eq!(reason2.action, PlanAction::NoOp);
-
-    println!("\n{}", "=".repeat(50));
-    println!("All planner proof/SAT/reversibility/why criteria survived.");
 }
