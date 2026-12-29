@@ -118,7 +118,7 @@ fn verify_input_closure() {
     );
 }
 
-fn verify_refs_and_meta() {
+fn verify_ref_scanning() {
     println!("\n[FJ-1304] Reference Scanning:");
     let store_hash = format!("blake3:{}", "a".repeat(64));
     let valid_ok = is_valid_blake3_hash(&store_hash);
@@ -138,7 +138,9 @@ fn verify_refs_and_meta() {
         if ref_ok { "✓" } else { "✗ FALSIFIED" }
     );
     assert!(ref_ok);
+}
 
+fn verify_store_metadata() {
     println!("\n[FJ-1301] Store Metadata:");
     let dir = tempfile::tempdir().unwrap();
     let entry_dir = dir.path().join("store/entry");
@@ -189,7 +191,8 @@ fn main() {
 
     verify_purity_and_repro();
     verify_input_closure();
-    verify_refs_and_meta();
+    verify_ref_scanning();
+    verify_store_metadata();
     verify_store_diff();
 
     println!("\n{}", "=".repeat(60));
