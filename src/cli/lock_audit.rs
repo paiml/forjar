@@ -37,6 +37,11 @@ pub(crate) fn cmd_lock_history(state_dir: &Path, json: bool, limit: usize) -> Re
     entries.sort_by(|a, b| b.2.cmp(&a.2));
     let entries: Vec<_> = entries.into_iter().take(limit).collect();
 
+    print_history_report(&entries, json);
+    Ok(())
+}
+
+fn print_history_report(entries: &[(String, String, String, String, String)], json: bool) {
     if json {
         print!("{{\"history\":[");
         for (i, (machine, resource, applied, status, hash)) in entries.iter().enumerate() {
@@ -55,7 +60,7 @@ pub(crate) fn cmd_lock_history(state_dir: &Path, json: bool, limit: usize) -> Re
         println!("]}}");
     } else {
         println!("Lock history (last {} entries):", entries.len());
-        for (machine, resource, applied, status, hash) in &entries {
+        for (machine, resource, applied, status, hash) in entries {
             println!(
                 "  {} {}/{} [{}] {}",
                 if applied.is_empty() {
@@ -70,7 +75,6 @@ pub(crate) fn cmd_lock_history(state_dir: &Path, json: bool, limit: usize) -> Re
             );
         }
     }
-    Ok(())
 }
 
 /// Audit a single parsed lock, returning (valid, reason).
@@ -258,6 +262,11 @@ pub(crate) fn cmd_lock_verify_schema(state_dir: &Path, json: bool) -> Result<(),
             }
         }
     }
+    print_verify_schema(expected_schema, &results, json);
+    Ok(())
+}
+
+fn print_verify_schema(expected_schema: &str, results: &[(String, String, bool)], json: bool) {
     if json {
         let entries: Vec<String> = results
             .iter()
@@ -274,12 +283,11 @@ pub(crate) fn cmd_lock_verify_schema(state_dir: &Path, json: bool) -> Result<(),
         println!("No lock files found.");
     } else {
         println!("Lock file schema verification (expected: {expected_schema}):");
-        for (m, schema, ok) in &results {
+        for (m, schema, ok) in results {
             let status = if *ok { "OK" } else { "MISMATCH" };
             println!("  {m} — schema {schema} [{status}]");
         }
     }
-    Ok(())
 }
 
 /// FJ-715: Add metadata tags to lock files

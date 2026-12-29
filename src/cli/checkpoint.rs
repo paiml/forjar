@@ -43,13 +43,16 @@ pub(crate) fn cmd_checkpoint(
         return gc_checkpoints(&checkpoints, keep, json);
     }
 
-    if json {
-        print_checkpoint_json(&checkpoints);
-    } else {
-        print_checkpoint_text(&checkpoints);
-    }
-
+    print_checkpoint(&checkpoints, json);
     Ok(())
+}
+
+fn print_checkpoint(checkpoints: &[CheckpointInfo], json: bool) {
+    if json {
+        print_checkpoint_json(checkpoints);
+    } else {
+        print_checkpoint_text(checkpoints);
+    }
 }
 
 fn is_checkpoint_resource(resource: &types::Resource) -> bool {

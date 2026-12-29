@@ -271,6 +271,11 @@ pub(crate) fn cmd_graph_orphan_detection(file: &Path, json: bool) -> Result<(), 
     }
     orphans.sort();
 
+    print_orphan_detection(&orphans, json);
+    Ok(())
+}
+
+fn print_orphan_detection(orphans: &[String], json: bool) {
     if json {
         print!("{{\"orphans\":[");
         for (i, name) in orphans.iter().enumerate() {
@@ -284,11 +289,10 @@ pub(crate) fn cmd_graph_orphan_detection(file: &Path, json: bool) -> Result<(), 
         println!("No orphan resources found — all resources are connected");
     } else {
         println!("Orphan resources ({}):", orphans.len());
-        for name in &orphans {
+        for name in orphans {
             println!("  - {name}");
         }
     }
-    Ok(())
 }
 
 /// FJ-644: Show max dependency depth per resource

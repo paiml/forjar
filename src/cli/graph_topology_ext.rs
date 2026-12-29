@@ -59,6 +59,11 @@ pub(crate) fn cmd_graph_resource_topology_cluster_analysis(
         clusters.push(component);
     }
 
+    print_resource_topology_cluster_analysis(&clusters, json);
+    Ok(())
+}
+
+fn print_resource_topology_cluster_analysis(clusters: &[Vec<String>], json: bool) {
     if json {
         let items: Vec<serde_json::Value> = clusters
             .iter()
@@ -80,7 +85,6 @@ pub(crate) fn cmd_graph_resource_topology_cluster_analysis(
             );
         }
     }
-    Ok(())
 }
 
 /// FJ-1082: Find disconnected subgraphs (islands) — resources with no dependencies in or out.
@@ -107,6 +111,11 @@ pub(crate) fn cmd_graph_resource_dependency_island_detection(
         .collect();
     islands.sort();
 
+    print_resource_dependency_island_detection(&islands, json);
+    Ok(())
+}
+
+fn print_resource_dependency_island_detection(islands: &[String], json: bool) {
     if json {
         println!(
             "{}",
@@ -117,12 +126,11 @@ pub(crate) fn cmd_graph_resource_dependency_island_detection(
         if islands.is_empty() {
             println!("  (no islands detected)");
         } else {
-            for name in &islands {
+            for name in islands {
                 println!("  {name}");
             }
         }
     }
-    Ok(())
 }
 
 #[cfg(test)]

@@ -242,6 +242,11 @@ pub(crate) fn cmd_lock_stats(state_dir: &Path, json: bool) -> Result<(), String>
         stats.push((m.clone(), size, resource_count, age_str));
     }
 
+    print_stats(&stats, state_dir, json);
+    Ok(())
+}
+
+fn print_stats(stats: &[(String, u64, usize, String)], state_dir: &Path, json: bool) {
     if json {
         let entries: Vec<String> = stats
             .iter()
@@ -254,7 +259,7 @@ pub(crate) fn cmd_lock_stats(state_dir: &Path, json: bool) -> Result<(), String>
         println!("No lock files found in {}", state_dir.display());
     } else {
         println!("Lock file statistics:\n");
-        for (m, s, c, a) in &stats {
+        for (m, s, c, a) in stats {
             println!("  {m} — {s} bytes, {c} resources, {a} old");
         }
         let total_size: u64 = stats.iter().map(|(_, s, _, _)| s).sum();
@@ -266,5 +271,4 @@ pub(crate) fn cmd_lock_stats(state_dir: &Path, json: bool) -> Result<(), String>
             total_resources
         );
     }
-    Ok(())
 }

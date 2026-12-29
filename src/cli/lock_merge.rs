@@ -75,6 +75,11 @@ pub(crate) fn cmd_lock_merge(
         }
     }
 
+    print_merge(merged_count, conflict_count, output, json);
+    Ok(())
+}
+
+fn print_merge(merged_count: usize, conflict_count: usize, output: &Path, json: bool) {
     if json {
         println!(
             "{{\"merged\":{},\"conflicts\":{},\"output\":\"{}\"}}",
@@ -91,7 +96,6 @@ pub(crate) fn cmd_lock_merge(
             output.display()
         );
     }
-    Ok(())
 }
 
 // ── FJ-455: lock rebase ──

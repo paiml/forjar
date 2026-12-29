@@ -182,6 +182,11 @@ pub(crate) fn cmd_lock_defrag(state_dir: &Path, json: bool) -> Result<(), String
         }
     }
 
+    print_defrag(defragged, json);
+    Ok(())
+}
+
+fn print_defrag(defragged: u64, json: bool) {
     if json {
         println!(r#"{{"defragged":{defragged}}}"#);
     } else if defragged == 0 {
@@ -189,7 +194,6 @@ pub(crate) fn cmd_lock_defrag(state_dir: &Path, json: bool) -> Result<(), String
     } else {
         println!("Defragmented {defragged} lock files (resources reordered alphabetically)");
     }
-    Ok(())
 }
 
 #[cfg(test)]

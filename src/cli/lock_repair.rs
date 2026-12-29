@@ -48,6 +48,11 @@ pub(crate) fn cmd_lock_repair(state_dir: &Path, json: bool) -> Result<(), String
         }
     }
 
+    print_repair(repaired, already_valid, json);
+    Ok(())
+}
+
+fn print_repair(repaired: u64, already_valid: u64, json: bool) {
     if json {
         println!(r#"{{"repaired":{repaired},"already_valid":{already_valid}}}"#);
     } else if repaired == 0 {
@@ -55,7 +60,6 @@ pub(crate) fn cmd_lock_repair(state_dir: &Path, json: bool) -> Result<(), String
     } else {
         println!("Repaired {repaired} lock files ({already_valid} were already valid)");
     }
-    Ok(())
 }
 
 /// FJ-685: Rehash all lock file entries
