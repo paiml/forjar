@@ -21,7 +21,14 @@ use forjar::core::types::*;
 fn main() {
     println!("Forjar: Codegen, Dispatch & SAT");
     println!("{}", "=".repeat(50));
+    demo_codegen_and_migration();
+    demo_dispatch();
+    demo_sat_solver();
+    println!("\n{}", "=".repeat(50));
+    println!("All codegen/dispatch/SAT criteria survived.");
+}
 
+fn demo_codegen_and_migration() {
     // ── Script Codegen ──
     println!("\n[FJ-005] Script Codegen:");
     let mut file_res = Resource {
@@ -64,7 +71,9 @@ fn main() {
     for k in &kernels {
         println!("  Kernel: {} ({})", k.op, k.contract);
     }
+}
 
+fn demo_dispatch() {
     // ── Dispatch ──
     println!("\n[FJ-2700] Dispatch:");
     let dc = DispatchConfig {
@@ -102,7 +111,9 @@ fn main() {
     );
     println!("{}", format_dispatch_summary("deploy", &state));
     println!("  Success rate: {:.1}%", success_rate(&state));
+}
 
+fn demo_sat_solver() {
     // ── SAT Solver ──
     println!("\n[FJ-045] SAT Dependency Resolution:");
     let resources = vec!["nginx".into(), "app".into(), "db".into(), "cache".into()];
@@ -127,7 +138,4 @@ fn main() {
             println!("  UNSAT: {:?}", conflict_clause);
         }
     }
-
-    println!("\n{}", "=".repeat(50));
-    println!("All codegen/dispatch/SAT criteria survived.");
 }

@@ -11,7 +11,14 @@ use forjar::core::shell_provider;
 
 fn main() {
     println!("=== Shell Provider Bridge (FJ-3405) ===\n");
+    demo_type_parsing();
+    demo_clean_script();
+    demo_leaky_scripts();
+    demo_full_provider();
+    println!("\nDone.");
+}
 
+fn demo_type_parsing() {
     // Parse shell provider types
     println!("1. Type Parsing:");
     let types = ["shell:nginx", "shell:postgres", "plugin:foo", "file"];
@@ -20,7 +27,9 @@ fn main() {
         let name = shell_provider::parse_shell_type(t);
         println!("  {t:<20} shell={is_shell:<5} name={name:?}");
     }
+}
 
+fn demo_clean_script() {
     // Validate clean scripts
     println!("\n2. Script Validation (clean):");
     let clean = "#!/bin/bash\nset -euo pipefail\nsystemctl restart nginx\n";
@@ -28,7 +37,9 @@ fn main() {
         Ok(()) => println!("  Clean script: PASS"),
         Err(e) => println!("  Clean script: FAIL — {e}"),
     }
+}
 
+fn demo_leaky_scripts() {
     // Validate leaky scripts
     println!("\n3. Script Validation (leaky):");
     let leaky_scripts = [
@@ -45,7 +56,9 @@ fn main() {
             Err(_) => println!("  {label}: BLOCKED (secret leakage detected)"),
         }
     }
+}
 
+fn demo_full_provider() {
     // Create and validate a full provider
     println!("\n4. Full Provider Validation:");
     let dir = tempfile::tempdir().unwrap();
@@ -85,6 +98,4 @@ fn main() {
     for p in &providers {
         println!("  - {p}");
     }
-
-    println!("\nDone.");
 }

@@ -23,6 +23,16 @@ fn main() {
     println!("Forjar: Compliance, Rules, Migration & MC/DC");
     println!("{}", "=".repeat(50));
 
+    let config = demo_compliance_benchmarks();
+    demo_compliance_pack_and_coverage(&config);
+    demo_rulebook_validation_and_runtime();
+    demo_migration_and_mcdc();
+
+    println!("\n{}", "=".repeat(50));
+    println!("All compliance/rules/migration/mcdc criteria survived.");
+}
+
+fn demo_compliance_benchmarks() -> ForjarConfig {
     // ── FJ-1387: Compliance Benchmarks ──
     println!("\n[FJ-1387] Compliance Benchmarks:");
     println!("  Supported: {:?}", supported_benchmarks());
@@ -59,7 +69,10 @@ fn main() {
             findings.len()
         );
     }
+    config
+}
 
+fn demo_compliance_pack_and_coverage(config: &ForjarConfig) {
     // ── FJ-3205: Compliance Pack ──
     println!("\n[FJ-3205] Compliance Pack Evaluation:");
     let pack = parse_pack(
@@ -101,9 +114,11 @@ rules:
 
     // ── FJ-3208: Policy Coverage ──
     println!("\n[FJ-3208] Policy Coverage:");
-    let cov = compute_coverage(&config);
+    let cov = compute_coverage(config);
     println!("{}", format_coverage(&cov));
+}
 
+fn demo_rulebook_validation_and_runtime() {
     // ── FJ-3108: Rulebook Validation ──
     println!("\n[FJ-3108] Rulebook Validation:");
     let yaml = r#"
@@ -162,7 +177,9 @@ rulebooks:
         "  Summary: {} total, {} enabled, {} in cooldown",
         summary.total_rulebooks, summary.enabled, summary.in_cooldown
     );
+}
 
+fn demo_migration_and_mcdc() {
     // ── FJ-044: Docker → Pepita Migration ──
     println!("\n[FJ-044] Docker → Pepita Migration:");
     let docker = Resource {
@@ -212,7 +229,4 @@ rulebooks:
         or_report.pairs.len(),
         or_report.min_tests_needed
     );
-
-    println!("\n{}", "=".repeat(50));
-    println!("All compliance/rules/migration/mcdc criteria survived.");
 }

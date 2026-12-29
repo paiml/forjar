@@ -44,42 +44,49 @@ resources:
     println!("Machines: {}\n", config.machines.len());
 
     for (name, machine) in &config.machines {
-        let transport = machine.transport.as_deref().unwrap_or("local");
-        let probe = match transport {
-            "local" => "always reachable (no probe needed)".to_string(),
-            "ssh" => format!(
-                "ssh -o ConnectTimeout=5 -o BatchMode=yes {}@{} true",
-                if machine.user.is_empty() {
-                    "root"
-                } else {
-                    &machine.user
-                },
-                machine.addr
-            ),
-            "container" => {
-                let container_name = machine
-                    .container
-                    .as_ref()
-                    .and_then(|c| c.name.as_deref())
-                    .unwrap_or(name);
-                let runtime = machine
-                    .container
-                    .as_ref()
-                    .map(|c| c.runtime.as_str())
-                    .unwrap_or("docker");
-                format!("{runtime} exec {container_name} true")
-            }
-            _ => format!("unknown transport: {transport}"),
-        };
-
-        println!("  {name}:");
-        println!("    transport: {transport}");
-        println!("    addr: {}", machine.addr);
-        println!("    probe: {probe}");
-        println!();
+        print_machine_probe(name, machine);
     }
 
     println!("=== CLI Usage ===\n");
     println!("  forjar status --connectivity -f config.yaml");
     println!("  forjar status --connectivity -f config.yaml --json");
+}
+
+fn print_machine_probe(name: &str, machine: &forjar::core::types::Machine) {
+    let transport = machine.transport.as_deref().unwrap_or("local");
+    let probe = probe_command(name, machine, transport);
+    println!("  {name}:");
+    println!("    transport: {transport}");
+    println!("    addr: {}", machine.addr);
+    println!("    probe: {probe}");
+    println!();
+}
+
+fn probe_command(name: &str, machine: &forjar::core::types::Machine, transport: &str) -> String {
+    match transport {
+        "local" => "always reachable (no probe needed)".to_string(),
+        "ssh" => format!(
+            "ssh -o ConnectTimeout=5 -o BatchMode=yes {}@{} true",
+            if machine.user.is_empty() {
+                "root"
+            } else {
+                &machine.user
+            },
+            machine.addr
+        ),
+        "container" => {
+            let container_name = machine
+                .container
+                .as_ref()
+                .and_then(|c| c.name.as_deref())
+                .unwrap_or(name);
+            let runtime = machine
+                .container
+                .as_ref()
+                .map(|c| c.runtime.as_str())
+                .unwrap_or("docker");
+            format!("{runtime} exec {container_name} true")
+        }
+        _ => format!("unknown transport: {transport}"),
+    }
 }

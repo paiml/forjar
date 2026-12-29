@@ -3,15 +3,20 @@
 //! Demonstrates event pattern matching, rulebook evaluation,
 //! cooldown tracking, and YAML rulebook configuration.
 
+use forjar::core::types::{
+    event_matches_pattern, event_matches_rulebook, CooldownTracker, EventPattern, EventType,
+    InfraEvent, Rulebook, RulebookConfig,
+};
+use std::collections::HashMap;
+
 fn main() {
-    use forjar::core::types::{
-        event_matches_pattern, event_matches_rulebook, CooldownTracker, EventPattern, EventType,
-        InfraEvent, Rulebook, RulebookConfig,
-    };
-    use std::collections::HashMap;
-
     println!("=== FJ-3100: Event-Driven Automation ===\n");
+    let event = demo_event_and_patterns();
+    demo_rulebook_and_cooldown(&event);
+    demo_multi_rulebook_and_types();
+}
 
+fn demo_event_and_patterns() -> InfraEvent {
     // 1. Create an infrastructure event
     let mut payload = HashMap::new();
     payload.insert("path".to_string(), "/etc/nginx/nginx.conf".to_string());
@@ -61,7 +66,10 @@ fn main() {
         "Pattern (file_changed + path=/etc/hosts): {}",
         event_matches_pattern(&event, &pattern_wrong_path)
     );
+    event
+}
 
+fn demo_rulebook_and_cooldown(event: &InfraEvent) {
     // 3. Parse a rulebook from YAML
     println!("\n--- Rulebook YAML ---");
     let yaml = r#"
@@ -86,7 +94,7 @@ max_retries: 5
         "  cooldown: {}s, retries: {}",
         rb.cooldown_secs, rb.max_retries
     );
-    println!("  matches event: {}", event_matches_rulebook(&event, &rb));
+    println!("  matches event: {}", event_matches_rulebook(event, &rb));
 
     // 4. Cooldown tracking
     println!("\n--- Cooldown Tracker ---");
@@ -108,7 +116,9 @@ max_retries: 5
         "Can fire (other rule): {}",
         tracker.can_fire("other-rule", 30)
     );
+}
 
+fn demo_multi_rulebook_and_types() {
     // 5. Multi-rulebook config
     println!("\n--- Multi-Rulebook Config ---");
     let config_yaml = r#"

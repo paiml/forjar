@@ -50,6 +50,15 @@ fn main() {
     println!("Forjar: Proof, Compliance, Security & Gates");
     println!("{}", "=".repeat(50));
 
+    demo_proof_and_reversibility();
+    demo_compliance_and_security();
+    demo_gates_and_gpu();
+
+    println!("\n{}", "=".repeat(50));
+    println!("All proof/compliance/security/gate criteria survived.");
+}
+
+fn demo_proof_and_reversibility() {
     // ── Proof Obligations ──
     println!("\n[FJ-1385] Proof Obligations:");
     let cases = [
@@ -86,7 +95,9 @@ fn main() {
         "  File destroy (with content): {:?}",
         reversibility::classify(&file_with_src, &PlanAction::Destroy)
     );
+}
 
+fn demo_compliance_and_security() {
     // ── Compliance ──
     println!(
         "\n[FJ-1387] Compliance Benchmarks: {:?}",
@@ -127,7 +138,9 @@ fn main() {
     }
     let (c, h, m, l) = security_scanner::severity_counts(&findings);
     println!("  Total: {} (C={c}, H={h}, M={m}, L={l})", findings.len());
+}
 
+fn demo_gates_and_gpu() {
     // ── Quality Gates ──
     println!("\n[FJ-2702] Quality Gates:");
     let gate = QualityGate::default();
@@ -155,7 +168,4 @@ fn main() {
     for (k, v) in &vars {
         println!("  {k}={v}");
     }
-
-    println!("\n{}", "=".repeat(50));
-    println!("All proof/compliance/security/gate criteria survived.");
 }

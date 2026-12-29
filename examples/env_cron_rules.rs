@@ -20,7 +20,14 @@ use std::collections::HashMap;
 fn main() {
     println!("Forjar: Environments, Cron & Rules");
     println!("{}", "=".repeat(50));
+    demo_environments();
+    demo_cron_source();
+    demo_rules_runtime();
+    println!("\n{}", "=".repeat(50));
+    println!("All env/cron/rules criteria survived.");
+}
 
+fn demo_environments() {
     // ── Environment Resolution ──
     println!("\n[FJ-3500] Environment Resolution:");
     let mut base_params = HashMap::new();
@@ -64,27 +71,7 @@ fn main() {
     }
 
     // ── Promotion Gates ──
-    println!("\n  Gate types:");
-    let gates = vec![
-        PromotionGate {
-            validate: Some(ValidateGateOptions {
-                deep: true,
-                exhaustive: false,
-            }),
-            ..Default::default()
-        },
-        PromotionGate {
-            coverage: Some(CoverageGateOptions { min: 90 }),
-            ..Default::default()
-        },
-        PromotionGate {
-            script: Some("curl -sf http://localhost/health".into()),
-            ..Default::default()
-        },
-    ];
-    for g in &gates {
-        println!("    {}", g.gate_type());
-    }
+    print_promotion_gates();
 
     // ── Environment Diff ──
     println!("\n  Diff staging vs prod:");
@@ -133,7 +120,33 @@ fn main() {
             md.machine, md.source_addr, md.target_addr
         );
     }
+}
 
+fn print_promotion_gates() {
+    println!("\n  Gate types:");
+    let gates = vec![
+        PromotionGate {
+            validate: Some(ValidateGateOptions {
+                deep: true,
+                exhaustive: false,
+            }),
+            ..Default::default()
+        },
+        PromotionGate {
+            coverage: Some(CoverageGateOptions { min: 90 }),
+            ..Default::default()
+        },
+        PromotionGate {
+            script: Some("curl -sf http://localhost/health".into()),
+            ..Default::default()
+        },
+    ];
+    for g in &gates {
+        println!("    {}", g.gate_type());
+    }
+}
+
+fn demo_cron_source() {
     // ── Cron Source ──
     println!("\n[FJ-3103] Cron Parsing:");
     let schedules = [
@@ -157,7 +170,9 @@ fn main() {
             schedule_summary(&sched)
         );
     }
+}
 
+fn demo_rules_runtime() {
     // ── Rules Runtime ──
     println!("\n[FJ-3106] Rules Runtime:");
     let config = RulebookConfig {
@@ -251,7 +266,4 @@ fn main() {
             r.rulebook, r.cooldown_blocked
         );
     }
-
-    println!("\n{}", "=".repeat(50));
-    println!("All env/cron/rules criteria survived.");
 }

@@ -19,9 +19,15 @@ use std::collections::HashMap;
 
 fn main() {
     println!("=== Rulebook Runtime + Template Expansion (FJ-3103 / FJ-3106) ===\n");
+    let config = sample_rulebook_config();
+    demo_runtime_events(&config);
+    demo_template_expansion();
+    println!("\nDone.");
+}
 
+fn sample_rulebook_config() -> RulebookConfig {
     // Build a rulebook config with template variables in actions
-    let config = RulebookConfig {
+    RulebookConfig {
         rulebooks: vec![
             Rulebook {
                 name: "config-repair".into(),
@@ -75,12 +81,14 @@ fn main() {
                 enabled: true,
             },
         ],
-    };
+    }
+}
 
+fn demo_runtime_events(config: &RulebookConfig) {
     let mut tracker = CooldownTracker::default();
 
     // Show initial summary
-    let summary = rules_runtime::runtime_summary(&config, &tracker);
+    let summary = rules_runtime::runtime_summary(config, &tracker);
     println!("1. Runtime Summary:");
     println!("  Total rulebooks: {}", summary.total_rulebooks);
     println!("  Enabled: {}", summary.enabled);
@@ -100,7 +108,7 @@ fn main() {
         },
     };
 
-    let results = rules_runtime::evaluate_event(&event1, &config, &mut tracker);
+    let results = rules_runtime::evaluate_event(&event1, config, &mut tracker);
     for r in &results {
         println!(
             "  Rulebook: {} | blocked={} | actions={}",
@@ -112,7 +120,7 @@ fn main() {
 
     // Event 2: same event again (should be blocked by cooldown)
     println!("\n3. Same event again (cooldown active):");
-    let results = rules_runtime::evaluate_event(&event1, &config, &mut tracker);
+    let results = rules_runtime::evaluate_event(&event1, config, &mut tracker);
     for r in &results {
         println!(
             "  Rulebook: {} | blocked={} | actions={}",
@@ -135,7 +143,7 @@ fn main() {
             m
         },
     };
-    let fired = rules_runtime::fired_actions(&event2, &config, &mut tracker);
+    let fired = rules_runtime::fired_actions(&event2, config, &mut tracker);
     for (name, actions) in &fired {
         println!("  Fired: {} ({} actions)", name, actions.len());
         for a in actions {
@@ -145,7 +153,7 @@ fn main() {
 
     // Updated summary (with cooldowns active)
     println!("\n5. Updated Summary:");
-    let summary = rules_runtime::runtime_summary(&config, &tracker);
+    let summary = rules_runtime::runtime_summary(config, &tracker);
     println!("  In cooldown: {}", summary.in_cooldown);
 
     // Event 4: unmatched event
@@ -156,9 +164,11 @@ fn main() {
         machine: None,
         payload: HashMap::new(),
     };
-    let matched = rules_runtime::matching_rulebooks(&event3, &config);
+    let matched = rules_runtime::matching_rulebooks(&event3, config);
     println!("  Matching rulebooks: {}", matched.len());
+}
 
+fn demo_template_expansion() {
     // 7. Template expansion demonstration
     println!("\n7. Template Expansion (rulebook_template::expand_action):");
 
@@ -239,6 +249,4 @@ fn main() {
         partial.script.as_deref().unwrap(),
         expanded.script.as_deref().unwrap()
     );
-
-    println!("\nDone.");
 }
