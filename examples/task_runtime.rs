@@ -27,6 +27,15 @@ fn main() {
     println!("Forjar: Task Framework Runtime");
     println!("{}", "=".repeat(50));
 
+    demo_dispatch_mode();
+    demo_quality_gates_and_gpu();
+    demo_barrier_and_service();
+
+    println!("\n{}", "=".repeat(50));
+    println!("All task runtime criteria survived.");
+}
+
+fn demo_dispatch_mode() {
     // ── FJ-2700: Dispatch Mode ──
     println!("\n[FJ-2700] Dispatch Mode:");
     let config = DispatchConfig {
@@ -67,7 +76,9 @@ fn main() {
     assert!((success_rate(&state) - 80.0).abs() < 0.01);
     let summary = format_dispatch_summary("deploy", &state);
     println!("  {}", summary.lines().next().unwrap());
+}
 
+fn demo_quality_gates_and_gpu() {
     // ── FJ-2702: Quality Gates ──
     println!("\n[FJ-2702] Quality Gates:");
 
@@ -116,7 +127,9 @@ fn main() {
     }
     assert!(schedule.fully_utilized());
     println!("  Fully utilized: {}", schedule.fully_utilized());
+}
 
+fn demo_barrier_and_service() {
     // ── FJ-2704: Barrier ──
     println!("\n[FJ-2704] Barrier Synchronization:");
     let mut barrier =
@@ -189,7 +202,4 @@ fn main() {
     let (state, _) = apply_restart(&state, 2000, "t4");
     println!("  {}", format_service_summary("web", &state));
     assert_eq!(state.restart_count, 1);
-
-    println!("\n{}", "=".repeat(50));
-    println!("All task runtime criteria survived.");
 }

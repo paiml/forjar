@@ -12,7 +12,19 @@ fn main() {
     // Create a temporary overlay upper directory with mixed content
     let dir = tempfile::tempdir().unwrap();
     let upper = dir.path();
+    seed_overlay_upper(upper);
 
+    // Scan the overlay upper directory
+    println!("--- Scanning overlay upper directory ---");
+    let scan = scan_overlay_upper(upper, upper).unwrap();
+    print_scan_details(&scan);
+    print_merged_entries(&scan);
+    demo_standalone_whiteouts();
+
+    println!("\nDone.");
+}
+
+fn seed_overlay_upper(upper: &std::path::Path) {
     // Regular files (new or modified in upper)
     std::fs::create_dir_all(upper.join("etc/nginx")).unwrap();
     std::fs::write(
@@ -30,12 +42,10 @@ fn main() {
     std::fs::create_dir_all(upper.join("var/cache/apt")).unwrap();
     std::fs::write(upper.join("var/cache/apt/.wh..wh..opq"), "").unwrap();
     std::fs::write(upper.join("var/cache/apt/pkgcache.bin"), "cached").unwrap();
+}
 
-    // Scan the overlay upper directory
-    println!("--- Scanning overlay upper directory ---");
-    let scan = scan_overlay_upper(upper, upper).unwrap();
-
-    println!("  {}", format_overlay_scan(&scan));
+fn print_scan_details(scan: &forjar::core::store::overlay_export::OverlayScan) {
+    println!("  {}", format_overlay_scan(scan));
     println!("  Regular entries: {}", scan.entries.len());
     println!("  Whiteout entries: {}", scan.whiteouts.len());
     println!();
@@ -78,10 +88,12 @@ fn main() {
         );
     }
     println!();
+}
 
+fn print_merged_entries(scan: &forjar::core::store::overlay_export::OverlayScan) {
     // Merge all entries for layer construction
     println!("--- Merged Layer Entries ---");
-    let merged = merge_overlay_entries(&scan);
+    let merged = merge_overlay_entries(scan);
     println!(
         "  Total entries: {} (regular) + {} (whiteout markers) = {}",
         scan.entries.len(),
@@ -97,7 +109,9 @@ fn main() {
         println!("  [{kind:>8}]  {}", entry.path);
     }
     println!();
+}
 
+fn demo_standalone_whiteouts() {
     // Demonstrate standalone whiteout conversion
     println!("--- Standalone Whiteout Conversion ---");
     let whiteouts = vec![
@@ -112,6 +126,4 @@ fn main() {
     for w in &whiteouts {
         println!("  {:?}  ->  {}", w, w.oci_path());
     }
-
-    println!("\nDone.");
 }

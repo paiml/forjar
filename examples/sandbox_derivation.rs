@@ -24,7 +24,13 @@ use std::path::{Path, PathBuf};
 fn main() {
     println!("Forjar: Sandbox Lifecycle & Derivation Execution");
     println!("{}", "=".repeat(55));
+    demo_sandbox_plan();
+    demo_derivation_plan();
+    println!("\n{}", "=".repeat(55));
+    println!("All sandbox/derivation criteria survived.");
+}
 
+fn demo_sandbox_plan() {
     // ── FJ-1316: Sandbox Plan ──
     println!("\n[FJ-1316] Sandbox Build Plan (Full level):");
     let config = SandboxConfig {
@@ -80,7 +86,9 @@ fn main() {
     for s in &oci_steps {
         println!("    {}. {}", s.step, s.description);
     }
+}
 
+fn demo_derivation_plan() {
     // ── FJ-1342: Derivation ──
     println!("\n[FJ-1342] Derivation Plan (store miss):");
     let mut deriv_inputs = BTreeMap::new();
@@ -129,7 +137,4 @@ fn main() {
         println!("  {name}: hash={}", &result.store_hash[..30]);
     }
     assert_eq!(results.len(), 1);
-
-    println!("\n{}", "=".repeat(55));
-    println!("All sandbox/derivation criteria survived.");
 }

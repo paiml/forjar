@@ -9,8 +9,7 @@
 use forjar::core::{parser, planner, resolver};
 use std::collections::HashMap;
 
-fn main() {
-    let yaml = r#"
+const MULTI_ARCH_YAML: &str = r#"
 version: "1.0"
 name: multi-arch-fleet
 description: "Mixed x86_64 and aarch64 fleet"
@@ -61,10 +60,17 @@ resources:
     depends_on: [base-packages]
 "#;
 
+fn main() {
     // Parse and validate
-    let config = parser::parse_config(yaml).expect("parse failed");
+    let config = parser::parse_config(MULTI_ARCH_YAML).expect("parse failed");
     let errors = parser::validate_config(&config);
     assert!(errors.is_empty(), "validation errors: {errors:?}");
+    print_fleet_summary(&config);
+    run_and_verify_plan(&config);
+    println!("\nArch filtering works correctly.");
+}
+
+fn print_fleet_summary(config: &forjar::core::types::ForjarConfig) {
     println!(
         "Config: {} ({} machines, {} resources)",
         config.name,
@@ -87,13 +93,15 @@ resources:
             println!("  {} → {:?}", id, resource.arch);
         }
     }
+}
 
+fn run_and_verify_plan(config: &forjar::core::types::ForjarConfig) {
     // Build plan — arch filtering happens here
-    let order = resolver::build_execution_order(&config).expect("DAG failed");
+    let order = resolver::build_execution_order(config).expect("DAG failed");
     println!("\nExecution order: {order:?}");
 
     let locks = HashMap::new();
-    let plan = planner::plan(&config, &order, &locks, None);
+    let plan = planner::plan(config, &order, &locks, None);
 
     println!("\nPlan: {} changes", plan.changes.len());
     for change in &plan.changes {
@@ -120,6 +128,4 @@ resources:
         plan.to_create, 6,
         "expected 6 creates (arch filtering skips 2)"
     );
-
-    println!("\nArch filtering works correctly.");
 }

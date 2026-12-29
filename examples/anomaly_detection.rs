@@ -9,7 +9,13 @@ use forjar::tripwire::anomaly::{self, AdwinDetector, DriftStatus};
 
 fn main() {
     println!("=== Anomaly Detection Example ===\n");
+    demo_adwin_and_scoring();
+    demo_bulk_anomalies();
+    demo_sensitivity();
+    println!("\n=== Anomaly Detection Example Complete ===");
+}
 
+fn demo_adwin_and_scoring() {
     // ── ADWIN Adaptive Windowing ────────────────────────────────
     println!("--- ADWIN Detector ---\n");
 
@@ -62,7 +68,9 @@ fn main() {
 
     let z_anomaly = anomaly::ewma_zscore(&history, 20.0, alpha);
     println!("Z-score for target=20.0 (anomaly): {z_anomaly:.2}\n");
+}
 
+fn demo_bulk_anomalies() {
     // ── Bulk Anomaly Detection ──────────────────────────────────
     println!("--- Bulk Anomaly Detection ---\n");
 
@@ -99,7 +107,9 @@ fn main() {
             }
         }
     }
+}
 
+fn demo_sensitivity() {
     // ── ADWIN with custom sensitivity ───────────────────────────
     println!("\n--- Sensitivity Comparison ---\n");
 
@@ -118,6 +128,4 @@ fn main() {
 
     println!("Sensitive (delta=0.0001): {:?}", sensitive.status());
     println!("Relaxed   (delta=0.1):   {:?}", relaxed.status());
-
-    println!("\n=== Anomaly Detection Example Complete ===");
 }

@@ -17,7 +17,11 @@ use forjar::core::types::{
 
 fn main() {
     println!("FJ-2700: Service + Dispatch Mode Runtime\n");
+    demo_service_mode();
+    demo_dispatch_mode();
+}
 
+fn demo_service_mode() {
     // ── Service Mode Lifecycle ──
     println!("=== Service Mode: Full Lifecycle ===\n");
 
@@ -34,14 +38,27 @@ fn main() {
         retries: Some(3),
     };
 
+    let state = start_and_check_ok(&policy, &hc);
+    let fail_result = HealthCheckResult {
+        healthy: false,
+        exit_code: 1,
+        duration_secs: 5.0,
+        checked_at: "2026-03-06T10:01:00Z".into(),
+        stdout: "connection refused".into(),
+    };
+    let state = run_first_failure_restart(state, &policy, &hc, &fail_result);
+    run_exhaust_restarts(state, &policy, &hc, &fail_result);
+}
+
+fn start_and_check_ok(policy: &RestartPolicy, hc: &HealthCheck) -> ServiceState {
     // Step 1: Start
     let state = ServiceState::default();
-    let action = plan_service_action(&state, &policy, &hc);
+    let action = plan_service_action(&state, policy, hc);
     println!("  State: not started");
     println!("  Action: {action:?}");
     assert!(matches!(action, ServiceAction::Start));
 
-    let (mut state, event) = apply_start(1234, "2026-03-06T10:00:00Z");
+    let (state, event) = apply_start(1234, "2026-03-06T10:00:00Z");
     println!("  Event: {event}");
     println!("  {}\n", format_service_summary("web-api", &state));
 
@@ -53,65 +70,72 @@ fn main() {
         checked_at: "2026-03-06T10:00:10Z".into(),
         stdout: "OK".into(),
     };
-    let (s, events) = process_health_check(&state, &ok_result);
-    state = s;
+    let (state, events) = process_health_check(&state, &ok_result);
     for e in &events {
         println!("  Event: {e}");
     }
     println!("  {}", format_service_summary("web-api", &state));
+    state
+}
 
+fn run_first_failure_restart(
+    mut state: ServiceState,
+    policy: &RestartPolicy,
+    hc: &HealthCheck,
+    fail_result: &HealthCheckResult,
+) -> ServiceState {
     // Step 3: Three consecutive failures → restart
     println!("\n  --- Simulating 3 health failures ---");
-    let fail_result = HealthCheckResult {
-        healthy: false,
-        exit_code: 1,
-        duration_secs: 5.0,
-        checked_at: "2026-03-06T10:01:00Z".into(),
-        stdout: "connection refused".into(),
-    };
     for i in 1..=3 {
-        let (s, events) = process_health_check(&state, &fail_result);
+        let (s, events) = process_health_check(&state, fail_result);
         state = s;
         for e in &events {
             println!("  Event: {e}");
         }
         if i == 3 {
-            let action = plan_service_action(&state, &policy, &hc);
+            let action = plan_service_action(&state, policy, hc);
             println!("  Action: {action:?}");
-            let backoff = restart_backoff(&policy, &state);
+            let backoff = restart_backoff(policy, &state);
             println!("  Backoff: {backoff:.1}s");
         }
     }
 
     // Step 4: Restart
-    let (s, event) = apply_restart(&state, 5678, "2026-03-06T10:02:00Z");
-    state = s;
+    let (state, event) = apply_restart(&state, 5678, "2026-03-06T10:02:00Z");
     println!("  Event: {event}");
     println!("  {}\n", format_service_summary("web-api", &state));
+    state
+}
 
+fn run_exhaust_restarts(
+    mut state: ServiceState,
+    policy: &RestartPolicy,
+    hc: &HealthCheck,
+    fail_result: &HealthCheckResult,
+) {
     // Step 5: Another failure cycle → stop
-    for _ in 0..3 {
-        let (s, _) = process_health_check(&state, &fail_result);
+    for (num, pid, ts) in [
+        (2, 9012, "2026-03-06T10:03:00Z"),
+        (3, 3456, "2026-03-06T10:04:00Z"),
+    ] {
+        for _ in 0..3 {
+            let (s, _) = process_health_check(&state, fail_result);
+            state = s;
+        }
+        let (s, event) = apply_restart(&state, pid, ts);
         state = s;
+        println!("  Restart #{num}: {event}");
     }
-    let (s, event) = apply_restart(&state, 9012, "2026-03-06T10:03:00Z");
-    state = s;
-    println!("  Restart #2: {event}");
-    for _ in 0..3 {
-        let (s, _) = process_health_check(&state, &fail_result);
-        state = s;
-    }
-    let (s, event) = apply_restart(&state, 3456, "2026-03-06T10:04:00Z");
-    state = s;
-    println!("  Restart #3: {event}");
 
-    let action = plan_service_action(&state, &policy, &hc);
+    let action = plan_service_action(&state, policy, hc);
     println!("  Action: {action:?}");
     if let ServiceAction::Stop(reason) = &action {
         let (_, event) = apply_stop(&state, reason, "2026-03-06T10:05:00Z");
         println!("  Event: {event}");
     }
+}
 
+fn demo_dispatch_mode() {
     // ── Dispatch Mode ──
     println!("\n=== Dispatch Mode: Parameterized Execution ===\n");
 

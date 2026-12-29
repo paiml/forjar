@@ -10,6 +10,12 @@ use forjar::core::types::{
 };
 
 fn main() {
+    demo_secret_providers_and_refs();
+    demo_path_policy();
+    demo_authz_and_scan();
+}
+
+fn demo_secret_providers_and_refs() {
     // Secret providers
     println!("=== Secret Providers ===");
     for provider in [
@@ -56,7 +62,9 @@ fn main() {
         );
     }
     println!();
+}
 
+fn demo_path_policy() {
     // Path policy
     let policy = PathPolicy {
         deny_paths: vec![
@@ -83,7 +91,9 @@ fn main() {
         println!("  {path}: {status}");
     }
     println!();
+}
 
+fn demo_authz_and_scan() {
     // Authorization
     println!("=== Authorization ===");
     let results = vec![

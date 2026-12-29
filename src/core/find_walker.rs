@@ -177,25 +177,12 @@ impl Walk<'_> {
 
     /// Reads one folder. Only a `root` that cannot be read is an error.
     fn folder(&mut self, dir: &Path, id: FolderId) -> Result<ControlFlow<()>, ForjarError> {
-        let rd = match std::fs::read_dir(dir) {
-            // Asked once it is open: another folder, or a link to one, may have taken the name.
-            Ok(rd) if folder_id(dir) == id => rd,
-            Err(e) if dir == self.root => {
-                return Err(ForjarError::other(format!("read {}: {e}", dir.display())));
-            }
-            other => {
-                let e = other.err().unwrap_or(std::io::ErrorKind::NotFound.into());
-                self.missed(dir, true, id, e);
-                return Ok(ControlFlow::Continue(()));
-            }
+        let Some(rd) = self.open_folder(dir, id)? else {
+            return Ok(ControlFlow::Continue(()));
         };
         for item in rd {
-            match item {
-                Ok(item) if self.child(dir, id, &item).is_break() => {
-                    return Ok(ControlFlow::Break(()));
-                }
-                Ok(_) => {}
-                Err(e) => (self.lost)(dir, e),
+            if self.visit_entry(dir, id, item).is_break() {
+                return Ok(ControlFlow::Break(()));
             }
         }
         // Its entries were looked at by path: if that led elsewhere meanwhile, some may be missing.
@@ -203,6 +190,40 @@ impl Walk<'_> {
             (self.lost)(dir, std::io::ErrorKind::NotFound.into());
         }
         Ok(ControlFlow::Continue(()))
+    }
+
+    fn open_folder(
+        &mut self,
+        dir: &Path,
+        id: FolderId,
+    ) -> Result<Option<std::fs::ReadDir>, ForjarError> {
+        match std::fs::read_dir(dir) {
+            // Asked once it is open: another folder, or a link to one, may have taken the name.
+            Ok(rd) if folder_id(dir) == id => Ok(Some(rd)),
+            Err(e) if dir == self.root => {
+                Err(ForjarError::other(format!("read {}: {e}", dir.display())))
+            }
+            other => {
+                let e = other.err().unwrap_or(std::io::ErrorKind::NotFound.into());
+                self.missed(dir, true, id, e);
+                Ok(None)
+            }
+        }
+    }
+
+    fn visit_entry(
+        &mut self,
+        dir: &Path,
+        id: FolderId,
+        item: std::io::Result<std::fs::DirEntry>,
+    ) -> ControlFlow<()> {
+        match item {
+            Ok(item) => self.child(dir, id, &item),
+            Err(e) => {
+                (self.lost)(dir, e);
+                ControlFlow::Continue(())
+            }
+        }
     }
 
     fn child(&mut self, dir: &Path, id: FolderId, item: &std::fs::DirEntry) -> ControlFlow<()> {
@@ -222,17 +243,19 @@ impl Walk<'_> {
         let parent = path.parent().unwrap_or(self.root).to_path_buf();
         match visit(&path, self.skip, self.root_dev, name_of(&parent)) {
             Ok(Some((m, kind))) if !listed => return self.hand_out(path, &parent, &m, kind),
-            Ok(Some((m, EntryKind::Dir))) => {
-                // Another folder has the name now: it is read, and the old one is named.
-                if id_of(&m) != id {
-                    (self.lost)(&path, std::io::ErrorKind::NotFound.into());
-                }
-                self.stack.push((path, id_of(&m)));
-            }
+            Ok(Some((m, EntryKind::Dir))) => self.requeue_dir(path, id, &m),
             Ok(_) => (self.lost)(&path, std::io::ErrorKind::NotFound.into()),
             Err(e) => self.missed(&path, listed, id, e),
         }
         ControlFlow::Continue(())
+    }
+
+    fn requeue_dir(&mut self, path: PathBuf, id: FolderId, m: &std::fs::Metadata) {
+        // Another folder has the name now: it is read, and the old one is named.
+        if id_of(m) != id {
+            (self.lost)(&path, std::io::ErrorKind::NotFound.into());
+        }
+        self.stack.push((path, id_of(m)));
     }
 
     /// Hands out the entry and keeps a folder to be read.

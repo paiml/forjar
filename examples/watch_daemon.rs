@@ -18,8 +18,24 @@ use std::collections::HashMap;
 fn main() {
     println!("=== FJ-3102: Watch Daemon Orchestrator ===\n");
 
+    let config = build_daemon_config();
+    let mut state = DaemonState::new(&config);
+    println!("Daemon initialized:");
+    println!("  Cron schedules: {} parsed", state.cron_parsed.len());
+    println!("  Watch paths: {}", config.watch_paths.len());
+    println!("  Metric thresholds: {}", config.metric_thresholds.len());
+    println!();
+
+    let rb_config = build_rulebook_config(build_rulebooks());
+    tick_cron(&rb_config, &mut state);
+    tick_file_change(&config, &rb_config, &mut state);
+    tick_metrics(&config, &mut state);
+    print_summary(&config, &state);
+}
+
+fn build_daemon_config() -> WatchDaemonConfig {
     // 1. Configure the daemon
-    let config = WatchDaemonConfig {
+    WatchDaemonConfig {
         poll_interval_secs: 5,
         cron_schedules: vec![
             ("nightly-backup".into(), "0 0 * * *".into()),
@@ -38,17 +54,12 @@ fn main() {
         ],
         event_buffer_size: 1024,
         event_logging: true,
-    };
+    }
+}
 
-    let mut state = DaemonState::new(&config);
-    println!("Daemon initialized:");
-    println!("  Cron schedules: {} parsed", state.cron_parsed.len());
-    println!("  Watch paths: {}", config.watch_paths.len());
-    println!("  Metric thresholds: {}", config.metric_thresholds.len());
-    println!();
-
+fn build_rulebooks() -> Vec<Rulebook> {
     // 2. Set up rulebooks
-    let rulebooks = vec![
+    vec![
         Rulebook {
             name: "config-repair".into(),
             description: Some("Repair nginx config on change".into()),
@@ -94,11 +105,10 @@ fn main() {
             max_retries: 1,
             enabled: true,
         },
-    ];
-    let rb_config = build_rulebook_config(rulebooks);
+    ]
+}
 
-    // 3. Simulate a daemon tick cycle
-
+fn tick_cron(rb_config: &forjar::core::types::RulebookConfig, state: &mut DaemonState) {
     // === Tick 1: Check cron at midnight ===
     println!("--- Tick 1: Midnight cron check ---");
     let time = CronTime {
@@ -108,18 +118,24 @@ fn main() {
         month: 3,
         weekday: 1,
     };
-    let matched_crons = check_cron_schedules(&state, &time);
+    let matched_crons = check_cron_schedules(state, &time);
     for name in &matched_crons {
         println!("  Cron matched: {name}");
         let event = cron_event(name, "2026-03-10T00:00:00Z");
-        let result = process_event(&event, &rb_config, &mut state);
+        let result = process_event(&event, rb_config, state);
         for (rb_name, action) in &result.pending_actions {
             let kind = classify_action(action);
             println!("  → Action: {rb_name} dispatches {kind}");
         }
     }
     println!();
+}
 
+fn tick_file_change(
+    config: &WatchDaemonConfig,
+    rb_config: &forjar::core::types::RulebookConfig,
+    state: &mut DaemonState,
+) {
     // === Tick 2: File change detected ===
     println!("--- Tick 2: File change detected ---");
     // Seed initial hash
@@ -130,11 +146,11 @@ fn main() {
     let mut current_hashes = HashMap::new();
     current_hashes.insert("/etc/nginx/nginx.conf".into(), "hash-v2".into());
 
-    let changed = detect_file_changes(&config.watch_paths, &current_hashes, &mut state);
+    let changed = detect_file_changes(&config.watch_paths, &current_hashes, state);
     for path in &changed {
         println!("  File changed: {path}");
         let event = file_changed_event(path, "2026-03-10T00:01:00Z");
-        let result = process_event(&event, &rb_config, &mut state);
+        let result = process_event(&event, rb_config, state);
         for (rb_name, action) in &result.pending_actions {
             let kind = classify_action(action);
             println!("  → Action: {rb_name} dispatches {kind}");
@@ -145,21 +161,23 @@ fn main() {
         }
     }
     println!();
+}
 
+fn tick_metrics(config: &WatchDaemonConfig, state: &mut DaemonState) {
     // === Tick 3: Metric threshold check ===
     println!("--- Tick 3: Metric threshold check ---");
     let mut metric_values = HashMap::new();
     metric_values.insert("cpu_percent".into(), 85.0);
 
     // First check: consecutive=2, so won't fire yet
-    let events = check_metrics(&config.metric_thresholds, &metric_values, &mut state);
+    let events = check_metrics(&config.metric_thresholds, &metric_values, state);
     println!(
         "  CPU at 85%: {} events fired (need 2 consecutive)",
         events.len()
     );
 
     // Second check: now fires
-    let events = check_metrics(&config.metric_thresholds, &metric_values, &mut state);
+    let events = check_metrics(&config.metric_thresholds, &metric_values, state);
     println!("  CPU still 85%: {} events fired", events.len());
     for event in &events {
         println!(
@@ -170,9 +188,11 @@ fn main() {
         );
     }
     println!();
+}
 
+fn print_summary(config: &WatchDaemonConfig, state: &DaemonState) {
     // === Summary ===
-    let summary = daemon_summary(&config, &state);
+    let summary = daemon_summary(config, state);
     println!("=== Daemon Summary ===");
     println!("  Events processed: {}", summary.events_processed);
     println!("  Actions dispatched: {}", summary.actions_dispatched);

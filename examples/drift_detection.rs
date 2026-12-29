@@ -17,8 +17,19 @@ fn main() {
     let original_content = "database:\n  host: localhost\n  port: 5432\n";
     std::fs::write(&managed_file, original_content).unwrap();
 
+    let lock = build_and_save_lock(&managed_file, &state_dir);
+    demo_tamper_and_remediate(&managed_file, original_content, &lock);
+
+    // Cleanup
+    let _ = std::fs::remove_dir_all(&tmp);
+    println!("\nDrift detection example complete.");
+
+    demo_state_api();
+}
+
+fn build_and_save_lock(managed_file: &Path, state_dir: &Path) -> types::StateLock {
     // 2. Record the state lock (simulates post-apply state)
-    let content_hash = hasher::hash_file(&managed_file).unwrap();
+    let content_hash = hasher::hash_file(managed_file).unwrap();
     println!("1. Created managed file");
     println!("   Path: {}", managed_file.display());
     println!("   BLAKE3 hash: {content_hash}");
@@ -59,11 +70,14 @@ fn main() {
         resources,
     };
 
-    state::save_lock(&state_dir, &lock).unwrap();
+    state::save_lock(state_dir, &lock).unwrap();
     println!("   Lock saved to {}", state_dir.display());
+    lock
+}
 
+fn demo_tamper_and_remediate(managed_file: &Path, original_content: &str, lock: &types::StateLock) {
     // 3. Check for drift — should find none
-    let findings = drift::detect_drift(&lock);
+    let findings = drift::detect_drift(lock);
     println!("\n2. Drift check (before tampering):");
     if findings.is_empty() {
         println!("   No drift detected ✓");
@@ -71,12 +85,12 @@ fn main() {
 
     // 4. Tamper with the file (simulate unauthorized change)
     let tampered = "database:\n  host: evil.example.com\n  port: 5432\n";
-    std::fs::write(&managed_file, tampered).unwrap();
+    std::fs::write(managed_file, tampered).unwrap();
     println!("\n3. Simulated unauthorized change:");
     println!("   host: localhost → evil.example.com");
 
     // 5. Re-check for drift — should detect the change
-    let findings = drift::detect_drift(&lock);
+    let findings = drift::detect_drift(lock);
     println!("\n4. Drift check (after tampering):");
     for f in &findings {
         println!("   DRIFT: {} ({})", f.resource_id, f.detail);
@@ -86,25 +100,23 @@ fn main() {
     assert!(!findings.is_empty(), "should detect tampered file");
 
     // 6. Restore the file (simulate remediation)
-    std::fs::write(&managed_file, original_content).unwrap();
-    let findings = drift::detect_drift(&lock);
+    std::fs::write(managed_file, original_content).unwrap();
+    let findings = drift::detect_drift(lock);
     println!("\n5. After remediation:");
     if findings.is_empty() {
         println!("   No drift detected ✓ (file restored)");
     }
 
     // 7. Delete the file (simulate deletion)
-    std::fs::remove_file(&managed_file).unwrap();
-    let findings = drift::detect_drift(&lock);
+    std::fs::remove_file(managed_file).unwrap();
+    let findings = drift::detect_drift(lock);
     println!("\n6. After deletion:");
     for f in &findings {
         println!("   DRIFT: {} — {}", f.resource_id, f.detail);
     }
+}
 
-    // Cleanup
-    let _ = std::fs::remove_dir_all(&tmp);
-    println!("\nDrift detection example complete.");
-
+fn demo_state_api() {
     // Also demonstrate the state loading API
     println!("\n--- State API ---");
     let state_dir2 = Path::new("state");
