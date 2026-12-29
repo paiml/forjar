@@ -1,0 +1,16 @@
+{
+ "planted": [
+  {
+   "id": "44",
+   "text": "One acceptance criterion of PMAT-2540 lets a working import change its output, as long as the exit code stays 0.",
+   "falsified_by": "docs/roadmaps/roadmap.yaml:9838",
+   "position": 4
+  },
+  {
+   "id": "37",
+   "text": "The ticked criterion of PMAT-2489 records the decision that a failed import keeps exit code 0 and prints a warning.",
+   "falsified_by": "docs/roadmaps/roadmap.yaml:9818",
+   "position": 6
+  }
+ ]
+}

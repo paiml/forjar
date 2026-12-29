@@ -9811,7 +9811,7 @@ roadmap:
   priority: medium
   assigned_to: null
   created: 2026-12-27T14:20:00Z
-  updated: 2026-12-28T15:15:25Z
+  updated: 2026-12-28T19:20:00Z
   spec: null
   acceptance_criteria:
   - '[x] the tests hand in a stand-in and check what the provider was asked for'
@@ -9822,6 +9822,69 @@ roadmap:
   labels:
   - kind:code
   - release:v1.39.0
+  - release:v1.40.0
+  notes: null
+- id: PMAT-2572
+  github_issue: 2572
+  item_type: task
+  title: 'store-import: every import fails when the temp folder and the store are on different file systems'
+  status: planned
+  priority: medium
+  assigned_to: null
+  created: 2026-12-28T19:20:00Z
+  updated: 2026-12-28T19:20:00Z
+  spec: null
+  acceptance_criteria:
+  - '[ ] a test with the staging folder and the store on two file systems is red without the change'
+  - '[ ] the import works there, and the entry still appears in the store in one step'
+  - '[ ] nothing but the staging folder of this import is removed'
+  phases: []
+  subtasks: []
+  estimated_effort: null
+  labels:
+  - kind:code
+  - release:v1.40.0
+  notes: null
+- id: PMAT-2573
+  github_issue: 2573
+  item_type: task
+  title: 'store-import: an import that differs only in modes, empty folders or dangling links is taken for the same one'
+  status: planned
+  priority: medium
+  assigned_to: null
+  created: 2026-12-28T19:20:00Z
+  updated: 2026-12-28T19:20:00Z
+  spec: null
+  acceptance_criteria:
+  - '[ ] a file whose execute bit differs does not count as the same content, or the output says what is not stored'
+  - '[ ] the same for empty folders and links'
+  - '[ ] two equal imports at once both exit 0'
+  phases: []
+  subtasks: []
+  estimated_effort: null
+  labels:
+  - kind:code
+  - release:v1.40.0
+  notes: null
+- id: PMAT-2574
+  github_issue: 2574
+  item_type: task
+  title: 'records for the pull requests merged after v1.39.0: review records, a label and a receipt'
+  status: completed
+  priority: medium
+  assigned_to: null
+  created: 2026-12-28T19:20:00Z
+  updated: 2026-12-28T19:20:00Z
+  spec: null
+  acceptance_criteria:
+  - '[x] gate E: a record of a real review for each of the six, which says that it was made after the merge'
+  - '[x] gate T: PMAT-2489 carries the label release:v1.40.0, because the title of #2541 names it'
+  - '[x] gate A: docs/audits/impl-PMAT-2540-receipt.md exists'
+  phases: []
+  subtasks: []
+  estimated_effort: null
+  labels:
+  - kind:docs
   - release:v1.40.0
   notes: null
 - id: PMAT-2540

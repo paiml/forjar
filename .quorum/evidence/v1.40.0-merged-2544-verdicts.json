@@ -1,0 +1,41 @@
+[
+ {
+  "judge": "judge-a",
+  "verdicts": {
+   "86": "REFUTED",
+   "48": "REFUTED",
+   "78": "SURVIVED",
+   "34": "SURVIVED",
+   "74": "REFUTED",
+   "71": "SURVIVED",
+   "30": "SURVIVED",
+   "61": "REFUTED"
+  }
+ },
+ {
+  "judge": "judge-b",
+  "verdicts": {
+   "86": "REFUTED",
+   "48": "SURVIVED",
+   "78": "SURVIVED",
+   "34": "SURVIVED",
+   "74": "REFUTED",
+   "71": "SURVIVED",
+   "30": "SURVIVED",
+   "61": "REFUTED"
+  }
+ },
+ {
+  "judge": "judge-c",
+  "verdicts": {
+   "86": "REFUTED",
+   "48": "SURVIVED",
+   "78": "SURVIVED",
+   "34": "SURVIVED",
+   "74": "REFUTED",
+   "71": "SURVIVED",
+   "30": "SURVIVED",
+   "61": "REFUTED"
+  }
+ }
+]

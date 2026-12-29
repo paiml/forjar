@@ -1,0 +1,26 @@
+[
+ {
+  "id": "63",
+  "text": "The prs list of the v1.39.0 row in releases.yaml holds 28 pull requests, and they are the ones merged after tag v1.38.0 and up to tag v1.39.0."
+ },
+ {
+  "id": "32",
+  "text": "The cut of the v1.39.0 row is the time of the tag v1.39.0, and next.due is exactly two days later."
+ },
+ {
+  "id": "52",
+  "text": "The dogfood receipt reports gate C as failed before the release, because one MCP tool was declared but not live."
+ },
+ {
+  "id": "98",
+  "text": "The first line of the dogfood receipt says NO-GO and names the gates B, E and T as failed."
+ },
+ {
+  "id": "80",
+  "text": "PMAT-2514 is set to completed and both of its acceptance criteria are ticked."
+ },
+ {
+  "id": "53",
+  "text": "By the dogfood receipt the number of functions below grade A fell from 805 in 1.38.0 to 797 in 1.39.0."
+ }
+]

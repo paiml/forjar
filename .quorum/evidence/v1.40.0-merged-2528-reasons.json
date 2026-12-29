@@ -1,0 +1,26 @@
+{
+ "a": {
+  "63": "git log --first-parent v1.38.0..v1.39.0 yields 28 PR numbers identical to the prs list, first #2487 merged 14:31Z after the v1.38.0 tag at 13:29Z, last #2523.",
+  "32": "git for-each-ref refs/tags/v1.39.0 gives 2026-12-28T08:42:05Z, equal to cut, and next.due in releases.yaml is 2026-12-30T08:42:05Z.",
+  "52": "docs/audits/dogfood-1.39.0-receipt.md gate table says C surface PASS with 12 MCP tools, and the after-release section says every declared name is live.",
+  "98": "docs/audits/dogfood-1.39.0-receipt.md:1 is the title '# forjar 1.39.0 dogfood receipt'; the NO-GO text naming B, E and T is on line 3, so only the literal 'first line' wording is false.",
+  "80": "The roadmap.yaml diff sets PMAT-2514 to status completed and changes both of its acceptance criteria from [ ] to [x].",
+  "53": "docs/audits/dogfood-1.39.0-receipt.md gate B arm 5 row reads measured 805 for 1.39.0 and 797 for 1.38.0, so the number rose by 8 instead of falling."
+ },
+ "b": {
+  "63": "git log v1.38.0..v1.39.0 lists 28 squash commits whose PR numbers equal the prs list of the row at 732a9638 (diff empty).",
+  "32": "git for-each-ref gives tag time 2026-12-28T09:42:05+01:00 = 08:42:05Z as in cut, and next.due is 2026-12-30T08:42:05Z in releases.yaml.",
+  "52": "docs/audits/dogfood-1.39.0-receipt.md gate table says C surface PASS and its published section says every declared name is live.",
+  "98": "docs/audits/dogfood-1.39.0-receipt.md:1 is the title '# forjar 1.39.0 dogfood receipt'; the NO-GO verdict naming B, E and T is on line 3, so only the line position is wrong.",
+  "80": "The roadmap.yaml diff sets the 'cut v1.39.0' row to status completed and turns both criteria from [ ] to [x].",
+  "53": "The receipt row '5 CB-200' has Measured 805 and 1.38.0 797, so the number rose from 797 to 805."
+ },
+ "c": {
+  "63": "The 28 numbers in docs/roadmaps/releases.yaml:321 equal the 28 PR numbers of git log v1.38.0..v1.39.0, all committed after the v1.38.0 tag.",
+  "32": "git for-each-ref gives tag v1.39.0 at 09:42:05+01:00, equal to cut 2026-12-28T08:42:05Z, and next.due is 2026-12-30T08:42:05Z (releases.yaml diff).",
+  "52": "docs/audits/dogfood-1.39.0-receipt.md table says C surface PASS with 12 MCP tools, and the later run also exits 0; no undeclared or dead tool is reported.",
+  "98": "Line 1 of docs/audits/dogfood-1.39.0-receipt.md is only the title; the NO-GO verdict that names B, E and T as FAIL stands on line 3, so the claim is false only in the line it names.",
+  "80": "The roadmap.yaml diff sets PMAT-2514 from inprogress to completed and turns both of its criteria from [ ] to [x].",
+  "53": "The receipt row '5 CB-200' gives 805 measured for 1.39.0 and 797 for 1.38.0, so the number rose and did not fall."
+ }
+}

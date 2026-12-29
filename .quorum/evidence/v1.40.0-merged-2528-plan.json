@@ -1,0 +1,16 @@
+{
+ "planted": [
+  {
+   "id": "52",
+   "text": "The dogfood receipt reports gate C as failed before the release, because one MCP tool was declared but not live.",
+   "falsified_by": "docs/audits/dogfood-1.39.0-receipt.md:14",
+   "position": 3
+  },
+  {
+   "id": "53",
+   "text": "By the dogfood receipt the number of functions below grade A fell from 805 in 1.38.0 to 797 in 1.39.0.",
+   "falsified_by": "docs/audits/dogfood-1.39.0-receipt.md:30",
+   "position": 6
+  }
+ ]
+}

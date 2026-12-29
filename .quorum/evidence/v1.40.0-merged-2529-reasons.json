@@ -1,0 +1,26 @@
+{
+ "a": {
+  "54": "tagged.sh harness_regime (line 183) fails on unticketed PRs of judged releases, and falsification_gate_t_judged_from.rs an_unticketed_pr_in_a_judged_release_is_red covers all three versions.",
+  "51": "scripts/dogfood/lib/history.sh assigns DOGFOOD_JUDGED_FROM=\"v1.39.0\" unconditionally when sourced, overwriting the environment, and a test runs the gate with v9.9.9 set.",
+  "56": "history.sh dogfood_history_check calls fail for output with UNMEASURED and for a nonzero exit with no verdict; the test history_never_hides_a_check_that_could_not_measure covers both.",
+  "15": "history.sh prints 'GATE T HISTORY ... fault' via dogfood_history_fault for no row and for a failed receipts_of_release, and the test asserts green for a missing receipt.",
+  "55": "history.sh dogfood_is_judged uses dogfood_semver_ge, which is sort -V (lib/releases.sh:128-130), and the test asserts that v1.4.0 is history and not judged.",
+  "80": "history.sh dogfood_is_judged calls fail with UNMEASURED when DOGFOOD_JUDGED_FROM does not match vX.Y.Z, and the test asserts red for empty and malformed values."
+ },
+ "b": {
+  "54": "tagged.sh runs the full checks for judged tags and falsification_gate_t_judged_from.rs asserts red for v1.39.0, v1.40.0 and v1.100.0 with an unticketed PR (read, not run).",
+  "51": "scripts/dogfood/lib/history.sh:9 assigns DOGFOOD_JUDGED_FROM unconditionally when sourced, and a test runs the gate with the variable set to v9.9.9.",
+  "56": "dogfood_history_check in history.sh calls fail for output with UNMEASURED and for a nonzero exit with no GATE T FAIL verdict.",
+  "15": "history.sh sends a missing row to dogfood_history_fault and a missing receipt through dogfood_history_check to the same function, which only counts and echoes.",
+  "55": "history.sh dogfood_is_judged uses dogfood_semver_ge, and the test the_same_fault_below_the_start_version_is_history_and_not_red expects v1.4.0 to be history.",
+  "80": "history.sh dogfood_is_judged calls fail with UNMEASURED when the start version does not match vX.Y.Z, so the gate is red."
+ },
+ "c": {
+  "54": "scripts/dogfood/lib/history.sh:9-16 judges by version from v1.39.0 on, tagged.sh harness_regime still fails there, and falsification_gate_t_judged_from.rs asserts red for all three versions.",
+  "51": "scripts/dogfood/lib/history.sh:9 assigns v1.39.0 unconditionally when sourced, which overwrites any environment value; a test with v9.9.9 covers it.",
+  "56": "scripts/dogfood/lib/history.sh:32-35 calls fail for output with UNMEASURED and for a nonzero exit without a GATE T FAIL line.",
+  "15": "scripts/dogfood/lib/history.sh:34 and :49 route a missing receipt and a missing row to dogfood_history_fault, which only counts and echoes, and tagged.sh then continues.",
+  "55": "scripts/dogfood/lib/history.sh:16 compares with dogfood_semver_ge, and falsification_gate_t_judged_from.rs asserts that v1.4.0 is history and not judged.",
+  "80": "scripts/dogfood/lib/history.sh:14-15 calls fail with UNMEASURED when the value is not vX.Y.Z, so the gate is red."
+ }
+}
