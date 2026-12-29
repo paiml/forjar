@@ -363,6 +363,26 @@ pub(crate) fn cmd_drift(
     )
 }
 
+fn collect_inode_and_check_scope(
+    config: Option<&types::ForjarConfig>,
+    machine_filter: Option<&str>,
+    all_stacks: bool,
+    scan: &DriftScan,
+    json: bool,
+) -> Result<(usize, usize), String> {
+    // forjar#847: inode pressure is drift too (the host, not a resource).
+    let counts = match config {
+        Some(cfg) => super::inode_gate::machines_drift_count(cfg, machine_filter, json)?,
+        None => (0, 0),
+    };
+    // PMAT-564: a run that inspected NONE of what it was asked about declines
+    // before any verdict is drawn from it.
+    if let Some(cfg) = config.filter(|_| !all_stacks) {
+        super::drift_decline::decline_on_empty_scope(cfg, scan)?;
+    }
+    Ok(counts)
+}
+
 /// `cmd_drift`, plus forjar#613's `--offline`: skip comparing version pins with
 /// the latest upstream release. The census names every pin it did not compare.
 #[allow(clippy::too_many_arguments)]
@@ -370,9 +390,6 @@ pub(crate) fn cmd_drift_offline(
     config_path: Option<&Path>,
     state_dir: &Path,
     machine_filter: Option<&str>,
-    // PMAT-562 (forjar#562, paiml/infra#605): accepted and ignored. The verdict
-    // reaches the exit code on EVERY run now; `--tripwire` stays parseable so
-    // no cron line on the fleet breaks, and it changes nothing.
     _tripwire_compat: bool,
     alert_cmd: Option<&str>,
     auto_remediate: bool,
@@ -387,7 +404,6 @@ pub(crate) fn cmd_drift_offline(
     let config = load_drift_config(config_path, env_file)?;
     let scope = drift_scope(config.as_ref(), all_stacks);
     let scope_ref = scope.as_deref();
-
     if dry_run {
         return cmd_drift_dry_run(
             config.as_ref(),
@@ -400,7 +416,6 @@ pub(crate) fn cmd_drift_offline(
     }
 
     ensure_drift_containers(config.as_ref())?;
-
     let scan_opts = ScanOptions {
         json,
         verbose,
@@ -418,29 +433,13 @@ pub(crate) fn cmd_drift_offline(
         scan_opts,
     )?;
     print_drift_summary(&scan, json)?;
-    // forjar#847: inode pressure is drift too (the host, not a resource).
-    let (inode_drift, inode_unmeasured) = match config.as_ref() {
-        Some(cfg) => super::inode_gate::machines_drift_count(cfg, machine_filter, json)?,
-        None => (0, 0),
-    };
-    // PMAT-564: a run that inspected NONE of what it was asked about declines
-    // before any verdict is drawn from it.
-    if let Some(cfg) = config.as_ref().filter(|_| !all_stacks) {
-        super::drift_decline::decline_on_empty_scope(cfg, &scan)?;
-    }
-    let DriftScan {
-        total_drift,
-        total_unmeasured,
-        version_drift,
-        ..
-    } = scan;
-    let (total_drift, total_unmeasured) = (
-        total_drift + inode_drift,
-        total_unmeasured + inode_unmeasured,
-    );
+    let (inode_drift, inode_unmeasured) =
+        collect_inode_and_check_scope(config.as_ref(), machine_filter, all_stacks, &scan, json)?;
+    let total_drift = scan.total_drift + inode_drift;
+    let total_unmeasured = scan.total_unmeasured + inode_unmeasured;
 
     if total_drift > 0 {
-        let follow = DriftFollowUp {
+        DriftFollowUp {
             config_path,
             state_dir,
             machine_filter,
@@ -448,8 +447,8 @@ pub(crate) fn cmd_drift_offline(
             auto_remediate,
             json,
             verbose,
-        };
-        follow.run(config.as_ref(), total_drift, version_drift)?;
+        }
+        .run(config.as_ref(), total_drift, scan.version_drift)?;
     }
 
     drift_verdict(total_drift, total_unmeasured).map_err(ForjarError::into_untyped)

@@ -228,6 +228,33 @@ pub(super) fn check_pre_apply_drift(
     Ok(observed)
 }
 
+fn persist_machine_drift(
+    state_dir: &Path,
+    machine_name: &str,
+    lock: &types::StateLock,
+    observed: &[DriftRepair],
+    dry_run: bool,
+    verbose: bool,
+) -> Result<(), String> {
+    if dry_run {
+        if verbose {
+            eprintln!(
+                "  (dry run: {} drifted resource(s) on {machine_name} NOT recorded in the lock)",
+                observed.len()
+            );
+        }
+        return Ok(());
+    }
+    let mut updated = lock.clone();
+    mark_drifted(&mut updated, machine_name, observed);
+    crate::core::state::save_lock(state_dir, &updated).map_err(|e| {
+        format!(
+            "observed {} drifted resource(s) on {machine_name} but could not record it in the lock: {e}",
+            observed.len()
+        )
+    })
+}
+
 /// The per-machine half: detect, print, record, and hand the findings back.
 ///
 /// Extracted so `check_pre_apply_drift` stays inside the repo's complexity cap
@@ -244,51 +271,15 @@ pub(super) fn record_machine_drift(
         dry_run,
         verbose,
     } = run;
-    // FJ-1378-fix: Pass the machine object so container transports use
-    // docker exec instead of checking the host filesystem.
-    // USE THE SAME DETECTOR `forjar drift` USES.
-    //
-    // This called `detect_drift_with_machine`, which routes to
-    // `detect_drift_impl` — the bytes-only `content_hash` path. A `source:`
-    // file never gets a `content_hash`, so the gate could not see drift on
-    // it even after drift/mod.rs stopped excluding files, and apply kept
-    // reporting "unchanged" while `forjar drift` reported DRIFTED. Two
-    // shipped surfaces contradicting each other is worse than one that is
-    // merely blind.
-    //
-    // `detect_drift_full` is what `forjar drift` calls (cli/drift.rs), and
-    // it needs the resolved resources so template-bearing paths compare
-    // against what was actually deployed. (forjar#305.)
-    // PMAT-197, REGRESSED BY #307 AND FIXED AGAIN HERE (forjar#310).
-    //
-    // This passed `&config.resources` — RAW, unresolved. cli/drift.rs has
-    // carried the fix and the reason since PMAT-197: "resources MUST be
-    // template-resolved before they are compared against live machine
-    // state. Passing raw cfg.resources made every {{params.*}}-bearing
-    // resource report permanent false drift."
-    //
-    // The comment three lines above this one already said the code "needs
-    // the resolved resources so template-bearing paths compare against what
-    // was actually deployed". The comment was right and the code did not do
-    // it — so every templated resource was falsely drifted on every apply,
-    // rewritten every run, and templated `task` commands re-executed every
-    // time. 156 fleet resources are template-bearing.
-    //
-    // Resolving here also makes apply and `forjar drift` ask the SAME
-    // question, which was the entire point of switching to detect_drift_full.
+    // PMAT-197 / forjar#310: resources must be template-resolved before
+    // comparing against live machine state so apply and `forjar drift` match.
     let resolved = crate::core::resolver::resolve_all(
         &config.resources,
         &config.params,
         &config.machines,
         &config.secrets,
     );
-    // forjar#404: DETECT THROUGH THE SCOPE, WRITE THROUGH THE WHOLE LOCK.
-    //
-    // Every detector in `tripwire::drift` walks `lock.resources`, so narrowing
-    // the lock is what bounds the remote queries — that is the whole cost of
-    // the gate. It must NOT be the lock that gets persisted below: saving the
-    // narrowed clone would delete every out-of-scope resource from
-    // `state.lock.yaml`, turning a `-r` apply into state amputation.
+    // forjar#404: detect through the narrowed scope, persist through the full lock.
     let narrowed = scope.narrow(lock, &config.resources);
     let findings = match config.machines.get(machine_name) {
         Some(m) => crate::tripwire::drift::detect_drift_full(&narrowed, m, &resolved),
@@ -297,10 +288,6 @@ pub(super) fn record_machine_drift(
     if findings.is_empty() {
         return Ok(Vec::new());
     }
-    // RECORD IT, so the planner acts on it. `Drifted` is a status the
-    // planner already honours and nothing ever set. Persisting it also
-    // makes the lock honest between runs: forjar observed drift, and
-    // the lock now says so until an apply reconciles it.
     let observed: Vec<DriftRepair> = findings
         .iter()
         .map(|f| DriftRepair {
@@ -309,29 +296,7 @@ pub(super) fn record_machine_drift(
             detail: f.detail.clone(),
         })
         .collect();
-    // The SAME function the dry run plans through — see `overlay_drift`.
-    let mut updated = lock.clone();
-    mark_drifted(&mut updated, machine_name, &observed);
-    // A DRY RUN MUST NOT WRITE THE LOCK. #307 persisted here
-    // unconditionally, so `apply --dry-run` — documented as making no
-    // changes — mutated state, and that write was itself what silenced
-    // `forjar drift` afterwards (forjar#310). The findings are still
-    // PRINTED above, which is the whole job of a dry run.
-    if dry_run {
-        if verbose {
-            eprintln!(
-                "  (dry run: {} drifted resource(s) on {machine_name} NOT recorded in the lock)",
-                findings.len()
-            );
-        }
-    } else {
-        // A failure to persist must not be silent: the apply would then
-        // proceed against a lock that still says Converged and would
-        // report "unchanged" over the very drift just printed.
-        crate::core::state::save_lock(state_dir, &updated).map_err(|e| {
-                    format!("observed {} drifted resource(s) on {machine_name} but could not record it in the lock: {e}", findings.len())
-                })?;
-    }
+    persist_machine_drift(state_dir, machine_name, lock, &observed, dry_run, verbose)?;
     Ok(observed)
 }
 

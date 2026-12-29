@@ -225,37 +225,17 @@ pub(crate) fn cmd_rolling(
     Ok(())
 }
 
-/// FJ-325: Canary deployment — apply to one machine first, then rest.
-pub(crate) fn cmd_canary(
+fn apply_fleet_machine(
     file: &Path,
     state_dir: &Path,
-    canary_machine: &str,
-    auto_proceed: bool,
+    machine: &str,
     param_overrides: &[String],
     timeout: Option<u64>,
 ) -> Result<(), String> {
-    let config = parse_and_validate(file)?;
-
-    if !config.machines.contains_key(canary_machine) {
-        return Err(format!(
-            "canary machine '{}' not found in config (available: {})",
-            canary_machine,
-            config
-                .machines
-                .keys()
-                .cloned()
-                .collect::<Vec<_>>()
-                .join(", ")
-        ));
-    }
-
-    // Phase 1: Apply to canary
-    println!("=== Canary Phase: applying to '{canary_machine}' ===\n");
-
     cmd_apply(
         file,
         state_dir,
-        Some(canary_machine),
+        Some(machine),
         None,
         None,
         None,
@@ -281,26 +261,50 @@ pub(crate) fn cmd_canary(
         false,
         None,
         None,
-        None,  // subset
-        false, // confirm_destructive
-        None,  // exclude
-        false, // sequential
-        None,  // telemetry_endpoint
-        false, // refresh
-        None,  // force_tag
+        None,
+        false,
+        None,
+        false,
+        None,
+        false,
+        None,
         &[],
-    )?;
+    )
+}
 
+/// FJ-325: Canary deployment — apply to one machine first, then rest.
+pub(crate) fn cmd_canary(
+    file: &Path,
+    state_dir: &Path,
+    canary_machine: &str,
+    auto_proceed: bool,
+    param_overrides: &[String],
+    timeout: Option<u64>,
+) -> Result<(), String> {
+    let config = parse_and_validate(file)?;
+    if !config.machines.contains_key(canary_machine) {
+        return Err(format!(
+            "canary machine '{}' not found in config (available: {})",
+            canary_machine,
+            config
+                .machines
+                .keys()
+                .cloned()
+                .collect::<Vec<_>>()
+                .join(", ")
+        ));
+    }
+
+    println!("=== Canary Phase: applying to '{canary_machine}' ===\n");
+    apply_fleet_machine(file, state_dir, canary_machine, param_overrides, timeout)?;
     println!("\n{} Canary '{}' succeeded.", green("✓"), canary_machine);
 
-    // Phase 2: Apply to remaining machines
     let remaining: Vec<String> = config
         .machines
         .keys()
         .filter(|k| *k != canary_machine)
         .cloned()
         .collect();
-
     if remaining.is_empty() {
         println!("No remaining machines. Canary deploy complete.");
         return Ok(());
@@ -319,46 +323,8 @@ pub(crate) fn cmd_canary(
         "\n=== Fleet Phase: applying to {} remaining machine(s) ===\n",
         remaining.len()
     );
-
     for machine in &remaining {
-        cmd_apply(
-            file,
-            state_dir,
-            Some(machine),
-            None,
-            None,
-            None,
-            false,
-            false,
-            false,
-            param_overrides,
-            false,
-            timeout,
-            false,
-            false,
-            None,
-            None,
-            false,
-            false,
-            None,
-            false,
-            false,
-            0,
-            true,
-            false,
-            None,
-            false,
-            None,
-            None,
-            None,  // subset
-            false, // confirm_destructive
-            None,  // exclude
-            false, // sequential
-            None,  // telemetry_endpoint
-            false, // refresh
-            None,  // force_tag
-            &[],
-        )?;
+        apply_fleet_machine(file, state_dir, machine, param_overrides, timeout)?;
     }
 
     println!(
