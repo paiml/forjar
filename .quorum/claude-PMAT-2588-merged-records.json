@@ -16,8 +16,8 @@
     ],
     "lane_errors": 0,
     "judges": 3,
-    "judges_note": "Round 17 ran two lanes on e70e0b347 before stopping, refuting two wording claims that were repaired in 8d3bd28ac. Round 18 ran three independent review lanes with three views on 8d3bd28ac without seeing each other and without having written the change. Each was told to refute every claim, so each counts as a refuter and as a judge of each claim. The separate pull request review on the final pushed commit is not counted here.",
-    "kill_rule": "A claim is refuted when one lane shows a case against it. Both wording faults found in round 17 were repaired in 8d3bd28ac and verified in round 18.",
+    "judges_note": "Round 17 ran two lanes on e70e0b347 before stopping, refuting two wording claims: claim 3 in docs/audits/impl-PMAT-2588-receipt.md (repaired in 8d3bd28ac) and claim 4 on external GitHub issue #2588 (tracked in 8d3bd28ac, out of diff). Round 18 ran three independent review lanes with three views on 8d3bd28ac without seeing each other and without having written the change; they verified the in-repo claim 3 repair and marked live GitHub issue #2588 NOT JUDGED. Each lane was told to refute every claim, so each counts as a refuter and as a judge of each claim. The separate pull request review on the final pushed commit is not counted here.",
+    "kill_rule": "A claim is refuted when one lane shows a case against it. The in-repo wording fault (round 17, claim 3) was repaired in 8d3bd28ac and verified in round 18; the external issue #2588 wording note (round 17, claim 4) is out of diff, tracked in 8d3bd28ac, and marked NOT JUDGED in round 18.",
     "refuters_per_claim": 3,
     "claims_in_last_round": 4,
     "claims_refuted": 2,
@@ -25,7 +25,7 @@
       "round 17, claim 3: docs/audits/impl-PMAT-2588-receipt.md said no short list over a full one, omitting intentional replacement on lasting errors such as PermissionDenied. Repaired in 8d3bd28ac to an empty scan does not replace a list that has entries.",
       "round 17, claim 4: external issue #2588 repeated the broader wording (empty or incomplete scan); noted in round 17 and tracked in 8d3bd28ac."
     ],
-    "not_reviewed_by_the_lanes": "The commit after 8d3bd28ac: this record and the round 18 reports."
+    "not_reviewed_by_the_lanes": "The commits after 8d3bd28ac: this record, its wording repair, and the round 18 reports."
   },
   "evidence": {
     "files": [
