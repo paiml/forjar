@@ -4,13 +4,25 @@
 //! ABI compatibility checking, schema validation, and the full
 //! plugin lifecycle: scaffold, install, list, verify, and remove.
 
-fn main() {
-    use forjar::core::plugin_loader::{list_plugins, resolve_and_verify, resolve_manifest};
-    use forjar::core::types::{PluginManifest, PluginSchema, SchemaProperty, PLUGIN_ABI_VERSION};
+use forjar::core::plugin_dispatch;
+use forjar::core::plugin_loader::{list_plugins, resolve_and_verify, resolve_manifest};
+use forjar::core::plugin_runtime;
+use forjar::core::types::{PluginManifest, PluginSchema, SchemaProperty, PLUGIN_ABI_VERSION};
 
+fn main() {
     println!("=== FJ-3400/3403: Plugin Manifest & Lifecycle ===\n");
     println!("Host ABI version: {PLUGIN_ABI_VERSION}\n");
 
+    let manifest = demo_manifest_parse();
+    demo_blake3_verification();
+    demo_schema_validation(&manifest);
+    demo_programmatic_schema();
+    demo_plugin_lifecycle();
+
+    println!("\nDone.");
+}
+
+fn demo_manifest_parse() -> PluginManifest {
     // 1. Parse a plugin manifest
     let yaml = r#"
 name: k8s-deployment
@@ -49,7 +61,10 @@ schema:
     println!("  fs.read: {:?}", manifest.permissions.fs.read);
     println!("  exec.allow: {:?}", manifest.permissions.exec.allow);
     println!("  env.read: {:?}", manifest.permissions.env.read);
+    manifest
+}
 
+fn demo_blake3_verification() {
     // 2. BLAKE3 hash verification
     println!("\n--- BLAKE3 Verification ---");
     let wasm_bytes = b"(module (func (export \"check\") (nop)))";
@@ -74,7 +89,9 @@ blake3: "{hash}"
         "Verify (tampered): {}",
         verified_manifest.verify_hash(b"tampered!")
     );
+}
 
+fn demo_schema_validation(manifest: &PluginManifest) {
     // 3. Schema validation
     println!("\n--- Schema Validation ---");
     let schema = manifest.schema.as_ref().unwrap();
@@ -117,7 +134,9 @@ blake3: "{hash}"
     for e in &errors {
         println!("  - {e}");
     }
+}
 
+fn demo_programmatic_schema() {
     // 4. Build a schema programmatically
     println!("\n--- Programmatic Schema ---");
     let mut props = indexmap::IndexMap::new();
@@ -136,7 +155,9 @@ blake3: "{hash}"
     let mut test_props = indexmap::IndexMap::new();
     test_props.insert("port".into(), serde_yaml_ng::Value::Number(9090.into()));
     println!("Schema valid: {}", schema.validate(&test_props).is_empty());
+}
 
+fn demo_plugin_lifecycle() {
     // 5. Plugin lifecycle: scaffold, install, list, verify, remove
     println!("\n--- Plugin Lifecycle (install / list / verify / remove) ---");
 
@@ -190,8 +211,15 @@ blake3: "{hash}"
     );
 
     // 5f. WASM runtime dispatch (check/apply/destroy)
-    use forjar::core::plugin_dispatch;
-    use forjar::core::plugin_runtime;
+    demo_wasm_dispatch(&plugins, plugin_name, wasm_stub);
+
+    // Cleanup
+    std::fs::remove_dir_all(&dest).unwrap();
+    let remaining = list_plugins(&plugins);
+    println!("  Removed '{plugin_name}' — remaining: {:?}", remaining);
+}
+
+fn demo_wasm_dispatch(plugins: &std::path::Path, plugin_name: &str, wasm_stub: &[u8]) {
     println!("\n6. WASM Runtime Dispatch:");
     println!(
         "  Runtime available: {} ({})",
@@ -203,17 +231,17 @@ blake3: "{hash}"
         }
     );
     let config = serde_json::json!({"replicas": 3});
-    let check = plugin_dispatch::dispatch_check(&plugins, plugin_name, &config);
+    let check = plugin_dispatch::dispatch_check(plugins, plugin_name, &config);
     println!(
         "  check:   success={}, status={:?}",
         check.success, check.status
     );
-    let apply = plugin_dispatch::dispatch_apply(&plugins, plugin_name, &config);
+    let apply = plugin_dispatch::dispatch_apply(plugins, plugin_name, &config);
     println!(
         "  apply:   success={}, status={:?}",
         apply.success, apply.status
     );
-    let destroy = plugin_dispatch::dispatch_destroy(&plugins, plugin_name, &config);
+    let destroy = plugin_dispatch::dispatch_destroy(plugins, plugin_name, &config);
     println!(
         "  destroy: success={}, status={:?}",
         destroy.success, destroy.status
@@ -232,11 +260,4 @@ blake3: "{hash}"
         ),
         Err(e) => println!("  ABI: {e}"),
     }
-
-    // Cleanup
-    std::fs::remove_dir_all(&dest).unwrap();
-    let remaining = list_plugins(&plugins);
-    println!("  Removed '{plugin_name}' — remaining: {:?}", remaining);
-
-    println!("\nDone.");
 }
