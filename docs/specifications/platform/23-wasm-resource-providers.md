@@ -1,3 +1,6 @@
+---
+status: historical
+---
 # WASM Resource Provider Plugin System
 
 > User-authored resource types compiled to WebAssembly, sandboxed and content-addressed.

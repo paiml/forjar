@@ -1,3 +1,6 @@
+---
+status: historical
+---
 # Phase J: Performance Guarantees (FJ-1355)
 
 **Status**: ✅ Complete

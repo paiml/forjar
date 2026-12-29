@@ -1,3 +1,6 @@
+---
+status: historical
+---
 # Event-Driven Automation
 
 > Reactive rulebooks triggered by infrastructure events — file changes, process signals, webhooks, cron, metric thresholds.

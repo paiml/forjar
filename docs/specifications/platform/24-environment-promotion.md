@@ -1,3 +1,6 @@
+---
+status: historical
+---
 # Environment Promotion Pipelines
 
 > First-class dev/staging/prod environments with quality gates, diff analysis, and progressive rollout.

@@ -1,3 +1,6 @@
+---
+status: historical
+---
 # Phase L: Execution Layer (FJ-1358–FJ-1365)
 
 **Status**: ✅ Complete — execution bridges + CLI wiring + tests + examples

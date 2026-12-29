@@ -1,0 +1,105 @@
+{
+  "kind": "code",
+  "issue": "PMAT-2527 — docs(specs): 19 finished specs say so in a header (PMAT-2527)",
+  "branch": "claude/PMAT-2527-spec-headers",
+  "base": "main",
+  "base_commit": "732a9638e8b3f457ed3de3123a15884ea48ec592",
+  "pull_request": 2534,
+  "reviewed_head": "a429c1b9dd3bc615c818365d36fc00ef34c3428a",
+  "recorded_at": "after round 3, before the merge",
+  "quorum": {
+    "rounds": 2,
+    "lanes": [
+      "round 3, view correctness, head a429c1b9d: PASS",
+      "round 3, view evidence, head a429c1b9d: PASS",
+      "round 3, view scope, head a429c1b9d: PASS"
+    ],
+    "lane_errors": 0,
+    "judges": 3,
+    "judges_note": "Three separate review lanes with three views, started by the session that wrote the change and working without seeing each other. Each was told to refute every claim, so each counts as a refuter and as a judge of each claim. They are of the same model family as the author. The review by a comment on the pull request is another one and is not counted here.",
+    "kill_rule": "A claim is refuted when one lane shows a case against it. Every one was repaired in the change or in its text, or the text names it as not changed.",
+    "refuters_per_claim": 3,
+    "claims_in_last_round": 2,
+    "claims_refuted": 1,
+    "refuted_claims": [
+      "There are 16 finished specs without a header: there are 19 (round 2, one lane). Three added, limits 35 and 35."
+    ],
+    "not_reviewed_by_the_lanes": "The merge of main and this record, if they follow."
+  },
+  "evidence": {
+    "files": [
+      {
+        "path": ".quorum/evidence/v1.40.0-round-2-claims.md",
+        "roles": [
+          "claims"
+        ],
+        "blob": "3fa1dab03c87dbbd971d139a53baf0b3643fd2c4",
+        "sha256": "6b4dee74abae8d5e35a2db676b134c65e04fb505746a56ed9907c164010c2afc",
+        "bytes": 2214
+      },
+      {
+        "path": ".quorum/evidence/v1.40.0-round-2-correctness.md",
+        "roles": [
+          "lanes"
+        ],
+        "blob": "c50c9943ad28076b18a732e627c2e2bdc1ee54c0",
+        "sha256": "5ed594789ee62cbb7eba6262398c106b3dadb87c3fa200fafdcc6addf62ecb0b",
+        "bytes": 6412
+      },
+      {
+        "path": ".quorum/evidence/v1.40.0-round-2-evidence.md",
+        "roles": [
+          "lanes"
+        ],
+        "blob": "9b10f7d7dcf1f1053168227f4f861bfb41af2c02",
+        "sha256": "1dc070820abdb29aad1ed6f4b2a7021dca7453a79c1e0c87faecfcde7d453d55",
+        "bytes": 8418
+      },
+      {
+        "path": ".quorum/evidence/v1.40.0-round-2-scope.md",
+        "roles": [
+          "lanes"
+        ],
+        "blob": "4ad210ff5f0fe6be0223b19d5f233dad7fc1ea94",
+        "sha256": "f5b167a128c53603eff540583191ebbc12160bd4c9c0c0853af2ce979d14b99e",
+        "bytes": 6980
+      },
+      {
+        "path": ".quorum/evidence/v1.40.0-round-3-claims.md",
+        "roles": [
+          "claims"
+        ],
+        "blob": "52c22b0da4c9cd6c0e8c09b9fce443ce52faad25",
+        "sha256": "00262791e850af4c8da9c3d9ac42e8653ce10728d09efd8d9d2cdb613c99e05d",
+        "bytes": 2069
+      },
+      {
+        "path": ".quorum/evidence/v1.40.0-round-3-correctness.md",
+        "roles": [
+          "lanes"
+        ],
+        "blob": "dc9003c57629d7d6cefd241178705e7f66ba4ad9",
+        "sha256": "a10213813f64fd76eea1ae3bd7e461c76287566059ba2e4b6e8a1f706d5ba628",
+        "bytes": 5945
+      },
+      {
+        "path": ".quorum/evidence/v1.40.0-round-3-evidence.md",
+        "roles": [
+          "lanes"
+        ],
+        "blob": "65ce5240a1e880de16de25aaab4a524375a91932",
+        "sha256": "5d8b1d678040be1ea8b0ae4802cee55039f6024085a0314df748eb3ee87fa287",
+        "bytes": 7848
+      },
+      {
+        "path": ".quorum/evidence/v1.40.0-round-3-scope.md",
+        "roles": [
+          "lanes"
+        ],
+        "blob": "878089c3842837f77330d7c3d6503393331eef61",
+        "sha256": "1836fd8158365ba52dd33017c031ddc2c9170b29fa590d460dc78c93dbe358a0",
+        "bytes": 6167
+      }
+    ]
+  }
+}

@@ -1,3 +1,6 @@
+---
+status: historical
+---
 # 17: Provisioning and Image Generation
 
 > Spec IDs: FJ-33, FJ-49, FJ-51, FJ-52, FJ-54 | Status: IMPLEMENTED
