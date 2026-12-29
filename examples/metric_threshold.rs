@@ -48,7 +48,7 @@ fn default_thresholds() -> Vec<MetricThreshold> {
     ]
 }
 
-fn print_eval_results(results: &[metric_source::EvalResult]) {
+fn print_eval_results(results: &[metric_source::MetricEvalResult]) {
     for r in results {
         let status = if r.should_fire {
             "FIRE"
