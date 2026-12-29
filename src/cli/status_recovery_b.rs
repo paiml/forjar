@@ -9,11 +9,7 @@ pub(crate) fn cmd_status_machine_resource_failure_correlation(
     machine: Option<&str>,
     json: bool,
 ) -> Result<(), String> {
-    let machines = discover_machines(sd);
-    let targets: Vec<&String> = match machine {
-        Some(m) => machines.iter().filter(|x| x.as_str() == m).collect(),
-        None => machines.iter().collect(),
-    };
+    let targets = asked_machines(sd, machine);
     let correlations = collect_failure_correlations(sd, &targets);
     if json {
         let items: Vec<String> = correlations
@@ -41,18 +37,12 @@ pub(crate) fn cmd_status_machine_resource_failure_correlation(
     Ok(())
 }
 
-fn collect_failure_correlations(sd: &Path, targets: &[&String]) -> Vec<(String, Vec<String>)> {
+fn collect_failure_correlations(sd: &Path, targets: &[String]) -> Vec<(String, Vec<String>)> {
     let mut failure_map: std::collections::HashMap<String, Vec<String>> =
         std::collections::HashMap::new();
     for m in targets {
-        let path = sd.join(m).join("state.lock.yaml");
-        let content = match std::fs::read_to_string(&path) {
-            Ok(c) => c,
-            Err(_) => continue,
-        };
-        let lock: types::StateLock = match serde_yaml_ng::from_str(&content) {
-            Ok(l) => l,
-            Err(_) => continue,
+        let Some(lock) = read_lock(sd, m) else {
+            continue;
         };
         for (rname, rs) in &lock.resources {
             if matches!(rs.status, types::ResourceStatus::Failed) {
@@ -77,11 +67,7 @@ pub(crate) fn cmd_status_fleet_resource_age_distribution(
     machine: Option<&str>,
     json: bool,
 ) -> Result<(), String> {
-    let machines = discover_machines(sd);
-    let targets: Vec<&String> = match machine {
-        Some(m) => machines.iter().filter(|x| x.as_str() == m).collect(),
-        None => machines.iter().collect(),
-    };
+    let targets = asked_machines(sd, machine);
     let ages = collect_age_distribution(sd, &targets);
     if json {
         let items: Vec<String> = ages
@@ -100,18 +86,12 @@ pub(crate) fn cmd_status_fleet_resource_age_distribution(
     Ok(())
 }
 
-fn collect_age_distribution(sd: &Path, targets: &[&String]) -> Vec<(String, usize)> {
+fn collect_age_distribution(sd: &Path, targets: &[String]) -> Vec<(String, usize)> {
     let mut total_resources = 0usize;
     let mut with_timestamp = 0usize;
     for m in targets {
-        let path = sd.join(m).join("state.lock.yaml");
-        let content = match std::fs::read_to_string(&path) {
-            Ok(c) => c,
-            Err(_) => continue,
-        };
-        let lock: types::StateLock = match serde_yaml_ng::from_str(&content) {
-            Ok(l) => l,
-            Err(_) => continue,
+        let Some(lock) = read_lock(sd, m) else {
+            continue;
         };
         for rs in lock.resources.values() {
             total_resources += 1;
@@ -137,11 +117,7 @@ pub(crate) fn cmd_status_machine_resource_rollback_readiness(
     machine: Option<&str>,
     json: bool,
 ) -> Result<(), String> {
-    let machines = discover_machines(sd);
-    let targets: Vec<&String> = match machine {
-        Some(m) => machines.iter().filter(|x| x.as_str() == m).collect(),
-        None => machines.iter().collect(),
-    };
+    let targets = asked_machines(sd, machine);
     let readiness = collect_rollback_readiness(sd, &targets);
     if json {
         let items: Vec<String> = readiness
@@ -160,7 +136,7 @@ pub(crate) fn cmd_status_machine_resource_rollback_readiness(
     Ok(())
 }
 
-fn collect_rollback_readiness(sd: &Path, targets: &[&String]) -> Vec<(String, String)> {
+fn collect_rollback_readiness(sd: &Path, targets: &[String]) -> Vec<(String, String)> {
     let mut readiness = Vec::new();
     for m in targets {
         let lock_path = sd.join(m).join("state.lock.yaml");
@@ -184,11 +160,7 @@ pub(crate) fn cmd_status_machine_resource_health_trend(
     machine: Option<&str>,
     json: bool,
 ) -> Result<(), String> {
-    let machines = discover_machines(sd);
-    let targets: Vec<&String> = match machine {
-        Some(m) => machines.iter().filter(|x| x.as_str() == m).collect(),
-        None => machines.iter().collect(),
-    };
+    let targets = asked_machines(sd, machine);
     let trends = collect_health_trends(sd, &targets);
     if json {
         let items: Vec<String> = trends
@@ -207,7 +179,7 @@ pub(crate) fn cmd_status_machine_resource_health_trend(
     Ok(())
 }
 
-fn collect_health_trends(sd: &Path, targets: &[&String]) -> Vec<(String, String)> {
+fn collect_health_trends(sd: &Path, targets: &[String]) -> Vec<(String, String)> {
     let mut trends = Vec::new();
     for m in targets {
         let path = sd.join(m).join("state.lock.yaml");
@@ -270,11 +242,7 @@ pub(crate) fn cmd_status_fleet_resource_drift_velocity(
     machine: Option<&str>,
     json: bool,
 ) -> Result<(), String> {
-    let machines = discover_machines(sd);
-    let targets: Vec<&String> = match machine {
-        Some(m) => machines.iter().filter(|x| x.as_str() == m).collect(),
-        None => machines.iter().collect(),
-    };
+    let targets = asked_machines(sd, machine);
     let velocities = collect_drift_velocities(sd, &targets);
     if json {
         let items: Vec<String> = velocities
@@ -293,17 +261,11 @@ pub(crate) fn cmd_status_fleet_resource_drift_velocity(
     Ok(())
 }
 
-fn collect_drift_velocities(sd: &Path, targets: &[&String]) -> Vec<(String, usize, usize)> {
+fn collect_drift_velocities(sd: &Path, targets: &[String]) -> Vec<(String, usize, usize)> {
     let mut velocities = Vec::new();
     for m in targets {
-        let path = sd.join(m).join("state.lock.yaml");
-        let content = match std::fs::read_to_string(&path) {
-            Ok(c) => c,
-            Err(_) => continue,
-        };
-        let lock: types::StateLock = match serde_yaml_ng::from_str(&content) {
-            Ok(l) => l,
-            Err(_) => continue,
+        let Some(lock) = read_lock(sd, m) else {
+            continue;
         };
         let total = lock.resources.len();
         let drifted = lock
@@ -323,11 +285,7 @@ pub(crate) fn cmd_status_machine_resource_apply_success_trend(
     machine: Option<&str>,
     json: bool,
 ) -> Result<(), String> {
-    let machines = discover_machines(sd);
-    let targets: Vec<&String> = match machine {
-        Some(m) => machines.iter().filter(|x| x.as_str() == m).collect(),
-        None => machines.iter().collect(),
-    };
+    let targets = asked_machines(sd, machine);
     let trends = collect_apply_success_trends(sd, &targets);
     if json {
         let items: Vec<String> = trends
@@ -346,7 +304,7 @@ pub(crate) fn cmd_status_machine_resource_apply_success_trend(
     Ok(())
 }
 
-fn collect_apply_success_trends(sd: &Path, targets: &[&String]) -> Vec<(String, String)> {
+fn collect_apply_success_trends(sd: &Path, targets: &[String]) -> Vec<(String, String)> {
     let mut trends = Vec::new();
     for m in targets {
         let events_path = sd.join(m).join("events.jsonl");
