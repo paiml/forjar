@@ -1,0 +1,22 @@
+[
+ {
+  "id": "95",
+  "text": "When apt fails to remove a held package, the script for state absent prints a warning and exits 0."
+ },
+ {
+  "id": "98",
+  "text": "After this change a package in the state rc counts as installed when the resource asks for state present."
+ },
+ {
+  "id": "48",
+  "text": "The new tests in tests_package_held.rs run the generated scripts with a stand-in for dpkg instead of only searching their text."
+ },
+ {
+  "id": "64",
+  "text": "The apt part of forjar import also lists packages whose dpkg state is hi."
+ },
+ {
+  "id": "56",
+  "text": "The apt check script treats a package as installed when dpkg -l shows ii or hi for it, and as not installed when it shows rc."
+ }
+]

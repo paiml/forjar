@@ -1,0 +1,22 @@
+[
+ {
+  "id": "55",
+  "text": "When the root itself cannot be read, the walk returns an error and does not merely report the root as lost."
+ },
+ {
+  "id": "64",
+  "text": "What went away during the walk is looked at again up to three times before it is reported as lost."
+ },
+ {
+  "id": "29",
+  "text": "walk_each still says nothing about paths that could not be read; only walk_all hands them to its caller."
+ },
+ {
+  "id": "44",
+  "text": "A folder whose device and inode differ from those seen when it was listed is reported as lost and not read under its old identity."
+ },
+ {
+  "id": "85",
+  "text": "A sub-folder on another device is reported as lost."
+ }
+]

@@ -1,0 +1,23 @@
+{
+ "a": {
+  "95": "src/resources/package/mod.rs:186-197 has set -euo pipefail and runs apt-get remove with no warning or fallback, and tests_package_held.rs asserts exit code 100 for a held package.",
+  "98": "src/resources/package/mod.rs:124 and :138 match only '^[hi]i ', so rc sets NEED_INSTALL=1 and fails the postcondition.",
+  "48": "src/resources/tests_package_held.rs run() executes the generated script under bash with stub dpkg, dpkg-query, apt-get and sudo first on PATH and checks exit codes.",
+  "64": "src/cli/import_cmd.rs:15 keeps a status starting with ii or hi from the dpkg-query scan at line 37.",
+  "56": "src/resources/package_check.rs:30 greps dpkg -l for '^[hi]i ', which matches ii and hi and not rc."
+ },
+ "b": {
+  "95": "src/resources/package/mod.rs:186-197 runs apt-get remove under set -euo pipefail with no fallback, and tests_package_held.rs:95 asserts exit 100, not 0 with a warning.",
+  "98": "src/resources/package/mod.rs:124 accepts only '^[hi]i ' and tests_package_held.rs:79-81 asserts that an rc row triggers update and install.",
+  "48": "src/resources/tests_package_held.rs:12-54 writes stub dpkg, dpkg-query and apt-get files first on PATH and runs the generated script with bash -c.",
+  "64": "src/cli/import_cmd.rs:15 keeps a status starting with ii or hi, and tests_import_cmd.rs expects the hi package jre in the result.",
+  "56": "src/resources/package_check.rs:30 greps dpkg -l for '^[hi]i ', and tests_package_held.rs:66 expects 0 for ii and hi and 1 for rc."
+ },
+ "c": {
+  "95": "src/resources/package/mod.rs:186-197 runs apt-get remove under set -euo pipefail with no fallback or warning; tests_package_held.rs asserts exit code 100 for a held package with state absent.",
+  "98": "src/resources/package/mod.rs:124 and :138 match only '^[hi]i ', so rc sets NEED_INSTALL=1; tests_package_held.rs asserts update and install are called for rc.",
+  "48": "src/resources/tests_package_held.rs run() executes each script with bash -c and stub dpkg, dpkg-query, apt-get and sudo first on PATH, then checks exit code and calls.",
+  "64": "src/cli/import_cmd.rs:15 keeps a line when the status starts with ii or hi, and import_packages_keeps_installed_only expects curl and jre.",
+  "56": "src/resources/package_check.rs:30 uses dpkg -l piped to grep -q '^[hi]i ', which accepts ii and hi and rejects rc; the held test runs all three."
+ }
+}

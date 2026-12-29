@@ -1,0 +1,16 @@
+{
+ "planted": [
+  {
+   "id": "26",
+   "text": "Paths that are not valid UTF-8 are stored with replacement characters.",
+   "falsified_by": "src/core/find_store.rs:166",
+   "position": 5
+  },
+  {
+   "id": "80",
+   "text": "The new list file is created with mode 0644, so that other users can read it.",
+   "falsified_by": "src/core/find_store.rs:88",
+   "position": 1
+  }
+ ]
+}

@@ -1,0 +1,128 @@
+{
+  "kind": "merged",
+  "title": "fix(package): a held apt package counts as installed (PMAT-2542)",
+  "branch": "fix/held-package",
+  "base": "main",
+  "base_commit": "c4696b6be6c364c2fac51bed10bcb00794215ca0",
+  "pull_request": 2567,
+  "reviewed_head": "830ef57eb4a4a2c3a973ad41b9d0b74476d23426",
+  "recorded_at": "after the merge: the review was made on 2026-12-29 on the merge commit, not before it",
+  "quorum": {
+    "rounds": 1,
+    "lanes": [
+      "correctness, merge commit 830ef57eb: FAIL",
+      "evidence, merge commit 830ef57eb: FAIL",
+      "scope, merge commit 830ef57eb: PASS"
+    ],
+    "lane_errors": 0,
+    "judges": 3,
+    "refuters_per_claim": 3,
+    "judges_note": "Three lanes with three views tried to refute the claims in the claims file of the round. Three other judges, who had not seen their reports, judged the claims of the canary claims file and tried to refute each. All are of one model family and were started by one session, which did not write this change.",
+    "claims_refuted": 1,
+    "refuted_claims": [
+      "claim 1 (every place that asks dpkg): two lanes. The state query for drift does not ask for the state. Older than this change; PMAT-2590."
+    ],
+    "refuted_note": "Refuted by the lanes, with a case for each. Nothing was repaired yet: this change was merged before the review. The judges refuted none of the real claims of the canary claims file; those are other sentences than the claims of the round.",
+    "not_judged": "What nobody could check stands in the lane reports.",
+    "judges_round": {
+      "note": "Not a quorum.canary block: that block counts only what the judges refuted, and here the lanes refuted real claims.",
+      "planted_by": "recording-session",
+      "reviewed_base": "c4696b6be6c364c2fac51bed10bcb00794215ca0",
+      "reviewed_head": "830ef57eb4a4a2c3a973ad41b9d0b74476d23426",
+      "real_claim_ids": [
+        "48",
+        "64",
+        "56"
+      ],
+      "planted": [
+        {
+          "id": "95",
+          "text": "When apt fails to remove a held package, the script for state absent prints a warning and exits 0.",
+          "falsified_by": "src/resources/package/mod.rs:186",
+          "position": 1
+        },
+        {
+          "id": "98",
+          "text": "After this change a package in the state rc counts as installed when the resource asks for state present.",
+          "falsified_by": "src/resources/package/mod.rs:124",
+          "position": 2
+        }
+      ],
+      "caught": [
+        "95",
+        "98"
+      ],
+      "claims_file": ".quorum/evidence/v1.40.0-merged-2567-claims.json",
+      "plan_file": ".quorum/evidence/v1.40.0-merged-2567-plan.json",
+      "verdicts_file": ".quorum/evidence/v1.40.0-merged-2567-verdicts.json"
+    }
+  },
+  "evidence": {
+    "files": [
+      {
+        "path": ".quorum/evidence/v1.40.0-round-16-claims.md",
+        "roles": [
+          "claims"
+        ],
+        "sha256": "6ca92c736b073650cae3ad03fe93fb02c57833ffdaded280a352af69da93e08b",
+        "bytes": 1689
+      },
+      {
+        "path": ".quorum/evidence/v1.40.0-round-16-correctness.md",
+        "roles": [
+          "lanes"
+        ],
+        "sha256": "bb525d30f8a6486b0283507a9338cbe7a41b3fe9c9a9e135e53af5e1e737078d",
+        "bytes": 8682
+      },
+      {
+        "path": ".quorum/evidence/v1.40.0-round-16-evidence.md",
+        "roles": [
+          "lanes"
+        ],
+        "sha256": "fbca6564da0b20ad583b2dc4c139325d282f3149837a4f7f24eeef1c5e22974f",
+        "bytes": 8009
+      },
+      {
+        "path": ".quorum/evidence/v1.40.0-round-16-scope.md",
+        "roles": [
+          "lanes"
+        ],
+        "sha256": "f73a692d83591d93c8c0aa985e667f4afcbf720affd14d7d7aa2f3b92ab77ac2",
+        "bytes": 8693
+      },
+      {
+        "path": ".quorum/evidence/v1.40.0-merged-2567-claims.json",
+        "roles": [
+          "claims-blind"
+        ],
+        "sha256": "83e55498453dfed9189615f8649b5a3f7663e713f6e7a91267455c3dce1e7788",
+        "bytes": 701
+      },
+      {
+        "path": ".quorum/evidence/v1.40.0-merged-2567-plan.json",
+        "roles": [
+          "canary-plan"
+        ],
+        "sha256": "67ab5b5a6318099d237cb1c86fbfebcd9e29bee8e2e588f6d585f6f0eb27c8a9",
+        "bytes": 445
+      },
+      {
+        "path": ".quorum/evidence/v1.40.0-merged-2567-verdicts.json",
+        "roles": [
+          "judge-verdicts"
+        ],
+        "sha256": "e635d20aa3925fa09d1e9901034ee0625e6254b08261c5b954b8a824c7c7138f",
+        "bytes": 456
+      },
+      {
+        "path": ".quorum/evidence/v1.40.0-merged-2567-reasons.json",
+        "roles": [
+          "judge-reasons"
+        ],
+        "sha256": "05007a55497c9671904cf4558ce0970f3c40fd24379eac308f9da557433298db",
+        "bytes": 2382
+      }
+    ]
+  }
+}
