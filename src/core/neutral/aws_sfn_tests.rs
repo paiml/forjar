@@ -183,7 +183,7 @@ fn pointer_last_role_drift_revert_and_errors() {
 
 #[test]
 fn sfn_structs_round_trip_and_reject_unknown_fields() {
-    fn assert_strict<T: Serialize + serde::de::DeserializeOwned + PartialEq + fmt::Debug>(
+    fn assert_strict<T: Serialize + serde::de::DeserializeOwned + PartialEq + std::fmt::Debug>(
         item: &T,
         extra_key: &str,
     ) {

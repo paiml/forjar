@@ -40,35 +40,22 @@ pub enum BakeStep {
 }
 
 /// Why a declaration cannot be planned.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum BakePlanError {
+    #[error("ami_bake: {0} is required")]
     MissingField(&'static str),
+    #[error("ami_bake: ami_base '{0}' is not an AMI id")]
     BadBaseAmi(String),
+    #[error("ami_bake: ami_region '{0}' has no region shape")]
     BadRegion(String),
+    #[error("ami_bake: ami_fleet_digest '{0}' is not sha256:<64 hex>")]
     BadDigest(String),
+    #[error("ami_bake: ami_image_file '{0}' looks like a secret")]
     SecretImageFile(String),
+    #[error("ami_bake: ami_image_file '{0}' is not a plain path")]
     BadImageFile(String),
+    #[error("ami_bake: ami_keep_last must be at least 1")]
     KeepLastZero,
-}
-
-impl std::fmt::Display for BakePlanError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::MissingField(k) => write!(f, "ami_bake: {k} is required"),
-            Self::BadBaseAmi(v) => write!(f, "ami_bake: ami_base '{v}' is not an AMI id"),
-            Self::BadRegion(v) => write!(f, "ami_bake: ami_region '{v}' has no region shape"),
-            Self::BadDigest(v) => {
-                write!(f, "ami_bake: ami_fleet_digest '{v}' is not sha256:<64 hex>")
-            }
-            Self::SecretImageFile(v) => {
-                write!(f, "ami_bake: ami_image_file '{v}' looks like a secret")
-            }
-            Self::BadImageFile(v) => {
-                write!(f, "ami_bake: ami_image_file '{v}' is not a plain path")
-            }
-            Self::KeepLastZero => write!(f, "ami_bake: ami_keep_last must be at least 1"),
-        }
-    }
 }
 
 /// A failure from one backend step, typed so it crosses the trait boundary

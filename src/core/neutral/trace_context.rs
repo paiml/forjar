@@ -2,35 +2,25 @@
 //! and loopback-only OpenTelemetry Collector config generation (§5.4).
 
 use crate::core::error::ForjarError;
-use std::fmt;
 
 /// Typed errors for W3C / X-Ray trace context parsing and construction.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum TraceError {
+    #[error("invalid traceparent format: {0}")]
     InvalidFormat(String),
+    #[error("unsupported traceparent version: {0}")]
     UnsupportedVersion(String),
+    #[error("trace-id must not be all zeros")]
     ZeroTraceId,
+    #[error("parent-id (span-id) must not be all zeros")]
     ZeroSpanId,
+    #[error("invalid lowercase hex in trace header: {0}")]
     InvalidHex(String),
+    #[error("invalid AWS region for X-Ray exporter: {0}")]
     InvalidRegion(String),
+    #[error("invalid local trace file path: {0}")]
     InvalidFilePath(String),
 }
-
-impl fmt::Display for TraceError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::InvalidFormat(s) => write!(f, "invalid traceparent format: {s}"),
-            Self::UnsupportedVersion(v) => write!(f, "unsupported traceparent version: {v}"),
-            Self::ZeroTraceId => write!(f, "trace-id must not be all zeros"),
-            Self::ZeroSpanId => write!(f, "parent-id (span-id) must not be all zeros"),
-            Self::InvalidHex(s) => write!(f, "invalid lowercase hex in trace header: {s}"),
-            Self::InvalidRegion(r) => write!(f, "invalid AWS region for X-Ray exporter: {r}"),
-            Self::InvalidFilePath(p) => write!(f, "invalid local trace file path: {p}"),
-        }
-    }
-}
-
-impl std::error::Error for TraceError {}
 
 impl From<TraceError> for ForjarError {
     fn from(err: TraceError) -> Self {
