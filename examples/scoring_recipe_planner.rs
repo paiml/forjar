@@ -21,6 +21,15 @@ fn main() {
     println!("Forjar: Scoring, Recipe Validation & Planner Analysis");
     println!("{}", "=".repeat(55));
 
+    demo_scoring_engine();
+    demo_recipe_validation();
+    demo_proof_reversibility_and_hashing();
+
+    println!("\n{}", "=".repeat(55));
+    println!("All scoring/recipe/planner criteria survived.");
+}
+
+fn demo_scoring_engine() {
     // ── FJ-2800: Scoring Engine ──
     println!("\n[FJ-2800] Scoring Engine v2:");
     let config = ForjarConfig {
@@ -72,7 +81,9 @@ fn main() {
     );
     let report = format_score_report(&rt_result);
     println!("{report}");
+}
 
+fn demo_recipe_validation() {
     // ── Recipe Validation ──
     println!("[Recipe] Input Validation:");
     let mut inputs = IndexMap::new();
@@ -120,7 +131,9 @@ fn main() {
     bad.insert("env".into(), serde_yaml_ng::Value::String("canary".into()));
     let err = validate_inputs(&recipe, &bad).unwrap_err();
     println!("  Invalid enum caught: {err}");
+}
 
+fn demo_proof_reversibility_and_hashing() {
     // ── FJ-1385: Proof Obligations ──
     println!("\n[FJ-1385] Proof Obligation Taxonomy:");
     for (rtype, action, expected) in [
@@ -172,7 +185,4 @@ fn main() {
         if ok { "✓" } else { "✗ FALSIFIED" }
     );
     assert!(ok);
-
-    println!("\n{}", "=".repeat(55));
-    println!("All scoring/recipe/planner criteria survived.");
 }

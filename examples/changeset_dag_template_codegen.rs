@@ -22,6 +22,16 @@ fn main() {
     println!("Forjar: Changeset, DAG, Template & Codegen");
     println!("{}", "=".repeat(50));
 
+    demo_minimal_changeset();
+    demo_dag_ordering();
+    demo_template_and_redaction();
+    demo_codegen_dispatch();
+
+    println!("\n{}", "=".repeat(50));
+    println!("All changeset/DAG/template/codegen criteria survived.");
+}
+
+fn demo_minimal_changeset() {
     // ── FJ-046: Minimal Changeset ──
     println!("\n[FJ-046] Minimal Changeset:");
     let resources = vec![
@@ -45,7 +55,9 @@ fn main() {
     }
     assert_eq!(cs.changes_needed, 2); // nginx changed + webapp depends on it
     assert!(verify_minimality(&cs));
+}
 
+fn demo_dag_ordering() {
     // ── FJ-216: DAG Ordering ──
     println!("\n[FJ-216] DAG Execution Order:");
     let mut cfg = ForjarConfig::default();
@@ -68,7 +80,9 @@ fn main() {
         println!("    Wave {}: {:?}", i + 1, wave);
     }
     assert!(waves.len() >= 2);
+}
 
+fn demo_template_and_redaction() {
     // ── FJ-2300: Template Resolution ──
     println!("\n[FJ-2300] Template Resolution:");
     let mut params = HashMap::new();
@@ -109,7 +123,9 @@ fn main() {
     let redacted = redact_secrets(secret_output, &["s3cret123".into()]);
     println!("  Redacted: {redacted}");
     assert!(!redacted.contains("s3cret123"));
+}
 
+fn demo_codegen_dispatch() {
     // ── FJ-005: Codegen Dispatch ──
     println!("\n[FJ-005] Codegen Dispatch:");
     let types = [
@@ -136,7 +152,4 @@ fn main() {
     };
     assert!(check_script(&recipe_r).is_err());
     println!("  recipe    : correctly rejected (expand first)");
-
-    println!("\n{}", "=".repeat(50));
-    println!("All changeset/DAG/template/codegen criteria survived.");
 }
