@@ -143,13 +143,17 @@ fn lock_build(file: &Path) -> Result<Lock, ForjarError> {
         Err(e) if e.kind() != ErrorKind::AlreadyExists => return Err(fail(&lock, e)),
         _ => existing(&lock, "is not a lock file", |_, len| Ok(len == 0))?,
     };
-    // Open for writing too: an exclusive lock on NFS needs that.
-    let held = OpenOptions::new().read(true).write(true).open(&lock);
-    let held = held.map_err(|e| fail(&lock, e))?;
+    acquire_lock(&lock)
+}
+
+/// Opens `lock` read-write (needed for exclusive locks on NFS) and takes a non-blocking lock.
+fn acquire_lock(lock: &Path) -> Result<Lock, ForjarError> {
+    let held = OpenOptions::new().read(true).write(true).open(lock);
+    let held = held.map_err(|e| fail(lock, e))?;
     match held.try_lock() {
         Ok(()) => Ok(Lock(held)),
-        Err(TryLockError::WouldBlock) => Err(fail(&lock, "is held by another build")),
-        Err(TryLockError::Error(e)) => Err(fail(&lock, e)),
+        Err(TryLockError::WouldBlock) => Err(fail(lock, "is held by another build")),
+        Err(TryLockError::Error(e)) => Err(fail(lock, e)),
     }
 }
 
