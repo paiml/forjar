@@ -21,6 +21,15 @@ fn main() {
     println!("Forjar: Parser, Policy & Recipe Validation");
     println!("{}", "=".repeat(50));
 
+    demo_format_and_unknown_fields();
+    demo_policy_evaluation();
+    demo_recipe_expansion();
+
+    println!("\n{}", "=".repeat(50));
+    println!("All parser/policy/recipe criteria survived.");
+}
+
+fn demo_format_and_unknown_fields() {
     // ── FJ-2501: Format Validation ──
     println!("\n[FJ-2501] Format Validation:");
     let valid_yaml = r#"
@@ -69,7 +78,9 @@ resources:
     }
     assert!(!warnings.is_empty());
     assert!(warnings[0].message.contains("packages"));
+}
 
+fn demo_policy_evaluation() {
     // ── FJ-220/3200: Policy Evaluation ──
     println!("\n[FJ-220/3200] Policy Evaluation:");
     let policy_yaml = r#"
@@ -113,7 +124,9 @@ policies:
     let parsed: serde_json::Value = serde_json::from_str(&json).unwrap();
     println!("  JSON passed: {}", parsed["passed"]);
     assert_eq!(parsed["passed"], false);
+}
 
+fn demo_recipe_expansion() {
     // ── FJ-004: Recipe Parsing & Expansion ──
     println!("\n[FJ-004] Recipe Expansion:");
     let recipe_yaml = r#"
@@ -176,7 +189,4 @@ resources:
     );
     assert_eq!(resolved["domain"], "example.com");
     assert_eq!(resolved["port"], "443"); // default
-
-    println!("\n{}", "=".repeat(50));
-    println!("All parser/policy/recipe criteria survived.");
 }

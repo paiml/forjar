@@ -21,6 +21,16 @@ fn main() {
     println!("Forjar: Namespace, Plugins, Behavior & Distribution");
     println!("{}", "=".repeat(55));
 
+    demo_secret_namespace();
+    demo_rulebook_validation();
+    demo_wasm_plugins();
+    demo_behavior_and_distribution();
+
+    println!("\n{}", "=".repeat(55));
+    println!("All namespace/plugin/behavior/dist criteria survived.");
+}
+
+fn demo_secret_namespace() {
     // ── Secret Namespace Isolation ──
     println!("\n[FJ-3306] Secret Namespace:");
     let config = NamespaceConfig {
@@ -56,7 +66,9 @@ fn main() {
         secrets_discarded: 2,
     };
     println!("  {}", format_result(&result));
+}
 
+fn demo_rulebook_validation() {
     // ── Rulebook Validation ──
     println!("\n[FJ-3108] Rulebook Validation:");
     let valid_yaml = r#"
@@ -99,7 +111,9 @@ rulebooks:
             println!("  EventType {et}: {count} patterns");
         }
     }
+}
 
+fn demo_wasm_plugins() {
     // ── WASM Plugin Manifest ──
     println!("\n[FJ-3400] Plugin Manifest:");
     let manifest = PluginManifest {
@@ -134,7 +148,9 @@ rulebooks:
     let mut props = indexmap::IndexMap::new();
     props.insert("name".into(), serde_yaml_ng::Value::String("app".into()));
     println!("  Schema errors: {}", schema.validate(&props).len());
+}
 
+fn demo_behavior_and_distribution() {
     // ── Behavior Spec ──
     println!("\n[FJ-2602] Behavior Spec:");
     let spec = BehaviorSpec {
@@ -219,7 +235,4 @@ rulebooks:
     );
     println!("  parse 'file': {:?}", parse_shell_type("file"));
     println!("  is_shell 'shell:x': {}", is_shell_type("shell:x"));
-
-    println!("\n{}", "=".repeat(55));
-    println!("All namespace/plugin/behavior/dist criteria survived.");
 }
