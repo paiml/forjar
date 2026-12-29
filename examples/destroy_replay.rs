@@ -122,7 +122,7 @@ fn print_machine_summary(entries: &[DestroyLogEntry]) {
     println!("\n=== By Machine ===\n");
     let mut machines: std::collections::BTreeMap<&str, Vec<&DestroyLogEntry>> =
         std::collections::BTreeMap::new();
-    for e in &entries {
+    for e in entries {
         machines.entry(&e.machine).or_default().push(e);
     }
     for (machine, entries) in &machines {
