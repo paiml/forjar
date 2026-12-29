@@ -363,6 +363,40 @@ fn check_lock_paths(
         .collect()
 }
 
+fn check_one_resource(
+    config: &types::ForjarConfig,
+    ctx: &CheckCtx<'_>,
+    resource_id: &str,
+    tag_filter: Option<&str>,
+    tally: &mut CheckTally,
+) -> Result<(), String> {
+    let Some(resource) = config.resources.get(resource_id) else {
+        return Ok(());
+    };
+    // PMAT-160: `None` — the id selection already happened upstream.
+    let (skip, count) = check_resource_filters(resource_id, resource, None, tag_filter);
+    if skip {
+        if count {
+            tally.skip += 1;
+        }
+        return Ok(());
+    }
+    // forjar#1011: the manifest's `secrets:` provider, as `apply` resolves it.
+    let resolved = resolver::resolve_resource_templates_with_secrets(
+        resource,
+        &config.params,
+        &config.machines,
+        &config.secrets,
+    )?;
+    let Some(check_script) = check_script_or_skip(resource_id, resource, &resolved, ctx.json)
+    else {
+        tally.skip += 1;
+        return Ok(());
+    };
+    check_resource_machines(ctx, resource, resource_id, &check_script, tally);
+    Ok(())
+}
+
 pub(crate) fn cmd_check_selected(
     config: &types::ForjarConfig,
     machine_filter: Option<&str>,
@@ -390,51 +424,13 @@ pub(crate) fn cmd_check_selected(
     };
 
     let mut tally = CheckTally::default();
-
     for resource_id in &execution_order {
-        let resource = match config.resources.get(resource_id) {
-            Some(r) => r,
-            None => continue,
-        };
-
-        // PMAT-160: `None` — the id selection already happened upstream.
-        let (skip, count) = check_resource_filters(resource_id, resource, None, tag_filter);
-        if skip {
-            if count {
-                tally.skip += 1;
-            }
-            continue;
-        }
-
-        // forjar#1011: the manifest's `secrets:` provider, as `apply` resolves it.
-        let resolved = resolver::resolve_resource_templates_with_secrets(
-            resource,
-            &config.params,
-            &config.machines,
-            &config.secrets,
-        )?;
-
-        let Some(check_script) = check_script_or_skip(resource_id, resource, &resolved, json)
-        else {
-            tally.skip += 1;
-            continue;
-        };
-
-        check_resource_machines(&ctx, resource, resource_id, &check_script, &mut tally);
+        check_one_resource(config, &ctx, resource_id, tag_filter, &mut tally)?;
     }
 
-    let CheckTally {
-        pass: total_pass,
-        fail: total_fail,
-        skip: total_skip,
-        unmeasured: total_unmeasured,
-        results: check_results,
-    } = tally;
-
     let lock_paths = check_lock_paths(config, &ctx.state, state_dir);
-
-    let counts = (total_pass, total_fail, total_skip, total_unmeasured);
-    report_check(&config.name, &check_results, counts, &lock_paths, json)
+    let counts = (tally.pass, tally.fail, tally.skip, tally.unmeasured);
+    report_check(&config.name, &tally.results, counts, &lock_paths, json)
 }
 
 /// Print the check report (JSON or text) and map the tally to the exit verdict.

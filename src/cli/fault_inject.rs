@@ -65,75 +65,51 @@ pub fn cmd_fault_inject(file: &Path, resource: Option<&str>, json: bool) -> Resu
 /// the six independent applicability tests live here, one per scenario, in
 /// the order they are reported.
 fn scenarios_for_resource(id: &str, res: &crate::core::types::Resource) -> Vec<FaultScenario> {
-    let mut scenarios = Vec::new();
-
-    // Scenario 1: Network timeout
-    if targets_remote_machine(res) {
-        scenarios.push(make_scenario(
-            id,
+    let static_checks = [
+        (
+            targets_remote_machine(res),
             "network-timeout",
             "transport",
             "SSH connection times out during apply",
             "Resource marked failed; retry policy invoked if configured",
-            true,
-        ));
-    }
-
-    // Scenario 2: Permission denied
-    if needs_privileged_write(res) {
-        scenarios.push(make_scenario(
-            id,
+        ),
+        (
+            needs_privileged_write(res),
             "permission-denied",
             "filesystem",
             "Write operation fails with EACCES",
             "Resource fails; error message includes path and permission hint",
-            true,
-        ));
-    }
-
-    // Scenario 3: Disk full
-    if writes_to_disk(res) {
-        scenarios.push(make_scenario(
-            id,
+        ),
+        (
+            writes_to_disk(res),
             "disk-full",
             "filesystem",
             "Write fails with ENOSPC",
             "Resource fails gracefully; no partial writes; state remains consistent",
-            true,
-        ));
-    }
-
-    // Scenario 4: Dependency failure propagation
-    if !res.depends_on.is_empty() {
-        scenarios.push(make_scenario(
-            id,
+        ),
+        (
+            !res.depends_on.is_empty(),
             "dep-failure-cascade",
             "dependency",
             "Upstream dependency fails; this resource should be skipped",
             "Resource skipped; not attempted; reported as blocked",
-            true,
-        ));
-    }
-
-    // Scenario 5: Script timeout
-    if res.timeout.is_some() {
-        scenarios.push(make_scenario(
-            id,
+        ),
+        (
+            res.timeout.is_some(),
             "script-timeout",
             "execution",
             "Resource script exceeds configured timeout",
             "Resource killed after timeout; marked as failed; no zombie processes",
-            true,
-        ));
-    }
+        ),
+    ];
 
-    // Scenario 6: Idempotency violation.
-    //
-    // FJ-2725: a phony resource has no idempotency obligation — it names an
-    // ACTION and re-runs every time it is requested. Bulk apply drops it
-    // entirely, so it never runs twice within one apply. Asserting the
-    // property here would report a permanent failure for behaving exactly
-    // as designed.
+    let mut scenarios: Vec<FaultScenario> = static_checks
+        .into_iter()
+        .filter(|(enabled, ..)| *enabled)
+        .map(|(_, name, cat, desc, expected)| make_scenario(id, name, cat, desc, expected, true))
+        .collect();
+
+    // Scenario 6: Idempotency violation (FJ-2725: phony resources have no idempotency obligation).
     if !res.phony {
         scenarios.push(make_scenario(
             id,
