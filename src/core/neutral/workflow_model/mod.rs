@@ -10,7 +10,6 @@ use crate::core::error::ForjarError;
 use crate::core::types::neutral_types::WorkflowSpec;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use std::fmt;
 
 /// Maximum permitted retry attempts per step (spec §2.3 / N07).
 pub const MAX_RETRY_ATTEMPTS: u32 = 10;
@@ -101,46 +100,29 @@ impl WorkflowModel {
 }
 
 /// Typed validation errors for neutral workflow models.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum WorkflowModelError {
+    #[error("start step '{0}' not found")]
     MissingStartStep(String),
+    #[error("step '{step}' has unsupported kind '{kind}'")]
     UnsupportedStepKind { step: String, kind: String },
+    #[error("step '{0}' has unknown target '{1}'")]
     UnknownTarget(String, String),
+    #[error("step '{0}' is unreachable from start")]
     UnreachableStep(String),
+    #[error("cycle detected at step '{0}'")]
     CycleDetected(String),
+    #[error("step '{0}' retry_max {1} > {MAX_RETRY_ATTEMPTS}")]
     RetryBoundExceeded(String, u32),
+    #[error("invalid timeout {1}s for '{0}'")]
     InvalidTimeout(String, u32),
+    #[error("callback step '{0}' requires durable class (got '{1}')")]
     CallbackRequiresDurable(String, String),
+    #[error("{1} step '{0}' requires at least one branch")]
     EmptyBranches(String, String),
+    #[error("invalid spec for step '{0}': {1}")]
     InvalidStepSpec(String, String),
 }
-
-impl fmt::Display for WorkflowModelError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::MissingStartStep(s) => write!(f, "start step '{s}' not found"),
-            Self::UnsupportedStepKind { step, kind } => {
-                write!(f, "step '{step}' has unsupported kind '{kind}'")
-            }
-            Self::UnknownTarget(from, to) => write!(f, "step '{from}' has unknown target '{to}'"),
-            Self::UnreachableStep(s) => write!(f, "step '{s}' is unreachable from start"),
-            Self::CycleDetected(s) => write!(f, "cycle detected at step '{s}'"),
-            Self::RetryBoundExceeded(s, r) => {
-                write!(f, "step '{s}' retry_max {r} > {MAX_RETRY_ATTEMPTS}")
-            }
-            Self::InvalidTimeout(s, t) => write!(f, "invalid timeout {t}s for '{s}'"),
-            Self::CallbackRequiresDurable(s, c) => {
-                write!(f, "callback step '{s}' requires durable class (got '{c}')")
-            }
-            Self::EmptyBranches(s, k) => {
-                write!(f, "{k} step '{s}' requires at least one branch")
-            }
-            Self::InvalidStepSpec(s, d) => write!(f, "invalid spec for step '{s}': {d}"),
-        }
-    }
-}
-
-impl std::error::Error for WorkflowModelError {}
 
 impl From<WorkflowModelError> for ForjarError {
     fn from(err: WorkflowModelError) -> Self {

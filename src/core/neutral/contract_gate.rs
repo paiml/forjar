@@ -86,56 +86,36 @@ pub struct MutantReport {
 }
 
 /// Typed failure taxonomy for the W22c contract and mutants gate.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, thiserror::Error)]
 #[serde(rename_all = "snake_case")]
 pub enum ContractGateError {
+    #[error("contract registry is empty")]
     EmptyContractRegistry,
+    #[error("mutant report is empty")]
     EmptyMutantReport,
+    #[error("duplicate contract id '{0}'")]
     DuplicateContract(String),
+    #[error("contract '{0}' has no stage binding")]
     UnboundContract(String),
+    #[error("contract '{0}' has blank falsifier")]
     EmptyFalsifier(String),
+    #[error("contract '{0}' falsifier '{1}' unmatched")]
     UnmatchedFalsifier(String, String),
+    #[error("stage {0} has no valid falsifier")]
     MissingStageFalsifier(EnforcementStage),
+    #[error("mutant '{mutant}' ({outcome:?}) failed in contract '{contract}'")]
     MutantFailed {
         contract: String,
         mutant: String,
         outcome: MutantOutcome,
     },
+    #[error("mutants gate requires >= 1 killed mutant")]
     NoKilledMutants,
+    #[error("unknown mutant contract '{0}'")]
     UnknownMutantContract(String),
+    #[error("build-bound contract '{0}' has no killed mutant")]
     UncoveredContract(String),
 }
-
-impl fmt::Display for ContractGateError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::EmptyContractRegistry => f.write_str("contract registry is empty"),
-            Self::EmptyMutantReport => f.write_str("mutant report is empty"),
-            Self::DuplicateContract(id) => write!(f, "duplicate contract id '{id}'"),
-            Self::UnboundContract(id) => write!(f, "contract '{id}' has no stage binding"),
-            Self::EmptyFalsifier(id) => write!(f, "contract '{id}' has blank falsifier"),
-            Self::UnmatchedFalsifier(c, x) => write!(f, "contract '{c}' falsifier '{x}' unmatched"),
-            Self::MissingStageFalsifier(s) => write!(f, "stage {s} has no valid falsifier"),
-            Self::MutantFailed {
-                contract,
-                mutant,
-                outcome,
-            } => {
-                write!(
-                    f,
-                    "mutant '{mutant}' ({outcome:?}) failed in contract '{contract}'"
-                )
-            }
-            Self::NoKilledMutants => f.write_str("mutants gate requires >= 1 killed mutant"),
-            Self::UnknownMutantContract(id) => write!(f, "unknown mutant contract '{id}'"),
-            Self::UncoveredContract(id) => {
-                write!(f, "build-bound contract '{id}' has no killed mutant")
-            }
-        }
-    }
-}
-
-impl std::error::Error for ContractGateError {}
 
 /// Summary emitted when stage-binding validation passes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

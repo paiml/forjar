@@ -35,69 +35,36 @@ impl fmt::Display for TaskError {
 impl std::error::Error for TaskError {}
 
 /// Typed failure taxonomy for local workflow validation, execution, and replay.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum WorkflowError {
+    #[error("invalid workflow definition: {0}")]
     InvalidDefinition(String),
+    #[error("unknown workflow state '{0}'")]
     UnknownState(String),
-    StepLimitExceeded {
-        max_steps: usize,
-        state: String,
-    },
+    #[error("workflow exceeded max_steps ({max_steps}) at '{state}'")]
+    StepLimitExceeded { max_steps: usize, state: String },
+    #[error("task '{task}' in state '{state}' failed after {attempts} attempt(s): {detail}")]
     TaskFailed {
         state: String,
         task: String,
         attempts: u32,
         detail: String,
     },
+    #[error("workflow failed at state '{state}': {error} ({cause})")]
     WorkflowFailed {
         state: String,
         error: String,
         cause: String,
     },
+    #[error("canonical hash failed: {0}")]
     HashError(String),
+    #[error("replay divergence at step {step_index}: expected {expected}, got {actual}")]
     Divergence {
         step_index: usize,
         expected: String,
         actual: String,
     },
 }
-
-impl fmt::Display for WorkflowError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::InvalidDefinition(msg) => write!(f, "invalid workflow definition: {msg}"),
-            Self::UnknownState(state) => write!(f, "unknown workflow state '{state}'"),
-            Self::StepLimitExceeded { max_steps, state } => {
-                write!(f, "workflow exceeded max_steps ({max_steps}) at '{state}'")
-            }
-            Self::TaskFailed {
-                state,
-                task,
-                attempts,
-                detail,
-            } => write!(
-                f,
-                "task '{task}' in state '{state}' failed after {attempts} attempt(s): {detail}"
-            ),
-            Self::WorkflowFailed {
-                state,
-                error,
-                cause,
-            } => write!(f, "workflow failed at state '{state}': {error} ({cause})"),
-            Self::HashError(msg) => write!(f, "canonical hash failed: {msg}"),
-            Self::Divergence {
-                step_index,
-                expected,
-                actual,
-            } => write!(
-                f,
-                "replay divergence at step {step_index}: expected {expected}, got {actual}"
-            ),
-        }
-    }
-}
-
-impl std::error::Error for WorkflowError {}
 
 impl From<WorkflowError> for ForjarError {
     fn from(err: WorkflowError) -> Self {
