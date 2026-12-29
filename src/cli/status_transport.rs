@@ -210,6 +210,23 @@ pub(crate) fn cmd_status_fleet_transport_method_summary(
         }
     }
 
+    print_fleet_transport_method_summary(
+        local_count,
+        ssh_count,
+        &machines_local,
+        &machines_ssh,
+        json,
+    );
+    Ok(())
+}
+
+fn print_fleet_transport_method_summary(
+    local_count: u64,
+    ssh_count: u64,
+    machines_local: &[String],
+    machines_ssh: &[String],
+    json: bool,
+) {
     if json {
         println!(
             "{}",
@@ -226,5 +243,4 @@ pub(crate) fn cmd_status_fleet_transport_method_summary(
         println!("  Local: {local_count} machines {machines_local:?}");
         println!("  SSH:   {ssh_count} machines {machines_ssh:?}");
     }
-    Ok(())
 }

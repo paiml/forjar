@@ -274,6 +274,11 @@ pub(crate) fn cmd_status_pipeline_status(
         }
     }
 
+    print_pipeline_status(&statuses, json);
+    Ok(())
+}
+
+fn print_pipeline_status(statuses: &[(String, String, String)], json: bool) {
     if json {
         let items: Vec<String> = statuses
             .iter()
@@ -290,9 +295,8 @@ pub(crate) fn cmd_status_pipeline_status(
         println!("No pipeline status available");
     } else {
         println!("Pipeline status ({} machines):", statuses.len());
-        for (m, ts, s) in &statuses {
+        for (m, ts, s) in statuses {
             println!("  {m} — {s} (last: {ts})");
         }
     }
-    Ok(())
 }

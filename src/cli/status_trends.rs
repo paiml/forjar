@@ -149,6 +149,11 @@ pub(crate) fn cmd_status_trend(
         trend_data
     };
 
+    print_trend(&last_n, json);
+    Ok(())
+}
+
+fn print_trend(last_n: &[(String, String, String)], json: bool) {
     if json {
         let entries: Vec<String> = last_n
             .iter()
@@ -159,11 +164,10 @@ pub(crate) fn cmd_status_trend(
         println!("No trend data available.");
     } else {
         println!("Status trend (last {} events):\n", last_n.len());
-        for (ts, m, s) in &last_n {
+        for (ts, m, s) in last_n {
             println!("  [{ts}] {m} — {s}");
         }
     }
-    Ok(())
 }
 
 /// FJ-522: Prediction — predict next failure based on historical patterns.

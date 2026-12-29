@@ -93,6 +93,11 @@ pub(crate) fn cmd_status_fleet_security_posture_summary(
             rows.push((m.clone(), sr, priv_c, tls, classify_posture(sr, priv_c)));
         }
     }
+    print_fleet_security_posture_summary(&rows, json);
+    Ok(())
+}
+
+fn print_fleet_security_posture_summary(rows: &[(String, usize, usize, usize, &str)], json: bool) {
     if json {
         let entries: Vec<serde_json::Value> = rows.iter().map(|(m, sr, p, t, pos)| {
             serde_json::json!({"machine":m,"secret_refs":sr,"privileged":p,"tls_resources":t,"posture":pos})
@@ -109,7 +114,7 @@ pub(crate) fn cmd_status_fleet_security_posture_summary(
         if rows.is_empty() {
             println!("  No machine state found.");
         }
-        for (m, sr, p, t, pos) in &rows {
+        for (m, sr, p, t, pos) in rows {
             let sym = match *pos {
                 "good" => green("*"),
                 "moderate" => yellow("~"),
@@ -118,7 +123,6 @@ pub(crate) fn cmd_status_fleet_security_posture_summary(
             println!("  {sym} {m} — secrets:{sr}, privileged:{p}, tls:{t}, posture:{pos}");
         }
     }
-    Ok(())
 }
 
 // ── FJ-1056: Machine Resource Freshness Index ──────────────────────────────

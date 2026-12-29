@@ -28,6 +28,10 @@ pub(crate) fn cmd_validate_check_path_conflicts(file: &Path, json: bool) -> Resu
         }
     }
 
+    print_path_conflicts(&conflicts, json)
+}
+
+fn print_path_conflicts(conflicts: &[String], json: bool) -> Result<(), String> {
     if json {
         print!("{{\"conflicts\":[");
         for (i, c) in conflicts.iter().enumerate() {
@@ -41,7 +45,7 @@ pub(crate) fn cmd_validate_check_path_conflicts(file: &Path, json: bool) -> Resu
         println!("No file path conflicts detected");
     } else {
         println!("Path conflicts ({}):", conflicts.len());
-        for c in &conflicts {
+        for c in conflicts {
             println!("  - {c}");
         }
         return Err(format!("{} path conflict(s)", conflicts.len()));

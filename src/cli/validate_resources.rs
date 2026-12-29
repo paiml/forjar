@@ -30,12 +30,21 @@ pub(crate) fn cmd_validate_check_resource_limits(file: &Path, json: bool) -> Res
         }
     }
 
-    if json {
-        print_resource_limits_json(&counts, max_resources_per_machine, violations.len());
-    } else {
-        print_resource_limits_text(&counts, &violations, max_resources_per_machine);
-    }
+    print_resource_limits(max_resources_per_machine, &counts, &violations, json);
     Ok(())
+}
+
+fn print_resource_limits(
+    max_resources_per_machine: usize,
+    counts: &std::collections::HashMap<String, usize>,
+    violations: &[(String, usize)],
+    json: bool,
+) {
+    if json {
+        print_resource_limits_json(counts, max_resources_per_machine, violations.len());
+    } else {
+        print_resource_limits_text(counts, violations, max_resources_per_machine);
+    }
 }
 
 /// Print resource limits as JSON.
@@ -101,6 +110,11 @@ pub(crate) fn cmd_validate_check_unused(file: &Path, json: bool) -> Result<(), S
     }
     unused.sort();
 
+    print_unused(&unused, json);
+    Ok(())
+}
+
+fn print_unused(unused: &[String], json: bool) {
     if json {
         let items: Vec<String> = unused.iter().map(|u| format!(r#""{u}""#)).collect();
         println!(
@@ -112,11 +126,10 @@ pub(crate) fn cmd_validate_check_unused(file: &Path, json: bool) -> Result<(), S
         println!("No unused resources found — all resources are part of a dependency chain");
     } else {
         println!("Unused resources ({}):", unused.len());
-        for u in &unused {
+        for u in unused {
             println!("  {u}");
         }
     }
-    Ok(())
 }
 
 /// FJ-590: Validate dependency graph for unresolved references.
@@ -313,6 +326,11 @@ pub(crate) fn cmd_validate_check_owner_consistency(file: &Path, json: bool) -> R
         }
     }
 
+    print_owner_consistency(&inconsistencies, json);
+    Ok(())
+}
+
+fn print_owner_consistency(inconsistencies: &[String], json: bool) {
     if json {
         print!("{{\"inconsistencies\":[");
         for (i, inc) in inconsistencies.iter().enumerate() {
@@ -326,11 +344,10 @@ pub(crate) fn cmd_validate_check_owner_consistency(file: &Path, json: bool) -> R
         println!("All machines have consistent resource ownership");
     } else {
         println!("Owner inconsistencies ({}):", inconsistencies.len());
-        for inc in &inconsistencies {
+        for inc in inconsistencies {
             println!("  - {inc}");
         }
     }
-    Ok(())
 }
 
 /// FJ-681: Validate service dependency chains
@@ -353,6 +370,10 @@ pub(crate) fn cmd_validate_check_service_deps(file: &Path, json: bool) -> Result
         }
     }
 
+    print_service_deps(&missing_deps, json)
+}
+
+fn print_service_deps(missing_deps: &[String], json: bool) -> Result<(), String> {
     if json {
         print!("{{\"missing_deps\":[");
         for (i, d) in missing_deps.iter().enumerate() {
@@ -366,7 +387,7 @@ pub(crate) fn cmd_validate_check_service_deps(file: &Path, json: bool) -> Result
         println!("All service dependency chains are satisfiable");
     } else {
         println!("Missing dependencies ({}):", missing_deps.len());
-        for d in &missing_deps {
+        for d in missing_deps {
             println!("  - {d}");
         }
         return Err(format!(

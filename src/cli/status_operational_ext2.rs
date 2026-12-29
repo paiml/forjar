@@ -65,6 +65,11 @@ pub(crate) fn cmd_status_fleet_apply_cadence(
             rows.push((m.clone(), lock.generated_at.clone(), age_hours));
         }
     }
+    print_fleet_apply_cadence(&rows, json);
+    Ok(())
+}
+
+fn print_fleet_apply_cadence(rows: &[(String, String, Option<u64>)], json: bool) {
     if json {
         let entries: Vec<serde_json::Value> = rows.iter().map(|(m, ts, age)| {
             serde_json::json!({"machine": m, "last_apply": ts, "age_hours": age})
@@ -81,14 +86,13 @@ pub(crate) fn cmd_status_fleet_apply_cadence(
         if rows.is_empty() {
             println!("  No machine state found.");
         }
-        for (m, _ts, age) in &rows {
+        for (m, _ts, age) in rows {
             match age {
                 Some(hours) => println!("  {m}: last apply {hours}h ago"),
                 None => println!("  {m}: last apply unknown"),
             }
         }
     }
-    Ok(())
 }
 
 // ── FJ-1064: Machine Resource Error Classification ──────────────────────────

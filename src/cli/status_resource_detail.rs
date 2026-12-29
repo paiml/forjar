@@ -47,6 +47,11 @@ pub(crate) fn cmd_status_resource_timeline(
         }
     }
 
+    print_resource_timeline(&events, json);
+    Ok(())
+}
+
+fn print_resource_timeline(events: &[(String, String, String, String)], json: bool) {
     if json {
         let items: Vec<String> = events
             .iter()
@@ -63,11 +68,10 @@ pub(crate) fn cmd_status_resource_timeline(
         println!("No timeline events found");
     } else {
         println!("Resource timeline ({} events):", events.len());
-        for (ts, m, r, s) in &events {
+        for (ts, m, r, s) in events {
             println!("  [{ts}] {m}:{r} — {s}");
         }
     }
-    Ok(())
 }
 
 /// FJ-627: Show runtime dependency graph from lock files.
@@ -92,6 +96,11 @@ pub(crate) fn cmd_status_resource_dependencies(
         }
     }
 
+    print_resource_dependencies(&deps, json);
+    Ok(())
+}
+
+fn print_resource_dependencies(deps: &[(String, String, usize)], json: bool) {
     if json {
         let items: Vec<String> = deps
             .iter()
@@ -106,11 +115,10 @@ pub(crate) fn cmd_status_resource_dependencies(
         println!("No resource dependency data available");
     } else {
         println!("Resource dependencies ({} resources):", deps.len());
-        for (m, r, d) in &deps {
+        for (m, r, d) in deps {
             println!("  {m}:{r} — {d} detail(s)");
         }
     }
-    Ok(())
 }
 
 /// FJ-712: Show resource input fields per resource

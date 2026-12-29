@@ -44,16 +44,19 @@ pub(crate) fn cmd_status_timeline(
         ta.cmp(tb)
     });
 
+    print_timeline(&timeline, json);
+    Ok(())
+}
+
+fn print_timeline(timeline: &[serde_json::Value], json: bool) {
     if json {
         println!(
             "{}",
-            serde_json::to_string_pretty(&timeline).unwrap_or_else(|_| "[]".to_string())
+            serde_json::to_string_pretty(timeline).unwrap_or_else(|_| "[]".to_string())
         );
     } else {
-        print_timeline_text(&timeline);
+        print_timeline_text(timeline);
     }
-
-    Ok(())
 }
 
 /// Print timeline entries in text format.

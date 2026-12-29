@@ -240,6 +240,11 @@ pub(crate) fn cmd_validate_check_resource_when_condition_syntax(
             }
         }
     }
+    print_resource_when_condition_syntax(&issues, json);
+    Ok(())
+}
+
+fn print_resource_when_condition_syntax(issues: &[(String, String)], json: bool) {
     if json {
         let items: Vec<String> = issues
             .iter()
@@ -250,9 +255,8 @@ pub(crate) fn cmd_validate_check_resource_when_condition_syntax(
         println!("All when conditions are syntactically valid.");
     } else {
         println!("When condition syntax issues:");
-        for (n, r) in &issues {
+        for (n, r) in issues {
             println!("  {n} — {r}");
         }
     }
-    Ok(())
 }

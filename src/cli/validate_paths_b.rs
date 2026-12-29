@@ -71,6 +71,11 @@ pub(crate) fn cmd_validate_check_cron_syntax(file: &Path, json: bool) -> Result<
         }
     }
 
+    print_cron_syntax(&issues, json);
+    Ok(())
+}
+
+fn print_cron_syntax(issues: &[(String, String)], json: bool) {
     if json {
         let entries: Vec<String> = issues
             .iter()
@@ -81,11 +86,10 @@ pub(crate) fn cmd_validate_check_cron_syntax(file: &Path, json: bool) -> Result<
         println!("All cron schedules are valid.");
     } else {
         println!("Cron syntax issues ({}):", issues.len());
-        for (name, msg) in &issues {
+        for (name, msg) in issues {
             println!("  {name} — {msg}");
         }
     }
-    Ok(())
 }
 
 /// Extract env var names from {{env.VAR}} references in text.

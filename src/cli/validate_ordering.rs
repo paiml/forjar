@@ -301,6 +301,11 @@ pub(crate) fn cmd_validate_check_resource_unused_params(
         }
     }
     let unused: Vec<&String> = defined.iter().filter(|p| !used.contains(*p)).collect();
+    print_resource_unused_params(&unused, json);
+    Ok(())
+}
+
+fn print_resource_unused_params(unused: &[&String], json: bool) {
     if json {
         let items: Vec<String> = unused.iter().map(|p| format!("\"{p}\"")).collect();
         println!("{{\"unused_params\":[{}]}}", items.join(","));
@@ -308,11 +313,10 @@ pub(crate) fn cmd_validate_check_resource_unused_params(
         println!("No unused parameters detected.");
     } else {
         println!("Unused parameters:");
-        for p in &unused {
+        for p in unused {
             println!("  {p}");
         }
     }
-    Ok(())
 }
 
 /// FJ-957: Verify content hashes match declared checksums.

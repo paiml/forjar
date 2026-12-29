@@ -47,6 +47,11 @@ pub(crate) fn cmd_status_staleness_report(
         }
     }
 
+    print_staleness_report(days, &stale, json);
+    Ok(())
+}
+
+fn print_staleness_report(days: u64, stale: &[(String, String, String)], json: bool) {
     if json {
         let entries: Vec<String> = stale
             .iter()
@@ -63,11 +68,10 @@ pub(crate) fn cmd_status_staleness_report(
         );
     } else {
         println!("Stale resources (not applied within {days}d):\n");
-        for (m, r, age) in &stale {
+        for (m, r, age) in stale {
             println!("  {} {}:{} — last applied {}", yellow("⚠"), m, r, age);
         }
     }
-    Ok(())
 }
 
 /// Cost units per resource type (relative complexity).

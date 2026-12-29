@@ -31,6 +31,11 @@ pub(crate) fn cmd_graph_dependency_depth_per_resource(
         })
         .collect();
     depths.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+    print_dependency_depth_per_resource(&depths, json);
+    Ok(())
+}
+
+fn print_dependency_depth_per_resource(depths: &[(String, usize)], json: bool) {
     if json {
         let items: Vec<String> = depths
             .iter()
@@ -41,11 +46,10 @@ pub(crate) fn cmd_graph_dependency_depth_per_resource(
         println!("No resources.");
     } else {
         println!("Dependency depth per resource:");
-        for (r, d) in &depths {
+        for (r, d) in depths {
             println!("  {r} — depth {d}");
         }
     }
-    Ok(())
 }
 
 fn compute_max_depth(node: usize, adj: &[Vec<usize>], cache: &mut [Option<usize>]) -> usize {

@@ -249,6 +249,11 @@ pub(crate) fn cmd_validate_check_deprecation(file: &Path, json: bool) -> Result<
         }
     }
 
+    print_deprecation(&warnings, json);
+    Ok(())
+}
+
+fn print_deprecation(warnings: &[(String, String)], json: bool) {
     if json {
         let entries: Vec<String> = warnings
             .iter()
@@ -259,11 +264,10 @@ pub(crate) fn cmd_validate_check_deprecation(file: &Path, json: bool) -> Result<
         println!("{} No deprecated patterns found.", green("✓"));
     } else {
         println!("Deprecation warnings:\n");
-        for (name, msg) in &warnings {
+        for (name, msg) in warnings {
             println!("  {} {} — {}", yellow("⚠"), name, msg);
         }
     }
-    Ok(())
 }
 
 #[cfg(test)]

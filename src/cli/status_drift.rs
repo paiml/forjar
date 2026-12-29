@@ -168,6 +168,11 @@ pub(crate) fn cmd_status_drift_velocity(
         events_per_machine.push((m.clone(), total, drift));
     }
 
+    print_drift_velocity(&events_per_machine, json);
+    Ok(())
+}
+
+fn print_drift_velocity(events_per_machine: &[(String, usize, usize)], json: bool) {
     if json {
         let items: Vec<String> = events_per_machine
             .iter()
@@ -184,7 +189,7 @@ pub(crate) fn cmd_status_drift_velocity(
         println!(r#"{{"drift_velocity":[{}]}}"#, items.join(","));
     } else {
         println!("Drift velocity:");
-        for (m, total, drift) in &events_per_machine {
+        for (m, total, drift) in events_per_machine {
             let rate = if *total > 0 {
                 *drift as f64 / *total as f64 * 100.0
             } else {
@@ -193,7 +198,6 @@ pub(crate) fn cmd_status_drift_velocity(
             println!("  {m} — {total} total events, {drift} drift events ({rate:.1}% drift rate)");
         }
     }
-    Ok(())
 }
 
 /// FJ-617: Predict likely drift based on historical patterns.
@@ -279,6 +283,11 @@ pub(crate) fn cmd_status_drift_details_all(state_dir: &Path, json: bool) -> Resu
         }
     }
 
+    print_drift_details_all(&drifted, json);
+    Ok(())
+}
+
+fn print_drift_details_all(drifted: &[(String, String, String)], json: bool) {
     if json {
         print!("{{\"drifted\":[");
         for (i, (machine, resource, hash)) in drifted.iter().enumerate() {
@@ -297,7 +306,7 @@ pub(crate) fn cmd_status_drift_details_all(state_dir: &Path, json: bool) -> Resu
         println!("No drifted resources across any machine");
     } else {
         println!("Drifted resources ({}):", drifted.len());
-        for (machine, resource, hash) in &drifted {
+        for (machine, resource, hash) in drifted {
             println!(
                 "  {}/{} [{}]",
                 machine,
@@ -306,7 +315,6 @@ pub(crate) fn cmd_status_drift_details_all(state_dir: &Path, json: bool) -> Resu
             );
         }
     }
-    Ok(())
 }
 
 fn compute_drift_stats(lock: &types::StateLock) -> (usize, usize, f64) {

@@ -24,6 +24,11 @@ pub(crate) fn cmd_validate_check_resource_dependency_refs(
         }
     }
     missing.sort();
+    print_resource_dependency_refs(&missing, json);
+    Ok(())
+}
+
+fn print_resource_dependency_refs(missing: &[(String, String)], json: bool) {
     if json {
         let items: Vec<String> = missing
             .iter()
@@ -34,11 +39,10 @@ pub(crate) fn cmd_validate_check_resource_dependency_refs(
         println!("All dependency references are valid.");
     } else {
         println!("Missing dependency references:");
-        for (n, d) in &missing {
+        for (n, d) in missing {
             println!("  {n} → {d} (not found)");
         }
     }
-    Ok(())
 }
 
 /// FJ-965: Ensure all trigger references point to existing resources.

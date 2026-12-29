@@ -169,6 +169,15 @@ pub(crate) fn cmd_status_fleet_resource_convergence_gap_analysis(
         let sum: f64 = rows.iter().map(|(_, pct, _, _)| *pct).sum();
         sum / rows.len() as f64
     };
+    print_fleet_resource_convergence_gap_analysis(&rows, fleet_avg, json);
+    Ok(())
+}
+
+fn print_fleet_resource_convergence_gap_analysis(
+    rows: &[(String, f64, usize, usize)],
+    fleet_avg: f64,
+    json: bool,
+) {
     if json {
         let entries: Vec<serde_json::Value> = rows
             .iter()
@@ -195,11 +204,10 @@ pub(crate) fn cmd_status_fleet_resource_convergence_gap_analysis(
             println!("  No machine state found.");
         } else {
             println!("  fleet_average: {fleet_avg:.1}%");
-            for (m, pct, _c, _t) in &rows {
+            for (m, pct, _c, _t) in rows {
                 let gap = fleet_avg - *pct;
                 println!("  {m}: {pct:.1}% (gap: {gap:.1}%)",);
             }
         }
     }
-    Ok(())
 }

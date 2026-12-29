@@ -239,6 +239,15 @@ pub(crate) fn cmd_status_resource_graph(
         }
     }
 
+    print_resource_graph(&edges, &nodes, json);
+    Ok(())
+}
+
+fn print_resource_graph(
+    edges: &[(String, String)],
+    nodes: &std::collections::HashSet<String>,
+    json: bool,
+) {
     if json {
         let node_items: Vec<String> = nodes.iter().map(|n| format!(r#""{n}""#)).collect();
         let edge_items: Vec<String> = edges
@@ -258,11 +267,10 @@ pub(crate) fn cmd_status_resource_graph(
             nodes.len(),
             edges.len()
         );
-        for (from, to) in &edges {
+        for (from, to) in edges {
             println!("  {from} → {to}");
         }
     }
-    Ok(())
 }
 
 #[cfg(test)]

@@ -70,6 +70,10 @@ pub(crate) fn cmd_snapshot_list(state_dir: &Path, json: bool) -> Result<(), Stri
     }
     snapshots.sort_by(|a, b| a.0.cmp(&b.0));
 
+    print_snapshot_list(&snapshots, json)
+}
+
+fn print_snapshot_list(snapshots: &[(String, String)], json: bool) -> Result<(), String> {
     if json {
         let items: Vec<serde_json::Value> = snapshots
             .iter()
@@ -82,7 +86,7 @@ pub(crate) fn cmd_snapshot_list(state_dir: &Path, json: bool) -> Result<(), Stri
     } else if snapshots.is_empty() {
         println!("No snapshots.");
     } else {
-        for (name, created) in &snapshots {
+        for (name, created) in snapshots {
             println!("  {name} ({created})");
         }
     }

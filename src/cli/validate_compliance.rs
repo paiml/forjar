@@ -249,6 +249,11 @@ pub(crate) fn cmd_validate_check_portability(file: &Path, json: bool) -> Result<
         }
     }
 
+    print_portability(&warnings, json);
+    Ok(())
+}
+
+fn print_portability(warnings: &[(String, String)], json: bool) {
     if json {
         let items: Vec<String> = warnings
             .iter()
@@ -263,11 +268,10 @@ pub(crate) fn cmd_validate_check_portability(file: &Path, json: bool) -> Result<
         println!("Portability check passed: no platform-specific assumptions found");
     } else {
         println!("Portability warnings ({}):", warnings.len());
-        for (name, warning) in &warnings {
+        for (name, warning) in warnings {
             println!("  {name} — {warning}");
         }
     }
-    Ok(())
 }
 
 /// FJ-611: Deep idempotency analysis — simulate re-apply to detect non-idempotent resources.
@@ -298,6 +302,11 @@ pub(crate) fn cmd_validate_check_idempotency_deep(file: &Path, json: bool) -> Re
         }
     }
 
+    print_idempotency_deep(&suspects, json);
+    Ok(())
+}
+
+fn print_idempotency_deep(suspects: &[(String, String)], json: bool) {
     if json {
         let items: Vec<String> = suspects
             .iter()
@@ -312,9 +321,8 @@ pub(crate) fn cmd_validate_check_idempotency_deep(file: &Path, json: bool) -> Re
         println!("All resources appear idempotent");
     } else {
         println!("Idempotency suspects ({}):", suspects.len());
-        for (r, reason) in &suspects {
+        for (r, reason) in suspects {
             println!("  {r} — {reason}");
         }
     }
-    Ok(())
 }

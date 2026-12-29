@@ -155,6 +155,11 @@ pub(crate) fn cmd_status_failed_resources(
         }
     }
 
+    print_failed_resources(&entries, json);
+    Ok(())
+}
+
+fn print_failed_resources(entries: &[(String, String, String)], json: bool) {
     if json {
         let items: Vec<String> = entries
             .iter()
@@ -171,11 +176,10 @@ pub(crate) fn cmd_status_failed_resources(
         println!("No failed resources.");
     } else {
         println!("Failed resources:");
-        for (m, name, rtype) in &entries {
+        for (m, name, rtype) in entries {
             println!("  {m} / {name} ({rtype})");
         }
     }
-    Ok(())
 }
 
 /// FJ-677: Verify BLAKE3 hashes in lock match computed hashes
@@ -287,6 +291,11 @@ pub(crate) fn cmd_status_lock_age(
         }
     }
 
+    print_lock_age(&entries, json);
+    Ok(())
+}
+
+fn print_lock_age(entries: &[(String, String, String)], json: bool) {
     if json {
         print!("{{\"entries\":[");
         for (i, (m, rname, applied)) in entries.iter().enumerate() {
@@ -297,7 +306,7 @@ pub(crate) fn cmd_status_lock_age(
         }
         println!("]}}");
     } else {
-        for (m, rname, applied) in &entries {
+        for (m, rname, applied) in entries {
             println!(
                 "{}/{}: applied at {}",
                 m,
@@ -310,7 +319,6 @@ pub(crate) fn cmd_status_lock_age(
             );
         }
     }
-    Ok(())
 }
 
 /// FJ-697: Show hash of current config for change detection
