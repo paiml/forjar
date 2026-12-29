@@ -117,7 +117,7 @@ fn chain_verdict(state_dir: &Path, m: &str, key: Option<&str>) -> ChainVerdict {
         Ok(c) => c,
         Err(e) => return ChainVerdict::new(m, false, format!("lock file unreadable: {e}")),
     };
-    let expected = hasher::hash_string(&format!("{content}{key}"));
+    let expected = hasher::hash_output(format!("{content}{key}").as_bytes());
     if sig == bare_digest(&expected) {
         ChainVerdict::new(m, true, "signature verified against lock content")
     } else {

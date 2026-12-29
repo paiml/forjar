@@ -210,4 +210,30 @@ mod tests {
         assert_eq!(reason.action, PlanAction::Update);
         assert!(reason.reasons.iter().any(|r| r.contains("content changed")));
     }
+
+    /// #2515: a file declared empty has the hash that `hash_file` gives it.
+    #[test]
+    fn an_empty_content_is_compared_like_any_other() {
+        let mut resource = minimal_resource(ResourceType::File);
+        resource.content = Some(String::new());
+        let says_changed = |recorded: String| {
+            let hash = serde_yaml_ng::Value::String(recorded);
+            let lock = ResourceLock {
+                resource_type: ResourceType::File,
+                status: ResourceStatus::Converged,
+                applied_at: None,
+                duration_seconds: None,
+                hash: "blake3:old_hash_here".to_string(),
+                observed: None,
+                details: HashMap::from([("content_hash".to_string(), hash)]),
+            };
+            let locks = make_lock("local", IndexMap::from([("f".to_string(), lock)]));
+            let why = explain_why("f", &resource, "local", &locks);
+            why.reasons.iter().any(|r| r.contains("content changed"))
+        };
+        let empty = tempfile::NamedTempFile::new().unwrap();
+        let of_file = crate::tripwire::hasher::hash_file(empty.path()).unwrap();
+        assert!(!says_changed(of_file));
+        assert!(says_changed(crate::tripwire::hasher::hash_string("old")));
+    }
 }
