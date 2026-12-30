@@ -98,8 +98,8 @@ pforge-runtime = { version = "0.2.2", default-features = false, features = ["htt
 # tool adapter builds `ToolInfo::new(..)`, which hard-sets `annotations: None`
 # and `output_schema: None` — so `forjar mcp --schema` published
 # `readOnlyHint` while a connected agent received nothing (paiml/forjar#375).
-# forjar therefore owns the pmcp server construction and leaves DISPATCH with
-# pforge's `HandlerRegistry`, which carries no pmcp type across the boundary.
+# forjar therefore owns the pmcp server construction, and its tools run through
+# forjar's own `verb::dispatch`, which carries no pmcp type across the boundary.
 # pforge-runtime and forjar resolve to the same pmcp 2.x, with no pmcp feature
 # enabled: no HTTP transport, no auth provider, no sessions. pforge-runtime's
 # default features would turn on pmcp's `sse` and `websocket`, so only its

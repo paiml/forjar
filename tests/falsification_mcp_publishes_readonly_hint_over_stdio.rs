@@ -256,13 +256,12 @@ fn no_tool_promises_a_structured_result_the_server_does_not_send() {
 /// REJECTION CRITERION: a server that advertises beautifully and dispatches
 /// nothing.
 ///
-/// This is here because the obvious simplification of the adapter — wiring the
-/// verb table's own JSON-in/JSON-out `invoke` into it, since one already exists
-/// — satisfies all three tests above perfectly and then panics on every
-/// `tools/call` with "Cannot start a runtime from within a runtime":
-/// `VerbSpec::invoke` builds a `tokio::runtime::Runtime` internally and the
-/// adapter's `handle()` is already running on one. Dispatch must stay on
-/// `HandlerRegistry::dispatch`, and that is load-bearing rather than incidental.
+/// This is here because calling `verb::dispatch` straight from the adapter
+/// satisfies all three tests above perfectly and then panics on every
+/// `tools/call` with "Cannot start a runtime from within a runtime": a verb
+/// builds a `tokio::runtime::Runtime` internally and the adapter's `handle()` is
+/// already running on one. The adapter must give the call a thread of its own,
+/// and that is load-bearing rather than incidental.
 #[test]
 fn every_advertised_tool_still_dispatches() {
     let names: Vec<String> = wire_tools().iter().map(name_of).collect();
@@ -285,9 +284,8 @@ fn every_advertised_tool_still_dispatches() {
         }
         assert!(
             !msg.contains("cannot start a runtime from within a runtime"),
-            "`{name}` panicked inside the async adapter: the dispatch path was \
-             rewired through `VerbSpec::invoke`, which builds its own tokio \
-             runtime: {r}"
+            "`{name}` panicked inside the async adapter: the verb was run on the \
+             server's own thread, and it builds its own tokio runtime: {r}"
         );
     }
 

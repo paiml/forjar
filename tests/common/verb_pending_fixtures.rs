@@ -16,7 +16,8 @@ pub fn call(verb: &str, params: serde_json::Value) -> Result<serde_json::Value, 
              is reachable from the CLI and nowhere else"
         )
     });
-    (v.invoke)(params)
+    forjar::verb::dispatch(&v, params, Some(forjar::verb::Caller::ProgramUser))
+        .map_err(|e| e.to_string())
 }
 
 /// Two provenance events on one machine, with distinct timestamps so ordering

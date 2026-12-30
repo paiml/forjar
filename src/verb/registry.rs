@@ -3,6 +3,7 @@
 //! Adding a verb is one row here. If a transport needs something the row does
 //! not carry, add a field to [`VerbSpec`] — do not add a second list.
 
+use super::access::{Access, VerbError};
 use super::spec::{Effects, VerbSpec};
 use crate::mcp::handlers::*;
 use crate::mcp::handlers_drift::DriftHandler;
@@ -11,10 +12,10 @@ use crate::mcp::types::*;
 use pforge_runtime::Handler;
 
 /// Declare the verb table. The macro exists so a row cannot be half-written:
-/// name, description, effects, timeout and BOTH schemas are positional, so
+/// name, description, effects, access, timeout and BOTH schemas are positional, so
 /// omitting one is a compile error rather than a silently absent schema.
 macro_rules! verb_table {
-    ($( $name:literal, $eff:expr, $timeout:literal, $desc:literal, $input:ty, $output:ty, $handler:expr ; )*) => {
+    ($( $name:literal, $eff:expr, $access:expr, $timeout:literal, $desc:literal, $input:ty, $output:ty, $handler:expr ; )*) => {
         /// Every forjar verb, in a stable order.
         pub fn verbs() -> Vec<VerbSpec> {
             vec![$(
@@ -22,6 +23,7 @@ macro_rules! verb_table {
                     name: $name,
                     description: $desc,
                     effects: $eff,
+                    access: $access,
                     timeout_ms: $timeout,
                     input_schema: || {
                         serde_json::to_value(schemars::schema_for!($input))
@@ -31,24 +33,30 @@ macro_rules! verb_table {
                         serde_json::to_value(schemars::schema_for!($output))
                             .unwrap_or(serde_json::Value::Null)
                     },
-                    invoke: |params: serde_json::Value| -> Result<serde_json::Value, String> {
+                    invoke: |_checked, params| {
                         // FVS-2: params are validated BEFORE the handler runs.
                         // The validator is `$input` itself — the same type
                         // `schema_for!` derives `input_schema` from — so a
                         // params value that deserialises is exactly a params
                         // value the published schema accepts. There is no
                         // second, hand-maintained validator to drift from it.
-                        let input: $input = serde_json::from_value(params)
-                            .map_err(|e| format!("invalid params for `{}`: {e}", $name))?;
-                        let rt = tokio::runtime::Runtime::new()
-                            .map_err(|e| format!("tokio runtime: {e}"))?;
+                        let input: $input = serde_json::from_value(params).map_err(|e| {
+                            VerbError::InvalidInput(format!("invalid params for `{}`: {e}", $name))
+                        })?;
+                        // No handler awaits or spawns, so one thread is enough. A pool
+                        // would only delay the answer.
+                        let rt = tokio::runtime::Builder::new_current_thread()
+                            .enable_all()
+                            .build()
+                            .map_err(|e| VerbError::Failed(format!("tokio runtime: {e}")))?;
                         let out = rt
                             .block_on(async move { $handler.handle(input).await })
-                            .map_err(|e| format!("{e}"))?;
+                            .map_err(|e| VerbError::Failed(e.to_string()))?;
                         // FVS-3: a success serialises through `$output`, the
                         // type `output_schema` is derived from.
-                        serde_json::to_value(out)
-                            .map_err(|e| format!("result did not serialise: {e}"))
+                        serde_json::to_value(out).map_err(|e| {
+                            VerbError::Failed(format!("result did not serialise: {e}"))
+                        })
                     },
                 },
             )*]
@@ -123,18 +131,18 @@ macro_rules! verb_table {
 // decision to take on its own, and `tests/falsification_policy_coverage_
 // withdrawn.rs` is where a human takes it.
 verb_table! {
-    "validate", Effects::ReadOnly, 30_000, "Validate a forjar.yaml configuration file", ValidateInput, ValidateOutput, ValidateHandler;
-    "plan",     Effects::ReadOnly, 60_000, "Show execution plan for infrastructure changes", PlanInput, PlanOutput, PlanHandler;
-    "drift",    Effects::ReadOnly, 60_000, "Detect configuration drift from desired state", DriftInput, DriftOutput, DriftHandler;
-    "lint",     Effects::ReadOnly, 30_000, "Quality gate: shell safety, plaintext secrets, script complexity and compliance rules, with SARIF diagnostics", LintInput, LintOutput, LintHandler;
-    "graph",    Effects::ReadOnly, 10_000, "Generate resource dependency graph (format: mermaid or dot only)", GraphInput, GraphOutput, GraphHandler;
-    "show",     Effects::ReadOnly, 30_000, "Show fully resolved config with templates expanded", ShowInput, ShowOutput, ShowHandler;
-    "status",   Effects::ReadOnly, 10_000, "Show current state from lock files", StatusInput, StatusOutput, StatusHandler;
-    "trace",    Effects::ReadOnly, 30_000, "View trace provenance data from apply runs", TraceInput, TraceOutput, TraceHandler;
-    "anomaly",  Effects::ReadOnly, 30_000, "Detect anomalous resource behavior using ML-inspired analysis", AnomalyInput, AnomalyOutput, AnomalyHandler;
-    "remediate", Effects::ReadOnly, 30_000, "Compute policy-derived corrections to a forjar.yaml and return the corrected document (never writes)", RemediateInput, RemediateOutput, RemediateHandler;
-    "audit",    Effects::ReadOnly, 30_000, "Read the append-only provenance trail recorded by apply runs", AuditInput, AuditOutput, AuditHandler;
-    "workspace", Effects::ReadOnly, 10_000, "Report which workspace the forjar CLI has selected and every workspace under the state dir; the selection does not change where the other verbs read state", WorkspaceInput, WorkspaceOutput, WorkspaceHandler;
+    "validate", Effects::ReadOnly, Access::Caller, 30_000, "Validate a forjar.yaml configuration file", ValidateInput, ValidateOutput, ValidateHandler;
+    "plan",     Effects::ReadOnly, Access::Caller, 60_000, "Show execution plan for infrastructure changes", PlanInput, PlanOutput, PlanHandler;
+    "drift",    Effects::ReadOnly, Access::Caller, 60_000, "Detect configuration drift from desired state", DriftInput, DriftOutput, DriftHandler;
+    "lint",     Effects::ReadOnly, Access::Caller, 30_000, "Quality gate: shell safety, plaintext secrets, script complexity and compliance rules, with SARIF diagnostics", LintInput, LintOutput, LintHandler;
+    "graph",    Effects::ReadOnly, Access::Caller, 10_000, "Generate resource dependency graph (format: mermaid or dot only)", GraphInput, GraphOutput, GraphHandler;
+    "show",     Effects::ReadOnly, Access::Caller, 30_000, "Show fully resolved config with templates expanded", ShowInput, ShowOutput, ShowHandler;
+    "status",   Effects::ReadOnly, Access::Caller, 10_000, "Show current state from lock files", StatusInput, StatusOutput, StatusHandler;
+    "trace",    Effects::ReadOnly, Access::Caller, 30_000, "View trace provenance data from apply runs", TraceInput, TraceOutput, TraceHandler;
+    "anomaly",  Effects::ReadOnly, Access::Caller, 30_000, "Detect anomalous resource behavior using ML-inspired analysis", AnomalyInput, AnomalyOutput, AnomalyHandler;
+    "remediate", Effects::ReadOnly, Access::Caller, 30_000, "Compute policy-derived corrections to a forjar.yaml and return the corrected document (never writes)", RemediateInput, RemediateOutput, RemediateHandler;
+    "audit",    Effects::ReadOnly, Access::Caller, 30_000, "Read the append-only provenance trail recorded by apply runs", AuditInput, AuditOutput, AuditHandler;
+    "workspace", Effects::ReadOnly, Access::Caller, 10_000, "Report which workspace the forjar CLI has selected and every workspace under the state dir; the selection does not change where the other verbs read state", WorkspaceInput, WorkspaceOutput, WorkspaceHandler;
 }
 
 /// Look up a verb by its transport-neutral name.

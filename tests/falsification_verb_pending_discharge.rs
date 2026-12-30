@@ -102,10 +102,11 @@ fn a_hyphenated_verb_gets_a_snake_case_mcp_name() {
         name: "policy-coverage",
         description: "not on the surface; see paiml/forjar#369",
         effects: forjar::verb::Effects::ReadOnly,
+        access: forjar::verb::Access::Caller,
         timeout_ms: 30_000,
         input_schema: || serde_json::Value::Null,
         output_schema: || serde_json::Value::Null,
-        invoke: |_| Ok(serde_json::Value::Null),
+        invoke: |_, _| Ok(serde_json::Value::Null),
     };
     assert_eq!(hyphenated.mcp_name(), "forjar_policy_coverage");
 

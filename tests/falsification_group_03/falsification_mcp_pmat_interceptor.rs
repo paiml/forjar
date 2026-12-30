@@ -143,7 +143,8 @@ fn lint(dir: &std::path::Path, name: &str, yaml: &str, extra: Value) -> Value {
         params[k] = v.clone();
     }
     let spec = forjar::verb::find("lint").expect("the `lint` verb must be on the surface");
-    (spec.invoke)(params).expect("a failing gate is a SUCCESSFUL result, never an Err")
+    forjar::verb::dispatch(&spec, params, Some(forjar::verb::Caller::ProgramUser))
+        .expect("a failing gate is a SUCCESSFUL result, never an Err")
 }
 
 fn sarif_results(out: &Value) -> &Vec<Value> {

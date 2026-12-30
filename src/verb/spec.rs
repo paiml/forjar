@@ -17,6 +17,8 @@
 
 use serde::Serialize;
 
+use super::access::{Access, Checked, VerbError};
+
 /// Whether invoking a verb can change anything.
 ///
 /// This exists once, here, because it is published to MCP as `readOnlyHint`.
@@ -74,6 +76,7 @@ impl Effects {
 }
 
 /// One capability, declared once, rendered by every transport.
+#[derive(Clone, Copy)]
 pub struct VerbSpec {
     /// Transport-neutral name (`validate`), NOT the MCP name (`forjar_validate`).
     pub name: &'static str,
@@ -81,6 +84,9 @@ pub struct VerbSpec {
     pub description: &'static str,
     /// Whether invoking it can change anything.
     pub effects: Effects,
+    /// Who may run it. Stated by every row, with no default, and read in one
+    /// place: [`super::access::dispatch`].
+    pub access: Access,
     /// Upper bound for a transport that needs one.
     pub timeout_ms: u64,
     /// JSON Schema for params, from the handler's own input type.
@@ -89,10 +95,12 @@ pub struct VerbSpec {
     pub output_schema: fn() -> serde_json::Value,
     /// Invoke the verb. Transport-neutral: JSON in, JSON out.
     ///
-    /// Every transport routes through this, so a verb cannot be reachable on
-    /// one surface and missing on another — the failure mode that let
-    /// `build_registry` and `serve` register different sets.
-    pub invoke: fn(serde_json::Value) -> Result<serde_json::Value, String>,
+    /// Every transport reaches this through [`super::access::dispatch`], the
+    /// only code that can make the [`Checked`] it wants. So an interface cannot
+    /// forget the check, nor lack a verb that another surface has — the
+    /// failure mode that let `build_registry` and `serve` register different sets.
+    /// It does not stop code that edits a row, or builds its own.
+    pub invoke: fn(Checked, serde_json::Value) -> Result<serde_json::Value, VerbError>,
 }
 
 impl VerbSpec {

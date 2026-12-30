@@ -51,7 +51,8 @@ const BIN: &str = env!("CARGO_BIN_EXE_forjar");
 fn call(verb: &str, params: serde_json::Value) -> Result<serde_json::Value, String> {
     let v = forjar::verb::find(verb)
         .unwrap_or_else(|| panic!("verb `{verb}` is not on the unified surface"));
-    (v.invoke)(params)
+    forjar::verb::dispatch(&v, params, Some(forjar::verb::Caller::ProgramUser))
+        .map_err(|e| e.to_string())
 }
 
 fn write_config(dir: &Path) -> std::path::PathBuf {
