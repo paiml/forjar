@@ -180,3 +180,53 @@ fn only_the_very_folder_the_import_made_is_removed() {
     remove_staging(&moved, made);
     assert!(!moved.exists());
 }
+
+/// Find two writable parent directories on different filesystems, if the host has them.
+fn two_different_filesystems() -> Option<(tempfile::TempDir, tempfile::TempDir)> {
+    use std::os::unix::fs::MetadataExt;
+    let roots: Vec<_> = [
+        std::path::PathBuf::from("/dev/shm"),
+        std::env::temp_dir(),
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target"),
+    ]
+    .into_iter()
+    .filter_map(|p| std::fs::metadata(&p).ok().map(|m| (p, m.dev())))
+    .collect();
+    let (first_path, first_dev) = roots.first()?;
+    let (other_path, _) = roots.iter().find(|(_, dev)| dev != first_dev)?;
+    Some((
+        tempfile::tempdir_in(first_path).ok()?,
+        tempfile::tempdir_in(other_path).ok()?,
+    ))
+}
+
+#[test]
+fn execute_import_succeeds_across_different_filesystems() {
+    let Some((staging_fs, store_fs)) = two_different_filesystems() else {
+        return;
+    };
+    let mut ctx = stand_in(store_fs.path());
+    ctx.staging_dir = staging_fs.path().join("staging");
+
+    // Place a sibling in the staging parent to verify nothing else is removed.
+    let sibling = staging_fs.path().join("sibling-keep");
+    std::fs::write(&sibling, b"untouched").unwrap();
+
+    let config = sample_config(ImportProvider::Cargo, "ripgrep");
+    let got = execute_import(&config, &ctx).unwrap();
+
+    assert_eq!(got.file_count, 1);
+    let entry = ctx
+        .store_dir
+        .join(got.store_hash.strip_prefix("blake3:").unwrap());
+    assert_eq!(
+        std::fs::read_to_string(entry.join("content/bin/ripgrep")).unwrap(),
+        "1.0 ripgrep\n"
+    );
+    assert!(entry.join("meta.yaml").is_file());
+    assert_eq!(staging_left(&staging_fs), 0);
+    assert!(
+        sibling.is_file(),
+        "sibling file in staging parent must stay"
+    );
+}
