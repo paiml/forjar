@@ -50,10 +50,10 @@ fn python_that_becomes_bash_is_a_new_bash_file() {
 }
 
 #[test]
-fn shebang_files_count_and_others_links_and_submodules_do_not() {
+fn shebang_files_and_shell_links_count_and_submodules_do_not() {
     let repo = Repo::new(&[("a.sh", "1\n")]);
-    repo.write(&[("Makefile", "all:\n"), ("x.zsh", "#!/bin/zsh\n")]);
-    std::os::unix::fs::symlink("a.sh", repo.dir.path().join("link.sh")).expect("symlink");
+    repo.write(&[("Makefile", "all:\n"), ("x.txt", "#!/bin/zsh\n")]);
+    std::os::unix::fs::symlink("a.sh", repo.dir.path().join("link")).expect("symlink");
     repo.git(&["add", "-A"]);
     let link = "160000,1111111111111111111111111111111111111111,sub.sh";
     repo.git(&["update-index", "--add", "--cacheinfo", link]);
@@ -65,6 +65,12 @@ fn shebang_files_count_and_others_links_and_submodules_do_not() {
     let (code, out) = repo.judged();
     assert_eq!(code, 1, "{out}");
     assert!(out.contains("2 in 2 at head"), "{out}");
+    std::os::unix::fs::symlink("a.sh", repo.dir.path().join("link.sh")).expect("symlink");
+    repo.commit();
+    let (code, out) = repo.judged();
+    assert_eq!(code, 1, "{out}");
+    let link = "refused: \"link.sh// (symlink)\" is a new bash file (0 lines)";
+    assert!(out.contains(link), "{out}");
 }
 
 #[test]

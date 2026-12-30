@@ -92,3 +92,20 @@ fn growth_alone_is_refused() {
     assert_eq!(code, 1, "{out}");
     assert!(out.starts_with("refused: bash lines grew by 1\n"), "{out}");
 }
+
+#[test]
+fn a_shallow_clone_exits_2() {
+    let origin = Repo::new(&[("a.sh", "1\n")]);
+    origin.write(&[("b.sh", "2\n")]);
+    origin.commit();
+    assert_eq!(origin.judged().0, 1, "all commits");
+    let url = format!("file://{}", origin.dir.path().display());
+    let cut = Repo {
+        dir: tempfile::tempdir().expect("temp folder"),
+    };
+    cut.git(&["clone", "-q", "--depth=1", &url, "."]);
+    let out = cut.run(&["--base", "HEAD"]);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(out.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("shallow"));
+}

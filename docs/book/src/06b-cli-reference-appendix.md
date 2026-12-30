@@ -818,9 +818,11 @@ forjar shell-growth --repo . --base origin/main --head my-branch --json
 ```
 
 Compares the merge base of `--base` and `--head` (default `HEAD`) with `--head`,
-from git objects only. A bash file is a tracked regular file that ends `.sh` or
-`.bash`, or has no extension and a shebang that runs `sh`, `bash`, `dash` or
-`zsh`. Symlinks and submodules are not counted.
+from git objects only. A bash file is a tracked file named `.sh`,
+`.bash`, `.dash` or `.zsh` in any case, or a file that has no extension or is
+executable and whose shebang runs `sh`, `bash`, `dash` or `zsh`. A symlink with
+such a name is a bash file of 0 lines, shown as `NAME// (symlink)`. Other
+symlinks and submodules are not counted.
 
 It refuses a bash file that the merge base did not have, and a total of bash
 lines above the total at the merge base. A rename that git detects (content at
@@ -828,7 +830,7 @@ least half the same) passes when the file did not grow. A last line without a
 newline counts.
 
 Exit 0 is a pass, 1 a refusal, and 2 means not measured: not a repository, an
-unknown ref, no merge base, or git cannot be run.
+unknown ref, a shallow clone, no merge base, or git cannot be run.
 
 ### forjar permission-deny
 

@@ -8,14 +8,14 @@ equations:
   refuse_or_pass:
     formula: 'refused(base, head) = exists f in bash(head) \ bash(mb) with not moved(f), or lines(bash(head)) > lines(bash(mb)), where mb = merge_base(base, head)'
     invariants:
-      - "A bash file is a tracked regular file ending .sh or .bash, or with no extension and a sh, bash, dash or zsh shebang"
+      - "A bash file is a tracked file whose name ends .sh, .bash, .dash or .zsh in any case, or a file that has no extension or is executable and whose shebang runs sh, bash, dash or zsh; after env any word that names one of them counts"
       - "moved(f) means git sees a rename to f from a bash file, and f has no more lines than it"
-      - "A last line without a newline counts; symlinks and submodules are not counted"
-      - "Both trees are read from git objects, never from the working tree"
+      - "A last line without a newline counts; a symlink with a shell name is a bash file of 0 lines; other symlinks and submodules are not counted"
+      - "Both trees are read from git objects, never from the working tree; in a partial clone git may fetch missing objects"
   unmeasured_is_not_pass:
     formula: "exit = 0 if passed, 1 if refused, 2 if the comparison could not be made"
     invariants:
-      - "Not a repository, an unknown ref, no merge base or no git exits 2 and prints no verdict"
+      - "Not a repository, an unknown ref, a shallow clone, no merge base or no git exits 2 and prints no verdict"
 
 falsification_tests:
   - id: FALSIFY-SHELL-GROWTH-001
@@ -35,9 +35,9 @@ falsification_tests:
     test: tests/shell_growth_files.rs::python_that_becomes_bash_is_a_new_bash_file
     if_fails: "a new script enters as a rewrite"
   - id: FALSIFY-SHELL-GROWTH-005
-    prediction: "extensionless shell scripts count; symlinks, submodules and other files do not"
-    test: tests/shell_growth_files.rs::shebang_files_count_and_others_links_and_submodules_do_not
-    if_fails: "a script without an extension is not seen"
+    prediction: "shell scripts count by name or shebang, and a new symlink with a shell name is refused; submodules and other files do not count"
+    test: tests/shell_growth_files.rs::shebang_files_and_shell_links_count_and_submodules_do_not
+    if_fails: "a script without a shell name, or a link to one, is not seen"
   - id: FALSIFY-SHELL-GROWTH-006
     prediction: "a last line without a newline counts, with CRLF and binary content"
     test: src/core/shell_growth/kinds_tests.rs::a_last_line_without_a_newline_counts
@@ -58,3 +58,11 @@ falsification_tests:
     prediction: "a missing git exits 2"
     test: tests/shell_growth_cli.rs::git_missing_exits_2
     if_fails: "a host without git passes every change"
+  - id: FALSIFY-SHELL-GROWTH-011
+    prediction: "a shallow clone exits 2"
+    test: tests/shell_growth_cli.rs::a_shallow_clone_exits_2
+    if_fails: "a cut history gives an older merge base, and growth passes"
+  - id: FALSIFY-SHELL-GROWTH-012
+    prediction: "a shell joined to an option of env is a shell"
+    test: src/core/shell_growth/kinds_tests.rs::a_shell_shebang_is_read_from_the_first_line
+    if_fails: "a new script that starts with env -Sbash is not seen"
