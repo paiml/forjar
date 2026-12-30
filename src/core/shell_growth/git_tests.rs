@@ -16,7 +16,11 @@ fn git(dir: &Path, args: &[&str]) {
         .args(args)
         .output()
         .expect("git runs");
-    assert!(out.status.success(), "git {args:?}");
+    assert!(
+        out.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
 }
 
 fn commit(dir: &Path, name: &str, content: &str) {
@@ -101,7 +105,112 @@ fn an_answer_that_is_not_a_list_of_renames_is_an_error() {
     assert!(read_renames(b"").expect("none").is_empty());
     let one = read_renames(b"R100\0a.sh\0b.sh\0").expect("one");
     assert_eq!(one.get(&b"b.sh"[..]), Some(&b"a.sh".to_vec()));
-    for bad in [&b"R100\0a.sh\0"[..], b"M\0a.sh\0b.sh\0", b"R100\0a\0b\0c\0"] {
+    for bad in [
+        &b"R100\0a.sh\0"[..],
+        b"M\0a.sh\0b.sh\0",
+        b"R100\0a\0b\0c\0",
+        b"\0M\0a.sh\0b.sh\0",
+        b"R100\0a.sh\0b.sh\0\0garbage\0",
+        b"R100\0a.sh\0b.sh",
+        b"R\0a.sh\0b.sh\0",
+        b"Rxyz\0a.sh\0b.sh\0",
+    ] {
         assert!(read_renames(bad).is_err(), "{bad:?}");
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn extensionless_bash_swapped_for_symlink_is_refused() {
+    use std::os::unix::fs::symlink;
+    let dir = repo();
+    commit(dir.path(), "run", "#!/bin/bash\necho hi\n");
+    std::fs::rename(dir.path().join("run"), dir.path().join("run.txt")).expect("move");
+    symlink("run.txt", dir.path().join("run")).expect("link");
+    git(dir.path(), &["add", "-A"]);
+    git(dir.path(), &["commit", "-q", "-m", "swap"]);
+
+    let report = measure(dir.path(), "HEAD~1", "HEAD")
+        .expect("measured")
+        .report;
+    let refused: Vec<_> = report.refused.iter().map(|r| text(&r.path)).collect();
+    assert_eq!(refused, ["run// (symlink)"]);
+    assert!(!report.passes());
+}
+
+#[cfg(unix)]
+#[test]
+fn retargeting_or_renaming_retargeted_symlink_is_refused() {
+    use std::os::unix::fs::symlink;
+    let dir = repo();
+    std::fs::write(dir.path().join("old.txt"), "a\n").expect("write");
+    std::fs::write(dir.path().join("other.txt"), "b\n").expect("write");
+    symlink("old.txt", dir.path().join("old.sh")).expect("link");
+    git(dir.path(), &["add", "-A"]);
+    git(dir.path(), &["commit", "-q", "-m", "base"]);
+
+    // Retarget in place: old.sh -> other.txt
+    std::fs::remove_file(dir.path().join("old.sh")).expect("rm");
+    symlink("other.txt", dir.path().join("old.sh")).expect("relink");
+    git(dir.path(), &["add", "-A"]);
+    git(dir.path(), &["commit", "-q", "-m", "retarget"]);
+    let in_place = measure(dir.path(), "HEAD~1", "HEAD")
+        .expect("measured")
+        .report;
+    assert!(!in_place.passes(), "{in_place:?}");
+
+    // Rename + retarget: old.sh (-> other.txt) -> moved.sh (-> old.txt)
+    std::fs::remove_file(dir.path().join("old.sh")).expect("rm");
+    symlink("old.txt", dir.path().join("moved.sh")).expect("relink");
+    git(dir.path(), &["add", "-A"]);
+    git(dir.path(), &["commit", "-q", "-m", "rename-retarget"]);
+    let renamed = measure(dir.path(), "HEAD~1", "HEAD")
+        .expect("measured")
+        .report;
+    assert!(!renamed.passes(), "{renamed:?}");
+}
+
+#[test]
+fn multiple_merge_bases_fail_closed() {
+    let dir = repo();
+    commit(dir.path(), "base.txt", "0\n");
+    git(dir.path(), &["checkout", "-q", "-b", "left"]);
+    commit(dir.path(), "l1.txt", "1\n");
+    git(dir.path(), &["checkout", "-q", "HEAD~1"]);
+    git(dir.path(), &["checkout", "-q", "-b", "right"]);
+    commit(dir.path(), "r1.txt", "1\n");
+    // Criss-cross merges: left merges right, right merges left's first commit.
+    git(dir.path(), &["checkout", "-q", "left"]);
+    git(dir.path(), &["merge", "-q", "--no-edit", "right"]);
+    git(dir.path(), &["checkout", "-q", "right"]);
+    git(dir.path(), &["merge", "-q", "--no-edit", "left~1"]);
+
+    let err = measure(dir.path(), "left", "right").expect_err("multiple merge bases");
+    assert!(err.message().contains("multiple merge bases"), "{err}");
+}
+
+#[test]
+fn diverging_branches_compare_from_merge_base_and_reject_flag_ref() {
+    let dir = repo();
+    commit(dir.path(), "a.sh", "1\n2\n");
+    git(dir.path(), &["tag", "fork"]);
+    git(dir.path(), &["checkout", "-q", "-b", "main-side"]);
+    commit(dir.path(), "main_only.sh", "1\n2\n3\n4\n");
+    git(dir.path(), &["checkout", "-q", "fork"]);
+    git(dir.path(), &["checkout", "-q", "-b", "feat"]);
+    commit(dir.path(), "a.sh", "1\n");
+
+    let measured = measure(dir.path(), "main-side", "feat").expect("measured");
+    assert_eq!(
+        (measured.report.base_files, measured.report.base_lines),
+        (1, 2)
+    );
+    assert_eq!(
+        (measured.report.head_files, measured.report.head_lines),
+        (1, 1)
+    );
+    assert!(measured.report.passes());
+
+    let flag = measure(dir.path(), "--all", "feat").expect_err("flag injection");
+    assert!(flag.message().contains("unknown ref"), "{flag}");
 }

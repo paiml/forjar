@@ -6,8 +6,19 @@ use super::{candidate, judge, Blobs, Kind, Renames, Report, Tree};
 use crate::core::error::ForjarError;
 use crate::core::gitenv::git_in;
 
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::process::Output;
+
+const LINK_SUFFIX: &[u8] = b"// (symlink)";
+
+type Links = BTreeMap<Vec<u8>, String>;
+
+#[derive(Default)]
+struct CommitState {
+    tree: Tree,
+    links: Links,
+}
 
 /// The comparison and the commits it was made on.
 #[derive(Debug)]
@@ -24,10 +35,12 @@ pub fn measure(repo: &Path, base: &str, head: &str) -> Result<Measured, ForjarEr
     let head = commit(repo, head)?;
     let merge_base = merge_base(repo, &base, &head)?;
     let mut blobs = Blobs::open(repo)?;
-    let before = bash_files(repo, &merge_base, &mut blobs)?;
-    let after = bash_files(repo, &head, &mut blobs)?;
+    let mut before = bash_files(repo, &merge_base, &mut blobs, None)?;
+    let after = bash_files(repo, &head, &mut blobs, Some(&before.tree))?;
     blobs.close()?;
-    let report = judge(before, after, &renames(repo, &merge_base, &head)?);
+    let mut ren = renames(repo, &merge_base, &head)?;
+    reject_retargeted_links(&mut before, &after, &mut ren);
+    let report = judge(before.tree, after.tree, &ren);
     Ok(Measured {
         merge_base,
         head,
@@ -51,13 +64,27 @@ fn check_repo(repo: &Path) -> Result<(), ForjarError> {
 }
 
 fn merge_base(repo: &Path, base: &str, head: &str) -> Result<String, ForjarError> {
-    let found = run(repo, &["merge-base", base, head])?;
+    let found = run(repo, &["merge-base", "--all", base, head])?;
     if !found.status.success() {
         return Err(ForjarError::partial(format!(
             "no merge base of {base} and {head}"
         )));
     }
-    Ok(text(&found.stdout))
+    let mut bases: Vec<String> = found
+        .stdout
+        .split(|b| *b == b'\n')
+        .filter(|s| !s.is_empty())
+        .map(text)
+        .collect();
+    match bases.len() {
+        1 => Ok(bases.remove(0)),
+        0 => Err(ForjarError::partial(format!(
+            "no merge base of {base} and {head}"
+        ))),
+        _ => Err(ForjarError::partial(format!(
+            "multiple merge bases of {base} and {head}; merge {base} first"
+        ))),
+    }
 }
 
 fn run(repo: &Path, args: &[&str]) -> Result<Output, ForjarError> {
@@ -108,38 +135,124 @@ fn commit(repo: &Path, name: &str) -> Result<String, ForjarError> {
 /// The name of a symlink in the listing. A git path never has two slashes in a
 /// row, so no file can take this name.
 fn link(path: &[u8]) -> Vec<u8> {
-    [path, b"// (symlink)"].concat()
+    [path, LINK_SUFFIX].concat()
 }
 
-/// The bash files of one commit. A symlink with a shell name counts as a file of
-/// its own kind, so a script cannot be swapped for a link to a file that is not
-/// counted. Submodules and other symlinks do not count.
-fn bash_files(repo: &Path, commit: &str, blobs: &mut Blobs) -> Result<Tree, ForjarError> {
+/// The bash files of one commit. A symlink with a shell name (or replacing a
+/// prior bash file) counts as a file of its own kind, so a script cannot be
+/// swapped for a link to a file that is not counted. Submodules and other
+/// symlinks do not count.
+fn bash_files(
+    repo: &Path,
+    commit: &str,
+    blobs: &mut Blobs,
+    prior_bash: Option<&Tree>,
+) -> Result<CommitState, ForjarError> {
     let listing = read(repo, &["ls-tree", "-r", "-z", "--full-tree", commit])?;
-    let mut tree = Tree::new();
-    for entry in listing.split(|b| *b == 0).filter(|e| !e.is_empty()) {
-        record_entry(entry, blobs, &mut tree)?;
+    if listing.is_empty() {
+        return Ok(CommitState::default());
     }
-    Ok(tree)
+    let body = listing
+        .strip_suffix(b"\0")
+        .ok_or_else(|| ForjarError::partial("git ls-tree printed a line that cannot be read"))?;
+    let mut out = CommitState::default();
+    for entry in body.split(|b| *b == 0) {
+        record_entry(entry, blobs, prior_bash, &mut out)?;
+    }
+    Ok(out)
 }
 
-fn record_entry(entry: &[u8], blobs: &mut Blobs, tree: &mut Tree) -> Result<(), ForjarError> {
+fn parse_ls_entry(entry: &[u8]) -> Result<(&str, &str, &str, &[u8]), ForjarError> {
     let bad = || ForjarError::partial("git ls-tree printed a line that cannot be read");
     let tab = entry.iter().position(|b| *b == b'\t').ok_or_else(bad)?;
-    let (meta, path) = (text(&entry[..tab]), &entry[tab + 1..]);
-    let kind = candidate(path, meta.starts_with("100755"));
-    if meta.starts_with("120000") && kind == Some(Kind::Named) {
-        tree.insert(link(path), 0);
+    let (meta_bytes, path) = (&entry[..tab], &entry[tab + 1..]);
+    if path.is_empty() {
+        return Err(bad());
     }
-    let Some(kind) = kind.filter(|_| meta.starts_with("100")) else {
+    let meta = std::str::from_utf8(meta_bytes).map_err(|_| bad())?;
+    let mut parts = meta.split(' ');
+    let (Some(mode), Some(obj_type), Some(oid), None) =
+        (parts.next(), parts.next(), parts.next(), parts.next())
+    else {
+        return Err(bad());
+    };
+    Ok((mode, obj_type, oid, path))
+}
+
+fn is_exec_mode(mode: &str) -> bool {
+    mode.starts_with("100")
+        && mode
+            .as_bytes()
+            .get(3)
+            .is_some_and(|b| matches!(b, b'1' | b'3' | b'5' | b'7'))
+}
+
+fn record_entry(
+    entry: &[u8],
+    blobs: &mut Blobs,
+    prior_bash: Option<&Tree>,
+    out: &mut CommitState,
+) -> Result<(), ForjarError> {
+    let (mode, obj_type, oid, path) = parse_ls_entry(entry)?;
+    if mode == "120000" && obj_type == "blob" {
+        record_symlink(path, oid, prior_bash, out);
+    } else if mode.starts_with("100") && obj_type == "blob" {
+        record_blob(path, is_exec_mode(mode), oid, blobs, &mut out.tree)?;
+    }
+    Ok(())
+}
+
+fn record_symlink(path: &[u8], oid: &str, prior_bash: Option<&Tree>, out: &mut CommitState) {
+    let tracked = candidate(path, false) == Some(Kind::Named)
+        || prior_bash.is_some_and(|prev| prev.contains_key(path));
+    if tracked {
+        out.tree.insert(link(path), 0);
+        out.links.insert(path.to_vec(), oid.to_string());
+    }
+}
+
+fn record_blob(
+    path: &[u8],
+    executable: bool,
+    oid: &str,
+    blobs: &mut Blobs,
+    tree: &mut Tree,
+) -> Result<(), ForjarError> {
+    let Some(kind) = candidate(path, executable) else {
         return Ok(());
     };
-    let oid = meta.rsplit(' ').next().ok_or_else(bad)?;
     let blob = blobs.get(oid)?;
     if kind == Kind::Named || blob.shebang {
         tree.insert(path.to_vec(), blob.lines);
     }
     Ok(())
+}
+
+fn reject_retargeted_links(before: &mut CommitState, after: &CommitState, renames: &mut Renames) {
+    for (path, after_oid) in &after.links {
+        let key = link(path);
+        if before.links.get(path).is_some_and(|oid| oid != after_oid) {
+            before.tree.remove(&key);
+        }
+        if renamed_link_retargeted(&key, after_oid, &before.links, renames) {
+            renames.remove(&key);
+        }
+    }
+}
+
+fn renamed_link_retargeted(
+    key: &[u8],
+    after_oid: &str,
+    before_links: &Links,
+    renames: &Renames,
+) -> bool {
+    let Some(old_path) = renames
+        .get(key)
+        .and_then(|old_key| old_key.strip_suffix(LINK_SUFFIX))
+    else {
+        return false;
+    };
+    before_links.get(old_path).map(String::as_str) != Some(after_oid)
 }
 
 /// The renames git finds, as `status, old, new` in NUL-ended fields.
@@ -159,15 +272,24 @@ fn renames(repo: &Path, from: &str, to: &str) -> Result<Renames, ForjarError> {
 }
 
 fn read_renames(out: &[u8]) -> Result<Renames, ForjarError> {
+    if out.is_empty() {
+        return Ok(Renames::new());
+    }
+    let bad = || ForjarError::partial("git diff-tree printed a list that cannot be read");
+    let body = out.strip_suffix(b"\0").ok_or_else(bad)?;
     let mut renames = Renames::new();
-    let mut fields = out.split(|b| *b == 0);
-    while let Some(status) = fields.next().filter(|s| !s.is_empty()) {
+    let mut fields = body.split(|b| *b == 0);
+    while let Some(status) = fields.next() {
         let (old, new) = parse_rename(status, &mut fields)?;
         // git pairs only like with like: a link is renamed from a link
         renames.insert(link(new), link(old));
         renames.insert(new.to_vec(), old.to_vec());
     }
     Ok(renames)
+}
+
+fn is_rename_status(status: &[u8]) -> bool {
+    matches!(status.len(), 2..=4) && status[0] == b'R' && status[1..].iter().all(u8::is_ascii_digit)
 }
 
 fn parse_rename<'a>(
@@ -178,7 +300,7 @@ fn parse_rename<'a>(
     let (Some(old), Some(new)) = (fields.next(), fields.next()) else {
         return Err(bad());
     };
-    let valid = status.starts_with(b"R") && !old.is_empty() && !new.is_empty();
+    let valid = is_rename_status(status) && !old.is_empty() && !new.is_empty();
     valid.then_some((old, new)).ok_or_else(bad)
 }
 
