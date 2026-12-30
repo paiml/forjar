@@ -212,17 +212,14 @@ fn write_import_meta(
 }
 
 /// Atomic move: rename staging → store content dir.
+///
+/// When `staging` and `target` are on different filesystems (`EXDEV`), copies
+/// `staging` into a unique sibling directory inside `target`'s parent (on the
+/// store's filesystem), atomically renames that sibling into `target`, and
+/// removes only the original `staging` directory.
 pub fn atomic_move_to_store(staging: &Path, target: &Path) -> Result<(), String> {
-    if let Some(parent) = target.parent() {
-        std::fs::create_dir_all(parent)
-            .map_err(|e| format!("create store entry dir {}: {e}", parent.display()))?;
-    }
-    std::fs::rename(staging, target).map_err(|e| {
-        format!(
-            "atomic move {} → {}: {e}",
-            staging.display(),
-            target.display()
-        )
+    super::provider_exec_move::atomic_move_to_store_with(staging, target, |from, to| {
+        std::fs::rename(from, to)
     })
 }
 

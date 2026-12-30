@@ -19,6 +19,23 @@ pub struct Measured {
 
 /// Compare the merge base of `base` and `head` with `head`.
 pub fn measure(repo: &Path, base: &str, head: &str) -> Result<Measured, ForjarError> {
+    check_repo(repo)?;
+    let base = commit(repo, base)?;
+    let head = commit(repo, head)?;
+    let merge_base = merge_base(repo, &base, &head)?;
+    let mut blobs = Blobs::open(repo)?;
+    let before = bash_files(repo, &merge_base, &mut blobs)?;
+    let after = bash_files(repo, &head, &mut blobs)?;
+    blobs.close()?;
+    let report = judge(before, after, &renames(repo, &merge_base, &head)?);
+    Ok(Measured {
+        merge_base,
+        head,
+        report,
+    })
+}
+
+fn check_repo(repo: &Path) -> Result<(), ForjarError> {
     if !run(repo, &["rev-parse", "--git-dir"])?.status.success() {
         return Err(ForjarError::partial(format!(
             "{} is not a git repository",
@@ -30,25 +47,17 @@ pub fn measure(repo: &Path, base: &str, head: &str) -> Result<Measured, ForjarEr
             "the clone is shallow, so its merge base can be wrong; fetch all commits",
         ));
     }
-    let base = commit(repo, base)?;
-    let head = commit(repo, head)?;
-    let found = run(repo, &["merge-base", &base, &head])?;
+    Ok(())
+}
+
+fn merge_base(repo: &Path, base: &str, head: &str) -> Result<String, ForjarError> {
+    let found = run(repo, &["merge-base", base, head])?;
     if !found.status.success() {
         return Err(ForjarError::partial(format!(
             "no merge base of {base} and {head}"
         )));
     }
-    let merge_base = text(&found.stdout);
-    let mut blobs = Blobs::open(repo)?;
-    let before = bash_files(repo, &merge_base, &mut blobs)?;
-    let after = bash_files(repo, &head, &mut blobs)?;
-    blobs.close()?;
-    let report = judge(before, after, &renames(repo, &merge_base, &head)?);
-    Ok(Measured {
-        merge_base,
-        head,
-        report,
-    })
+    Ok(text(&found.stdout))
 }
 
 fn run(repo: &Path, args: &[&str]) -> Result<Output, ForjarError> {
@@ -109,23 +118,28 @@ fn bash_files(repo: &Path, commit: &str, blobs: &mut Blobs) -> Result<Tree, Forj
     let listing = read(repo, &["ls-tree", "-r", "-z", "--full-tree", commit])?;
     let mut tree = Tree::new();
     for entry in listing.split(|b| *b == 0).filter(|e| !e.is_empty()) {
-        let bad = || ForjarError::partial("git ls-tree printed a line that cannot be read");
-        let tab = entry.iter().position(|b| *b == b'\t').ok_or_else(bad)?;
-        let (meta, path) = (text(&entry[..tab]), &entry[tab + 1..]);
-        let kind = candidate(path, meta.starts_with("100755"));
-        if meta.starts_with("120000") && kind == Some(Kind::Named) {
-            tree.insert(link(path), 0);
-        }
-        let Some(kind) = kind.filter(|_| meta.starts_with("100")) else {
-            continue;
-        };
-        let oid = meta.rsplit(' ').next().ok_or_else(bad)?;
-        let blob = blobs.get(oid)?;
-        if kind == Kind::Named || blob.shebang {
-            tree.insert(path.to_vec(), blob.lines);
-        }
+        record_entry(entry, blobs, &mut tree)?;
     }
     Ok(tree)
+}
+
+fn record_entry(entry: &[u8], blobs: &mut Blobs, tree: &mut Tree) -> Result<(), ForjarError> {
+    let bad = || ForjarError::partial("git ls-tree printed a line that cannot be read");
+    let tab = entry.iter().position(|b| *b == b'\t').ok_or_else(bad)?;
+    let (meta, path) = (text(&entry[..tab]), &entry[tab + 1..]);
+    let kind = candidate(path, meta.starts_with("100755"));
+    if meta.starts_with("120000") && kind == Some(Kind::Named) {
+        tree.insert(link(path), 0);
+    }
+    let Some(kind) = kind.filter(|_| meta.starts_with("100")) else {
+        return Ok(());
+    };
+    let oid = meta.rsplit(' ').next().ok_or_else(bad)?;
+    let blob = blobs.get(oid)?;
+    if kind == Kind::Named || blob.shebang {
+        tree.insert(path.to_vec(), blob.lines);
+    }
+    Ok(())
 }
 
 /// The renames git finds, as `status, old, new` in NUL-ended fields.
@@ -145,21 +159,27 @@ fn renames(repo: &Path, from: &str, to: &str) -> Result<Renames, ForjarError> {
 }
 
 fn read_renames(out: &[u8]) -> Result<Renames, ForjarError> {
-    let bad = || ForjarError::partial("git diff-tree printed a list that cannot be read");
     let mut renames = Renames::new();
     let mut fields = out.split(|b| *b == 0);
     while let Some(status) = fields.next().filter(|s| !s.is_empty()) {
-        let (Some(old), Some(new)) = (fields.next(), fields.next()) else {
-            return Err(bad());
-        };
-        if !status.starts_with(b"R") || old.is_empty() || new.is_empty() {
-            return Err(bad());
-        }
+        let (old, new) = parse_rename(status, &mut fields)?;
         // git pairs only like with like: a link is renamed from a link
         renames.insert(link(new), link(old));
         renames.insert(new.to_vec(), old.to_vec());
     }
     Ok(renames)
+}
+
+fn parse_rename<'a>(
+    status: &[u8],
+    fields: &mut impl Iterator<Item = &'a [u8]>,
+) -> Result<(&'a [u8], &'a [u8]), ForjarError> {
+    let bad = || ForjarError::partial("git diff-tree printed a list that cannot be read");
+    let (Some(old), Some(new)) = (fields.next(), fields.next()) else {
+        return Err(bad());
+    };
+    let valid = status.starts_with(b"R") && !old.is_empty() && !new.is_empty();
+    valid.then_some((old, new)).ok_or_else(bad)
 }
 
 #[cfg(test)]
