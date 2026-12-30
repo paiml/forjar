@@ -90,6 +90,7 @@ pub mod secrets;
 pub mod security_scanner;
 pub mod shacl;
 pub mod shell_escape;
+pub mod shell_growth;
 pub mod shell_install;
 pub mod shell_provider;
 pub mod state;
