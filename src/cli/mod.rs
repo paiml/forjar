@@ -254,6 +254,7 @@ mod score;
 mod secrets;
 mod security_scan;
 mod service_catalog;
+mod shell_growth;
 mod show;
 mod snapshot;
 mod sovereignty;

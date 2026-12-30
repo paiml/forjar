@@ -89,6 +89,9 @@ pub(crate) fn dispatch_misc_cmd(cmd: Commands, verbose: bool) -> Result<(), Stri
         Commands::PermissionDeny(a) => {
             super::permission_deny::cmd_permission_deny(&a).map_err(ForjarError::into_message)
         }
+        Commands::ShellGrowth(a) => {
+            super::shell_growth::cmd_shell_growth(&a).map_err(ForjarError::into_message)
+        }
         Commands::Bootstrap(a) => bootstrap_cmd::cmd_bootstrap(
             &a.addr,
             &a.user,

@@ -21,6 +21,7 @@ mod plan_args;
 mod platform_args;
 mod pool_args;
 mod print_args;
+mod shell_growth_args;
 mod state_args;
 mod status_args;
 mod store_args;
@@ -52,6 +53,7 @@ pub use plan_args::*;
 pub use platform_args::*;
 pub use pool_args::*;
 pub use print_args::*;
+pub use shell_growth_args::*;
 pub use state_args::*;
 pub use status_args::*;
 pub use store_args::*;
@@ -200,6 +202,8 @@ pub enum Commands {
     Observe(ObserveArgs),
     /// Refuse a Claude Code permission request for the Bash tool (event on stdin)
     PermissionDeny(PermissionDenyArgs),
+    /// Refuse new bash files and more bash lines between two commits
+    ShellGrowth(ShellGrowthArgs),
     /// FJ-327: Re-run only previously failed resources
     RetryFailed(RetryFailedArgs),
     /// FJ-324: Rolling deployment — apply N machines at a time

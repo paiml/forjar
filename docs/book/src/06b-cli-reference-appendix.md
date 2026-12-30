@@ -810,6 +810,26 @@ It asks for each `github_release` with a version tag and each `package` with
 codes are those of `forjar comply`. `forjar image` without a subcommand makes an
 image, as before.
 
+### forjar shell-growth
+
+```bash
+forjar shell-growth --repo . --base origin/main
+forjar shell-growth --repo . --base origin/main --head my-branch --json
+```
+
+Compares the merge base of `--base` and `--head` (default `HEAD`) with `--head`,
+from git objects only. A bash file is a tracked regular file that ends `.sh` or
+`.bash`, or has no extension and a shebang that runs `sh`, `bash`, `dash` or
+`zsh`. Symlinks and submodules are not counted.
+
+It refuses a bash file that the merge base did not have, and a total of bash
+lines above the total at the merge base. A rename that git detects (content at
+least half the same) passes when the file did not grow. A last line without a
+newline counts.
+
+Exit 0 is a pass, 1 a refusal, and 2 means not measured: not a repository, an
+unknown ref, no merge base, or git cannot be run.
+
 ### forjar permission-deny
 
 ```bash
