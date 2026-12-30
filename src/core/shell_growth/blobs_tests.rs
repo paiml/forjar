@@ -179,3 +179,42 @@ fn drain_exact_retries_interrupted_fill_buf() {
     drain_exact(&mut reader, 12, |chunk| collected.extend_from_slice(chunk)).expect("retry EINTR");
     assert_eq!(collected, b"hello\nworld\n");
 }
+
+#[test]
+fn parse_header_rejects_missing_newline_and_oid_mismatch() {
+    let oid = "a".repeat(40);
+    let other = "b".repeat(40);
+
+    assert_eq!(
+        parse_header(&format!("{oid} blob 42\n"), &oid),
+        Header::Blob(42)
+    );
+    assert_eq!(
+        parse_header(&format!("{oid} commit 100\n"), &oid),
+        Header::Other("commit", 100)
+    );
+    assert_eq!(
+        parse_header(&format!("{oid} missing\n"), &oid),
+        Header::Missing
+    );
+
+    // Truncated header without trailing newline must be rejected.
+    assert_eq!(
+        parse_header(&format!("{oid} blob 42"), &oid),
+        Header::Malformed
+    );
+    assert_eq!(
+        parse_header(&format!("{oid} missing"), &oid),
+        Header::Malformed
+    );
+
+    // Echoed OID mismatch must be rejected.
+    assert_eq!(
+        parse_header(&format!("{other} blob 42\n"), &oid),
+        Header::Malformed
+    );
+    assert_eq!(
+        parse_header(&format!("{other} missing\n"), &oid),
+        Header::Malformed
+    );
+}

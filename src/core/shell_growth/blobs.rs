@@ -12,6 +12,7 @@ use std::process::{Child, ChildStdin, ChildStdout, Stdio};
 const START: u64 = 4096;
 
 /// Parsed header line from `git cat-file --batch`.
+#[derive(Debug, PartialEq, Eq)]
 enum Header<'a> {
     Blob(u64),
     Other(&'a str, u64),
@@ -30,7 +31,7 @@ pub struct Blob {
 pub struct Blobs {
     child: Child,
     ask: Option<ChildStdin>,
-    answer: BufReader<ChildStdout>,
+    answer: Option<BufReader<ChildStdout>>,
     seen: HashMap<String, Blob>,
 }
 
@@ -43,16 +44,19 @@ impl Blobs {
             .stderr(Stdio::null())
             .spawn()
             .map_err(|e| ForjarError::partial(format!("git cat-file could not be run: {e}")))?;
-        let ask = child.stdin.take();
-        let Some(out) = child.stdout.take() else {
-            return Err(ForjarError::partial("git cat-file has no pipes"));
-        };
-        Ok(Self {
-            child,
-            ask,
-            answer: BufReader::new(out),
-            seen: HashMap::new(),
-        })
+        match (child.stdin.take(), child.stdout.take()) {
+            (Some(ask), Some(out)) => Ok(Self {
+                child,
+                ask: Some(ask),
+                answer: Some(BufReader::new(out)),
+                seen: HashMap::new(),
+            }),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                Err(ForjarError::partial("git cat-file has no pipes"))
+            }
+        }
     }
 
     pub fn get(&mut self, oid: &str) -> Result<Blob, ForjarError> {
@@ -78,54 +82,64 @@ impl Blobs {
                 return Err(e);
             }
         };
-        let line = header.trim_end();
-        match parse_header(line) {
+        let shown = header.trim_end();
+        match parse_header(&header, oid) {
             Header::Blob(size) => self.read_blob(size).inspect_err(|_| self.ask = None),
             Header::Other(kind, size) => {
                 self.drain_object(size).inspect_err(|_| self.ask = None)?;
-                Err(Error::other(format!("answer {line:?} is {kind}, not blob")))
+                Err(Error::other(format!(
+                    "answer {shown:?} is {kind}, not blob"
+                )))
             }
-            Header::Missing => Err(Error::other(format!("answer {line:?}"))),
+            Header::Missing => Err(Error::other(format!("answer {shown:?}"))),
             Header::Malformed => {
                 self.ask = None;
-                Err(Error::other(format!("answer {line:?}")))
+                Err(Error::other(format!("answer {shown:?}")))
             }
         }
     }
 
     fn ask_header(&mut self, oid: &str) -> std::io::Result<String> {
         let ask = self.ask.as_mut().ok_or(ErrorKind::BrokenPipe)?;
+        let answer = self.answer.as_mut().ok_or(ErrorKind::BrokenPipe)?;
         writeln!(ask, "{oid}")?;
         ask.flush()?;
         let mut header = String::new();
-        if self.answer.read_line(&mut header)? == 0 {
+        if answer.read_line(&mut header)? == 0 {
             return Err(Error::from(ErrorKind::UnexpectedEof));
         }
         Ok(header)
     }
 
     fn read_blob(&mut self, size: u64) -> std::io::Result<Blob> {
+        let answer = self.answer.as_mut().ok_or(ErrorKind::BrokenPipe)?;
         let head = START.min(size) as usize;
         let mut start = vec![0u8; head];
-        self.answer.read_exact(&mut start)?;
+        answer.read_exact(&mut start)?;
         let (mut lines, mut last) = count(&start, 0, b'\n');
-        drain_exact(&mut self.answer, size - head as u64, |part| {
+        drain_exact(answer, size - head as u64, |part| {
             (lines, last) = count(part, lines, last);
         })?;
-        read_trailing_newline(&mut self.answer)?;
+        read_trailing_newline(answer)?;
         Ok(Blob {
             shebang: shell_shebang(&start),
-            lines: lines + usize::from(last != b'\n'),
+            lines: lines.saturating_add(usize::from(last != b'\n')),
         })
     }
 
     fn drain_object(&mut self, size: u64) -> std::io::Result<()> {
-        drain_exact(&mut self.answer, size, |_| {})?;
-        read_trailing_newline(&mut self.answer)
+        let answer = self.answer.as_mut().ok_or(ErrorKind::BrokenPipe)?;
+        drain_exact(answer, size, |_| {})?;
+        read_trailing_newline(answer)
     }
 
     pub fn close(mut self) -> Result<(), ForjarError> {
+        let poisoned = self.ask.is_none();
         drop(self.ask.take());
+        drop(self.answer.take());
+        if poisoned {
+            let _ = self.child.kill();
+        }
         let status = self
             .child
             .wait()
@@ -145,11 +159,17 @@ fn is_valid_oid(oid: &str) -> bool {
             .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
 }
 
-fn parse_header(line: &str) -> Header<'_> {
-    let mut parts = line.split(' ');
-    let (Some(_oid), Some(kind)) = (parts.next(), parts.next()) else {
+fn parse_header<'a>(raw: &'a str, expected_oid: &str) -> Header<'a> {
+    let Some(line) = raw.strip_suffix('\n') else {
         return Header::Malformed;
     };
+    let mut parts = line.split(' ');
+    let (Some(oid), Some(kind)) = (parts.next(), parts.next()) else {
+        return Header::Malformed;
+    };
+    if oid != expected_oid {
+        return Header::Malformed;
+    }
     if kind == "missing" && parts.next().is_none() {
         return Header::Missing;
     }
@@ -199,7 +219,10 @@ fn read_trailing_newline<R: BufRead>(reader: &mut R) -> std::io::Result<()> {
 /// The newlines up to the end of `part`, and its last byte.
 fn count(part: &[u8], lines: usize, last: u8) -> (usize, u8) {
     let ends = part.iter().filter(|b| **b == b'\n').count();
-    (lines + ends, part.last().copied().unwrap_or(last))
+    (
+        lines.saturating_add(ends),
+        part.last().copied().unwrap_or(last),
+    )
 }
 
 /// A reader that is dropped early must not stay behind as a process.
