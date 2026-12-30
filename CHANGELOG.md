@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.40.0] - 2026-12-30
+
+Minor release after v1.39.0. Hardens `forjar verb serve` against foreign `Host`
+and `Origin` headers (403), makes `forjar store-import` fail loudly with
+isolated staging directories and idempotent re-imports, improves `forjar find`
+rename handling, treats held apt packages as installed, and splits long
+functions to meet the Grade A complexity gate (#2526, #2602, #2603). **One
+change can break a script that worked:** `forjar store-import` now exits 1
+instead of 0 on a failed import (including five providers whose staging
+directory is currently empty, tracked in #2543).
+
 ### Changed
 
 **`forjar store-import` fails when the import failed (PMAT-2540, #2540).** It
