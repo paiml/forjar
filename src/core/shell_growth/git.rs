@@ -3,6 +3,7 @@
 //! Every error here means "not measured".
 
 use super::{candidate, judge, Blobs, Kind, Renames, Report, Tree};
+use crate::core::error::ForjarError;
 use crate::core::gitenv::git_in;
 
 use std::path::Path;
@@ -17,15 +18,25 @@ pub struct Measured {
 }
 
 /// Compare the merge base of `base` and `head` with `head`.
-pub fn measure(repo: &Path, base: &str, head: &str) -> Result<Measured, String> {
+pub fn measure(repo: &Path, base: &str, head: &str) -> Result<Measured, ForjarError> {
     if !run(repo, &["rev-parse", "--git-dir"])?.status.success() {
-        return Err(format!("{} is not a git repository", repo.display()));
+        return Err(ForjarError::partial(format!(
+            "{} is not a git repository",
+            repo.display()
+        )));
+    }
+    if text(&read(repo, &["rev-parse", "--is-shallow-repository"])?) != "false" {
+        return Err(ForjarError::partial(
+            "the clone is shallow, so its merge base can be wrong; fetch all commits",
+        ));
     }
     let base = commit(repo, base)?;
     let head = commit(repo, head)?;
     let found = run(repo, &["merge-base", &base, &head])?;
     if !found.status.success() {
-        return Err(format!("no merge base of {base} and {head}"));
+        return Err(ForjarError::partial(format!(
+            "no merge base of {base} and {head}"
+        )));
     }
     let merge_base = text(&found.stdout);
     let mut blobs = Blobs::open(repo)?;
@@ -40,28 +51,34 @@ pub fn measure(repo: &Path, base: &str, head: &str) -> Result<Measured, String> 
     })
 }
 
-fn run(repo: &Path, args: &[&str]) -> Result<Output, String> {
+fn run(repo: &Path, args: &[&str]) -> Result<Output, ForjarError> {
     git_in(repo)
         .arg("--no-replace-objects")
         .args(args)
         .output()
-        .map_err(|e| format!("git could not be run in {}: {e}", repo.display()))
+        .map_err(|e| {
+            ForjarError::partial(format!("git could not be run in {}: {e}", repo.display()))
+        })
 }
 
 /// The output of a git command that has to succeed.
-fn read(repo: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
+fn read(repo: &Path, args: &[&str]) -> Result<Vec<u8>, ForjarError> {
     let out = run(repo, args)?;
     if out.status.success() {
         return Ok(out.stdout);
     }
-    Err(format!("git {} failed: {}", args[0], text(&out.stderr)))
+    Err(ForjarError::partial(format!(
+        "git {} failed: {}",
+        args.join(" "),
+        text(&out.stderr)
+    )))
 }
 
 fn text(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).trim().to_string()
 }
 
-fn commit(repo: &Path, name: &str) -> Result<String, String> {
+fn commit(repo: &Path, name: &str) -> Result<String, ForjarError> {
     let spec = format!("{name}^{{commit}}");
     let out = run(
         repo,
@@ -74,21 +91,32 @@ fn commit(repo: &Path, name: &str) -> Result<String, String> {
         ],
     )?;
     if !out.status.success() {
-        return Err(format!("unknown ref {name:?}"));
+        return Err(ForjarError::partial(format!("unknown ref {name:?}")));
     }
     Ok(text(&out.stdout))
 }
 
-/// The bash files of one commit. Symlinks and submodules are not regular files.
-fn bash_files(repo: &Path, commit: &str, blobs: &mut Blobs) -> Result<Tree, String> {
+/// The name of a symlink in the listing. A git path never has two slashes in a
+/// row, so no file can take this name.
+fn link(path: &[u8]) -> Vec<u8> {
+    [path, b"// (symlink)"].concat()
+}
+
+/// The bash files of one commit. A symlink with a shell name counts as a file of
+/// its own kind, so a script cannot be swapped for a link to a file that is not
+/// counted. Submodules and other symlinks do not count.
+fn bash_files(repo: &Path, commit: &str, blobs: &mut Blobs) -> Result<Tree, ForjarError> {
     let listing = read(repo, &["ls-tree", "-r", "-z", "--full-tree", commit])?;
     let mut tree = Tree::new();
     for entry in listing.split(|b| *b == 0).filter(|e| !e.is_empty()) {
-        let bad = || "git ls-tree printed a line that cannot be read".to_string();
+        let bad = || ForjarError::partial("git ls-tree printed a line that cannot be read");
         let tab = entry.iter().position(|b| *b == b'\t').ok_or_else(bad)?;
         let (meta, path) = (text(&entry[..tab]), &entry[tab + 1..]);
-        let regular = meta.starts_with("100");
-        let Some(kind) = candidate(path).filter(|_| regular) else {
+        let kind = candidate(path, meta.starts_with("100755"));
+        if meta.starts_with("120000") && kind == Some(Kind::Named) {
+            tree.insert(link(path), 0);
+        }
+        let Some(kind) = kind.filter(|_| meta.starts_with("100")) else {
             continue;
         };
         let oid = meta.rsplit(' ').next().ok_or_else(bad)?;
@@ -101,7 +129,7 @@ fn bash_files(repo: &Path, commit: &str, blobs: &mut Blobs) -> Result<Tree, Stri
 }
 
 /// The renames git finds, as `status, old, new` in NUL-ended fields.
-fn renames(repo: &Path, from: &str, to: &str) -> Result<Renames, String> {
+fn renames(repo: &Path, from: &str, to: &str) -> Result<Renames, ForjarError> {
     let args = [
         "diff-tree",
         "-r",
@@ -113,12 +141,25 @@ fn renames(repo: &Path, from: &str, to: &str) -> Result<Renames, String> {
         from,
         to,
     ];
-    let out = read(repo, &args)?;
-    let fields: Vec<&[u8]> = out.split(|b| *b == 0).collect();
-    Ok(fields
-        .chunks_exact(3)
-        .map(|c| (c[2].to_vec(), c[1].to_vec()))
-        .collect())
+    read_renames(&read(repo, &args)?)
+}
+
+fn read_renames(out: &[u8]) -> Result<Renames, ForjarError> {
+    let bad = || ForjarError::partial("git diff-tree printed a list that cannot be read");
+    let mut renames = Renames::new();
+    let mut fields = out.split(|b| *b == 0);
+    while let Some(status) = fields.next().filter(|s| !s.is_empty()) {
+        let (Some(old), Some(new)) = (fields.next(), fields.next()) else {
+            return Err(bad());
+        };
+        if !status.starts_with(b"R") || old.is_empty() || new.is_empty() {
+            return Err(bad());
+        }
+        // git pairs only like with like: a link is renamed from a link
+        renames.insert(link(new), link(old));
+        renames.insert(new.to_vec(), old.to_vec());
+    }
+    Ok(renames)
 }
 
 #[cfg(test)]

@@ -9,7 +9,7 @@ mod git;
 mod kinds;
 pub use blobs::Blobs;
 pub use git::{measure, Measured};
-pub use kinds::{candidate, line_count, shell_shebang, Kind};
+pub use kinds::{candidate, shell_shebang, Kind};
 
 #[cfg(test)]
 mod tests;

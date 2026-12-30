@@ -3,59 +3,66 @@
 /// How a path can be a bash file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
-    /// The name says so: `.sh` or `.bash`
+    /// The name says so: `.sh`, `.bash`, `.dash` or `.zsh`, in any case
     Named,
-    /// No extension, so the first line decides
+    /// No such name, so the first line decides
     NeedsShebang,
 }
 
-/// What a path can be; `None` is never a bash file.
-pub fn candidate(path: &[u8]) -> Option<Kind> {
+/// What a path can be; `None` is never a bash file. A name with another
+/// extension is read only when the file is executable.
+pub fn candidate(path: &[u8], executable: bool) -> Option<Kind> {
     let name = path.rsplit(|b| *b == b'/').next().unwrap_or(path);
-    if name.ends_with(b".sh") || name.ends_with(b".bash") {
+    let dot = name.iter().rposition(|b| *b == b'.');
+    let extension = dot.map(|at| name[at + 1..].to_ascii_lowercase());
+    if extension.is_some_and(|e| is_shell(&String::from_utf8_lossy(&e))) {
         return Some(Kind::Named);
     }
-    let dotted = name.iter().skip(1).any(|b| *b == b'.');
-    (!dotted).then_some(Kind::NeedsShebang)
+    let dotted = dot.is_some_and(|at| at > 0);
+    (executable || !dotted).then_some(Kind::NeedsShebang)
 }
 
-/// Lines of a file; a last line without a newline counts.
-pub fn line_count(content: &[u8]) -> usize {
-    let ends = content.iter().filter(|b| **b == b'\n').count();
-    ends + usize::from(content.last().is_some_and(|b| *b != b'\n'))
-}
-
-/// Whether the first line is a shebang that runs sh, bash, dash or zsh.
+/// Whether the first line is a shebang that runs sh, bash, dash or zsh. Linux
+/// ends the line at a NUL byte as well.
 pub fn shell_shebang(content: &[u8]) -> bool {
-    let first = content.split(|b| *b == b'\n').next().unwrap_or_default();
+    let first = content
+        .split(|b| matches!(b, b'\n' | 0))
+        .next()
+        .unwrap_or_default();
     let Some(rest) = first.strip_prefix(b"#!") else {
         return false;
     };
     let line = String::from_utf8_lossy(rest);
-    let mut words = line.split_ascii_whitespace();
-    let mut program = words.next().map(base_name);
-    if program == Some("env") {
-        program = after_env(words).map(base_name);
+    let (program, args) = line
+        .trim_start()
+        .split_once(|c: char| c.is_ascii_whitespace())
+        .unwrap_or((&line, ""));
+    match base_name(program.trim()) {
+        "env" => env_names_a_shell(args),
+        name => is_shell(name),
     }
-    matches!(program, Some("sh" | "bash" | "dash" | "zsh"))
+}
+
+fn is_shell(name: &str) -> bool {
+    matches!(name, "sh" | "bash" | "dash" | "zsh")
 }
 
 fn base_name(word: &str) -> &str {
     word.rsplit('/').next().unwrap_or(word)
 }
 
-/// The program `env` runs: past its flags and `NAME=value` words.
-fn after_env<'a>(mut words: impl Iterator<Item = &'a str>) -> Option<&'a str> {
-    while let Some(word) = words.next() {
-        match word {
-            "-u" | "-C" => {
-                words.next();
-            }
-            w if w.starts_with('-') || w.contains('=') => {}
-            w => return Some(w),
-        }
-    }
-    None
+/// Whether a shell is named anywhere after `env`. `env` has many ways to write
+/// a word (`-Sbash`, `'ba'sh`, `--split-string=bash`), so this reads names, not
+/// options: `env -S python3 bash` counts too. `env -S` reads `\_`, `\t` and
+/// the like as a space.
+fn env_names_a_shell(args: &str) -> bool {
+    [r"\_", r"\t", r"\n", r"\r", r"\f", r"\v"]
+        .iter()
+        .fold(args.replace(['"', '\''], ""), |line, escape| {
+            line.replace(escape, " ")
+        })
+        .split(|c: char| !c.is_alphanumeric() && !"_-.".contains(c))
+        .any(|word| is_shell(word) || word.rsplit_once('S').is_some_and(|(_, w)| is_shell(w)))
 }
 
 #[cfg(test)]
