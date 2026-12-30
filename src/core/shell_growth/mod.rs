@@ -2,7 +2,7 @@
 //!
 //! This module is the judgement over two listings; `contracts/shell-growth-v1.yaml`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 mod kinds;
 pub use kinds::{candidate, shell_shebang, Kind};
@@ -42,20 +42,27 @@ impl Report {
     }
 
     pub fn passes(&self) -> bool {
-        self.refused.is_empty() && self.grown() == 0
+        self.refused.is_empty() && self.grown() == 0 && self.head_files <= self.base_files
     }
 }
 
 /// Compare the bash files of the merge base with those of head.
 pub fn judge(base: Tree, head: Tree, renames: &Renames) -> Report {
+    let mut consumed: BTreeSet<Vec<u8>> = BTreeSet::new();
     let refused = head
         .iter()
         .filter(|(path, _)| !base.contains_key(*path))
         .filter_map(|(path, lines)| {
             let from = renames
                 .get(path)
+                .filter(|old| !head.contains_key(*old) && !consumed.contains(*old))
                 .and_then(|old| base.get(old).map(|was| (old.clone(), *was)));
             let moved = from.as_ref().is_some_and(|(_, was)| lines <= was);
+            if let Some((ref old, _)) = from {
+                if moved {
+                    consumed.insert(old.clone());
+                }
+            }
             (!moved).then(|| Refused {
                 path: path.clone(),
                 lines: *lines,
@@ -65,9 +72,9 @@ pub fn judge(base: Tree, head: Tree, renames: &Renames) -> Report {
         .collect();
     Report {
         base_files: base.len(),
-        base_lines: base.values().sum(),
+        base_lines: base.values().fold(0usize, |acc, &n| acc.saturating_add(n)),
         head_files: head.len(),
-        head_lines: head.values().sum(),
+        head_lines: head.values().fold(0usize, |acc, &n| acc.saturating_add(n)),
         refused,
     }
 }

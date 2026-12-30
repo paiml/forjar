@@ -21,6 +21,14 @@ fn a_shell_shebang_is_read_from_the_first_line() {
         "#!/usr/bin/env -S FOO=\"a b\" bash",
         "#!/usr/bin/env -S 'ba'sh",
         "#!/usr/bin/env -S bash${X}",
+        "#!/usr/bin/env -S b${X}ash",
+        "#!/usr/bin/env -S s${X}h",
+        "#!/usr/bin/env -S d${X}ash",
+        "#!/usr/bin/env -S zs${X}h",
+        "#!/usr/bin/env --split-string=b${X}ash",
+        "#!/usr/bin/env -S \"b${X}ash\"",
+        "#!/bin/rbash",
+        "#!/bin/busybox sh",
         "#!/usr/bin/env -S -- /bin/bash",
         "#!/usr/bin/env -S\\_bash",
         "#!/usr/bin/env -S\\tbash",
@@ -36,6 +44,7 @@ fn a_shell_shebang_is_read_from_the_first_line() {
         "#!",
         "#!/usr/bin/env python3",
         "#!/usr/bin/env -uSHELL -S python3 run.sh",
+        "#!/usr/bin/env -u MySsh python3",
         "#!/usr/bin/env nix-shell",
         "#!/usr/bin/fish",
         "#!/usr/bin/env python3\0 bash",
@@ -50,7 +59,12 @@ fn a_shell_name_counts_and_other_names_need_a_shebang() {
     for named in ["a/b.sh", "x y.bash", "a.SH", "b.Bash", "c.zsh", "d.dash"] {
         assert_eq!(candidate(named.as_bytes(), false), Some(Kind::Named));
     }
-    for (path, executable) in [("a.d/run", false), (".profile", false), ("a.v2", true)] {
+    for (path, executable) in [
+        ("a.d/run", false),
+        (".profile", false),
+        ("foo.", false),
+        ("a.v2", true),
+    ] {
         let kind = candidate(path.as_bytes(), executable);
         assert_eq!(kind, Some(Kind::NeedsShebang), "{path}");
     }
