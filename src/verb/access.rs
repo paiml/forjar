@@ -179,13 +179,22 @@ mod tests {
         assert_eq!(callers, ["verb/registry.rs"]);
     }
 
-    /// Outside comments and tests, four kinds of words stay in their files: the
-    /// name of a verb's handler, so none is run through a registry of its own;
-    /// `Access::Open`, so no changed row is stated open;
-    /// `Caller::ProgramUser`, so HTTP does not claim the user of the program;
-    /// and `Caller::UnprovenHttp`, so it is never extended beyond HTTP.
-    #[test]
-    fn handler_names_and_access_words_stay_in_their_files() {
+    fn verb_handler_name(name: &str) -> String {
+        let pascal: String = name
+            .split('-')
+            .filter(|seg| !seg.is_empty())
+            .map(|seg| {
+                let mut chars = seg.chars();
+                match chars.next() {
+                    Some(first) => format!("{}{}", first.to_uppercase(), chars.as_str()),
+                    None => String::new(),
+                }
+            })
+            .collect();
+        format!("{pascal}Handler")
+    }
+
+    fn tracked_access_words() -> Vec<(String, Vec<&'static str>)> {
         let mut words = vec![
             ("Access::Open".to_string(), vec!["verb/access.rs"]),
             (
@@ -198,22 +207,43 @@ mod tests {
             ),
         ];
         for verb in verbs() {
-            let pascal: String = verb
-                .name
-                .split('-')
-                .filter(|seg| !seg.is_empty())
-                .map(|seg| {
-                    let mut chars = seg.chars();
-                    match chars.next() {
-                        Some(first) => format!("{}{}", first.to_uppercase(), chars.as_str()),
-                        None => String::new(),
-                    }
-                })
-                .collect();
-            let handler = format!("{pascal}Handler");
             let homes = vec!["verb/registry.rs", "mcp/handlers", "mcp/mod.rs"];
-            words.push((handler, homes));
+            words.push((verb_handler_name(verb.name), homes));
         }
+        words
+    }
+
+    fn scan_file_for_words(
+        at: &str,
+        code: &str,
+        words: &[(String, Vec<&str>)],
+        seen: &mut [bool],
+        wrong: &mut Vec<String>,
+    ) {
+        let lines: Vec<&str> = code
+            .lines()
+            .filter(|l| !l.trim_start().starts_with("//"))
+            .collect();
+        for (idx, (word, homes)) in words.iter().enumerate() {
+            if !lines.iter().any(|l| l.contains(word.as_str())) {
+                continue;
+            }
+            if homes.iter().any(|h| at.starts_with(h)) {
+                seen[idx] = true;
+            } else {
+                wrong.push(format!("{at}: {word}"));
+            }
+        }
+    }
+
+    /// Outside comments and tests, four kinds of words stay in their files: the
+    /// name of a verb's handler, so none is run through a registry of its own;
+    /// `Access::Open`, so no changed row is stated open;
+    /// `Caller::ProgramUser`, so HTTP does not claim the user of the program;
+    /// and `Caller::UnprovenHttp`, so it is never extended beyond HTTP.
+    #[test]
+    fn handler_names_and_access_words_stay_in_their_files() {
+        let words = tracked_access_words();
         let files = sources();
         assert!(
             !files.is_empty(),
@@ -222,19 +252,7 @@ mod tests {
         let mut seen = vec![false; words.len()];
         let mut wrong = Vec::new();
         for (at, code) in &files {
-            let lines: Vec<&str> = code
-                .lines()
-                .filter(|l| !l.trim_start().starts_with("//"))
-                .collect();
-            for (idx, (word, homes)) in words.iter().enumerate() {
-                if lines.iter().any(|l| l.contains(word.as_str())) {
-                    if homes.iter().any(|h| at.starts_with(h)) {
-                        seen[idx] = true;
-                    } else {
-                        wrong.push(format!("{at}: {word}"));
-                    }
-                }
-            }
+            scan_file_for_words(at, code, &words, &mut seen, &mut wrong);
         }
         let missing: Vec<&str> = words
             .iter()
