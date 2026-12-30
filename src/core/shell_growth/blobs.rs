@@ -75,15 +75,13 @@ impl Blobs {
 
     /// The answer is `<oid> <type> <size>`, the bytes, and one newline.
     fn read(&mut self, oid: &str) -> std::io::Result<Blob> {
-        let header = match self.ask_header(oid) {
-            Ok(h) => h,
-            Err(e) => {
-                self.ask = None;
-                return Err(e);
-            }
-        };
+        let header = self.ask_header(oid).inspect_err(|_| self.ask = None)?;
+        self.read_body(&header, oid)
+    }
+
+    fn read_body(&mut self, header: &str, oid: &str) -> std::io::Result<Blob> {
         let shown = header.trim_end();
-        match parse_header(&header, oid) {
+        match parse_header(header, oid) {
             Header::Blob(size) => self.read_blob(size).inspect_err(|_| self.ask = None),
             Header::Other(kind, size) => {
                 self.drain_object(size).inspect_err(|_| self.ask = None)?;
@@ -160,20 +158,21 @@ fn is_valid_oid(oid: &str) -> bool {
 }
 
 fn parse_header<'a>(raw: &'a str, expected_oid: &str) -> Header<'a> {
-    let Some(line) = raw.strip_suffix('\n') else {
+    let Some(rest) = raw
+        .strip_suffix('\n')
+        .and_then(|line| line.strip_prefix(expected_oid))
+        .and_then(|s| s.strip_prefix(' '))
+    else {
         return Header::Malformed;
     };
-    let mut parts = line.split(' ');
-    let (Some(oid), Some(kind)) = (parts.next(), parts.next()) else {
-        return Header::Malformed;
-    };
-    if oid != expected_oid {
-        return Header::Malformed;
-    }
-    if kind == "missing" && parts.next().is_none() {
+    if rest == "missing" {
         return Header::Missing;
     }
-    let (Some(size_str), None) = (parts.next(), parts.next()) else {
+    parse_typed_header(rest)
+}
+
+fn parse_typed_header(rest: &str) -> Header<'_> {
+    let Some((kind, size_str)) = rest.split_once(' ') else {
         return Header::Malformed;
     };
     let Ok(size) = size_str.parse::<u64>() else {
@@ -186,6 +185,25 @@ fn parse_header<'a>(raw: &'a str, expected_oid: &str) -> Header<'a> {
     }
 }
 
+/// Consume one chunk up to `limit` bytes, retrying `EINTR` on `fill_buf`.
+fn drain_chunk<R: BufRead>(
+    reader: &mut R,
+    limit: u64,
+    f: &mut impl FnMut(&[u8]),
+) -> std::io::Result<u64> {
+    let buf = match reader.fill_buf() {
+        Ok(buf) => buf,
+        Err(e) => return (e.kind() == ErrorKind::Interrupted).then_some(0).ok_or(e),
+    };
+    if buf.is_empty() {
+        return Err(Error::from(ErrorKind::UnexpectedEof));
+    }
+    let take = (buf.len() as u64).min(limit) as usize;
+    f(&buf[..take]);
+    reader.consume(take);
+    Ok(take as u64)
+}
+
 /// Read exactly `remaining` bytes, retrying `EINTR` on `fill_buf`.
 fn drain_exact<R: BufRead>(
     reader: &mut R,
@@ -193,16 +211,7 @@ fn drain_exact<R: BufRead>(
     mut f: impl FnMut(&[u8]),
 ) -> std::io::Result<()> {
     while remaining > 0 {
-        let buf = match reader.fill_buf() {
-            Ok([]) => return Err(Error::from(ErrorKind::UnexpectedEof)),
-            Ok(buf) => buf,
-            Err(e) if e.kind() == ErrorKind::Interrupted => continue,
-            Err(e) => return Err(e),
-        };
-        let take = (buf.len() as u64).min(remaining) as usize;
-        f(&buf[..take]);
-        reader.consume(take);
-        remaining -= take as u64;
+        remaining -= drain_chunk(reader, remaining, &mut f)?;
     }
     Ok(())
 }
