@@ -40,10 +40,10 @@ pub fn shell_shebang(content: &[u8]) -> bool {
     let prog = base_name(program.trim()).to_ascii_lowercase();
     match prog.as_str() {
         "env" => env_names_a_shell(args),
-        "busybox" => args.split_ascii_whitespace().next().is_some_and(|arg| {
-            let sub = base_name(arg);
-            is_shell(sub) || sub.eq_ignore_ascii_case("ash")
-        }),
+        "busybox" | "nice" | "nohup" | "setsid" => args
+            .split_ascii_whitespace()
+            .next()
+            .is_some_and(|arg| is_shell(base_name(arg))),
         name => is_shell(name),
     }
 }
@@ -51,7 +51,7 @@ pub fn shell_shebang(content: &[u8]) -> bool {
 fn is_shell(name: &str) -> bool {
     matches!(
         name.to_ascii_lowercase().as_str(),
-        "sh" | "bash" | "dash" | "zsh" | "rbash"
+        "sh" | "bash" | "dash" | "zsh" | "rbash" | "ash"
     )
 }
 
@@ -88,7 +88,7 @@ fn braced_var_end(bytes: &[u8], start: usize) -> Option<usize> {
 /// `\_`, `\t` and the like as a space, unescapes `\"`/`\'`/`\$`, and expands
 /// `${VAR}` at runtime, so any `${VAR}` expansion is treated conservatively.
 fn env_names_a_shell(args: &str) -> bool {
-    let spaced = [r"\_", r"\t", r"\n", r"\r", r"\f", r"\v"]
+    let spaced = [r"\_", r"\t", r"\n", r"\r", r"\f", r"\v", r"\c"]
         .iter()
         .fold(args.to_string(), |line, escape| line.replace(escape, " "));
     let unescaped = spaced.replace(['"', '\'', '\\'], "");
@@ -100,7 +100,10 @@ fn env_names_a_shell(args: &str) -> bool {
         .any(|word| {
             is_shell(word)
                 || (word.starts_with('-')
-                    && word.rsplit_once('S').is_some_and(|(_, w)| is_shell(w)))
+                    && !word.starts_with("--")
+                    && word
+                        .match_indices('S')
+                        .any(|(i, _)| !word[..i].contains('u') && is_shell(&word[i + 1..])))
         })
 }
 
