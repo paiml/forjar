@@ -40,7 +40,7 @@ falsification_tests:
     if_fails: "a script without a shell name, or a link to one, is not seen"
   - id: FALSIFY-SHELL-GROWTH-006
     prediction: "a last line without a newline counts, with CRLF and binary content"
-    test: src/core/shell_growth/kinds_tests.rs::a_last_line_without_a_newline_counts
+    test: tests/shell_growth_files.rs::crlf_binary_and_a_last_line_without_a_newline_are_counted
     if_fails: "one line can be added unseen"
   - id: FALSIFY-SHELL-GROWTH-007
     prediction: "names with spaces, quotes, tabs and newlines are read whole and printed on one line"

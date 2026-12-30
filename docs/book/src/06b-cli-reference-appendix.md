@@ -829,6 +829,12 @@ lines above the total at the merge base. A rename that git detects (content at
 least half the same) passes when the file did not grow. A last line without a
 newline counts.
 
+Some changes without new bash are refused as well: a script that is renamed
+while a link or another file stays at its old name, a symlink that is moved and
+points elsewhere in the same change, and a rename that keeps less than half of
+the content. Not counted: an executable without a shebang, and a shell named
+only as an argument, as in `#!/bin/busybox sh`.
+
 Exit 0 is a pass, 1 a refusal, and 2 means not measured: not a repository, an
 unknown ref, a shallow clone, no merge base, or git cannot be run.
 
