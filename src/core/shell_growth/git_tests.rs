@@ -70,3 +70,34 @@ fn a_shallow_clone_is_not_measured() {
     assert!(why.message().contains("shallow"), "{why}");
     assert_eq!(why.exit_code(), 2);
 }
+
+#[cfg(unix)]
+#[test]
+fn a_symlink_with_a_shell_name_and_an_executable_with_a_dot_are_new_files() {
+    use std::os::unix::fs::{symlink, PermissionsExt};
+    let dir = repo();
+    commit(dir.path(), "old.sh", "1\n2\n");
+    let path = |name: &str| dir.path().join(name);
+    std::fs::rename(path("old.sh"), path("old.txt")).expect("move");
+    symlink("old.txt", path("old.sh")).expect("link");
+    std::fs::write(path("deploy.v2"), "#!/bin/bash\n").expect("write");
+    std::fs::set_permissions(path("deploy.v2"), PermissionsExt::from_mode(0o755)).expect("mode");
+    commit(dir.path(), "plain.v2", "#!/bin/bash\n");
+    let report = measure(dir.path(), "HEAD~1", "HEAD")
+        .expect("measured")
+        .report;
+    let refused: Vec<_> = report.refused.iter().map(|r| text(&r.path)).collect();
+    assert_eq!(refused, ["deploy.v2", "old.sh (symlink)"]);
+    let same = measure(dir.path(), "HEAD", "HEAD").expect("measured");
+    assert!(same.report.passes());
+}
+
+#[test]
+fn an_answer_that_is_not_a_list_of_renames_is_an_error() {
+    assert!(read_renames(b"").expect("none").is_empty());
+    let one = read_renames(b"R100\0a.sh\0b.sh\0").expect("one");
+    assert_eq!(one.get(&b"b.sh"[..]), Some(&b"a.sh".to_vec()));
+    for bad in [&b"R100\0a.sh\0"[..], b"M\0a.sh\0b.sh\0", b"R100\0a\0b\0c\0"] {
+        assert!(read_renames(bad).is_err(), "{bad:?}");
+    }
+}

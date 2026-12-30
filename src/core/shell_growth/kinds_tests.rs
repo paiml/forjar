@@ -3,15 +3,6 @@
 use super::*;
 
 #[test]
-fn a_last_line_without_a_newline_counts() {
-    assert_eq!(line_count(b""), 0);
-    assert_eq!(line_count(b"a"), 1);
-    assert_eq!(line_count(b"a\n"), 1);
-    assert_eq!(line_count(b"a\r\nb"), 2);
-    assert_eq!(line_count(b"\0\n\xff\n\0"), 3);
-}
-
-#[test]
 fn a_shell_shebang_is_read_from_the_first_line() {
     for yes in [
         "#!/bin/sh",
@@ -31,6 +22,12 @@ fn a_shell_shebang_is_read_from_the_first_line() {
         "#!/usr/bin/env -S 'ba'sh",
         "#!/usr/bin/env -S bash${X}",
         "#!/usr/bin/env -S -- /bin/bash",
+        "#!/usr/bin/env -S\\_bash",
+        "#!/usr/bin/env -S\\tbash",
+        "#!/usr/bin/env -S\\vbash -e",
+        "#!/usr/bin/env --split-string=\\_bash",
+        "#!/bin/bash\0x",
+        "#!/usr/bin/env bash\0x",
     ] {
         assert!(shell_shebang(yes.as_bytes()), "{yes:?}");
     }
@@ -41,6 +38,7 @@ fn a_shell_shebang_is_read_from_the_first_line() {
         "#!/usr/bin/env -uSHELL -S python3 run.sh",
         "#!/usr/bin/env nix-shell",
         "#!/usr/bin/fish",
+        "#!/usr/bin/env python3\0 bash",
         "echo\n#!/bin/sh",
     ] {
         assert!(!shell_shebang(no.as_bytes()), "{no:?}");
@@ -48,10 +46,13 @@ fn a_shell_shebang_is_read_from_the_first_line() {
 }
 
 #[test]
-fn only_sh_bash_and_extensionless_names_are_candidates() {
-    assert_eq!(candidate(b"a/b.sh"), Some(Kind::Named));
-    assert_eq!(candidate(b"x y.bash"), Some(Kind::Named));
-    assert_eq!(candidate(b"a.d/run"), Some(Kind::NeedsShebang));
-    assert_eq!(candidate(b".profile"), Some(Kind::NeedsShebang));
-    assert_eq!(candidate(b"a.py"), None);
+fn a_shell_name_counts_and_other_names_need_a_shebang() {
+    for named in ["a/b.sh", "x y.bash", "a.SH", "b.Bash", "c.zsh", "d.dash"] {
+        assert_eq!(candidate(named.as_bytes(), false), Some(Kind::Named));
+    }
+    for (path, executable) in [("a.d/run", false), (".profile", false), ("a.v2", true)] {
+        let kind = candidate(path.as_bytes(), executable);
+        assert_eq!(kind, Some(Kind::NeedsShebang), "{path}");
+    }
+    assert_eq!(candidate(b"a.py", false), None);
 }

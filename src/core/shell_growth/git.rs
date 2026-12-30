@@ -69,7 +69,7 @@ fn read(repo: &Path, args: &[&str]) -> Result<Vec<u8>, ForjarError> {
     }
     Err(ForjarError::partial(format!(
         "git {} failed: {}",
-        args[0],
+        args.join(" "),
         text(&out.stderr)
     )))
 }
@@ -96,7 +96,9 @@ fn commit(repo: &Path, name: &str) -> Result<String, ForjarError> {
     Ok(text(&out.stdout))
 }
 
-/// The bash files of one commit. Symlinks and submodules are not regular files.
+/// The bash files of one commit. A symlink with a shell name counts as a file of
+/// its own kind, so a script cannot be swapped for a link to a file that is not
+/// counted. Submodules and other symlinks do not count.
 fn bash_files(repo: &Path, commit: &str, blobs: &mut Blobs) -> Result<Tree, ForjarError> {
     let listing = read(repo, &["ls-tree", "-r", "-z", "--full-tree", commit])?;
     let mut tree = Tree::new();
@@ -104,8 +106,11 @@ fn bash_files(repo: &Path, commit: &str, blobs: &mut Blobs) -> Result<Tree, Forj
         let bad = || ForjarError::partial("git ls-tree printed a line that cannot be read");
         let tab = entry.iter().position(|b| *b == b'\t').ok_or_else(bad)?;
         let (meta, path) = (text(&entry[..tab]), &entry[tab + 1..]);
-        let regular = meta.starts_with("100");
-        let Some(kind) = candidate(path).filter(|_| regular) else {
+        let kind = candidate(path, meta.starts_with("100755"));
+        if meta.starts_with("120000") && kind == Some(Kind::Named) {
+            tree.insert([path, b" (symlink)"].concat(), 0);
+        }
+        let Some(kind) = kind.filter(|_| meta.starts_with("100")) else {
             continue;
         };
         let oid = meta.rsplit(' ').next().ok_or_else(bad)?;
@@ -130,12 +135,23 @@ fn renames(repo: &Path, from: &str, to: &str) -> Result<Renames, ForjarError> {
         from,
         to,
     ];
-    let out = read(repo, &args)?;
-    let fields: Vec<&[u8]> = out.split(|b| *b == 0).collect();
-    Ok(fields
-        .chunks_exact(3)
-        .map(|c| (c[2].to_vec(), c[1].to_vec()))
-        .collect())
+    read_renames(&read(repo, &args)?)
+}
+
+fn read_renames(out: &[u8]) -> Result<Renames, ForjarError> {
+    let bad = || ForjarError::partial("git diff-tree printed a list that cannot be read");
+    let mut renames = Renames::new();
+    let mut fields = out.split(|b| *b == 0);
+    while let Some(status) = fields.next().filter(|s| !s.is_empty()) {
+        let (Some(old), Some(new)) = (fields.next(), fields.next()) else {
+            return Err(bad());
+        };
+        if !status.starts_with(b"R") || old.is_empty() || new.is_empty() {
+            return Err(bad());
+        }
+        renames.insert(new.to_vec(), old.to_vec());
+    }
+    Ok(renames)
 }
 
 #[cfg(test)]
