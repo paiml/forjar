@@ -3,7 +3,7 @@
 /// How a path can be a bash file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
-    /// The name says so: `.sh`, `.bash`, `.dash` or `.zsh`, in any case
+    /// The name says so: `.sh`, `.bash`, `.dash`, `.zsh` or `.rbash`, in any case
     Named,
     /// No such name, so the first line decides
     NeedsShebang,
@@ -37,38 +37,31 @@ pub fn shell_shebang(content: &[u8]) -> bool {
         .trim_start()
         .split_once(|c: char| c.is_ascii_whitespace())
         .unwrap_or((&line, ""));
-    match base_name(program.trim()) {
+    let prog = base_name(program.trim()).to_ascii_lowercase();
+    match prog.as_str() {
         "env" => env_names_a_shell(args),
-        "busybox" => args
-            .split_ascii_whitespace()
-            .next()
-            .is_some_and(|arg| is_shell(base_name(arg))),
+        "busybox" => args.split_ascii_whitespace().next().is_some_and(|arg| {
+            let sub = base_name(arg);
+            is_shell(sub) || sub.eq_ignore_ascii_case("ash")
+        }),
         name => is_shell(name),
     }
 }
 
 fn is_shell(name: &str) -> bool {
-    matches!(name, "sh" | "bash" | "dash" | "zsh" | "rbash")
+    matches!(
+        name.to_ascii_lowercase().as_str(),
+        "sh" | "bash" | "dash" | "zsh" | "rbash"
+    )
 }
 
 fn base_name(word: &str) -> &str {
     word.rsplit('/').next().unwrap_or(word)
 }
 
-fn strip_env_var_expansions(input: &str) -> String {
+fn has_env_var_expansion(input: &str) -> bool {
     let bytes = input.as_bytes();
-    let mut out = String::with_capacity(input.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if let Some(end) = braced_var_end(bytes, i) {
-            i = end;
-            continue;
-        }
-        let ch = input[i..].chars().next().unwrap();
-        out.push(ch);
-        i += ch.len_utf8();
-    }
-    out
+    (0..bytes.len()).any(|i| braced_var_end(bytes, i).is_some())
 }
 
 fn braced_var_end(bytes: &[u8], start: usize) -> Option<usize> {
@@ -92,12 +85,17 @@ fn braced_var_end(bytes: &[u8], start: usize) -> Option<usize> {
 /// Whether a shell is named anywhere after `env`. `env` has many ways to write
 /// a word (`-Sbash`, `'ba'sh`, `b${X}ash`, `--split-string=bash`), so this
 /// reads names, not options: `env -S python3 bash` counts too. `env -S` reads
-/// `\_`, `\t` and the like as a space, and expands unset `${VAR}` to empty.
+/// `\_`, `\t` and the like as a space, unescapes `\"`/`\'`/`\$`, and expands
+/// `${VAR}` at runtime, so any `${VAR}` expansion is treated conservatively.
 fn env_names_a_shell(args: &str) -> bool {
-    let expanded = strip_env_var_expansions(&args.replace(['"', '\''], ""));
-    [r"\_", r"\t", r"\n", r"\r", r"\f", r"\v"]
+    let spaced = [r"\_", r"\t", r"\n", r"\r", r"\f", r"\v"]
         .iter()
-        .fold(expanded, |line, escape| line.replace(escape, " "))
+        .fold(args.to_string(), |line, escape| line.replace(escape, " "));
+    let unescaped = spaced.replace(['"', '\'', '\\'], "");
+    if has_env_var_expansion(&unescaped) {
+        return true;
+    }
+    unescaped
         .split(|c: char| !c.is_alphanumeric() && !"_-.".contains(c))
         .any(|word| {
             is_shell(word)
