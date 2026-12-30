@@ -233,6 +233,7 @@ fn execute_import_succeeds_across_different_filesystems() {
     );
 }
 
+#[cfg(unix)]
 #[test]
 fn atomic_move_to_store_cross_device_copies_renames_atomically_and_preserves_tree() {
     use std::os::unix::fs::PermissionsExt;
@@ -244,10 +245,11 @@ fn atomic_move_to_store_cross_device_copies_renames_atomically_and_preserves_tre
     std::fs::create_dir_all(staging.join("bin")).unwrap();
     std::fs::create_dir_all(staging.join("empty_dir")).unwrap();
     std::fs::create_dir_all(staging.join("readonly_dir")).unwrap();
+    std::fs::create_dir_all(staging.join("sticky_dir")).unwrap();
 
     let tool = staging.join("bin/tool");
     std::fs::write(&tool, b"#!/bin/sh\necho hi\n").unwrap();
-    std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o4755)).unwrap();
 
     let secret = staging.join("readonly_dir/secret.txt");
     std::fs::write(&secret, b"locked").unwrap();
@@ -255,6 +257,11 @@ fn atomic_move_to_store_cross_device_copies_renames_atomically_and_preserves_tre
     std::fs::set_permissions(
         staging.join("readonly_dir"),
         std::fs::Permissions::from_mode(0o555),
+    )
+    .unwrap();
+    std::fs::set_permissions(
+        staging.join("sticky_dir"),
+        std::fs::Permissions::from_mode(0o1755),
     )
     .unwrap();
 
@@ -277,7 +284,7 @@ fn atomic_move_to_store_cross_device_copies_renames_atomically_and_preserves_tre
         if calls == 1 {
             assert_eq!(src, staging.as_path());
             assert_eq!(dst, target.as_path());
-            Err(std::io::Error::from_raw_os_error(18))
+            Err(std::io::Error::from(std::io::ErrorKind::CrossesDevices))
         } else {
             assert_eq!(src.parent(), target.parent());
             assert_eq!(dst, target.as_path());
@@ -304,14 +311,24 @@ fn atomic_move_to_store_cross_device_copies_renames_atomically_and_preserves_tre
         std::fs::read(target.join("bin/tool")).unwrap(),
         b"#!/bin/sh\necho hi\n"
     );
+    let tool_mode = std::fs::symlink_metadata(target.join("bin/tool"))
+        .unwrap()
+        .permissions()
+        .mode();
     assert_eq!(
-        std::fs::symlink_metadata(target.join("bin/tool"))
-            .unwrap()
-            .permissions()
-            .mode()
-            & 0o777,
-        0o755
+        tool_mode & 0o7000,
+        0,
+        "setuid/setgid/sticky must be stripped"
     );
+    assert_eq!(tool_mode & 0o777, 0o755);
+
+    let sticky_mode = std::fs::symlink_metadata(target.join("sticky_dir"))
+        .unwrap()
+        .permissions()
+        .mode();
+    assert_eq!(sticky_mode & 0o7000, 0, "dir sticky bit must be stripped");
+    assert_eq!(sticky_mode & 0o777, 0o755);
+
     assert!(target.join("empty_dir").is_dir());
     assert_eq!(
         std::fs::read_link(target.join("bin/link")).unwrap(),
@@ -348,7 +365,7 @@ fn atomic_move_to_store_cross_device_cleans_up_temp_on_rename_failure() {
     let err = atomic_move_to_store_with(&staging, &target, |_src, _dst| {
         calls += 1;
         if calls == 1 {
-            Err(std::io::Error::from_raw_os_error(18))
+            Err(std::io::Error::from(std::io::ErrorKind::CrossesDevices))
         } else {
             Err(std::io::Error::new(
                 std::io::ErrorKind::PermissionDenied,
@@ -373,7 +390,7 @@ fn atomic_move_to_store_cross_device_cleans_up_temp_on_copy_failure() {
     let target = entry_dir.join("content");
 
     let err = atomic_move_to_store_with(&missing_staging, &target, |_src, _dst| {
-        Err(std::io::Error::from_raw_os_error(18))
+        Err(std::io::Error::from(std::io::ErrorKind::CrossesDevices))
     })
     .unwrap_err();
 
@@ -382,6 +399,7 @@ fn atomic_move_to_store_cross_device_cleans_up_temp_on_copy_failure() {
     assert!(leftovers.is_empty(), "temp dir leaked: {leftovers:?}");
 }
 
+#[cfg(unix)]
 #[test]
 fn atomic_move_to_store_cross_device_rejects_symlink_staging() {
     let dir = tempfile::tempdir().unwrap();
@@ -396,17 +414,18 @@ fn atomic_move_to_store_cross_device_rejects_symlink_staging() {
     let target = entry_dir.join("content");
 
     let err = atomic_move_to_store_with(&staging_link, &target, |_src, _dst| {
-        Err(std::io::Error::from_raw_os_error(18))
+        Err(std::io::Error::from(std::io::ErrorKind::CrossesDevices))
     })
     .unwrap_err();
 
-    assert!(err.contains("not a directory"), "{err}");
+    assert!(err.contains("cross-device copy"), "{err}");
     assert!(!target.exists(), "symlink staging must not create target");
     assert!(real_dir.join("file.txt").is_file());
     let leftovers: Vec<_> = std::fs::read_dir(&entry_dir).unwrap().flatten().collect();
     assert!(leftovers.is_empty(), "temp dir leaked: {leftovers:?}");
 }
 
+#[cfg(unix)]
 #[test]
 fn atomic_move_to_store_cross_device_cleans_up_readonly_subdir_on_rename_failure() {
     use std::os::unix::fs::PermissionsExt;
@@ -425,7 +444,7 @@ fn atomic_move_to_store_cross_device_cleans_up_readonly_subdir_on_rename_failure
     let err = atomic_move_to_store_with(&staging, &target, |_src, _dst| {
         calls += 1;
         if calls == 1 {
-            Err(std::io::Error::from_raw_os_error(18))
+            Err(std::io::Error::from(std::io::ErrorKind::CrossesDevices))
         } else {
             Err(std::io::Error::new(
                 std::io::ErrorKind::PermissionDenied,

@@ -2,11 +2,14 @@
 //!
 //! When staging and the store live on different filesystems (`EXDEV`), copies
 //! the staged tree into a private sibling directory inside the store entry's
-//! parent, atomically renames that sibling into place, and removes only the
-//! original staging folder.
+//! parent using FD-relative `*at` operations on Unix, strips special mode bits
+//! (`0o7000`), syncs copied files and directories, atomically renames the
+//! sibling into place, and removes only the original staging folder.
 
 use super::provider_exec::{folder_id, remove_staging};
 use std::path::{Path, PathBuf};
+
+const MAX_COPY_DEPTH: usize = 64;
 
 /// Rename `staging` to `target`, falling back to a same-filesystem copy +
 /// atomic rename when `rename` fails with `EXDEV`.
@@ -36,7 +39,7 @@ fn is_cross_device(err: &std::io::Error) -> bool {
     }
     #[cfg(unix)]
     {
-        err.raw_os_error() == Some(18)
+        err.raw_os_error() == Some(nix::errno::Errno::EXDEV as i32)
     }
     #[cfg(not(unix))]
     {
@@ -119,10 +122,161 @@ fn create_private_dir(path: &Path) -> std::io::Result<()> {
     builder.create(path)
 }
 
-/// Recursively copy `src`'s entries into existing directory `dst`, preserving
-/// file contents, permissions, symlinks, and empty directories. Refuses to
-/// dereference a non-directory (such as a symlink) at `src`.
+#[cfg(unix)]
+mod unix_copy {
+    use super::MAX_COPY_DEPTH;
+    use nix::dir::Dir;
+    use nix::fcntl::{open, openat, readlinkat, AtFlags, OFlag};
+    use nix::sys::stat::{fchmod, fstat, fstatat, mkdirat, Mode, SFlag};
+    use nix::unistd::symlinkat;
+    use std::ffi::{CStr, CString};
+    use std::os::fd::{AsFd, OwnedFd};
+    use std::os::unix::fs::PermissionsExt;
+    use std::path::Path;
+
+    const DIR_FLAGS: OFlag = OFlag::O_RDONLY
+        .union(OFlag::O_DIRECTORY)
+        .union(OFlag::O_NOFOLLOW)
+        .union(OFlag::O_CLOEXEC);
+
+    fn mask_mode(raw: nix::sys::stat::mode_t) -> Mode {
+        Mode::from_bits_truncate(raw) & (Mode::S_IRWXU | Mode::S_IRWXG | Mode::S_IRWXO)
+    }
+
+    pub(super) fn copy_dir_contents(src: &Path, dst: &Path) -> std::io::Result<()> {
+        let src_fd = open(src, DIR_FLAGS, Mode::empty()).map_err(std::io::Error::from)?;
+        let src_stat = fstat(&src_fd).map_err(std::io::Error::from)?;
+        let src_mode = mask_mode(src_stat.st_mode);
+        let mut src_dir = Dir::from_fd(src_fd).map_err(std::io::Error::from)?;
+        let dst_fd = open(dst, DIR_FLAGS, Mode::empty()).map_err(std::io::Error::from)?;
+        copy_dir_fd(&mut src_dir, src_mode, dst_fd, 0)
+    }
+
+    fn collect_child_names(src_dir: &mut Dir) -> std::io::Result<Vec<CString>> {
+        let mut names = Vec::new();
+        for entry in src_dir.iter() {
+            let entry = entry.map_err(std::io::Error::from)?;
+            let name = entry.file_name();
+            if name.to_bytes() != b"." && name.to_bytes() != b".." {
+                names.push(name.to_owned());
+            }
+        }
+        Ok(names)
+    }
+
+    fn copy_dir_fd(
+        src_dir: &mut Dir,
+        src_mode: Mode,
+        dst_fd: OwnedFd,
+        depth: usize,
+    ) -> std::io::Result<()> {
+        if depth > MAX_COPY_DEPTH {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "directory nesting depth exceeded maximum limit",
+            ));
+        }
+        let names = collect_child_names(src_dir)?;
+        for name in &names {
+            copy_entry_at(src_dir, &dst_fd, name, depth)?;
+        }
+        fchmod(&dst_fd, src_mode).map_err(std::io::Error::from)?;
+        std::fs::File::from(dst_fd).sync_all()?;
+        Ok(())
+    }
+
+    fn copy_entry_at(
+        src_dir: &Dir,
+        dst_fd: &OwnedFd,
+        name: &CStr,
+        depth: usize,
+    ) -> std::io::Result<()> {
+        let st =
+            fstatat(src_dir, name, AtFlags::AT_SYMLINK_NOFOLLOW).map_err(std::io::Error::from)?;
+        match SFlag::from_bits_truncate(st.st_mode) & SFlag::S_IFMT {
+            SFlag::S_IFLNK => {
+                let target = readlinkat(src_dir, name).map_err(std::io::Error::from)?;
+                symlinkat(target.as_os_str(), dst_fd, name).map_err(std::io::Error::from)
+            }
+            SFlag::S_IFDIR => copy_subdir_at(src_dir, dst_fd, name, depth),
+            SFlag::S_IFREG => copy_file_at(src_dir, dst_fd, name),
+            _ => Err(std::io::Error::new(
+                std::io::ErrorKind::Unsupported,
+                format!("unsupported file type for {}", name.to_string_lossy()),
+            )),
+        }
+    }
+
+    fn copy_subdir_at(
+        src_dir: &Dir,
+        dst_fd: &OwnedFd,
+        name: &CStr,
+        depth: usize,
+    ) -> std::io::Result<()> {
+        mkdirat(dst_fd, name, Mode::S_IRWXU).map_err(std::io::Error::from)?;
+        let child_src_fd =
+            openat(src_dir, name, DIR_FLAGS, Mode::empty()).map_err(std::io::Error::from)?;
+        let child_stat = fstat(&child_src_fd).map_err(std::io::Error::from)?;
+        let child_mode = mask_mode(child_stat.st_mode);
+        let mut child_src_dir = Dir::from_fd(child_src_fd).map_err(std::io::Error::from)?;
+        let child_dst_fd =
+            openat(dst_fd, name, DIR_FLAGS, Mode::empty()).map_err(std::io::Error::from)?;
+        copy_dir_fd(&mut child_src_dir, child_mode, child_dst_fd, depth + 1)
+    }
+
+    fn copy_file_at(src_dir: &Dir, dst_fd: &OwnedFd, name: &CStr) -> std::io::Result<()> {
+        let read_flags = OFlag::O_RDONLY
+            | OFlag::O_NOFOLLOW
+            | OFlag::O_NONBLOCK
+            | OFlag::O_NOCTTY
+            | OFlag::O_CLOEXEC;
+        let src_fd = openat(src_dir.as_fd(), name, read_flags, Mode::empty())
+            .map_err(std::io::Error::from)?;
+        let mut reader = std::fs::File::from(src_fd);
+        let opened_meta = reader.metadata()?;
+        if !opened_meta.file_type().is_file() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                format!("source {} is not a regular file", name.to_string_lossy()),
+            ));
+        }
+
+        let write_flags =
+            OFlag::O_WRONLY | OFlag::O_CREAT | OFlag::O_EXCL | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC;
+        let dst_file_fd = openat(
+            dst_fd.as_fd(),
+            name,
+            write_flags,
+            Mode::S_IRUSR | Mode::S_IWUSR,
+        )
+        .map_err(std::io::Error::from)?;
+        let mut writer = std::fs::File::from(dst_file_fd);
+        std::io::copy(&mut reader, &mut writer)?;
+        let safe_mode = opened_meta.permissions().mode() & 0o777;
+        writer.set_permissions(std::fs::Permissions::from_mode(safe_mode))?;
+        writer.sync_data()?;
+        Ok(())
+    }
+}
+
+#[cfg(unix)]
 fn copy_dir_contents(src: &Path, dst: &Path) -> std::io::Result<()> {
+    unix_copy::copy_dir_contents(src, dst)
+}
+
+#[cfg(not(unix))]
+fn copy_dir_contents(src: &Path, dst: &Path) -> std::io::Result<()> {
+    copy_dir_recursive(src, dst, 0)
+}
+
+#[cfg(not(unix))]
+fn copy_dir_recursive(src: &Path, dst: &Path, depth: usize) -> std::io::Result<()> {
+    if depth > MAX_COPY_DEPTH {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "directory nesting depth exceeded maximum limit",
+        ));
+    }
     let src_meta = std::fs::symlink_metadata(src)?;
     if !src_meta.file_type().is_dir() {
         return Err(std::io::Error::new(
@@ -133,69 +287,38 @@ fn copy_dir_contents(src: &Path, dst: &Path) -> std::io::Result<()> {
     for entry in std::fs::read_dir(src)? {
         let entry = entry?;
         let child_dst = dst.join(entry.file_name());
-        copy_entry(&entry.path(), &child_dst)?;
+        copy_entry_non_unix(&entry.path(), &child_dst, depth)?;
     }
     std::fs::set_permissions(dst, src_meta.permissions())?;
     Ok(())
 }
 
-fn copy_entry(src: &Path, dst: &Path) -> std::io::Result<()> {
+#[cfg(not(unix))]
+fn copy_entry_non_unix(src: &Path, dst: &Path, depth: usize) -> std::io::Result<()> {
     let meta = std::fs::symlink_metadata(src)?;
     let ft = meta.file_type();
     if ft.is_symlink() {
-        let link_target = std::fs::read_link(src)?;
-        #[cfg(unix)]
-        std::os::unix::fs::symlink(&link_target, dst)?;
-        #[cfg(not(unix))]
-        return Err(std::io::Error::new(
+        Err(std::io::Error::new(
             std::io::ErrorKind::Unsupported,
             "symlinks not supported on this platform",
-        ));
-        Ok(())
+        ))
     } else if ft.is_dir() {
         create_private_dir(dst)?;
-        copy_dir_contents(src, dst)
+        copy_dir_recursive(src, dst, depth + 1)
     } else if ft.is_file() {
-        copy_regular_file(src, dst)
+        let mut reader = std::fs::File::open(src)?;
+        let mut writer = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(dst)?;
+        std::io::copy(&mut reader, &mut writer)?;
+        writer.sync_data()?;
+        std::fs::set_permissions(dst, meta.permissions())?;
+        Ok(())
     } else {
         Err(std::io::Error::new(
             std::io::ErrorKind::Unsupported,
             format!("unsupported file type at {}", src.display()),
         ))
     }
-}
-
-#[cfg(unix)]
-fn copy_regular_file(src: &Path, dst: &Path) -> std::io::Result<()> {
-    use nix::fcntl::OFlag;
-    use std::os::unix::fs::OpenOptionsExt;
-
-    let flags = (OFlag::O_NOFOLLOW | OFlag::O_NONBLOCK).bits();
-    let mut reader = std::fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(flags)
-        .open(src)?;
-    let opened_meta = reader.metadata()?;
-    if !opened_meta.file_type().is_file() {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidInput,
-            format!("source {} is not a regular file", src.display()),
-        ));
-    }
-    let mut writer = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(dst)?;
-    std::io::copy(&mut reader, &mut writer)?;
-    writer.set_permissions(opened_meta.permissions())?;
-    Ok(())
-}
-
-#[cfg(not(unix))]
-fn copy_regular_file(src: &Path, dst: &Path) -> std::io::Result<()> {
-    let meta = std::fs::symlink_metadata(src)?;
-    std::fs::copy(src, dst)?;
-    std::fs::set_permissions(dst, meta.permissions())?;
-    Ok(())
 }
