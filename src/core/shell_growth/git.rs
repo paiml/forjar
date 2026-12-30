@@ -3,6 +3,7 @@
 //! Every error here means "not measured".
 
 use super::{candidate, judge, Blobs, Kind, Renames, Report, Tree};
+use crate::core::error::ForjarError;
 use crate::core::gitenv::git_in;
 
 use std::path::Path;
@@ -17,15 +18,25 @@ pub struct Measured {
 }
 
 /// Compare the merge base of `base` and `head` with `head`.
-pub fn measure(repo: &Path, base: &str, head: &str) -> Result<Measured, String> {
+pub fn measure(repo: &Path, base: &str, head: &str) -> Result<Measured, ForjarError> {
     if !run(repo, &["rev-parse", "--git-dir"])?.status.success() {
-        return Err(format!("{} is not a git repository", repo.display()));
+        return Err(ForjarError::partial(format!(
+            "{} is not a git repository",
+            repo.display()
+        )));
+    }
+    if text(&read(repo, &["rev-parse", "--is-shallow-repository"])?) != "false" {
+        return Err(ForjarError::partial(
+            "the clone is shallow, so its merge base can be wrong; fetch all commits",
+        ));
     }
     let base = commit(repo, base)?;
     let head = commit(repo, head)?;
     let found = run(repo, &["merge-base", &base, &head])?;
     if !found.status.success() {
-        return Err(format!("no merge base of {base} and {head}"));
+        return Err(ForjarError::partial(format!(
+            "no merge base of {base} and {head}"
+        )));
     }
     let merge_base = text(&found.stdout);
     let mut blobs = Blobs::open(repo)?;
@@ -40,28 +51,34 @@ pub fn measure(repo: &Path, base: &str, head: &str) -> Result<Measured, String> 
     })
 }
 
-fn run(repo: &Path, args: &[&str]) -> Result<Output, String> {
+fn run(repo: &Path, args: &[&str]) -> Result<Output, ForjarError> {
     git_in(repo)
         .arg("--no-replace-objects")
         .args(args)
         .output()
-        .map_err(|e| format!("git could not be run in {}: {e}", repo.display()))
+        .map_err(|e| {
+            ForjarError::partial(format!("git could not be run in {}: {e}", repo.display()))
+        })
 }
 
 /// The output of a git command that has to succeed.
-fn read(repo: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
+fn read(repo: &Path, args: &[&str]) -> Result<Vec<u8>, ForjarError> {
     let out = run(repo, args)?;
     if out.status.success() {
         return Ok(out.stdout);
     }
-    Err(format!("git {} failed: {}", args[0], text(&out.stderr)))
+    Err(ForjarError::partial(format!(
+        "git {} failed: {}",
+        args[0],
+        text(&out.stderr)
+    )))
 }
 
 fn text(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).trim().to_string()
 }
 
-fn commit(repo: &Path, name: &str) -> Result<String, String> {
+fn commit(repo: &Path, name: &str) -> Result<String, ForjarError> {
     let spec = format!("{name}^{{commit}}");
     let out = run(
         repo,
@@ -74,17 +91,17 @@ fn commit(repo: &Path, name: &str) -> Result<String, String> {
         ],
     )?;
     if !out.status.success() {
-        return Err(format!("unknown ref {name:?}"));
+        return Err(ForjarError::partial(format!("unknown ref {name:?}")));
     }
     Ok(text(&out.stdout))
 }
 
 /// The bash files of one commit. Symlinks and submodules are not regular files.
-fn bash_files(repo: &Path, commit: &str, blobs: &mut Blobs) -> Result<Tree, String> {
+fn bash_files(repo: &Path, commit: &str, blobs: &mut Blobs) -> Result<Tree, ForjarError> {
     let listing = read(repo, &["ls-tree", "-r", "-z", "--full-tree", commit])?;
     let mut tree = Tree::new();
     for entry in listing.split(|b| *b == 0).filter(|e| !e.is_empty()) {
-        let bad = || "git ls-tree printed a line that cannot be read".to_string();
+        let bad = || ForjarError::partial("git ls-tree printed a line that cannot be read");
         let tab = entry.iter().position(|b| *b == b'\t').ok_or_else(bad)?;
         let (meta, path) = (text(&entry[..tab]), &entry[tab + 1..]);
         let regular = meta.starts_with("100");
@@ -101,7 +118,7 @@ fn bash_files(repo: &Path, commit: &str, blobs: &mut Blobs) -> Result<Tree, Stri
 }
 
 /// The renames git finds, as `status, old, new` in NUL-ended fields.
-fn renames(repo: &Path, from: &str, to: &str) -> Result<Renames, String> {
+fn renames(repo: &Path, from: &str, to: &str) -> Result<Renames, ForjarError> {
     let args = [
         "diff-tree",
         "-r",

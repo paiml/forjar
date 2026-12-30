@@ -19,6 +19,18 @@ fn a_shell_shebang_is_read_from_the_first_line() {
         "#!/usr/bin/env zsh",
         "#!/usr/bin/env -S dash -e",
         "#!/usr/bin/env -i -u HOME LANG=C bash",
+        "#!/usr/bin/env -Sbash -e",
+        "#!/usr/bin/env -vS bash",
+        "#!/usr/bin/env -S-i bash",
+        "#!/usr/bin/env -S --unset FOO bash",
+        "#!/usr/bin/env -iu FOO bash",
+        "#!/usr/bin/env --split-string=bash",
+        "#!/usr/bin/env --split \"bash\" -e",
+        "#!/usr/bin/env -Sbash\\_-e",
+        "#!/usr/bin/env -S FOO=\"a b\" bash",
+        "#!/usr/bin/env -S 'ba'sh",
+        "#!/usr/bin/env -S bash${X}",
+        "#!/usr/bin/env -S -- /bin/bash",
     ] {
         assert!(shell_shebang(yes.as_bytes()), "{yes:?}");
     }
@@ -26,6 +38,8 @@ fn a_shell_shebang_is_read_from_the_first_line() {
         "",
         "#!",
         "#!/usr/bin/env python3",
+        "#!/usr/bin/env -uSHELL -S python3 run.sh",
+        "#!/usr/bin/env nix-shell",
         "#!/usr/bin/fish",
         "echo\n#!/bin/sh",
     ] {

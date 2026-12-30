@@ -1,6 +1,7 @@
 //! One `git cat-file --batch` for every blob, asked one object at a time.
 
 use super::{line_count, shell_shebang};
+use crate::core::error::ForjarError;
 use crate::core::gitenv::git_in;
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -23,15 +24,15 @@ pub struct Blobs {
 }
 
 impl Blobs {
-    pub fn open(repo: &Path) -> Result<Self, String> {
+    pub fn open(repo: &Path) -> Result<Self, ForjarError> {
         let mut child = git_in(repo)
             .args(["--no-replace-objects", "cat-file", "--batch"])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
-            .map_err(|e| format!("git cat-file could not be run: {e}"))?;
+            .map_err(|e| ForjarError::partial(format!("git cat-file could not be run: {e}")))?;
         let (Some(ask), Some(out)) = (child.stdin.take(), child.stdout.take()) else {
-            return Err("git cat-file has no pipes".to_string());
+            return Err(ForjarError::partial("git cat-file has no pipes"));
         };
         Ok(Self {
             child,
@@ -41,13 +42,13 @@ impl Blobs {
         })
     }
 
-    pub fn get(&mut self, oid: &str) -> Result<Blob, String> {
+    pub fn get(&mut self, oid: &str) -> Result<Blob, ForjarError> {
         if let Some(blob) = self.seen.get(oid) {
             return Ok(*blob);
         }
         let content = self
             .content(oid)
-            .map_err(|e| format!("object {oid} could not be read: {e}"))?;
+            .map_err(|e| ForjarError::partial(format!("object {oid} could not be read: {e}")))?;
         let blob = Blob {
             shebang: shell_shebang(&content),
             lines: line_count(&content),
@@ -73,16 +74,16 @@ impl Blobs {
         Ok(content)
     }
 
-    pub fn close(mut self) -> Result<(), String> {
+    pub fn close(mut self) -> Result<(), ForjarError> {
         drop(self.ask);
         let status = self
             .child
             .wait()
-            .map_err(|e| format!("git cat-file: {e}"))?;
+            .map_err(|e| ForjarError::partial(format!("git cat-file: {e}")))?;
         status
             .success()
             .then_some(())
-            .ok_or_else(|| format!("git cat-file ended with {status}"))
+            .ok_or_else(|| ForjarError::partial(format!("git cat-file ended with {status}")))
     }
 }
 

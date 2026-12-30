@@ -19,9 +19,9 @@ fn two_blobs_come_from_one_reader_and_a_missing_one_is_an_error() {
         shebang: true,
         lines: 2,
     };
-    assert_eq!(blobs.get(&a), Ok(script));
-    assert_eq!(blobs.get(&b).map(|b| b.lines), Ok(0));
-    assert_eq!(blobs.get(&a), Ok(script));
+    assert_eq!(blobs.get(&a).expect("a"), script);
+    assert_eq!(blobs.get(&b).expect("b").lines, 0);
+    assert_eq!(blobs.get(&a).expect("a"), script);
     let missing = blobs.get(&"1".repeat(40)).expect_err("no such object");
-    assert!(missing.contains("missing"), "{missing}");
+    assert!(missing.message().contains("missing"), "{missing}");
 }

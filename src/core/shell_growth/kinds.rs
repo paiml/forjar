@@ -32,30 +32,31 @@ pub fn shell_shebang(content: &[u8]) -> bool {
         return false;
     };
     let line = String::from_utf8_lossy(rest);
-    let mut words = line.split_ascii_whitespace();
-    let mut program = words.next().map(base_name);
-    if program == Some("env") {
-        program = after_env(words).map(base_name);
+    let (program, args) = line
+        .trim_start()
+        .split_once(|c: char| c.is_ascii_whitespace())
+        .unwrap_or((&line, ""));
+    match base_name(program.trim()) {
+        "env" => env_names_a_shell(args),
+        name => is_shell(name),
     }
-    matches!(program, Some("sh" | "bash" | "dash" | "zsh"))
+}
+
+fn is_shell(name: &str) -> bool {
+    matches!(name, "sh" | "bash" | "dash" | "zsh")
 }
 
 fn base_name(word: &str) -> &str {
     word.rsplit('/').next().unwrap_or(word)
 }
 
-/// The program `env` runs: past its flags and `NAME=value` words.
-fn after_env<'a>(mut words: impl Iterator<Item = &'a str>) -> Option<&'a str> {
-    while let Some(word) = words.next() {
-        match word {
-            "-u" | "-C" => {
-                words.next();
-            }
-            w if w.starts_with('-') || w.contains('=') => {}
-            w => return Some(w),
-        }
-    }
-    None
+/// Whether a shell is named anywhere after `env`. `env` has many ways to write
+/// a word (`-Sbash`, `'ba'sh`, `--split-string=bash`), so this reads names, not
+/// options: `env -S python3 bash` counts too.
+fn env_names_a_shell(args: &str) -> bool {
+    args.replace(['"', '\''], "")
+        .split(|c: char| !c.is_alphanumeric() && !"_-.".contains(c))
+        .any(|word| is_shell(word) || word.rsplit_once('S').is_some_and(|(_, w)| is_shell(w)))
 }
 
 #[cfg(test)]
