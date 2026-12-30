@@ -52,3 +52,35 @@ fn growth_of_the_total_is_refused_and_shrinking_passes() {
     assert!(judge(base(), tree(&[("a.sh", 6), ("b.sh", 4)]), &renames(&[])).passes());
     assert!(judge(base(), tree(&[]), &renames(&[])).passes());
 }
+
+#[test]
+fn duplicate_or_copy_renames_are_refused() {
+    let dup = renames(&[("b.sh", "a.sh"), ("c.sh", "a.sh")]);
+    let r = judge(
+        tree(&[("a.sh", 10)]),
+        tree(&[("b.sh", 4), ("c.sh", 4)]),
+        &dup,
+    );
+    assert_eq!(r.refused.len(), 1);
+    assert!(!r.passes());
+
+    let copy = renames(&[("b.sh", "a.sh")]);
+    let r2 = judge(
+        tree(&[("a.sh", 10)]),
+        tree(&[("a.sh", 5), ("b.sh", 5)]),
+        &copy,
+    );
+    assert_eq!(r2.refused.len(), 1);
+    assert!(!r2.passes());
+}
+
+#[test]
+fn large_line_totals_cannot_mask_growth_via_saturation() {
+    let r = judge(
+        tree(&[("a.sh", usize::MAX / 2 + 1), ("b.sh", usize::MAX / 2 + 1)]),
+        tree(&[("a.sh", usize::MAX), ("b.sh", usize::MAX)]),
+        &renames(&[]),
+    );
+    assert!(r.grown() > 0);
+    assert!(!r.passes());
+}
