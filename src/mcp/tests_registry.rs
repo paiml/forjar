@@ -126,10 +126,8 @@ fn test_fj142_export_schema_metadata() {
 
 // ── FVS (paiml/forjar#288) ──────────────────────────────────────────────
 
-/// Handler registration is generic over each handler's type, so `register_all`
-/// cannot be a loop over the verb table. This is the assertion that keeps the
-/// two from drifting — and it is the only remaining place where the verb names
-/// are written twice.
+/// `build_registry` is a loop over the verb table, so no verb name is written
+/// twice. This keeps it one: a second, hand-kept list would drift and fail here.
 #[test]
 fn register_all_matches_the_verb_table() {
     let registry = build_registry();

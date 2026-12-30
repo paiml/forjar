@@ -49,7 +49,8 @@ const BIN: &str = env!("CARGO_BIN_EXE_forjar");
 fn call(verb: &str, params: serde_json::Value) -> serde_json::Value {
     let v = forjar::verb::find(verb)
         .unwrap_or_else(|| panic!("verb `{verb}` is not on the unified surface"));
-    (v.invoke)(params).unwrap_or_else(|e| panic!("verb `{verb}` failed: {e}"))
+    forjar::verb::dispatch(&v, params, Some(forjar::verb::Caller::ProgramUser))
+        .unwrap_or_else(|e| panic!("verb `{verb}` failed: {e}"))
 }
 
 /// A project with one `file` resource writing inside the fixture directory.

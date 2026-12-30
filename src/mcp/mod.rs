@@ -2,9 +2,8 @@
 //!
 //! Exposes forjar operations as MCP tools. The set is NOT listed here — it is
 //! `crate::verb::verbs()`, and a second list in a doc comment is the drift this
-//! module was restructured to make impossible. Uses pforge-runtime
-//! HandlerRegistry for O(1) dispatch and pforge McpServer for protocol
-//! handling.
+//! module was restructured to make impossible. pmcp
+//! handles the protocol, and every call runs through `crate::verb::dispatch`.
 
 pub mod adapter;
 pub mod handlers;

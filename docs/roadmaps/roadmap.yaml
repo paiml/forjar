@@ -10142,3 +10142,22 @@ roadmap:
   - kind:docs
   - release:v1.40.0
   notes: null
+- id: PMAT-2607
+  github_issue: 2607
+  item_type: task
+  title: 'feat(verb): explicit per-verb Access policy and unified verb::dispatch'
+  status: inprogress
+  priority: high
+  assigned_to: null
+  created: 2026-12-30T08:01:00Z
+  updated: 2026-12-30T08:01:00Z
+  spec: null
+  acceptance_criteria:
+  - '[ ] every VerbSpec declares Access (Open or Caller) with no default and routes through verb::dispatch with Checked proof'
+  - '[ ] CLI, MCP, and HTTP dispatch through verb::dispatch with unit, doctest, and e2e tests green'
+  phases: []
+  subtasks: []
+  estimated_effort: null
+  labels:
+  - kind:feature
+  notes: null

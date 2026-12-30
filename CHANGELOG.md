@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Each verb now states who may run it, and one check asks for it before the verb runs, whether the call came from the command line, MCP or HTTP. Over HTTP nobody is proven yet: `forjar verb serve` still answers whoever reaches its port, as before. For wrong input, the MCP error text now names the verb and says invalid params; its code on the wire is still `-32603`.
+
 ## [1.40.0] - 2026-12-30
 
 Minor release after v1.39.0. Hardens `forjar verb serve` against foreign `Host`

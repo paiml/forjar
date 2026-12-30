@@ -174,20 +174,24 @@ fn verb_route(method: &str, rest: &str, body: &[u8]) -> (u16, String) {
         Err(_) => return error(400, "body_is_not_json"),
     };
 
-    match (verb.invoke)(params) {
+    // There is no login here yet, and this does not claim one.
+    match super::dispatch(&verb, params, Some(super::Caller::UnprovenHttp)) {
         Ok(out) => (200, render_result(&out)),
+        Err(why) => refusal(&why),
+    }
+}
+
+/// Why a verb gave no result, in HTTP's words.
+fn refusal(why: &super::VerbError) -> (u16, String) {
+    match why {
+        // 403, not 401: a 401 must say how to log in, and here nobody can yet.
+        super::VerbError::NoCaller => error(403, "no_caller"),
         // FVS-2: a params rejection is the CLIENT's error, so 400. Returning
         // 500 here would tell a caller to retry something that can only fail
         // the same way — the exact confusion the exit-code taxonomy fixes on
         // the CLI side.
-        Err(e) if e.starts_with("invalid params") => (
-            400,
-            serde_json::json!({ "error": "invalid_params" }).to_string(),
-        ),
-        Err(_) => (
-            500,
-            serde_json::json!({ "error": "verb_failed" }).to_string(),
-        ),
+        super::VerbError::InvalidInput(_) => error(400, "invalid_params"),
+        super::VerbError::Failed(_) => error(500, "verb_failed"),
     }
 }
 
@@ -246,6 +250,26 @@ mod tests {
     fn invalid_params_are_400_not_500() {
         let (status, _) = route("POST", "/v1/verbs/validate", br#"{"wrong":1}"#);
         assert_eq!(status, 400, "a params rejection is the client's error");
+    }
+
+    /// Every verb gets past the caller check over HTTP: 400 is the answer to
+    /// its input, 403 would mean this interface brought no caller.
+    #[test]
+    fn http_brings_a_caller_for_every_verb() {
+        for v in registry::verbs() {
+            let path = format!("/v1/verbs/{}", v.name);
+            let bad = (400, r#"{"error":"invalid_params"}"#.to_string());
+            assert_eq!(route("POST", &path, b"0"), bad, "{path}");
+        }
+    }
+
+    #[test]
+    fn each_refusal_has_its_own_status() {
+        use super::super::VerbError;
+        assert_eq!(refusal(&VerbError::NoCaller).0, 403);
+        let (status, body) = refusal(&VerbError::Failed("secret path".into()));
+        assert_eq!(status, 500);
+        assert!(!body.contains("secret"), "{body}");
     }
 
     #[test]

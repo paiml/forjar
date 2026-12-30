@@ -1,14 +1,9 @@
 //! MCP registry, server, and schema export for forjar tools.
 
-use std::sync::Arc;
-
 use pforge_runtime::HandlerRegistry;
-use tokio::sync::RwLock;
 
-use super::adapter::VerbToolAdapter;
-use super::handlers::*;
-use super::handlers_drift::DriftHandler;
-use super::handlers_ops::*;
+use super::adapter::{run, VerbToolAdapter};
+use crate::verb::Caller;
 
 // ── Registry + Server ───────────────────────────────────────────────
 
@@ -42,37 +37,29 @@ pub fn export_schema() -> serde_json::Value {
     })
 }
 
-/// Register every forjar handler into `reg`.
-///
-/// ONE list, used by BOTH `build_registry` and `serve`. They previously carried
-/// separate copies of the same nine lines, and only `serve` was reachable in
-/// production — `build_registry` was called from tests and nowhere else. So
-/// `test_fj063_build_registry_has_all_tools` asserted that a registry no user
-/// ever touched had all the tools, and adding a tenth tool to it while
-/// forgetting `serve` would have shipped green.
-///
-/// Handler registration is generic over each handler's type, so this cannot be
-/// a data-driven loop over the verb table. `register_all_matches_the_verb_table`
-/// closes that gap by asserting the two agree.
-fn register_all(reg: &mut HandlerRegistry) {
-    reg.register("forjar_validate", ValidateHandler);
-    reg.register("forjar_plan", PlanHandler);
-    reg.register("forjar_drift", DriftHandler);
-    reg.register("forjar_lint", LintHandler);
-    reg.register("forjar_graph", GraphHandler);
-    reg.register("forjar_show", ShowHandler);
-    reg.register("forjar_status", StatusHandler);
-    reg.register("forjar_trace", TraceHandler);
-    reg.register("forjar_anomaly", AnomalyHandler);
-    reg.register("forjar_remediate", RemediateHandler);
-    reg.register("forjar_audit", AuditHandler);
-    reg.register("forjar_workspace", WorkspaceHandler);
+/// One verb as a pforge handler. Like every interface it goes through the
+/// dispatcher: a registry handed to a library user asks it too.
+struct CheckedVerb(crate::verb::VerbSpec);
+
+#[async_trait::async_trait]
+impl pforge_runtime::Handler for CheckedVerb {
+    type Input = serde_json::Value;
+    type Output = serde_json::Value;
+    type Error = pforge_runtime::Error;
+
+    async fn handle(&self, input: Self::Input) -> pforge_runtime::Result<Self::Output> {
+        run(self.0, input, Some(Caller::ProgramUser))
+            .map_err(|e| pforge_runtime::Error::Handler(e.to_string()))
+    }
 }
 
-/// Build the MCP handler registry with all forjar tool handlers.
+/// Build a pforge registry with one handler per verb-table row, for library
+/// users. The caller is the user who started the program that asks for it.
 pub fn build_registry() -> HandlerRegistry {
     let mut registry = HandlerRegistry::new();
-    register_all(&mut registry);
+    for v in crate::verb::verbs() {
+        registry.register(v.mcp_name(), CheckedVerb(v));
+    }
     registry
 }
 
@@ -100,23 +87,15 @@ pub fn build_registry() -> HandlerRegistry {
 ///
 /// `.name("forjar-mcp")` is asserted by `e2e_mcp_stdio_t`; `.tool()` is what
 /// sets the `tools` capability the same suite checks.
-fn build_server(registry: Arc<RwLock<HandlerRegistry>>) -> Result<pmcp::Server, String> {
+fn build_server() -> Result<pmcp::Server, String> {
     let mut builder = pmcp::Server::builder()
         .name("forjar-mcp")
         .version(env!("CARGO_PKG_VERSION"));
 
-    for v in crate::verb::verbs() {
-        builder = builder.tool(
-            v.mcp_name(),
-            VerbToolAdapter {
-                registry: registry.clone(),
-                name: v.mcp_name(),
-                description: v.description.to_string(),
-                // Derived, never a literal — see VerbToolAdapter::read_only.
-                read_only: v.effects.read_only(),
-                input_schema: (v.input_schema)(),
-            },
-        );
+    for verb in crate::verb::verbs() {
+        // Over stdio the caller is the user who started the program.
+        let caller = Some(Caller::ProgramUser);
+        builder = builder.tool(verb.mcp_name(), VerbToolAdapter { verb, caller });
     }
 
     builder
@@ -126,14 +105,7 @@ fn build_server(registry: Arc<RwLock<HandlerRegistry>>) -> Result<pmcp::Server, 
 
 /// Start the forjar MCP server (stdio transport).
 pub async fn serve() -> Result<(), String> {
-    // The SAME `register_all` list `build_registry()` uses, so the tested set
-    // and the served set cannot differ — and dispatch stays with pforge's
-    // registry, which is load-bearing rather than incidental. See the header of
-    // `mcp::adapter`.
-    let registry = Arc::new(RwLock::new(HandlerRegistry::new()));
-    register_all(&mut *registry.write().await);
-
-    build_server(registry)?
+    build_server()?
         .run_stdio()
         .await
         .map_err(|e| format!("MCP server error: {e}"))

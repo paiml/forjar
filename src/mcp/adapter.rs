@@ -57,68 +57,55 @@
 //! rather than the absence, so the day pmcp can fill `structuredContent` the
 //! schema goes back in and the test says so.
 //!
-//! # What is deliberately NOT changed
+//! # How a call reaches its verb
 //!
-//! DISPATCH stays with `pforge_runtime::HandlerRegistry` — the same registry
-//! `build_registry()` returns and the tests exercise, so the tested set and the
-//! served set still cannot diverge, and `dispatch(&str, &[u8]) -> Vec<u8>`
-//! carries no pmcp type across the boundary.
-//!
-//! The verb table already has a JSON-in/JSON-out entry point, `VerbSpec::invoke`,
-//! and wiring it in here is the obvious simplification. DO NOT. `invoke` builds
-//! a `tokio::runtime::Runtime` internally (`verb/registry.rs`), and [`handle`] is
-//! already running on one, so every `tools/call` would panic with "Cannot start
-//! a runtime from within a runtime". Its existing callers — `verb::cli` and
-//! `verb::http` — are synchronous, which is why they are fine and this is not.
-//! `falsification_mcp_publishes_readonly_hint_over_stdio` dispatches every
-//! advertised tool for exactly this reason: an adapter that made that swap would
-//! satisfy every annotation assertion and serve a dead surface.
+//! Through `verb::dispatch`, like every other interface, so the caller check is
+//! not repeated here: this interface says who calls. A verb builds a tokio runtime
+//! of its own, and starting one inside [`handle`] would panic with "Cannot start
+//! a runtime from within a runtime", so [`run`] gives the call a thread of its own
+//! and waits for it. `falsification_mcp_publishes_readonly_hint_over_stdio` dispatches
+//! every advertised tool for exactly this reason: an adapter without that thread
+//! would satisfy every annotation assertion and serve a dead surface.
 //!
 //! [`handle`]: VerbToolAdapter::handle
 
-use std::sync::Arc;
-
-use pforge_runtime::HandlerRegistry;
 use pmcp::types::{ToolAnnotations, ToolInfo};
 use serde_json::Value;
-use tokio::sync::RwLock;
+
+use crate::verb::{dispatch, Caller, VerbError, VerbSpec};
 
 /// One forjar verb, published to pmcp with the metadata pforge dropped.
 pub struct VerbToolAdapter {
-    /// The registry that owns every handler; dispatch goes through it.
-    pub registry: Arc<RwLock<HandlerRegistry>>,
-    /// The MCP name — `forjar_<verb>`, derived from the row, never typed.
-    pub name: String,
-    /// The verb's description, the same string `--schema` publishes.
-    pub description: String,
-    /// `Effects::read_only()` for this row. NEVER a literal: #356 established
-    /// that a hint which is published and wrong is worse than one that is
-    /// absent, so the first `Mutating` row to land must publish `false` here
-    /// without anyone remembering to come back and edit it.
-    pub read_only: bool,
-    /// `schemars`-derived schema of the verb's input type.
-    pub input_schema: Value,
+    /// The row itself. Name, description, schema and hint are read from it, and
+    /// NEVER written here: #356 established that a hint which is published and
+    /// wrong is worse than one that is absent.
+    pub verb: VerbSpec,
+    /// Who is calling, as far as this connection knows.
+    pub caller: Option<Caller>,
+}
+
+/// Run a verb from async code, on a thread of its own: see the module header. It
+/// blocks, as it always did: a call that yields is lost far more often at end of input.
+pub(super) fn run(verb: VerbSpec, args: Value, caller: Option<Caller>) -> Result<Value, VerbError> {
+    let call = std::thread::spawn(move || dispatch(&verb, args, caller));
+    let died = |_| Err(VerbError::Failed("the verb did not finish".to_string()));
+    call.join().unwrap_or_else(died)
+}
+
+/// Why a verb gave no result, in MCP's words. pmcp 2.27 sends `-32603` for every
+/// failed tool call and puts the code chosen here into the error's text (measured).
+fn refusal(why: &VerbError) -> pmcp::Error {
+    match why {
+        VerbError::NoCaller => pmcp::Error::authentication(why.to_string()),
+        VerbError::InvalidInput(_) => pmcp::Error::invalid_params(why.to_string()),
+        VerbError::Failed(_) => pmcp::Error::protocol_msg(why.to_string()),
+    }
 }
 
 #[async_trait::async_trait]
 impl pmcp::server::ToolHandler for VerbToolAdapter {
-    /// A faithful copy of `PforgeToolAdapter::handle`: JSON in, bytes to the
-    /// registry, JSON back out. See the module header for why this is not
-    /// `(v.invoke)(args)`.
     async fn handle(&self, args: Value, _extra: pmcp::RequestHandlerExtra) -> pmcp::Result<Value> {
-        let params = serde_json::to_vec(&args)
-            .map_err(|e| pmcp::Error::protocol_msg(format!("cannot serialise args: {e}")))?;
-
-        let out = self
-            .registry
-            .read()
-            .await
-            .dispatch(&self.name, &params)
-            .await
-            .map_err(|e| pmcp::Error::protocol_msg(e.to_string()))?;
-
-        serde_json::from_slice(&out)
-            .map_err(|e| pmcp::Error::protocol_msg(format!("cannot deserialise result: {e}")))
+        run(self.verb, args, self.caller).map_err(|why| refusal(&why))
     }
 
     /// The tool object a connected client receives.
@@ -131,11 +118,12 @@ impl pmcp::server::ToolHandler for VerbToolAdapter {
     /// call to a tool that makes it and does not.
     fn metadata(&self) -> Option<ToolInfo> {
         let mut info = ToolInfo::new(
-            self.name.clone(),
-            Some(self.description.clone()),
-            self.input_schema.clone(),
+            self.verb.mcp_name(),
+            Some(self.verb.description.to_string()),
+            (self.verb.input_schema)(),
         );
-        info.annotations = Some(ToolAnnotations::new().with_read_only(self.read_only));
+        let read_only = self.verb.effects.read_only();
+        info.annotations = Some(ToolAnnotations::new().with_read_only(read_only));
         Some(info)
     }
 }
@@ -145,13 +133,52 @@ mod tests {
     use super::*;
 
     fn adapter(read_only: bool) -> VerbToolAdapter {
+        use crate::verb::{Access, Effects};
         VerbToolAdapter {
-            registry: Arc::new(RwLock::new(HandlerRegistry::new())),
-            name: "forjar_probe".to_string(),
-            description: "probe".to_string(),
-            read_only,
-            input_schema: serde_json::json!({"type": "object"}),
+            verb: VerbSpec {
+                name: "probe",
+                description: "probe",
+                effects: if read_only {
+                    Effects::ReadOnly
+                } else {
+                    Effects::Mutating
+                },
+                access: Access::Caller,
+                timeout_ms: 1,
+                input_schema: || serde_json::json!({"type": "object"}),
+                output_schema: || Value::Null,
+                invoke: |_, _| panic!("the probe broke"),
+            },
+            caller: Some(Caller::ProgramUser),
         }
+    }
+
+    /// The code this interface gives for a verb whose input is wrong, by caller.
+    async fn code_for(verb: VerbSpec, caller: Option<Caller>) -> Option<pmcp::ErrorCode> {
+        use pmcp::server::ToolHandler;
+        let tool = VerbToolAdapter { verb, caller };
+        let extra = pmcp::RequestHandlerExtra::default();
+        let answer = tool.handle(0.into(), extra).await;
+        answer.err().and_then(|e| e.error_code())
+    }
+
+    /// Every tool, over this interface: no caller is refused as such, and a
+    /// known one gets as far as its input.
+    #[tokio::test]
+    async fn no_tool_runs_without_a_caller() {
+        for verb in crate::verb::verbs() {
+            let nobody = code_for(verb, None).await;
+            assert_eq!(nobody, Some(pmcp::ErrorCode::AUTHENTICATION_REQUIRED));
+            let user = code_for(verb, Some(Caller::ProgramUser)).await;
+            assert_eq!(user, Some(pmcp::ErrorCode::INVALID_PARAMS), "{verb:?}");
+        }
+    }
+
+    /// A verb that does not finish is an error of its own, not a success.
+    #[tokio::test]
+    async fn a_verb_that_does_not_finish_is_an_error() {
+        let code = code_for(adapter(true).verb, Some(Caller::ProgramUser)).await;
+        assert_eq!(code, Some(pmcp::ErrorCode::INTERNAL_ERROR));
     }
 
     /// The metadata pforge dropped is present, and it SERIALISES under the

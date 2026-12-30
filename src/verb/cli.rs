@@ -105,7 +105,9 @@ fn call(name: &str, params: &str) -> Result<(), String> {
     let v = registry::find(name).ok_or_else(|| unknown(name))?;
     let value: serde_json::Value =
         serde_json::from_str(params).map_err(|e| format!("--json is not valid JSON: {e}"))?;
-    let out = (v.invoke)(value)?;
+    // On the command line the caller is the user who started the program.
+    let out =
+        super::dispatch(&v, value, Some(super::Caller::ProgramUser)).map_err(|e| e.to_string())?;
     // The SAME renderer the HTTP transport uses. If these were two
     // `to_string_pretty` calls that happened to agree today, the fidelity gate
     // would be guarding a coincidence.

@@ -14,6 +14,7 @@
 //! the derived tree SHIPS — `forjar verb` is a real subcommand — and an
 //! unreachable surface becomes a user-visible break instead of a green test.
 
+pub mod access;
 pub mod cli;
 pub mod http;
 mod http_guard;
@@ -35,5 +36,6 @@ pub use partition::{partition, Bucket, Leaf};
 pub fn render_result(v: &serde_json::Value) -> String {
     serde_json::to_string_pretty(v).unwrap_or_else(|_| v.to_string())
 }
+pub use access::{dispatch, Access, Caller, Checked, VerbError};
 pub use registry::{find, verbs};
 pub use spec::{Effects, VerbSpec};

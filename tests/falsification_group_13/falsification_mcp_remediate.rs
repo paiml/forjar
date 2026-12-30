@@ -46,7 +46,8 @@ use std::path::Path;
 
 fn invoke(params: serde_json::Value) -> serde_json::Value {
     let verb = forjar::verb::find("remediate").expect("the remediate verb is registered");
-    (verb.invoke)(params).expect("remediate returned a result")
+    forjar::verb::dispatch(&verb, params, Some(forjar::verb::Caller::ProgramUser))
+        .expect("remediate returned a result")
 }
 
 fn write(dir: &Path, name: &str, body: &str) -> std::path::PathBuf {
