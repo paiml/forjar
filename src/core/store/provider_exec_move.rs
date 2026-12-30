@@ -81,8 +81,23 @@ fn move_across_devices(
         ));
     }
 
+    sync_dir(parent).map_err(|e| format!("sync store entry dir {}: {e}", parent.display()))?;
     remove_staging(staging, made);
     Ok(())
+}
+
+fn try_create_sibling(
+    parent: &Path,
+    pid: u32,
+    nanos: u128,
+    seq: u64,
+) -> std::io::Result<Option<PathBuf>> {
+    let sibling = parent.join(format!(".forjar-move-{pid}-{nanos}-{seq}"));
+    match create_private_dir(&sibling) {
+        Ok(()) => Ok(Some(sibling)),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(None),
+        Err(e) => Err(e),
+    }
 }
 
 /// Create a unique private (`0o700`) temporary directory inside `parent`,
@@ -96,11 +111,8 @@ fn create_sibling_temp(parent: &Path) -> std::io::Result<PathBuf> {
 
     for _ in 0..64 {
         let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let sibling = parent.join(format!(".forjar-move-{pid}-{nanos}-{seq}"));
-        match create_private_dir(&sibling) {
-            Ok(()) => return Ok(sibling),
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(e) => return Err(e),
+        if let Some(sibling) = try_create_sibling(parent, pid, nanos, seq)? {
+            return Ok(sibling);
         }
     }
     Err(std::io::Error::new(
@@ -112,14 +124,31 @@ fn create_sibling_temp(parent: &Path) -> std::io::Result<PathBuf> {
     ))
 }
 
+#[cfg(unix)]
 fn create_private_dir(path: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::DirBuilderExt;
     let mut builder = std::fs::DirBuilder::new();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::DirBuilderExt;
-        builder.mode(0o700);
-    }
+    builder.mode(0o700);
     builder.create(path)
+}
+
+#[cfg(not(unix))]
+fn create_private_dir(path: &Path) -> std::io::Result<()> {
+    std::fs::DirBuilder::new().create(path)
+}
+
+#[cfg(unix)]
+fn sync_dir(path: &Path) -> std::io::Result<()> {
+    use nix::fcntl::{open, OFlag};
+    use nix::sys::stat::Mode;
+    let flags = OFlag::O_RDONLY | OFlag::O_DIRECTORY | OFlag::O_CLOEXEC;
+    let fd = open(path, flags, Mode::empty()).map_err(std::io::Error::from)?;
+    std::fs::File::from(fd).sync_all()
+}
+
+#[cfg(not(unix))]
+fn sync_dir(_path: &Path) -> std::io::Result<()> {
+    Ok(())
 }
 
 #[cfg(unix)]
@@ -144,7 +173,8 @@ mod unix_copy {
     }
 
     pub(super) fn copy_dir_contents(src: &Path, dst: &Path) -> std::io::Result<()> {
-        let src_fd = open(src, DIR_FLAGS, Mode::empty()).map_err(std::io::Error::from)?;
+        let src_clean: std::path::PathBuf = src.components().collect();
+        let src_fd = open(&src_clean, DIR_FLAGS, Mode::empty()).map_err(std::io::Error::from)?;
         let src_stat = fstat(&src_fd).map_err(std::io::Error::from)?;
         let src_mode = mask_mode(src_stat.st_mode);
         let mut src_dir = Dir::from_fd(src_fd).map_err(std::io::Error::from)?;
@@ -254,7 +284,7 @@ mod unix_copy {
         std::io::copy(&mut reader, &mut writer)?;
         let safe_mode = opened_meta.permissions().mode() & 0o777;
         writer.set_permissions(std::fs::Permissions::from_mode(safe_mode))?;
-        writer.sync_data()?;
+        writer.sync_all()?;
         Ok(())
     }
 }
@@ -266,7 +296,8 @@ fn copy_dir_contents(src: &Path, dst: &Path) -> std::io::Result<()> {
 
 #[cfg(not(unix))]
 fn copy_dir_contents(src: &Path, dst: &Path) -> std::io::Result<()> {
-    copy_dir_recursive(src, dst, 0)
+    let src_clean: PathBuf = src.components().collect();
+    copy_dir_recursive(&src_clean, dst, 0)
 }
 
 #[cfg(not(unix))]

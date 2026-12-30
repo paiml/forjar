@@ -5,6 +5,7 @@ use super::provider::ImportProvider;
 use super::provider_exec::{execute_import, folder_id, remove_staging, ExecutionContext};
 use super::provider_exec_move::atomic_move_to_store_with;
 use super::tests_provider_exec::sample_config;
+#[cfg(unix)]
 use std::path::PathBuf;
 
 /// A machine whose container runtime is the stand-in in `tests/fixtures/fake-runtime`: scripts run
@@ -184,6 +185,7 @@ fn only_the_very_folder_the_import_made_is_removed() {
 }
 
 /// Find two writable parent directories on different filesystems, if the host has them.
+#[cfg(unix)]
 fn two_different_filesystems() -> Option<(tempfile::TempDir, tempfile::TempDir)> {
     use std::os::unix::fs::MetadataExt;
     let roots: Vec<_> = [
@@ -202,6 +204,7 @@ fn two_different_filesystems() -> Option<(tempfile::TempDir, tempfile::TempDir)>
     ))
 }
 
+#[cfg(unix)]
 #[test]
 fn execute_import_succeeds_across_different_filesystems() {
     let Some((staging_fs, store_fs)) = two_different_filesystems() else {
@@ -417,8 +420,15 @@ fn atomic_move_to_store_cross_device_rejects_symlink_staging() {
         Err(std::io::Error::from(std::io::ErrorKind::CrossesDevices))
     })
     .unwrap_err();
-
     assert!(err.contains("cross-device copy"), "{err}");
+
+    let trailing_slash = PathBuf::from(format!("{}/", staging_link.display()));
+    let err_slash = atomic_move_to_store_with(&trailing_slash, &target, |_src, _dst| {
+        Err(std::io::Error::from(std::io::ErrorKind::CrossesDevices))
+    })
+    .unwrap_err();
+    assert!(err_slash.contains("cross-device copy"), "{err_slash}");
+
     assert!(!target.exists(), "symlink staging must not create target");
     assert!(real_dir.join("file.txt").is_file());
     let leftovers: Vec<_> = std::fs::read_dir(&entry_dir).unwrap().flatten().collect();
