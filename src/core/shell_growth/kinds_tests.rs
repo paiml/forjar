@@ -52,11 +52,25 @@ fn a_shell_shebang_is_read_from_the_first_line() {
         "#!/usr/bin/env -SDASH",
         "#!/usr/bin/env -SZSH",
         "#!/usr/bin/env -SRBASH",
+        "#!/usr/bin/env -SASH",
         "#!/usr/bin/env -vSBASH",
         "#!/usr/bin/env -S busybox ash",
         "#!/usr/bin/nice bash",
         "#!/usr/bin/nohup sh",
         "#!/usr/bin/setsid dash",
+        "#!/usr/bin/linux64 bash",
+        "#!/usr/bin/unshare bash",
+        "#!/usr/bin/ionice bash",
+        "#!/usr/bin/time bash",
+        "#!/bin/toybox sh",
+        "#!/bin/busybox hush",
+        "#!/usr/bin/nice -- bash",
+        "#!/usr/bin/nice -n 0 bash",
+        "#!/usr/bin/nohup -- sh",
+        "#!/usr/bin/setsid -w bash",
+        "#!/usr/bin/nice /usr/bin/env bash",
+        "#!/bin/busybox env sh",
+        "#!/usr/bin/nice nohup bash",
         "#!/bin/bash\0x",
         "#!/usr/bin/env bash\0x",
     ] {
@@ -69,6 +83,10 @@ fn a_shell_shebang_is_read_from_the_first_line() {
         "#!/usr/bin/env -uSHELL -S python3 run.sh",
         "#!/usr/bin/env -u MySsh python3",
         "#!/usr/bin/env -uMySsh python3",
+        "#!/usr/bin/nice python3",
+        "#!/usr/bin/nohup python3",
+        "#!/usr/bin/setsid python3",
+        "#!/bin/busybox awk",
         "#!/usr/bin/env nix-shell",
         "#!/usr/bin/fish",
         "#!/usr/bin/env python3\0 bash",
@@ -80,7 +98,9 @@ fn a_shell_shebang_is_read_from_the_first_line() {
 
 #[test]
 fn a_shell_name_counts_and_other_names_need_a_shebang() {
-    for named in ["a/b.sh", "x y.bash", "a.SH", "b.Bash", "c.zsh", "d.dash"] {
+    for named in [
+        "a/b.sh", "x y.bash", "a.SH", "b.Bash", "c.zsh", "d.dash", "e.rbash", "f.ash", "g.ksh",
+    ] {
         assert_eq!(candidate(named.as_bytes(), false), Some(Kind::Named));
     }
     for (path, executable) in [

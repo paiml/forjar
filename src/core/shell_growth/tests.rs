@@ -73,3 +73,14 @@ fn duplicate_or_copy_renames_are_refused() {
     assert_eq!(r2.refused.len(), 1);
     assert!(!r2.passes());
 }
+
+#[test]
+fn large_line_totals_cannot_mask_growth_via_saturation() {
+    let r = judge(
+        tree(&[("a.sh", usize::MAX / 2 + 1), ("b.sh", usize::MAX / 2 + 1)]),
+        tree(&[("a.sh", usize::MAX), ("b.sh", usize::MAX)]),
+        &renames(&[]),
+    );
+    assert!(r.grown() > 0);
+    assert!(!r.passes());
+}

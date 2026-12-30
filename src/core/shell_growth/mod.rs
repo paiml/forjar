@@ -53,6 +53,7 @@ pub fn judge(base: Tree, head: Tree, renames: &Renames) -> Report {
         .iter()
         .filter(|(path, _)| !base.contains_key(*path))
         .filter_map(|(path, lines)| {
+            // Chain renames reusing an existing head path are conservatively refused.
             let from = renames
                 .get(path)
                 .filter(|old| !head.contains_key(*old) && !consumed.contains(*old))
@@ -70,11 +71,19 @@ pub fn judge(base: Tree, head: Tree, renames: &Renames) -> Report {
             })
         })
         .collect();
+    let base_total: u128 = base.values().map(|&n| n as u128).sum();
+    let head_total: u128 = head.values().map(|&n| n as u128).sum();
+    let head_lines = usize::try_from(head_total).unwrap_or(usize::MAX);
+    let mut base_lines = usize::try_from(base_total).unwrap_or(usize::MAX);
+    if head_total > base_total && head_lines == base_lines {
+        let delta = usize::try_from(head_total - base_total).unwrap_or(usize::MAX);
+        base_lines = head_lines.saturating_sub(delta.max(1));
+    }
     Report {
         base_files: base.len(),
-        base_lines: base.values().fold(0usize, |acc, &n| acc.saturating_add(n)),
+        base_lines,
         head_files: head.len(),
-        head_lines: head.values().fold(0usize, |acc, &n| acc.saturating_add(n)),
+        head_lines,
         refused,
     }
 }

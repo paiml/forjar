@@ -3,7 +3,7 @@
 /// How a path can be a bash file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
-    /// The name says so: `.sh`, `.bash`, `.dash`, `.zsh` or `.rbash`, in any case
+    /// The name says so: `.sh`, `.bash`, `.dash`, `.zsh`, `.rbash`, `.ash`, `.hush`, `.ksh`, `.mksh`, `.yash` or `.posh`, in any case
     Named,
     /// No such name, so the first line decides
     NeedsShebang,
@@ -22,7 +22,7 @@ pub fn candidate(path: &[u8], executable: bool) -> Option<Kind> {
     (executable || !dotted).then_some(Kind::NeedsShebang)
 }
 
-/// Whether the first line is a shebang that runs sh, bash, dash, zsh or rbash.
+/// Whether the first line is a shebang that runs a POSIX/Bourne shell.
 /// Linux ends the line at a NUL byte as well.
 pub fn shell_shebang(content: &[u8]) -> bool {
     let first = content
@@ -39,11 +39,9 @@ pub fn shell_shebang(content: &[u8]) -> bool {
         .unwrap_or((&line, ""));
     let prog = base_name(program.trim()).to_ascii_lowercase();
     match prog.as_str() {
-        "env" => env_names_a_shell(args),
-        "busybox" | "nice" | "nohup" | "setsid" => args
-            .split_ascii_whitespace()
-            .next()
-            .is_some_and(|arg| is_shell(base_name(arg))),
+        "env" | "busybox" | "toybox" | "nice" | "nohup" | "setsid" | "ionice" | "time"
+        | "unshare" | "setarch" | "linux64" | "linux32" | "stdbuf" | "timeout" | "command"
+        | "exec" | "chrt" | "taskset" => env_names_a_shell(args),
         name => is_shell(name),
     }
 }
@@ -51,7 +49,17 @@ pub fn shell_shebang(content: &[u8]) -> bool {
 fn is_shell(name: &str) -> bool {
     matches!(
         name.to_ascii_lowercase().as_str(),
-        "sh" | "bash" | "dash" | "zsh" | "rbash" | "ash"
+        "sh" | "bash"
+            | "dash"
+            | "zsh"
+            | "rbash"
+            | "ash"
+            | "hush"
+            | "ksh"
+            | "ksh93"
+            | "mksh"
+            | "yash"
+            | "posh"
     )
 }
 
