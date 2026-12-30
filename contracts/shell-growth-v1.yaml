@@ -1,0 +1,60 @@
+metadata:
+  version: "1.0.0"
+  kind: pattern
+  description: "`forjar shell-growth`: refuse new bash files and more bash lines between the merge base and head."
+  references: ["docs/book/src/06b-cli-reference-appendix.md"]
+
+equations:
+  refuse_or_pass:
+    formula: 'refused(base, head) = exists f in bash(head) \ bash(mb) with not moved(f), or lines(bash(head)) > lines(bash(mb)), where mb = merge_base(base, head)'
+    invariants:
+      - "A bash file is a tracked regular file ending .sh or .bash, or with no extension and a sh, bash, dash or zsh shebang"
+      - "moved(f) means git sees a rename to f from a bash file, and f has no more lines than it"
+      - "A last line without a newline counts; symlinks and submodules are not counted"
+      - "Both trees are read from git objects, never from the working tree"
+  unmeasured_is_not_pass:
+    formula: "exit = 0 if passed, 1 if refused, 2 if the comparison could not be made"
+    invariants:
+      - "Not a repository, an unknown ref, no merge base or no git exits 2 and prints no verdict"
+
+falsification_tests:
+  - id: FALSIFY-SHELL-GROWTH-001
+    prediction: "a new bash file is refused even when the total falls"
+    test: src/core/shell_growth/tests.rs::a_new_file_is_refused_even_when_the_total_falls
+    if_fails: "a new script enters"
+  - id: FALSIFY-SHELL-GROWTH-002
+    prediction: "a total above the merge base is refused, and shrinking and deleting pass"
+    test: src/core/shell_growth/tests.rs::growth_of_the_total_is_refused_and_shrinking_passes
+    if_fails: "scripts grow unseen"
+  - id: FALSIFY-SHELL-GROWTH-003
+    prediction: "a renamed file that grew is refused"
+    test: tests/shell_growth_files.rs::a_renamed_file_that_grew_is_refused
+    if_fails: "a rename hides growth"
+  - id: FALSIFY-SHELL-GROWTH-004
+    prediction: "a .py or python file that becomes bash is a new bash file"
+    test: tests/shell_growth_files.rs::python_that_becomes_bash_is_a_new_bash_file
+    if_fails: "a new script enters as a rewrite"
+  - id: FALSIFY-SHELL-GROWTH-005
+    prediction: "extensionless shell scripts count; symlinks, submodules and other files do not"
+    test: tests/shell_growth_files.rs::shebang_files_count_and_others_links_and_submodules_do_not
+    if_fails: "a script without an extension is not seen"
+  - id: FALSIFY-SHELL-GROWTH-006
+    prediction: "a last line without a newline counts, with CRLF and binary content"
+    test: src/core/shell_growth/kinds_tests.rs::a_last_line_without_a_newline_counts
+    if_fails: "one line can be added unseen"
+  - id: FALSIFY-SHELL-GROWTH-007
+    prediction: "names with spaces, quotes, tabs and newlines are read whole and printed on one line"
+    test: tests/shell_growth_files.rs::odd_names_move_without_a_refusal_and_print_on_one_line
+    if_fails: "a name breaks the listing"
+  - id: FALSIFY-SHELL-GROWTH-008
+    prediction: "the working tree is not read, and the merge base, not the base tip, is compared"
+    test: tests/shell_growth_files.rs::only_git_objects_and_the_merge_base_are_read
+    if_fails: "a change on the base branch is charged to head"
+  - id: FALSIFY-SHELL-GROWTH-009
+    prediction: "what cannot be measured exits 2 and prints no verdict"
+    test: tests/shell_growth_cli.rs::what_cannot_be_measured_exits_2_and_prints_no_verdict
+    if_fails: "an unmeasured change passes"
+  - id: FALSIFY-SHELL-GROWTH-010
+    prediction: "a missing git exits 2"
+    test: tests/shell_growth_cli.rs::git_missing_exits_2
+    if_fails: "a host without git passes every change"
