@@ -50,6 +50,7 @@ pub mod pin_tripwire;
 pub mod profile;
 pub mod provider;
 pub mod provider_exec;
+mod provider_exec_move;
 pub mod purity;
 #[cfg(feature = "db")]
 pub mod query;

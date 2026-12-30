@@ -3,7 +3,9 @@
 
 use super::provider::ImportProvider;
 use super::provider_exec::{execute_import, folder_id, remove_staging, ExecutionContext};
+use super::provider_exec_move::atomic_move_to_store_with;
 use super::tests_provider_exec::sample_config;
+use std::path::PathBuf;
 
 /// A machine whose container runtime is the stand-in in `tests/fixtures/fake-runtime`: scripts run
 /// here, but `cargo` is a fake that writes one file. Nothing is installed.
@@ -229,4 +231,216 @@ fn execute_import_succeeds_across_different_filesystems() {
         sibling.is_file(),
         "sibling file in staging parent must stay"
     );
+}
+
+#[test]
+fn atomic_move_to_store_cross_device_copies_renames_atomically_and_preserves_tree() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let staging_root = tempfile::tempdir().unwrap();
+    let store_root = tempfile::tempdir().unwrap();
+
+    let staging = staging_root.path().join("forjar-staging-1");
+    std::fs::create_dir_all(staging.join("bin")).unwrap();
+    std::fs::create_dir_all(staging.join("empty_dir")).unwrap();
+    std::fs::create_dir_all(staging.join("readonly_dir")).unwrap();
+
+    let tool = staging.join("bin/tool");
+    std::fs::write(&tool, b"#!/bin/sh\necho hi\n").unwrap();
+    std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let secret = staging.join("readonly_dir/secret.txt");
+    std::fs::write(&secret, b"locked").unwrap();
+    std::fs::set_permissions(&secret, std::fs::Permissions::from_mode(0o444)).unwrap();
+    std::fs::set_permissions(
+        staging.join("readonly_dir"),
+        std::fs::Permissions::from_mode(0o555),
+    )
+    .unwrap();
+
+    std::os::unix::fs::symlink("tool", staging.join("bin/link")).unwrap();
+    std::os::unix::fs::symlink("/nonexistent/target", staging.join("dangling")).unwrap();
+
+    let other_staging = staging_root.path().join("forjar-staging-other");
+    std::fs::create_dir_all(&other_staging).unwrap();
+    std::fs::write(other_staging.join("keep.txt"), b"other").unwrap();
+
+    let entry_dir = store_root.path().join("abc123");
+    std::fs::create_dir_all(&entry_dir).unwrap();
+    std::fs::write(entry_dir.join("keep.yaml"), b"sibling").unwrap();
+    let target = entry_dir.join("content");
+
+    let mut calls = 0usize;
+    let mut final_src: Option<PathBuf> = None;
+    atomic_move_to_store_with(&staging, &target, |src, dst| {
+        calls += 1;
+        if calls == 1 {
+            assert_eq!(src, staging.as_path());
+            assert_eq!(dst, target.as_path());
+            Err(std::io::Error::from_raw_os_error(18))
+        } else {
+            assert_eq!(src.parent(), target.parent());
+            assert_eq!(dst, target.as_path());
+            final_src = Some(src.to_path_buf());
+            std::fs::rename(src, dst)
+        }
+    })
+    .unwrap();
+
+    assert_eq!(calls, 2, "expected EXDEV then one atomic sibling rename");
+    assert!(final_src.is_some());
+    assert!(!staging.exists(), "original staging folder must be removed");
+    assert!(other_staging.join("keep.txt").is_file());
+    assert!(entry_dir.join("keep.yaml").is_file());
+
+    let leftovers: Vec<_> = std::fs::read_dir(&entry_dir)
+        .unwrap()
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().starts_with(".forjar-move-"))
+        .collect();
+    assert!(leftovers.is_empty(), "temp dir leaked: {leftovers:?}");
+
+    assert_eq!(
+        std::fs::read(target.join("bin/tool")).unwrap(),
+        b"#!/bin/sh\necho hi\n"
+    );
+    assert_eq!(
+        std::fs::symlink_metadata(target.join("bin/tool"))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777,
+        0o755
+    );
+    assert!(target.join("empty_dir").is_dir());
+    assert_eq!(
+        std::fs::read_link(target.join("bin/link")).unwrap(),
+        PathBuf::from("tool")
+    );
+    assert_eq!(
+        std::fs::read_link(target.join("dangling")).unwrap(),
+        PathBuf::from("/nonexistent/target")
+    );
+    let ro_dir = target.join("readonly_dir");
+    assert_eq!(
+        std::fs::symlink_metadata(&ro_dir)
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777,
+        0o555
+    );
+    assert_eq!(std::fs::read(ro_dir.join("secret.txt")).unwrap(), b"locked");
+    std::fs::set_permissions(&ro_dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+#[test]
+fn atomic_move_to_store_cross_device_cleans_up_temp_on_rename_failure() {
+    let dir = tempfile::tempdir().unwrap();
+    let staging = dir.path().join("staging");
+    std::fs::create_dir_all(&staging).unwrap();
+    std::fs::write(staging.join("file.txt"), b"data").unwrap();
+
+    let entry_dir = dir.path().join("store/abc123");
+    let target = entry_dir.join("content");
+
+    let mut calls = 0usize;
+    let err = atomic_move_to_store_with(&staging, &target, |_src, _dst| {
+        calls += 1;
+        if calls == 1 {
+            Err(std::io::Error::from_raw_os_error(18))
+        } else {
+            Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                "injected failure",
+            ))
+        }
+    })
+    .unwrap_err();
+
+    assert!(err.contains("atomic move"), "{err}");
+    assert!(staging.join("file.txt").is_file(), "staging stays on error");
+    assert!(!target.exists());
+    let leftovers: Vec<_> = std::fs::read_dir(&entry_dir).unwrap().flatten().collect();
+    assert!(leftovers.is_empty(), "temp dir leaked: {leftovers:?}");
+}
+
+#[test]
+fn atomic_move_to_store_cross_device_cleans_up_temp_on_copy_failure() {
+    let dir = tempfile::tempdir().unwrap();
+    let missing_staging = dir.path().join("does-not-exist");
+    let entry_dir = dir.path().join("store/abc123");
+    let target = entry_dir.join("content");
+
+    let err = atomic_move_to_store_with(&missing_staging, &target, |_src, _dst| {
+        Err(std::io::Error::from_raw_os_error(18))
+    })
+    .unwrap_err();
+
+    assert!(err.contains("cross-device copy"), "{err}");
+    let leftovers: Vec<_> = std::fs::read_dir(&entry_dir).unwrap().flatten().collect();
+    assert!(leftovers.is_empty(), "temp dir leaked: {leftovers:?}");
+}
+
+#[test]
+fn atomic_move_to_store_cross_device_rejects_symlink_staging() {
+    let dir = tempfile::tempdir().unwrap();
+    let real_dir = dir.path().join("real");
+    std::fs::create_dir_all(&real_dir).unwrap();
+    std::fs::write(real_dir.join("file.txt"), b"outside").unwrap();
+
+    let staging_link = dir.path().join("staging-link");
+    std::os::unix::fs::symlink(&real_dir, &staging_link).unwrap();
+
+    let entry_dir = dir.path().join("store/abc123");
+    let target = entry_dir.join("content");
+
+    let err = atomic_move_to_store_with(&staging_link, &target, |_src, _dst| {
+        Err(std::io::Error::from_raw_os_error(18))
+    })
+    .unwrap_err();
+
+    assert!(err.contains("not a directory"), "{err}");
+    assert!(!target.exists(), "symlink staging must not create target");
+    assert!(real_dir.join("file.txt").is_file());
+    let leftovers: Vec<_> = std::fs::read_dir(&entry_dir).unwrap().flatten().collect();
+    assert!(leftovers.is_empty(), "temp dir leaked: {leftovers:?}");
+}
+
+#[test]
+fn atomic_move_to_store_cross_device_cleans_up_readonly_subdir_on_rename_failure() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir().unwrap();
+    let staging = dir.path().join("staging");
+    let ro = staging.join("readonly_sub");
+    std::fs::create_dir_all(&ro).unwrap();
+    std::fs::write(ro.join("secret.txt"), b"locked").unwrap();
+    std::fs::set_permissions(&ro, std::fs::Permissions::from_mode(0o555)).unwrap();
+
+    let entry_dir = dir.path().join("store/abc123");
+    let target = entry_dir.join("content");
+
+    let mut calls = 0usize;
+    let err = atomic_move_to_store_with(&staging, &target, |_src, _dst| {
+        calls += 1;
+        if calls == 1 {
+            Err(std::io::Error::from_raw_os_error(18))
+        } else {
+            Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                "injected rename failure",
+            ))
+        }
+    })
+    .unwrap_err();
+
+    assert!(err.contains("atomic move"), "{err}");
+    assert!(!target.exists());
+    let leftovers: Vec<_> = std::fs::read_dir(&entry_dir).unwrap().flatten().collect();
+    assert!(
+        leftovers.is_empty(),
+        "read-only temp dir leaked: {leftovers:?}"
+    );
+    std::fs::set_permissions(&ro, std::fs::Permissions::from_mode(0o755)).unwrap();
 }
