@@ -89,6 +89,7 @@ mod tests {
     /// Every registered verb, asked without a caller: refused, and not run.
     #[test]
     fn no_verb_runs_without_a_caller() {
+        RUNS.set(0);
         let rows = verbs();
         assert!(rows.len() >= 12, "the table is empty or shrank");
         for verb in rows {
@@ -97,7 +98,7 @@ mod tests {
             assert_eq!(dispatch(&verb, 0.into(), None), refused, "{}", verb.name);
             let probe = counted(verb);
             assert_eq!(dispatch(&probe, Value::Null, None), refused);
-            assert_eq!(RUNS.get(), 0, "`{}` ran without a caller", verb.name);
+            assert_eq!(RUNS.replace(0), 0, "`{}` ran without a caller", verb.name);
             // The probe does count, so the zero above means something.
             for caller in [Caller::ProgramUser, Caller::UnprovenHttp] {
                 assert!(dispatch(&probe, Value::Null, Some(caller)).is_ok());
@@ -118,14 +119,14 @@ mod tests {
 
     #[test]
     fn an_open_verb_runs_without_a_caller() {
-        for verb in verbs().into_iter().take(1) {
-            let open = VerbSpec {
-                access: Access::Open,
-                ..counted(verb)
-            };
-            assert_eq!(dispatch(&open, Value::Null, None), Ok(Value::Null));
-            assert_eq!(RUNS.get(), 1);
-        }
+        RUNS.set(0);
+        let verb = verbs().into_iter().next().expect("verb table is non-empty");
+        let open = VerbSpec {
+            access: Access::Open,
+            ..counted(verb)
+        };
+        assert_eq!(dispatch(&open, Value::Null, None), Ok(Value::Null));
+        assert_eq!(RUNS.replace(0), 1);
     }
 
     #[test]
@@ -178,10 +179,11 @@ mod tests {
         assert_eq!(callers, ["verb/registry.rs"]);
     }
 
-    /// Outside comments and tests, three kinds of words stay in their files: the
+    /// Outside comments and tests, four kinds of words stay in their files: the
     /// name of a verb's handler, so none is run through a registry of its own;
-    /// `Access::Open`, so no changed row is stated open; and
-    /// `Caller::ProgramUser`, so HTTP does not claim the user of the program.
+    /// `Access::Open`, so no changed row is stated open;
+    /// `Caller::ProgramUser`, so HTTP does not claim the user of the program;
+    /// and `Caller::UnprovenHttp`, so it is never extended beyond HTTP.
     #[test]
     fn handler_names_and_access_words_stay_in_their_files() {
         let mut words = vec![
@@ -190,24 +192,59 @@ mod tests {
                 "Caller::ProgramUser".to_string(),
                 vec!["verb/cli.rs", "mcp/registry.rs"],
             ),
+            (
+                "Caller::UnprovenHttp".to_string(),
+                vec!["verb/access.rs", "verb/http.rs"],
+            ),
         ];
         for verb in verbs() {
-            let (first, rest) = verb.name.split_at(1);
-            let handler = format!("{}{rest}Handler", first.to_uppercase());
+            let pascal: String = verb
+                .name
+                .split('-')
+                .filter(|seg| !seg.is_empty())
+                .map(|seg| {
+                    let mut chars = seg.chars();
+                    match chars.next() {
+                        Some(first) => format!("{}{}", first.to_uppercase(), chars.as_str()),
+                        None => String::new(),
+                    }
+                })
+                .collect();
+            let handler = format!("{pascal}Handler");
             let homes = vec!["verb/registry.rs", "mcp/handlers", "mcp/mod.rs"];
             words.push((handler, homes));
         }
+        let files = sources();
+        assert!(
+            !files.is_empty(),
+            "sources() found no Rust files under src/"
+        );
+        let mut seen = vec![false; words.len()];
         let mut wrong = Vec::new();
-        for (at, code) in sources() {
-            let lines = code.lines().filter(|l| !l.trim_start().starts_with("//"));
-            let lines: Vec<&str> = lines.collect();
-            for (word, homes) in &words {
-                let used = lines.iter().any(|l| l.contains(word.as_str()));
-                if used && !homes.iter().any(|h| at.starts_with(h)) {
-                    wrong.push(format!("{at}: {word}"));
+        for (at, code) in &files {
+            let lines: Vec<&str> = code
+                .lines()
+                .filter(|l| !l.trim_start().starts_with("//"))
+                .collect();
+            for (idx, (word, homes)) in words.iter().enumerate() {
+                if lines.iter().any(|l| l.contains(word.as_str())) {
+                    if homes.iter().any(|h| at.starts_with(h)) {
+                        seen[idx] = true;
+                    } else {
+                        wrong.push(format!("{at}: {word}"));
+                    }
                 }
             }
         }
+        let missing: Vec<&str> = words
+            .iter()
+            .zip(seen.iter())
+            .filter_map(|((w, _), &ok)| (!ok).then_some(w.as_str()))
+            .collect();
+        assert!(
+            missing.is_empty(),
+            "tracked tokens never seen in home files: {missing:#?}"
+        );
         assert!(wrong.is_empty(), "{wrong:#?}");
     }
 
@@ -249,7 +286,7 @@ mod tests {
 /// };
 /// ```
 #[cfg(doctest)]
-fn a_verb_without_access_does_not_compile() {}
+pub fn a_verb_without_access_does_not_compile() {}
 
 /// Running a verb needs a proof, and a user of the library cannot make one.
 ///
@@ -262,4 +299,4 @@ fn a_verb_without_access_does_not_compile() {}
 /// let _ = (find("validate").unwrap().invoke)(Checked(()), 0.into());
 /// ```
 #[cfg(doctest)]
-fn calling_invoke_without_the_proof_does_not_compile() {}
+pub fn calling_invoke_without_the_proof_does_not_compile() {}
