@@ -38,17 +38,26 @@ pub fn shell_shebang(content: &[u8]) -> bool {
         .split_once(|c: char| c.is_ascii_whitespace())
         .unwrap_or((&line, ""));
     let prog = base_name(program.trim()).to_ascii_lowercase();
-    match prog.as_str() {
-        "env" | "busybox" | "toybox" | "nice" | "nohup" | "setsid" | "ionice" | "time"
-        | "unshare" | "setarch" | "linux64" | "linux32" | "stdbuf" | "timeout" | "command"
-        | "exec" | "chrt" | "taskset" => env_names_a_shell(args),
-        name => is_shell(name),
+    if is_shell(&prog) {
+        return true;
     }
+    if prog == "env" {
+        return env_names_a_shell(args);
+    }
+    args.split_ascii_whitespace().any(|w| {
+        let b = base_name(w.trim_matches(|c| c == '"' || c == '\''));
+        is_shell(b) || (b.eq_ignore_ascii_case("env") && env_names_a_shell(args))
+    })
 }
 
 fn is_shell(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    let base = lower
+        .strip_suffix(".distrib")
+        .or_else(|| lower.strip_suffix("-static"))
+        .unwrap_or(&lower);
     matches!(
-        name.to_ascii_lowercase().as_str(),
+        base,
         "sh" | "bash"
             | "dash"
             | "zsh"

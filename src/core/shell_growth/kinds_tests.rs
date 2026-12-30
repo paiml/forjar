@@ -71,6 +71,10 @@ fn a_shell_shebang_is_read_from_the_first_line() {
         "#!/usr/bin/nice /usr/bin/env bash",
         "#!/bin/busybox env sh",
         "#!/usr/bin/nice nohup bash",
+        "#!/lib64/ld-linux-x86-64.so.2 /bin/bash",
+        "#!/usr/bin/x86_64 /bin/bash",
+        "#!/bin/sh.distrib",
+        "#!/bin/bash-static",
         "#!/bin/bash\0x",
         "#!/usr/bin/env bash\0x",
     ] {
@@ -80,6 +84,7 @@ fn a_shell_shebang_is_read_from_the_first_line() {
         "",
         "#!",
         "#!/usr/bin/env python3",
+        "#!/usr/bin/python3 -u script.py",
         "#!/usr/bin/env -uSHELL -S python3 run.sh",
         "#!/usr/bin/env -u MySsh python3",
         "#!/usr/bin/env -uMySsh python3",
