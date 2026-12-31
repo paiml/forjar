@@ -115,6 +115,46 @@ pub(crate) fn cmd_snapshot_restore(name: &str, state_dir: &Path, yes: bool) -> R
     snapshot_restore_hook(name, state_dir, yes, || {}).map_err(ForjarError::into_message)
 }
 
+/// True when `p` is a real directory (not a symlink to a directory).
+pub(crate) fn is_real_dir(p: &Path) -> bool {
+    std::fs::symlink_metadata(p).is_ok_and(|m| m.file_type().is_dir())
+}
+
+/// Recursively verify every non-skipped subdir and regular file under `root`
+/// is readable without following symlinks (#2517).
+pub(crate) fn verify_dir_readable(root: &Path, skip: &[&str]) -> Result<(), ForjarError> {
+    let entries = std::fs::read_dir(root)
+        .map_err(|e| ForjarError::other(format!("cannot read {}: {e}", root.display())))?;
+    for entry in entries {
+        let entry = entry.map_err(|e| {
+            ForjarError::other(format!("cannot read entry in {}: {e}", root.display()))
+        })?;
+        let name = entry.file_name();
+        let text = name.to_string_lossy();
+        if skip.contains(&text.as_ref()) || crate::core::state::is_lock_file(&text) {
+            continue;
+        }
+        verify_entry_readable(&entry)?;
+    }
+    Ok(())
+}
+
+fn verify_entry_readable(entry: &std::fs::DirEntry) -> Result<(), ForjarError> {
+    let path = entry.path();
+    let ft = entry
+        .file_type()
+        .map_err(|e| ForjarError::other(format!("cannot inspect {}: {e}", path.display())))?;
+    if ft.is_dir() {
+        verify_dir_readable(&path, &[])
+    } else if ft.is_file() {
+        std::fs::File::open(&path)
+            .map(|_| ())
+            .map_err(|e| ForjarError::other(format!("cannot read {}: {e}", path.display())))
+    } else {
+        Ok(())
+    }
+}
+
 /// Core snapshot restore with a post-lock hook for deterministic TOCTOU tests.
 pub(super) fn snapshot_restore_hook(
     name: &str,
@@ -124,7 +164,7 @@ pub(super) fn snapshot_restore_hook(
 ) -> Result<(), ForjarError> {
     validate_snapshot_name(name)?;
     let snap_dir = snapshots_dir(state_dir).join(name);
-    if !snap_dir.is_dir() {
+    if !is_real_dir(&snap_dir) {
         return Err(ForjarError::other(format!(
             "snapshot '{name}' does not exist"
         )));
@@ -142,13 +182,12 @@ pub(super) fn snapshot_restore_hook(
     after_locks();
     // #2517: re-check existence and readability under the locks so a snapshot
     // deleted or made unreadable while waiting never wipes live state.
-    if !snap_dir.is_dir() {
+    if !is_real_dir(&snap_dir) {
         return Err(ForjarError::other(format!(
             "snapshot '{name}' does not exist"
         )));
     }
-    std::fs::read_dir(&snap_dir)
-        .map_err(|e| ForjarError::other(format!("cannot read snapshot '{name}': {e}")))?;
+    verify_dir_readable(&snap_dir, RESTORE_SKIP_DIRS)?;
     clear_state_dir(state_dir, PRESERVED_DIRS)?;
 
     // Copy snapshot back (excluding metadata, preserved dirs, and lock files)
@@ -199,6 +238,10 @@ fn clear_entry(entry: &std::fs::DirEntry) -> Result<(), ForjarError> {
 pub(crate) fn cmd_snapshot_delete(name: &str, state_dir: &Path) -> Result<(), String> {
     validate_snapshot_name(name).map_err(ForjarError::into_message)?;
     let snap_dir = snapshots_dir(state_dir).join(name);
+    if !snap_dir.exists() {
+        return Err(format!("snapshot '{name}' does not exist"));
+    }
+    let _global = crate::core::state::hold_global_lock(state_dir)?;
     if !snap_dir.exists() {
         return Err(format!("snapshot '{name}' does not exist"));
     }

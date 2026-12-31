@@ -99,7 +99,7 @@ pub(super) fn rollback_to_generation_hook(
         .map_err(ForjarError::from_untyped)?;
     let gen_dir = generations_dir(state_dir);
     let target = gen_dir.join(generation.to_string());
-    if !target.is_dir() {
+    if !super::snapshot::is_real_dir(&target) {
         return Err(ForjarError::other(format!(
             "generation {generation} does not exist"
         )));
@@ -111,15 +111,19 @@ pub(super) fn rollback_to_generation_hook(
     let _global =
         crate::core::state::hold_global_lock(state_dir).map_err(ForjarError::from_untyped)?;
     after_locks();
-    // #2517: re-check ownership and source existence under the held locks so a
-    // concurrent apply or gc while waiting never wipes live state.
+    // #2517: re-check ownership, existence, and readability under the held
+    // locks so a concurrent apply or gc while waiting never wipes live state.
     restore::refuse_multi_stack_restore(state_dir, Some(generation))
         .map_err(ForjarError::from_untyped)?;
-    if !target.is_dir() {
+    if !super::snapshot::is_real_dir(&target) {
         return Err(ForjarError::other(format!(
             "generation {generation} does not exist"
         )));
     }
+    super::snapshot::verify_dir_readable(
+        &target,
+        &[".generation.yaml", super::undo_replay::APPLIED_CONFIG],
+    )?;
     restore::restore_generation_to_state(&target, state_dir).map_err(ForjarError::from_untyped)?;
 
     // Switch current symlink

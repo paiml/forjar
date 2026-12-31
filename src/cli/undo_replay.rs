@@ -289,3 +289,47 @@ pub(super) fn lock_and_load_resume_snapshot_hook(
         .ok_or_else(|| ForjarError::other(no_snapshot_error(target, &target_gen_dir)))?;
     Ok((locks, body))
 }
+
+/// The generation a partial undo was heading for and the machines whose ledgers
+/// say so, announcing each as it goes. Empty when nothing here needs resuming.
+pub(super) fn partial_undo_target(
+    state_dir: &Path,
+    machines: &[String],
+) -> (Option<u32>, Vec<String>) {
+    let mut target = None;
+    let mut resuming = Vec::new();
+    for machine in machines {
+        let Some(p) = super::undo_progress::read_undo_progress(state_dir, machine) else {
+            continue;
+        };
+        if !p.needs_resume() {
+            continue;
+        }
+        let pending = p.pending_count();
+        let failed = p.failed_count();
+        let done = p.completed_count();
+        println!(
+            "Resume {machine}: gen {} → {} ({done} done, {failed} failed, {pending} pending)",
+            p.generation_from, p.generation_to
+        );
+        target = Some(p.generation_to);
+        resuming.push(machine.clone());
+    }
+    (target, resuming)
+}
+
+/// Re-check the partial undo ledger under held locks so a concurrent resume or
+/// rollback cannot redirect `cmd_undo_resume` to a different target (#2517).
+pub(super) fn recheck_resume_target(
+    state_dir: &Path,
+    machines: &[String],
+    expected: u32,
+) -> Result<Vec<String>, crate::core::error::ForjarError> {
+    let (now_target, resuming) = partial_undo_target(state_dir, machines);
+    if now_target != Some(expected) {
+        return Err(crate::core::error::ForjarError::other(format!(
+            "partial undo target changed under locks (expected generation {expected})"
+        )));
+    }
+    Ok(resuming)
+}
