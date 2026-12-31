@@ -324,3 +324,60 @@ fn unstatable_child_in_ctime_changed_dir_fails_closed_and_reports_dir() {
         "ctime-changed dir with unstatable child must fail closed: {lost:?}"
     );
 }
+
+#[test]
+fn opaque_store_renamed_to_non_opaque_during_walk_is_reported_lost() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("root");
+    let target = root.join("target");
+    std::fs::create_dir_all(&target).unwrap();
+    std::fs::write(target.join("artifact"), b"a").unwrap();
+    std::fs::create_dir_all(root.join("other")).unwrap();
+    std::fs::write(root.join("other/f"), b"f").unwrap();
+
+    let promoted = Cell::new(false);
+    let (_found, lost) = walk(&root, &|_| false, &|p| {
+        if !promoted.get() && p == target {
+            tick_ctime();
+            std::fs::rename(&target, root.join("promoted")).unwrap();
+            promoted.set(true);
+        }
+    });
+    assert!(promoted.get(), "opaque rename must have fired");
+    assert!(
+        lost.contains(&root),
+        "renaming opaque store to non-opaque must report root lost: {lost:?}"
+    );
+}
+
+#[test]
+fn swapped_dir_before_pop_does_not_poison_visited_dir_ids_for_moved_original() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("root");
+    let (a, b, ext) = (root.join("a"), root.join("b"), dir.path().join("ext_x"));
+    for base in [&a, &b] {
+        std::fs::create_dir_all(base.join("child")).unwrap();
+        std::fs::write(base.join("child/k"), b"k").unwrap();
+    }
+    std::fs::create_dir_all(&ext).unwrap();
+
+    let swapped = Cell::new(false);
+    let (_found, lost) = walk(&root, &|_| false, &|p| {
+        if !swapped.get() && p == b.join("child/k") {
+            tick_ctime();
+            std::fs::rename(&a, b.join("hidden_a")).unwrap();
+            std::fs::rename(&ext, &a).unwrap();
+            swapped.set(true);
+        } else if !swapped.get() && p == a.join("child/k") {
+            tick_ctime();
+            std::fs::rename(&b, a.join("hidden_b")).unwrap();
+            std::fs::rename(&ext, &b).unwrap();
+            swapped.set(true);
+        }
+    });
+    assert!(swapped.get(), "dir swap must have fired");
+    assert!(
+        lost.contains(&a) && lost.contains(&b),
+        "both swapped dir and destination dir must be reported lost: {lost:?}"
+    );
+}

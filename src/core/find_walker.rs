@@ -38,7 +38,10 @@ mod stamp;
 pub(crate) use stamp::decode_mount_path;
 pub use stamp::parse_bind_mirrors;
 #[cfg(unix)]
-use stamp::{folder_id, folder_stamp, id_of, is_non_dir_entry, stamp_id, FolderId, FolderStamp};
+use stamp::{
+    classify, folder_id, folder_stamp, id_of, is_non_dir_entry, is_opaque_path, stamp_id,
+    walk_entry, FolderId, FolderStamp,
+};
 
 /// Returns true when a directory rolls up into one opaque store entry.
 pub fn is_opaque_store(name: &str, parent_name: Option<&str>) -> bool {
@@ -107,6 +110,7 @@ pub fn walk_all(
         later: Vec::new(),
         visited: Vec::new(),
         visited_dir_ids: HashSet::new(),
+        opaque_dir_ids: HashSet::new(),
         reported_lost: HashSet::new(),
         again: false,
     };
@@ -128,8 +132,10 @@ struct Walk<'a> {
     later: Vec<(PathBuf, bool, FolderId)>,
     /// Folders listed during the walk, with their `(dev, ino, ctime, ctime_nsec)` baseline.
     visited: Vec<(PathBuf, FolderStamp)>,
-    /// `(dev, ino)` of every directory successfully listed or recorded as opaque.
+    /// `(dev, ino)` of every directory successfully listed from start to finish.
     visited_dir_ids: HashSet<(u64, u64)>,
+    /// `(dev, ino)` of every directory recorded as an `OpaqueStore` (not descended).
+    opaque_dir_ids: HashSet<(u64, u64)>,
     /// Directories reported to `lost` for moving/changing, to avoid duplicate reports.
     reported_lost: HashSet<PathBuf>,
     /// True once what went away is looked at for the second time.
@@ -203,11 +209,15 @@ impl Walk<'_> {
         let Ok(m) = std::fs::symlink_metadata(path) else {
             return true;
         };
-        m.file_type().is_dir()
-            && m.dev() == self.root_dev
-            && !self.visited_dir_ids.contains(&(m.dev(), m.ino()))
-            && !self.reported_lost.contains(path)
-            && !is_skipped(path, self.skip)
+        if !m.file_type().is_dir() || m.dev() != self.root_dev || is_skipped(path, self.skip) {
+            return false;
+        }
+        !self.is_seen_dir(path, (m.dev(), m.ino())) && !self.reported_lost.contains(path)
+    }
+
+    fn is_seen_dir(&self, path: &Path, id: (u64, u64)) -> bool {
+        self.visited_dir_ids.contains(&id)
+            || (self.opaque_dir_ids.contains(&id) && is_opaque_path(path))
     }
 
     /// Reads one folder. Only a `root` that cannot be read is an error.
@@ -218,12 +228,13 @@ impl Walk<'_> {
             return Ok(ControlFlow::Continue(()));
         }
         let before = folder_stamp(dir, is_root);
+        if before.is_some() && stamp_id(before) != id {
+            self.missed(dir, true, id, std::io::ErrorKind::NotFound.into());
+            return Ok(ControlFlow::Continue(()));
+        }
         let Some(rd) = self.open_folder(dir, id)? else {
             return Ok(ControlFlow::Continue(()));
         };
-        if let Some(pair) = id {
-            self.visited_dir_ids.insert(pair);
-        }
         for item in rd {
             if self.visit_entry(dir, id, item).is_break() {
                 return Ok(ControlFlow::Break(()));
@@ -234,11 +245,15 @@ impl Walk<'_> {
     }
 
     /// Checks whether `dir` moved or became a non-directory while it was listed; otherwise records
-    /// its baseline stamp.
+    /// its baseline stamp and marks its `(dev, ino)` as visited.
     fn finish_folder(&mut self, dir: &Path, id: FolderId, before: FolderStamp) {
-        if before.is_none() || stamp_id(folder_stamp(dir, dir == self.root)) != id {
+        let after_id = stamp_id(folder_stamp(dir, dir == self.root));
+        if before.is_none() || stamp_id(before) != id || after_id != id {
             self.report_dir_changed(dir);
         } else {
+            if let Some(pair) = id {
+                self.visited_dir_ids.insert(pair);
+            }
             self.visited.push((dir.to_path_buf(), before));
         }
     }
@@ -338,7 +353,7 @@ impl Walk<'_> {
         if kind == EntryKind::Dir {
             self.stack.push((path, id_of(m)));
         } else if kind == EntryKind::OpaqueStore {
-            self.visited_dir_ids.insert((m.dev(), m.ino()));
+            self.opaque_dir_ids.insert((m.dev(), m.ino()));
         }
         ControlFlow::Continue(())
     }
@@ -419,43 +434,6 @@ fn is_deleted_file(path: &Path, id: FolderId) -> bool {
     id.is_some()
         && path.parent().and_then(folder_id) == id
         && std::fs::symlink_metadata(path).is_err_and(|e| gone(&e))
-}
-
-/// Builds the index record for one entry from its metadata.
-#[cfg(unix)]
-fn walk_entry(path: PathBuf, parent: &Path, m: &std::fs::Metadata, kind: EntryKind) -> WalkEntry {
-    use std::os::unix::fs::MetadataExt;
-    WalkEntry {
-        path,
-        parent: parent.to_path_buf(),
-        dev: m.dev(),
-        ino: m.ino(),
-        allocated_bytes: m.blocks().saturating_mul(512),
-        logical_bytes: m.len(),
-        nlink: m.nlink(),
-        mtime: m.mtime(),
-        uid: m.uid(),
-        kind,
-    }
-}
-
-#[cfg(unix)]
-fn classify(path: &Path, ft: &std::fs::FileType, pname: Option<&str>) -> EntryKind {
-    if ft.is_symlink() {
-        return EntryKind::Symlink;
-    }
-    if ft.is_file() {
-        return EntryKind::File;
-    }
-    if !ft.is_dir() {
-        return EntryKind::Other;
-    }
-    let n = path.file_name().and_then(|s| s.to_str()).unwrap_or("");
-    if is_opaque_store(n, pname) {
-        EntryKind::OpaqueStore
-    } else {
-        EntryKind::Dir
-    }
 }
 
 /// Non-Unix stub: the walker requires Unix device/inode metadata.

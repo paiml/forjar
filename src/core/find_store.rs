@@ -104,8 +104,9 @@ pub fn build(root: &Path, file: &Path, skip: &dyn Fn(&Path) -> bool) -> Result<u
         file: &tmp_file,
         id: (tmp_meta.dev(), tmp_meta.ino()),
     };
-    let built = fill(&staged, &root, skip).and_then(|(entries, lost)| {
-        commit_staged(&staged, &root, file, entries, &lost)?;
+    let built = fill(&staged, &root, skip).and_then(|filled| {
+        let entries = filled.entries;
+        commit_staged(&staged, &root, file, filled)?;
         Ok(entries)
     });
     if built.is_err() && has_same_id(&tmp, staged.id) {
@@ -120,26 +121,37 @@ struct Staged<'a> {
     id: (u64, u64),
 }
 
-/// Verifies `file` and `staged` under the lock, syncs `staged`, and renames it into `file`.
+struct Filled {
+    conn: Connection,
+    entries: u64,
+    lost: Vec<(PathBuf, std::io::Error)>,
+}
+
+/// Verifies `file` and `staged` under the lock, promotes `APP_ID` only after all refusal checks
+/// pass, syncs `staged`, and renames it into `file`.
 fn commit_staged(
     staged: &Staged<'_>,
     root: &Path,
     file: &Path,
-    entries: u64,
-    lost: &[(PathBuf, std::io::Error)],
+    filled: Filled,
 ) -> Result<(), ForjarError> {
     // Re-check `file` under the lock BEFORE opening it with SQLite: another program may have
     // swapped a foreign DB or symlink onto `file` mid-scan.
     existing(file, "is not a find index", |p, _| is_index(p))?;
     let old = has_entries(file)?;
-    if let Some(why) = refusal(lost, old) {
+    if let Some(why) = refusal(&filled.lost, old) {
         return Err(fail(root, why));
     }
     // An unmounted disk leaves an empty folder, which must not replace what was listed.
-    if entries == 0 && old {
+    if filled.entries == 0 && old {
         let why = "holds nothing, so the list that has entries is kept (is the disk mounted?)";
         return Err(fail(root, why));
     }
+    filled
+        .conn
+        .execute_batch(&format!("PRAGMA application_id = {APP_ID};"))
+        .map_err(|e| fail(staged.path, e))?;
+    drop(filled.conn);
     sync_staged(file, staged.path, staged.file)?;
     // Re-verify target file after fsync and staged identity immediately before rename.
     existing(file, "is not a find index", |p, _| is_index(p))?;
@@ -336,12 +348,12 @@ fn refusal(lost: &[(PathBuf, std::io::Error)], old: bool) -> Option<String> {
     })
 }
 
-/// Writes the list to `staged` in one transaction, without `staged` itself; returns `(entries, lost)`.
+/// Writes the list to `staged` in one transaction, keeping `BUILDING_APP_ID` until `commit_staged`.
 fn fill(
     staged: &Staged<'_>,
     root: &Path,
     skip: &dyn Fn(&Path) -> bool,
-) -> Result<(u64, Vec<(PathBuf, std::io::Error)>), ForjarError> {
+) -> Result<Filled, ForjarError> {
     let tmp = staged.path;
     let db = |e: rusqlite::Error| fail(tmp, e);
     if !has_same_id(tmp, staged.id) {
@@ -383,9 +395,12 @@ fn fill(
     let snapshot = params![bytes(root), mark, started, entries as i64, not_read];
     conn.execute("INSERT INTO snapshot VALUES (?1, ?2, ?3, ?4, ?5)", snapshot)
         .map_err(db)?;
-    conn.execute_batch(&format!("COMMIT; PRAGMA application_id = {APP_ID};"))
-        .map_err(db)?;
-    Ok((entries, lost))
+    conn.execute_batch("COMMIT").map_err(db)?;
+    Ok(Filled {
+        conn,
+        entries,
+        lost,
+    })
 }
 
 /// Stores one entry. Counters are kept as the same 64 bits, since SQLite integers are signed.

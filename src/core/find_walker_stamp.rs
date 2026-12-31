@@ -41,6 +41,63 @@ pub(super) fn is_non_dir_entry(path: &Path) -> bool {
     std::fs::symlink_metadata(path).is_ok_and(|m| !m.file_type().is_dir())
 }
 
+/// Returns true when `path` is classified as an opaque store at its current name and parent.
+#[cfg(unix)]
+pub(super) fn is_opaque_path(path: &Path) -> bool {
+    let name = path.file_name().and_then(|s| s.to_str()).unwrap_or("");
+    let parent = path
+        .parent()
+        .and_then(|p| p.file_name())
+        .and_then(|s| s.to_str());
+    super::is_opaque_store(name, parent)
+}
+
+/// Builds the index record for one entry from its metadata.
+#[cfg(unix)]
+pub(super) fn walk_entry(
+    path: PathBuf,
+    parent: &Path,
+    m: &std::fs::Metadata,
+    kind: super::EntryKind,
+) -> super::WalkEntry {
+    use std::os::unix::fs::MetadataExt;
+    super::WalkEntry {
+        path,
+        parent: parent.to_path_buf(),
+        dev: m.dev(),
+        ino: m.ino(),
+        allocated_bytes: m.blocks().saturating_mul(512),
+        logical_bytes: m.len(),
+        nlink: m.nlink(),
+        mtime: m.mtime(),
+        uid: m.uid(),
+        kind,
+    }
+}
+
+#[cfg(unix)]
+pub(super) fn classify(
+    path: &Path,
+    ft: &std::fs::FileType,
+    pname: Option<&str>,
+) -> super::EntryKind {
+    if ft.is_symlink() {
+        return super::EntryKind::Symlink;
+    }
+    if ft.is_file() {
+        return super::EntryKind::File;
+    }
+    if !ft.is_dir() {
+        return super::EntryKind::Other;
+    }
+    let n = path.file_name().and_then(|s| s.to_str()).unwrap_or("");
+    if super::is_opaque_store(n, pname) {
+        super::EntryKind::OpaqueStore
+    } else {
+        super::EntryKind::Dir
+    }
+}
+
 #[cfg(unix)]
 pub(super) fn stamp_id(stamp: FolderStamp) -> FolderId {
     stamp.map(|(dev, ino, ..)| (dev, ino))

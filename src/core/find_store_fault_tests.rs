@@ -249,3 +249,26 @@ fn foreign_wal_db_swapped_onto_target_during_scan_is_refused_without_creating_sh
         }
     }
 }
+
+#[test]
+fn rejected_commit_does_not_promote_tmp_to_finished_app_id() {
+    let (_d, root, file) = setup();
+    std::fs::write(root.join("x"), b"x").unwrap();
+    build_at(&root, &file).unwrap();
+    std::fs::remove_file(root.join("x")).unwrap();
+
+    let tmp = sibling(&file, ".new");
+    let tmp_file = create_new(&tmp).unwrap();
+    let meta = tmp_file.metadata().unwrap();
+    let staged = Staged {
+        path: &tmp,
+        file: &tmp_file,
+        id: (meta.dev(), meta.ino()),
+    };
+    let filled = fill(&staged, &root, &|_| false).unwrap();
+    assert!(is_unfinished_index(&tmp).unwrap());
+    assert!(!is_index(&tmp).unwrap());
+    assert!(commit_staged(&staged, &root, &file, filled).is_err());
+    assert!(is_unfinished_index(&tmp).unwrap());
+    assert!(!is_index(&tmp).unwrap());
+}
