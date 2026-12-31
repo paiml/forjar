@@ -145,31 +145,91 @@ pub fn hash_staging_dir(dir: &Path) -> Result<String, String> {
     Ok(composite_hash(&refs))
 }
 
-/// Recursively collect (relative_path + content_hash) components.
+/// Recursively collect fixed-length NUL-delimited BLAKE3 entry hashes.
+///
+/// Covers regular files (path + mode + content), symlinks (path + target,
+/// including dangling links), and directories (path + mode, including empty
+/// folders). Symlinks are never followed; special files fail closed.
 fn collect_file_hashes(
     base: &Path,
     dir: &Path,
     components: &mut Vec<String>,
 ) -> Result<(), String> {
     let entries = std::fs::read_dir(dir).map_err(|e| format!("read dir {}: {e}", dir.display()))?;
-
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.is_dir() {
-            collect_file_hashes(base, &path, components)?;
-        } else if path.is_file() {
-            let content =
-                std::fs::read(&path).map_err(|e| format!("read file {}: {e}", path.display()))?;
-            let hash = blake3::hash(&content);
-            let rel = path
-                .strip_prefix(base)
-                .unwrap_or(&path)
-                .display()
-                .to_string();
-            components.push(format!("{rel}:{}", hash.to_hex()));
-        }
+    for entry in entries {
+        let entry = entry.map_err(|e| format!("read dir {}: {e}", dir.display()))?;
+        collect_entry_hash(base, &entry.path(), components)?;
     }
     Ok(())
+}
+
+fn collect_entry_hash(
+    base: &Path,
+    path: &Path,
+    components: &mut Vec<String>,
+) -> Result<(), String> {
+    let meta =
+        std::fs::symlink_metadata(path).map_err(|e| format!("stat {}: {e}", path.display()))?;
+    let rel = path.strip_prefix(base).unwrap_or(path);
+    let ft = meta.file_type();
+    if ft.is_symlink() {
+        components.push(hash_symlink_entry(rel, path)?);
+    } else if ft.is_dir() {
+        components.push(hash_dir_entry(rel, &meta));
+        collect_file_hashes(base, path, components)?;
+    } else if ft.is_file() {
+        components.push(hash_file_entry(rel, path, &meta)?);
+    } else {
+        return Err(format!(
+            "unsupported file type in staging dir: {}",
+            path.display()
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn entry_mode(meta: &std::fs::Metadata) -> u32 {
+    use std::os::unix::fs::PermissionsExt;
+    meta.permissions().mode() & 0o777
+}
+
+#[cfg(not(unix))]
+fn entry_mode(_meta: &std::fs::Metadata) -> u32 {
+    0o644
+}
+
+fn hash_file_entry(rel: &Path, path: &Path, meta: &std::fs::Metadata) -> Result<String, String> {
+    let content = std::fs::read(path).map_err(|e| format!("read file {}: {e}", path.display()))?;
+    let content_hash = blake3::hash(&content);
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(b"f\0");
+    hasher.update(rel.as_os_str().as_encoded_bytes());
+    hasher.update(b"\0");
+    hasher.update(&entry_mode(meta).to_le_bytes());
+    hasher.update(b"\0");
+    hasher.update(content_hash.as_bytes());
+    Ok(hasher.finalize().to_hex().to_string())
+}
+
+fn hash_symlink_entry(rel: &Path, path: &Path) -> Result<String, String> {
+    let target =
+        std::fs::read_link(path).map_err(|e| format!("read link {}: {e}", path.display()))?;
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(b"l\0");
+    hasher.update(rel.as_os_str().as_encoded_bytes());
+    hasher.update(b"\0");
+    hasher.update(target.as_os_str().as_encoded_bytes());
+    Ok(hasher.finalize().to_hex().to_string())
+}
+
+fn hash_dir_entry(rel: &Path, meta: &std::fs::Metadata) -> String {
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(b"d\0");
+    hasher.update(rel.as_os_str().as_encoded_bytes());
+    hasher.update(b"\0");
+    hasher.update(&entry_mode(meta).to_le_bytes());
+    hasher.finalize().to_hex().to_string()
 }
 
 /// Write meta.yaml for a newly imported store entry.
@@ -223,12 +283,8 @@ pub fn atomic_move_to_store(staging: &Path, target: &Path) -> Result<(), String>
     })
 }
 
-/// Move the staged tree to its address. The address comes from the content, so an entry that is
-/// there already with the same content is this import, done before: it stays as it is.
-fn place_in_store(staging: &Path, content_dir: &Path, store_hash: &str) -> Result<(), String> {
-    if !content_dir.exists() {
-        return atomic_move_to_store(staging, content_dir);
-    }
+/// Verify that an already-present store content dir matches `store_hash`.
+fn verify_existing_entry(content_dir: &Path, store_hash: &str) -> Result<(), String> {
     if hash_staging_dir(content_dir).as_deref() == Ok(store_hash) {
         return Ok(());
     }
@@ -238,20 +294,61 @@ fn place_in_store(staging: &Path, content_dir: &Path, store_hash: &str) -> Resul
     ))
 }
 
-/// Create a staging folder that no other import has: `<base>-<process id>-<nanoseconds>`.
-/// `create_dir` fails when the name is taken, so an old folder is never used again.
+/// Move the staged tree to its address. The address comes from the content, so an entry that is
+/// there already with the same content is this import, done before (or racing concurrently):
+/// it stays as it is.
+pub(super) fn place_in_store(
+    staging: &Path,
+    content_dir: &Path,
+    store_hash: &str,
+) -> Result<(), String> {
+    if content_dir.exists() {
+        return verify_existing_entry(content_dir, store_hash);
+    }
+    match atomic_move_to_store(staging, content_dir) {
+        Ok(()) => Ok(()),
+        Err(_) if content_dir.exists() => verify_existing_entry(content_dir, store_hash),
+        Err(e) => Err(e),
+    }
+}
+
+fn try_create_staging_dir(
+    base: &Path,
+    pid: u32,
+    nanos: u128,
+    seq: u64,
+) -> std::io::Result<Option<PathBuf>> {
+    let mut name = base.as_os_str().to_owned();
+    name.push(format!("-{pid}-{nanos}-{seq}"));
+    let staging = PathBuf::from(name);
+    match std::fs::create_dir(&staging) {
+        Ok(()) => Ok(Some(staging)),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+/// Create a staging folder that no other import has: `<base>-<pid>-<nanos>-<seq>`.
+/// Retries on `AlreadyExists` so concurrent same-nanosecond imports never collide.
 fn create_staging(base: &Path) -> std::io::Result<PathBuf> {
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    if let Some(parent) = base.parent().filter(|p| !p.as_os_str().is_empty()) {
+        std::fs::create_dir_all(parent)?;
+    }
+    let pid = std::process::id();
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_nanos());
-    let mut name = base.as_os_str().to_owned();
-    name.push(format!("-{}-{nanos}", std::process::id()));
-    let staging = PathBuf::from(name);
-    if let Some(parent) = staging.parent() {
-        std::fs::create_dir_all(parent)?;
+    for _ in 0..64 {
+        let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        if let Some(staging) = try_create_staging_dir(base, pid, nanos, seq)? {
+            return Ok(staging);
+        }
     }
-    std::fs::create_dir(&staging)?;
-    Ok(staging)
+    Err(std::io::Error::new(
+        std::io::ErrorKind::AlreadyExists,
+        format!("exhausted staging dir names for {}", base.display()),
+    ))
 }
 
 /// Device and inode of the folder at `path`; `None` when there is none, or a link in its place.
@@ -310,13 +407,20 @@ pub fn walkdir(dir: &Path) -> Result<Vec<(PathBuf, u64)>, String> {
 fn walkdir_inner(dir: &Path, results: &mut Vec<(PathBuf, u64)>) -> Result<(), String> {
     let entries = std::fs::read_dir(dir).map_err(|e| format!("read dir {}: {e}", dir.display()))?;
     for entry in entries.flatten() {
-        let path = entry.path();
-        if path.is_dir() {
-            walkdir_inner(&path, results)?;
-        } else if path.is_file() {
-            let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
-            results.push((path, size));
-        }
+        walkdir_entry(&entry.path(), results)?;
+    }
+    Ok(())
+}
+
+fn walkdir_entry(path: &Path, results: &mut Vec<(PathBuf, u64)>) -> Result<(), String> {
+    let Ok(meta) = std::fs::symlink_metadata(path) else {
+        return Ok(());
+    };
+    let ft = meta.file_type();
+    if ft.is_dir() {
+        walkdir_inner(path, results)?;
+    } else if ft.is_file() {
+        results.push((path.to_path_buf(), meta.len()));
     }
     Ok(())
 }

@@ -143,8 +143,10 @@ pub fn seal_output(
     Ok(())
 }
 
-/// Write store metadata atomically (temp file + rename).
+/// Write store metadata atomically (unique temp file + rename).
 pub fn write_meta(dir: &Path, meta: &StoreMeta) -> Result<(), String> {
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
     if let Some(parent) = dir.parent() {
         std::fs::create_dir_all(parent)
             .map_err(|e| format!("cannot create dir {}: {}", parent.display(), e))?;
@@ -155,10 +157,12 @@ pub fn write_meta(dir: &Path, meta: &StoreMeta) -> Result<(), String> {
     let path = dir.join("meta.yaml");
     let yaml = serde_yaml_ng::to_string(meta).map_err(|e| format!("serialize meta error: {e}"))?;
 
-    let tmp_path = path.with_extension("yaml.tmp");
+    let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let tmp_path = dir.join(format!("meta.yaml.tmp.{}.{seq}", std::process::id()));
     std::fs::write(&tmp_path, &yaml)
         .map_err(|e| format!("cannot write {}: {}", tmp_path.display(), e))?;
     std::fs::rename(&tmp_path, &path).map_err(|e| {
+        let _ = std::fs::remove_file(&tmp_path);
         format!(
             "cannot rename {} → {}: {}",
             tmp_path.display(),
