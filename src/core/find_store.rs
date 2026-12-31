@@ -17,7 +17,46 @@ const BUILDING_APP_ID: i32 = 0x464E_4454; // "FNDT" — unfinished staging index
 const LAYOUT: i32 = 1; // a build replaces any version
 
 #[cfg(test)]
-static SYNC_COUNT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+mod hooks {
+    use std::cell::RefCell;
+    use std::path::Path;
+
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    pub(super) enum Point {
+        AfterLock,
+        BeforeCreateNew,
+        AfterSync,
+    }
+
+    type Hook = Box<dyn FnMut(Point, &Path, &Path)>;
+
+    thread_local! {
+        static ACTIVE: RefCell<Option<Hook>> = RefCell::new(None);
+    }
+
+    pub(super) fn fire(point: Point, file: &Path, tmp: &Path) {
+        ACTIVE.with(|cell| {
+            if let Some(f) = cell.borrow_mut().as_mut() {
+                f(point, file, tmp);
+            }
+        });
+    }
+
+    pub(super) fn with_hook<T>(
+        hook: impl FnMut(Point, &Path, &Path) + 'static,
+        run: impl FnOnce() -> T,
+    ) -> T {
+        struct Reset;
+        impl Drop for Reset {
+            fn drop(&mut self) {
+                ACTIVE.with(|cell| *cell.borrow_mut() = None);
+            }
+        }
+        ACTIVE.with(|cell| *cell.borrow_mut() = Some(Box::new(hook)));
+        let _reset = Reset;
+        run()
+    }
+}
 /// Rows keep the order of the walk. Paths are raw bytes: a file name need not be UTF-8.
 const SCHEMA: &str = "
 CREATE TABLE entry (path BLOB NOT NULL, kind TEXT NOT NULL,
@@ -43,55 +82,73 @@ pub fn build(root: &Path, file: &Path, skip: &dyn Fn(&Path) -> bool) -> Result<u
     let look = || {
         existing(file, "is not a find index", |p, _| is_index(p))?;
         check_sqlite_siblings(&tmp)?;
-        existing(&tmp, "is not a find index", |p, len| {
+        existing(&tmp, "is not an unfinished find index", |p, len| {
             Ok(len == 0 || is_unfinished_index(p)?)
         })
     };
     look()?;
     let _lock = lock_build(file)?;
+    #[cfg(test)]
+    hooks::fire(hooks::Point::AfterLock, file, &tmp);
     if look()? {
         std::fs::remove_file(&tmp).map_err(|e| fail(&tmp, e))?;
     }
+    #[cfg(test)]
+    hooks::fire(hooks::Point::BeforeCreateNew, file, &tmp);
     let tmp_file = create_new(&tmp).map_err(|e| fail(&tmp, e))?;
     let tmp_meta = tmp_file.metadata().map_err(|e| fail(&tmp, e))?;
-    let tmp_id = (tmp_meta.dev(), tmp_meta.ino());
-    let built = fill(&tmp, &root, file, skip).and_then(|entries| {
-        commit_staged(&tmp, &tmp_file, tmp_id, &root, file, entries)?;
+    let staged = Staged {
+        path: &tmp,
+        file: &tmp_file,
+        id: (tmp_meta.dev(), tmp_meta.ino()),
+    };
+    let built = fill(&tmp, &root, skip).and_then(|(entries, lost)| {
+        commit_staged(&staged, &root, file, entries, &lost)?;
         Ok(entries)
     });
-    if built.is_err() && has_same_id(&tmp, tmp_id) {
+    if built.is_err() && has_same_id(&tmp, staged.id) {
         let _ = std::fs::remove_file(&tmp);
     }
     built
 }
 
-/// Verifies `file` and `tmp` under the lock, syncs `tmp`, and renames it into `file`.
+struct Staged<'a> {
+    path: &'a Path,
+    file: &'a File,
+    id: (u64, u64),
+}
+
+/// Verifies `file` and `staged` under the lock, syncs `staged`, and renames it into `file`.
 fn commit_staged(
-    tmp: &Path,
-    tmp_file: &File,
-    tmp_id: (u64, u64),
+    staged: &Staged<'_>,
     root: &Path,
     file: &Path,
     entries: u64,
+    lost: &[(PathBuf, std::io::Error)],
 ) -> Result<(), ForjarError> {
-    // Re-check `file` under the lock: another program may have written a foreign file mid-scan.
+    // Re-check `file` under the lock BEFORE opening it with SQLite: another program may have
+    // swapped a foreign DB or symlink onto `file` mid-scan.
     existing(file, "is not a find index", |p, _| is_index(p))?;
+    let old = has_entries(file)?;
+    if let Some(why) = refusal(lost, old) {
+        return Err(fail(root, why));
+    }
     // An unmounted disk leaves an empty folder, which must not replace what was listed.
-    if entries == 0 && has_entries(file)? {
+    if entries == 0 && old {
         let why = "holds nothing, so the list that has entries is kept (is the disk mounted?)";
         return Err(fail(root, why));
     }
-    if !has_same_id(tmp, tmp_id) {
-        return Err(fail(tmp, "was replaced during the build"));
+    sync_staged(file, staged.path, staged.file)?;
+    if !has_same_id(staged.path, staged.id) {
+        return Err(fail(staged.path, "was replaced during the build"));
     }
-    sync_staged(tmp, tmp_file)?;
-    std::fs::rename(tmp, file).map_err(|e| fail(file, e))
+    std::fs::rename(staged.path, file).map_err(|e| fail(file, e))
 }
 
-fn sync_staged(tmp: &Path, tmp_file: &File) -> Result<(), ForjarError> {
+fn sync_staged(_file: &Path, tmp: &Path, tmp_file: &File) -> Result<(), ForjarError> {
     tmp_file.sync_all().map_err(|e| fail(tmp, e))?;
     #[cfg(test)]
-    SYNC_COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    hooks::fire(hooks::Point::AfterSync, _file, tmp);
     Ok(())
 }
 
@@ -115,7 +172,8 @@ fn check_sqlite_siblings(tmp: &Path) -> Result<(), ForjarError> {
     Ok(())
 }
 
-/// True when a list with entries is at `file`. Fails closed if `file` exists but cannot be read.
+/// True when a list with entries is at `file`. Fails closed if `file` exists and cannot be read
+/// or has no readable `snapshot` row. Caller must verify `existing(file, ...)` first.
 fn has_entries(file: &Path) -> Result<bool, ForjarError> {
     match std::fs::symlink_metadata(file) {
         Err(e) if e.kind() == ErrorKind::NotFound => return Ok(false),
@@ -124,17 +182,10 @@ fn has_entries(file: &Path) -> Result<bool, ForjarError> {
     }
     File::open(file).map_err(|e| fail(file, e))?;
     let conn = open(file, OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(|e| fail(file, e))?;
-    Ok(snapshot_has_entries(&conn))
-}
-
-fn snapshot_has_entries(conn: &Connection) -> bool {
-    if let Ok(n) = conn.query_row("SELECT entries FROM snapshot", [], |r| r.get::<_, i64>(0)) {
-        return n > 0;
-    }
-    let ver = conn
-        .query_row("PRAGMA user_version", [], |r| r.get::<_, i32>(0))
-        .unwrap_or(LAYOUT);
-    ver >= LAYOUT
+    Ok(conn
+        .query_row("SELECT entries FROM snapshot", [], |r| r.get::<_, i64>(0))
+        .unwrap_or(1)
+        > 0)
 }
 
 /// Refuses a folder for `file` that lies in a git work tree, or that a link moves to another
@@ -270,13 +321,12 @@ fn refusal(lost: &[(PathBuf, std::io::Error)], old: bool) -> Option<String> {
     })
 }
 
-/// Writes the list for `file` to `tmp` in one transaction, without `tmp` itself.
+/// Writes the list to `tmp` in one transaction, without `tmp` itself; returns `(entries, lost)`.
 fn fill(
     tmp: &Path,
     root: &Path,
-    file: &Path,
     skip: &dyn Fn(&Path) -> bool,
-) -> Result<u64, ForjarError> {
+) -> Result<(u64, Vec<(PathBuf, std::io::Error)>), ForjarError> {
     let db = |e: rusqlite::Error| fail(tmp, e);
     let own = std::fs::metadata(tmp).map_err(|e| fail(tmp, e))?;
     let mark = mark(root)?;
@@ -305,9 +355,6 @@ fn fill(
         lost.push((p.to_path_buf(), e))
     })?;
     stored.map_err(db)?;
-    if let Some(why) = refusal(&lost, has_entries(file)?) {
-        return Err(fail(root, why));
-    }
     for (path, _) in &lost {
         conn.execute("INSERT INTO lost VALUES (?1)", [bytes(path)])
             .map_err(db)?;
@@ -318,7 +365,7 @@ fn fill(
         .map_err(db)?;
     conn.execute_batch(&format!("COMMIT; PRAGMA application_id = {APP_ID};"))
         .map_err(db)?;
-    Ok(entries)
+    Ok((entries, lost))
 }
 
 /// Stores one entry. Counters are kept as the same 64 bits, since SQLite integers are signed.

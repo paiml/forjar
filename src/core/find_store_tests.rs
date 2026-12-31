@@ -245,7 +245,7 @@ fn a_leftover_new_file_is_replaced_only_when_it_is_empty_or_unfinished() {
     // A finished list named X.new must NOT be mistaken for a leftover and removed (#2589).
     std::fs::copy(&file, &new).unwrap();
     let finished = std::fs::read(&new).unwrap();
-    assert_refused(&root, &file, "is not a find index");
+    assert_refused(&root, &file, "is not an unfinished find index");
     assert_eq!(std::fs::read(&new).unwrap(), finished);
     // An unfinished staging index (BUILDING_APP_ID) IS a leftover and may be taken over.
     let conn = Connection::open(&new).unwrap();
@@ -255,7 +255,7 @@ fn a_leftover_new_file_is_replaced_only_when_it_is_empty_or_unfinished() {
     build_at(&root, &file).unwrap();
     assert!(!new.exists());
     std::fs::write(&new, b"not ours").unwrap();
-    assert_refused(&root, &file, "is not a find index");
+    assert_refused(&root, &file, "is not an unfinished find index");
     assert_eq!(std::fs::read(&new).unwrap(), b"not ours");
 }
 
@@ -267,7 +267,7 @@ fn a_refused_file_leaves_nothing_behind() {
     assert!(!sibling(&file, ".lock").exists());
     std::fs::remove_file(&file).unwrap();
     std::fs::write(sibling(&file, ".new"), b"not ours").unwrap();
-    assert_refused(&root, &file, "is not a find index");
+    assert_refused(&root, &file, "is not an unfinished find index");
     assert!(!sibling(&file, ".lock").exists());
 }
 
@@ -446,16 +446,110 @@ fn relative_root_is_stored_as_absolute_path() {
 }
 
 #[test]
-fn build_syncs_staged_file_before_rename_and_create_new_refuses_existing() {
+fn second_look_under_lock_refuses_newly_planted_target_and_wal() {
     let (_d, root, file) = setup();
-    let before = SYNC_COUNT.load(std::sync::atomic::Ordering::Relaxed);
-    build_at(&root, &file).unwrap();
-    let after = SYNC_COUNT.load(std::sync::atomic::Ordering::Relaxed);
-    assert!(after > before, "sync_all must run before rename");
+    let err = hooks::with_hook(
+        |point, f, _| {
+            if point == hooks::Point::AfterLock {
+                std::fs::write(f, b"raced target").unwrap();
+            }
+        },
+        || build_at(&root, &file),
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(err.contains("is not a find index"), "{err}");
+    assert_eq!(std::fs::read(&file).unwrap(), b"raced target");
 
+    let (_d2, root2, file2) = setup();
+    let wal = sibling(&sibling(&file2, ".new"), "-wal");
+    let err2 = hooks::with_hook(
+        |point, _, t| {
+            if point == hooks::Point::AfterLock {
+                std::fs::write(sibling(t, "-wal"), b"raced wal").unwrap();
+            }
+        },
+        || build_at(&root2, &file2),
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(err2.contains("already exists"), "{err2}");
+    assert_eq!(std::fs::read(&wal).unwrap(), b"raced wal");
+}
+
+#[test]
+fn sync_runs_strictly_before_rename() {
+    let (_d, root, file) = setup();
+    let synced = std::rc::Rc::new(std::cell::Cell::new(false));
+    let seen = std::rc::Rc::clone(&synced);
+    hooks::with_hook(
+        move |point, f, t| {
+            if point == hooks::Point::AfterSync {
+                assert!(t.exists(), "tmp must still exist when sync finishes");
+                assert!(!f.exists(), "file must not exist before rename");
+                seen.set(true);
+            }
+        },
+        || build_at(&root, &file),
+    )
+    .unwrap();
+    assert!(synced.get(), "sync_all must run before rename");
+    assert!(file.exists());
+    assert!(!sibling(&file, ".new").exists());
+}
+
+#[test]
+fn create_new_refuses_raced_tmp_file_and_preserves_it() {
+    let (_d, root, file) = setup();
     let tmp = sibling(&file, ".new");
-    std::fs::write(&tmp, b"keep").unwrap();
-    let err = create_new(&tmp).unwrap_err();
-    assert_eq!(err.kind(), ErrorKind::AlreadyExists);
-    assert_eq!(std::fs::read(&tmp).unwrap(), b"keep");
+    File::create(&tmp).unwrap();
+    let err = hooks::with_hook(
+        |point, _, t| {
+            if point == hooks::Point::BeforeCreateNew {
+                std::fs::write(t, b"raced tmp").unwrap();
+            }
+        },
+        || build_at(&root, &file),
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(
+        err.contains("File exists") || err.contains("exists"),
+        "{err}"
+    );
+    assert_eq!(std::fs::read(&tmp).unwrap(), b"raced tmp");
+    assert!(!file.exists());
+}
+
+#[test]
+fn foreign_wal_db_swapped_onto_target_during_scan_is_refused_without_creating_shm() {
+    for via_symlink in [false, true] {
+        let (d, root, file) = setup();
+        std::fs::write(root.join("x"), b"x").unwrap();
+        let wal_db = d.path().join("foreign_wal.db");
+        let conn = Connection::open(&wal_db).unwrap();
+        conn.execute_batch(
+            "PRAGMA journal_mode = WAL; CREATE TABLE t (x); INSERT INTO t VALUES (1);",
+        )
+        .unwrap();
+        drop(conn);
+        let swapped = std::cell::Cell::new(false);
+        let err = build(&root, &file, &|_| {
+            if !swapped.replace(true) {
+                if via_symlink {
+                    symlink(&wal_db, &file).unwrap();
+                } else {
+                    std::fs::rename(&wal_db, &file).unwrap();
+                }
+            }
+            false
+        })
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("is not a find index"), "{via_symlink}: {err}");
+        assert!(
+            !sibling(&file, "-shm").exists(),
+            "SQLite must never open foreign WAL DB and create -shm"
+        );
+    }
 }

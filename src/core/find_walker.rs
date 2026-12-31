@@ -98,14 +98,14 @@ pub fn walk_each(
 /// A `root` that is skipped or is a secret path yields no entries, whether it is given as is
 /// or is a symlink to a skipped or secret directory. A dangling or unreadable `root` is an
 /// error. What else cannot be read, or changed place while it was read, goes to `lost`; a
-/// folder that went away before that is looked at once more at the end first, and any listed
-/// folder whose directory metadata changed during the walk is re-listed once (or reported to
-/// `lost` if it changes again).
+/// folder that went away before that is looked at once more at the end first, and every listed
+/// folder's `(dev, ino, ctime, ctime_nsec)` is checked after listing and again at the end of
+/// the walk so concurrent moves and renames are reported to `lost`.
 ///
 /// Limits of a walk by path: a walk without a filesystem snapshot cannot observe entries
 /// created and removed between listings, hard links added elsewhere, or a concurrent rename
-/// inside a directory if the filesystem's directory timestamp, link count, and size all
-/// remain identical across the walk or change after the final check.
+/// inside a directory if the filesystem's directory timestamp does not advance across the walk
+/// or changes after the final check.
 #[cfg(unix)]
 pub fn walk_all(
     root: &Path,
@@ -125,7 +125,9 @@ pub fn walk_all(
         stack: vec![(root.to_path_buf(), folder_id(root))],
         later: Vec::new(),
         visited: Vec::new(),
-        seen: HashSet::new(),
+        reported_lost: HashSet::new(),
+        accounted_parents: HashSet::new(),
+        any_lost: false,
         again: false,
     };
     walk.run().map(|_| ())
@@ -144,11 +146,15 @@ struct Walk<'a> {
     /// What went away under the walk, to be looked at once more at the end: true for a folder that
     /// was handed out, with what it was then; else false, for a file with the folder it was in.
     later: Vec<(PathBuf, bool, FolderId)>,
-    /// Folders listed during the first pass, with their metadata stamp taken before `read_dir`.
+    /// Folders listed during the walk, with their `(dev, ino, ctime, ctime_nsec)` before `read_dir`.
     visited: Vec<(PathBuf, FolderStamp)>,
-    /// Paths already handed out, so re-listing a changed directory emits only unseen entries.
-    seen: HashSet<PathBuf>,
-    /// True once what went away or changed is looked at for the second time.
+    /// Directories already reported to `lost`, to avoid duplicate reports on the final check.
+    reported_lost: HashSet<PathBuf>,
+    /// Parent directories whose ctime change is already accounted for by a child in `later`.
+    accounted_parents: HashSet<PathBuf>,
+    /// True once any path has been reported to `lost`.
+    any_lost: bool,
+    /// True once what went away is looked at for the second time.
     again: bool,
 }
 
@@ -156,9 +162,9 @@ struct Walk<'a> {
 #[cfg(unix)]
 type FolderId = Option<(u64, u64)>;
 
-/// Metadata stamp of a folder: `(dev, ino, ctime, ctime_nsec, nlink, len)`.
+/// Metadata stamp of a folder: `(dev, ino, ctime, ctime_nsec)`.
 #[cfg(unix)]
-type FolderStamp = Option<(u64, u64, i64, i64, u64, u64)>;
+type FolderStamp = Option<(u64, u64, i64, i64)>;
 
 #[cfg(unix)]
 fn folder_id(dir: &Path) -> FolderId {
@@ -175,14 +181,7 @@ fn id_of(m: &std::fs::Metadata) -> FolderId {
 fn folder_stamp(dir: &Path) -> FolderStamp {
     use std::os::unix::fs::MetadataExt;
     let m = std::fs::metadata(dir).ok()?;
-    Some((
-        m.dev(),
-        m.ino(),
-        m.ctime(),
-        m.ctime_nsec(),
-        m.nlink(),
-        m.len(),
-    ))
+    Some((m.dev(), m.ino(), m.ctime(), m.ctime_nsec()))
 }
 
 #[cfg(unix)]
@@ -200,6 +199,7 @@ impl Walk<'_> {
                 }
             }
             if self.again {
+                self.check_visited_dirs();
                 return Ok(ControlFlow::Continue(()));
             }
             self.again = true;
@@ -208,17 +208,37 @@ impl Walk<'_> {
                     return Ok(ControlFlow::Break(()));
                 }
             }
-            self.requeue_changed_dirs();
         }
     }
 
-    /// Re-queues any first-pass directory whose metadata stamp changed while keeping the same
-    /// `(dev, ino)` (e.g. a concurrent move into an already-read folder or rename during listing).
-    fn requeue_changed_dirs(&mut self) {
+    fn report_lost(&mut self, path: &Path, err: std::io::Error) {
+        self.any_lost = true;
+        for ancestor in path.ancestors().skip(1) {
+            self.accounted_parents.insert(ancestor.to_path_buf());
+        }
+        (self.lost)(path, err);
+    }
+
+    fn report_dir_changed(&mut self, dir: &Path) {
+        if self.reported_lost.insert(dir.to_path_buf()) {
+            self.report_lost(dir, std::io::ErrorKind::NotFound.into());
+        }
+    }
+
+    /// Re-stats every listed directory at the end of the walk; reports any directory whose
+    /// `(dev, ino)` changed (replaced), disappeared when nothing else was lost, or whose
+    /// `(ctime, ctime_nsec)` changed without an already-accounted child in `later`.
+    fn check_visited_dirs(&mut self) {
         for (dir, before) in std::mem::take(&mut self.visited) {
             let now = folder_stamp(&dir);
-            if before.is_some() && stamp_id(now) == stamp_id(before) && now != before {
-                self.stack.push((dir, stamp_id(now)));
+            if now == before {
+                continue;
+            }
+            let same_dir = stamp_id(now) == stamp_id(before);
+            let replaced = !same_dir && now.is_some();
+            let unaccounted_ctime = same_dir && !self.accounted_parents.contains(&dir);
+            if replaced || unaccounted_ctime || (now.is_none() && !self.any_lost) {
+                self.report_dir_changed(&dir);
             }
         }
     }
@@ -238,14 +258,12 @@ impl Walk<'_> {
         Ok(ControlFlow::Continue(()))
     }
 
-    /// Checks whether `dir` moved or changed while it was listed.
+    /// Checks whether `dir` moved while it was listed; otherwise queues it for final stamp check.
     fn finish_folder(&mut self, dir: &Path, id: FolderId, before: FolderStamp) {
         if folder_id(dir) != id {
-            (self.lost)(dir, std::io::ErrorKind::NotFound.into());
-        } else if !self.again {
+            self.report_dir_changed(dir);
+        } else {
             self.visited.push((dir.to_path_buf(), before));
-        } else if folder_stamp(dir) != before {
-            (self.lost)(dir, std::io::ErrorKind::NotFound.into());
         }
     }
 
@@ -277,7 +295,7 @@ impl Walk<'_> {
         match item {
             Ok(item) => self.child(dir, id, &item),
             Err(e) => {
-                (self.lost)(dir, e);
+                self.report_lost(dir, e);
                 ControlFlow::Continue(())
             }
         }
@@ -285,9 +303,6 @@ impl Walk<'_> {
 
     fn child(&mut self, dir: &Path, id: FolderId, item: &std::fs::DirEntry) -> ControlFlow<()> {
         let path = item.path();
-        if self.again && self.seen.contains(&path) {
-            return ControlFlow::Continue(());
-        }
         match visit(&path, self.skip, self.root_dev, name_of(dir)) {
             Ok(Some((m, kind))) => return self.hand_out(path, dir, &m, kind),
             Ok(None) => {}
@@ -304,7 +319,7 @@ impl Walk<'_> {
         match visit(&path, self.skip, self.root_dev, name_of(&parent)) {
             Ok(Some((m, kind))) if !listed => return self.hand_out(path, &parent, &m, kind),
             Ok(Some((m, EntryKind::Dir))) => self.requeue_dir(path, id, &m),
-            Ok(_) => (self.lost)(&path, std::io::ErrorKind::NotFound.into()),
+            Ok(_) => self.report_lost(&path, std::io::ErrorKind::NotFound.into()),
             Err(e) => self.missed(&path, listed, id, e),
         }
         ControlFlow::Continue(())
@@ -313,7 +328,7 @@ impl Walk<'_> {
     fn requeue_dir(&mut self, path: PathBuf, id: FolderId, m: &std::fs::Metadata) {
         // Another folder has the name now: it is read, and the old one is named.
         if id_of(m) != id {
-            (self.lost)(&path, std::io::ErrorKind::NotFound.into());
+            self.report_lost(&path, std::io::ErrorKind::NotFound.into());
         }
         self.stack.push((path, id_of(m)));
     }
@@ -326,7 +341,6 @@ impl Walk<'_> {
         m: &std::fs::Metadata,
         kind: EntryKind,
     ) -> ControlFlow<()> {
-        self.seen.insert(path.clone());
         (self.on_entry)(walk_entry(path.clone(), parent, m, kind))?;
         if kind == EntryKind::Dir {
             self.stack.push((path, id_of(m)));
@@ -337,10 +351,13 @@ impl Walk<'_> {
     /// Keeps what went away for the end. Then a file is taken for deleted when the folder it was
     /// read from is still in its place; anything else is lost.
     fn missed(&mut self, path: &Path, listed: bool, id: FolderId, e: std::io::Error) {
+        if let Some(parent) = path.parent() {
+            self.accounted_parents.insert(parent.to_path_buf());
+        }
         if gone(&e) && !self.again {
             self.later.push((path.to_path_buf(), listed, id));
         } else if listed || !(gone(&e) && is_deleted_file(path, id)) {
-            (self.lost)(path, e);
+            self.report_lost(path, e);
         }
     }
 }

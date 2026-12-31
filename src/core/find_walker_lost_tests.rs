@@ -270,8 +270,12 @@ fn a_folder_that_was_deleted_before_its_entry_is_named() {
     assert_eq!(lost, [a]);
 }
 
+fn tick_ctime() {
+    std::thread::sleep(std::time::Duration::from_millis(15));
+}
+
 #[test]
-fn folder_moved_from_unread_into_already_read_folder_is_not_silently_dropped() {
+fn folder_moved_from_unread_into_already_read_folder_is_reported_lost() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("root");
     let (a, b) = (root.join("a"), root.join("b"));
@@ -281,28 +285,24 @@ fn folder_moved_from_unread_into_already_read_folder_is_not_silently_dropped() {
         std::fs::create_dir_all(base.join("sub")).unwrap();
         std::fs::write(base.join("sub").join(tag), b"x").unwrap();
     }
-    // Because `stack` is LIFO, whichever of `a` or `b` is listed first finishes `read_dir`
-    // before its `child/k` is visited while the other top-level folder is still unread.
-    let moved_tag = Cell::new("");
-    let (found, lost) = walk(&root, &|_| false, &|p| {
-        if moved_tag.get().is_empty() && p == a.join("child/k") {
+    let moved = Cell::new(false);
+    let (_found, lost) = walk(&root, &|_| false, &|p| {
+        if !moved.get() && p == a.join("child/k") {
+            tick_ctime();
             std::fs::rename(b.join("sub"), a.join("moved_sub")).unwrap();
-            moved_tag.set("p_b");
-        } else if moved_tag.get().is_empty() && p == b.join("child/k") {
+            moved.set(true);
+        } else if !moved.get() && p == b.join("child/k") {
+            tick_ctime();
             std::fs::rename(a.join("sub"), b.join("moved_sub")).unwrap();
-            moved_tag.set("p_a");
+            moved.set(true);
         }
     });
-    let tag = moved_tag.get();
-    assert!(!tag.is_empty(), "concurrent move must have fired");
-    assert!(
-        found.iter().any(|p| p.ends_with(tag)) || !lost.is_empty(),
-        "moved folder ({tag}) must be found or reported lost; found={found:?}, lost={lost:?}"
-    );
+    assert!(moved.get(), "concurrent move must have fired");
+    assert!(!lost.is_empty(), "moved folder must be reported to lost");
 }
 
 #[test]
-fn folder_renamed_in_parent_during_listing_triggers_relist_and_finds_renamed_entry() {
+fn folder_renamed_in_parent_during_listing_is_reported_lost() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("root");
     std::fs::create_dir_all(root.join("sub")).unwrap();
@@ -310,16 +310,72 @@ fn folder_renamed_in_parent_during_listing_triggers_relist_and_finds_renamed_ent
     std::fs::write(root.join("anchor"), b"a").unwrap();
 
     let renamed = Cell::new(false);
-    let (found, lost) = walk(&root, &|_| false, &|p| {
+    let (_found, lost) = walk(&root, &|_| false, &|p| {
         if p == root.join("anchor") && !renamed.replace(true) && root.join("sub").exists() {
+            tick_ctime();
             std::fs::rename(root.join("sub"), root.join("sub_renamed")).unwrap();
         }
     });
-    let saw_data = found.iter().any(|p| p.ends_with("data"));
+    assert!(renamed.get(), "concurrent rename must have fired");
     assert!(
-        saw_data || !lost.is_empty(),
-        "renamed folder must be found or reported lost; found={found:?}, lost={lost:?}"
+        !lost.is_empty(),
+        "renamed folder parent must be reported lost"
     );
+}
+
+#[test]
+fn folder_moved_onto_already_read_dir_path_is_reported_lost() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("root");
+    let (a, b) = (root.join("a"), root.join("b"));
+    for base in [&a, &b] {
+        std::fs::create_dir_all(base.join("sub")).unwrap();
+        std::fs::write(base.join("sub/leaf"), b"x").unwrap();
+    }
+    let done = Cell::new(false);
+    let (_found, lost) = walk(&root, &|_| false, &|p| {
+        if !done.get() && p == a.join("sub/leaf") {
+            tick_ctime();
+            std::fs::remove_dir_all(&a).unwrap();
+            std::fs::rename(b.join("sub"), &a).unwrap();
+            done.set(true);
+        } else if !done.get() && p == b.join("sub/leaf") {
+            tick_ctime();
+            std::fs::remove_dir_all(&b).unwrap();
+            std::fs::rename(a.join("sub"), &b).unwrap();
+            done.set(true);
+        }
+    });
+    assert!(done.get(), "Scenario A move must have fired");
+    assert!(!lost.is_empty(), "Scenario A must be reported to lost");
+}
+
+#[test]
+fn folder_moved_onto_already_seen_file_path_is_reported_lost() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("root");
+    let (a, b) = (root.join("a"), root.join("b"));
+    for base in [&a, &b] {
+        std::fs::create_dir_all(base.join("sub")).unwrap();
+        std::fs::write(base.join("sub/leaf"), b"x").unwrap();
+        std::fs::write(base.join("x"), b"file").unwrap();
+    }
+    let done = Cell::new(false);
+    let (_found, lost) = walk(&root, &|_| false, &|p| {
+        if !done.get() && p == a.join("sub/leaf") {
+            tick_ctime();
+            std::fs::remove_file(a.join("x")).unwrap();
+            std::fs::rename(b.join("sub"), a.join("x")).unwrap();
+            done.set(true);
+        } else if !done.get() && p == b.join("sub/leaf") {
+            tick_ctime();
+            std::fs::remove_file(b.join("x")).unwrap();
+            std::fs::rename(a.join("sub"), b.join("x")).unwrap();
+            done.set(true);
+        }
+    });
+    assert!(done.get(), "Scenario B move must have fired");
+    assert!(!lost.is_empty(), "Scenario B must be reported to lost");
 }
 
 #[test]
@@ -362,7 +418,9 @@ fn read_dir_item_error_is_reported_to_lost() {
         stack: Vec::new(),
         later: Vec::new(),
         visited: Vec::new(),
-        seen: HashSet::new(),
+        reported_lost: HashSet::new(),
+        accounted_parents: HashSet::new(),
+        any_lost: false,
         again: false,
     };
     let io_err = std::io::Error::from_raw_os_error(libc::EIO);
