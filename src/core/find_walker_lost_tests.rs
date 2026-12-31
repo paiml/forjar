@@ -309,9 +309,10 @@ fn folder_renamed_in_parent_during_listing_is_reported_lost() {
     std::fs::write(root.join("sub/data"), b"x").unwrap();
     std::fs::write(root.join("anchor"), b"a").unwrap();
 
+    // Rename `sub` on the very first entry yielded in `root`, regardless of `read_dir` order.
     let renamed = Cell::new(false);
     let (_found, lost) = walk(&root, &|_| false, &|p| {
-        if p == root.join("anchor") && !renamed.replace(true) && root.join("sub").exists() {
+        if p.parent() == Some(root.as_path()) && !renamed.replace(true) {
             tick_ctime();
             std::fs::rename(root.join("sub"), root.join("sub_renamed")).unwrap();
         }
@@ -419,13 +420,13 @@ fn read_dir_item_error_is_reported_to_lost() {
         later: Vec::new(),
         visited: Vec::new(),
         reported_lost: HashSet::new(),
-        accounted_parents: HashSet::new(),
-        any_lost: false,
         again: false,
     };
     let io_err = std::io::Error::from_raw_os_error(libc::EIO);
-    let flow = walk.visit_entry(&a, None, Err(io_err));
+    let mut saw_gone_file = false;
+    let flow = walk.visit_entry(&a, None, Err(io_err), &mut saw_gone_file);
     assert!(flow.is_continue());
+    assert!(!saw_gone_file);
     assert_eq!(lost_paths, [(a, Some(libc::EIO))]);
 }
 

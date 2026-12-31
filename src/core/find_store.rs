@@ -102,7 +102,7 @@ pub fn build(root: &Path, file: &Path, skip: &dyn Fn(&Path) -> bool) -> Result<u
         file: &tmp_file,
         id: (tmp_meta.dev(), tmp_meta.ino()),
     };
-    let built = fill(&tmp, &root, skip).and_then(|(entries, lost)| {
+    let built = fill(&staged, &root, skip).and_then(|(entries, lost)| {
         commit_staged(&staged, &root, file, entries, &lost)?;
         Ok(entries)
     });
@@ -139,6 +139,8 @@ fn commit_staged(
         return Err(fail(root, why));
     }
     sync_staged(file, staged.path, staged.file)?;
+    // Re-verify target file after fsync and staged identity immediately before rename.
+    existing(file, "is not a find index", |p, _| is_index(p))?;
     if !has_same_id(staged.path, staged.id) {
         return Err(fail(staged.path, "was replaced during the build"));
     }
@@ -172,16 +174,20 @@ fn check_sqlite_siblings(tmp: &Path) -> Result<(), ForjarError> {
     Ok(())
 }
 
-/// True when a list with entries is at `file`. Fails closed if `file` exists and cannot be read
-/// or has no readable `snapshot` row. Caller must verify `existing(file, ...)` first.
+/// True when a list with entries is at `file`. Fails closed if `file` exists and is not a
+/// regular file, cannot be read, or has no readable `snapshot` row. Caller must verify
+/// `existing(file, ...)` first.
 fn has_entries(file: &Path) -> Result<bool, ForjarError> {
-    match std::fs::symlink_metadata(file) {
+    let meta = match std::fs::symlink_metadata(file) {
         Err(e) if e.kind() == ErrorKind::NotFound => return Ok(false),
         Err(e) => return Err(fail(file, e)),
-        Ok(_) => {}
+        Ok(m) => m,
+    };
+    if !meta.file_type().is_file() {
+        return Ok(true);
     }
-    File::open(file).map_err(|e| fail(file, e))?;
-    let conn = open(file, OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(|e| fail(file, e))?;
+    let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NOFOLLOW;
+    let conn = open(file, flags).map_err(|e| fail(file, e))?;
     Ok(conn
         .query_row("SELECT entries FROM snapshot", [], |r| r.get::<_, i64>(0))
         .unwrap_or(1)
@@ -321,16 +327,20 @@ fn refusal(lost: &[(PathBuf, std::io::Error)], old: bool) -> Option<String> {
     })
 }
 
-/// Writes the list to `tmp` in one transaction, without `tmp` itself; returns `(entries, lost)`.
+/// Writes the list to `staged` in one transaction, without `staged` itself; returns `(entries, lost)`.
 fn fill(
-    tmp: &Path,
+    staged: &Staged<'_>,
     root: &Path,
     skip: &dyn Fn(&Path) -> bool,
 ) -> Result<(u64, Vec<(PathBuf, std::io::Error)>), ForjarError> {
+    let tmp = staged.path;
     let db = |e: rusqlite::Error| fail(tmp, e);
-    let own = std::fs::metadata(tmp).map_err(|e| fail(tmp, e))?;
+    if !has_same_id(tmp, staged.id) {
+        return Err(fail(tmp, "was replaced during the build"));
+    }
     let mark = mark(root)?;
-    let conn = open(tmp, OpenFlags::SQLITE_OPEN_READ_WRITE).map_err(db)?;
+    let flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NOFOLLOW;
+    let conn = open(tmp, flags).map_err(db)?;
     // No journal: a failed build is thrown away as a whole. Mark as unfinished until COMMIT.
     conn.execute_batch(&format!(
         "PRAGMA journal_mode = OFF; PRAGMA synchronous = OFF;
@@ -341,7 +351,7 @@ fn fill(
     let (mut entries, mut stored) = (0_u64, Ok(()));
     let mut lost = Vec::new();
     let mut each = |e: WalkEntry| {
-        if (e.dev, e.ino) == (own.dev(), own.ino()) {
+        if (e.dev, e.ino) == staged.id {
             return ControlFlow::Continue(());
         }
         stored = put(&conn, &e);

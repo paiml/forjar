@@ -63,11 +63,24 @@ fn unreadable_old_list_during_scan_is_not_replaced() {
         }
         false
     });
+    assert!(locked.get(), "skip callback must have locked the old list");
     let unreadable = File::open(&file).is_err();
     std::fs::set_permissions(&file, PermissionsExt::from_mode(0o600)).unwrap();
     if unreadable {
         assert!(res.is_err(), "unreadable old list must fail closed");
     }
+}
+
+#[test]
+fn readable_find_index_without_snapshot_table_fails_closed_on_empty_scan() {
+    let (_d, root, file) = setup();
+    let conn = Connection::open(&file).unwrap();
+    conn.execute_batch(&format!(
+        "PRAGMA application_id = {APP_ID}; PRAGMA user_version = 0; CREATE TABLE dummy (x);"
+    ))
+    .unwrap();
+    drop(conn);
+    assert_refused(&root, &file, "holds nothing");
 }
 
 #[test]
@@ -222,5 +235,11 @@ fn foreign_wal_db_swapped_onto_target_during_scan_is_refused_without_creating_sh
             !sibling(&file, "-shm").exists(),
             "SQLite must never open foreign WAL DB and create -shm"
         );
+        if via_symlink {
+            assert!(
+                !sibling(&wal_db, "-shm").exists(),
+                "SQLite must never follow symlink to foreign WAL DB and create -shm"
+            );
+        }
     }
 }
