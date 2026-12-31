@@ -55,7 +55,7 @@ fn entry_content(store_path: &str) -> PathBuf {
 }
 
 #[test]
-fn apt_stand_in_stores_downloaded_deb_in_staging() {
+fn apt_stand_in_stores_downloaded_deb_and_cleans_lock_partial() {
     let root = tempfile::tempdir().unwrap();
     let bin = root.path().join("bin");
     std::fs::create_dir_all(&bin).unwrap();
@@ -69,6 +69,8 @@ fn apt_stand_in_stores_downloaded_deb_in_staging() {
          done\n\
          dest=$(sed -n 's/^Dir::Cache::archives \"\\(.*\\)\";$/\\1/p' \"$conf\")\n\
          [ -n \"$dest\" ] || exit 9\n\
+         : > \"$dest/lock\"\n\
+         mkdir -p \"$dest/partial\"\n\
          printf 'deb:%s\\n' \"$pkg\" > \"$dest/nginx_1.24.0_amd64.deb\"\n",
     );
 
@@ -79,13 +81,41 @@ fn apt_stand_in_stores_downloaded_deb_in_staging() {
     )
     .unwrap();
 
-    let deb = entry_content(&got.store_path).join("nginx_1.24.0_amd64.deb");
-    assert_eq!(std::fs::read_to_string(&deb).unwrap(), "deb:nginx=1.24.0\n");
-    assert!(!entry_content(&got.store_path).join(".apt.conf").exists());
+    let content = entry_content(&got.store_path);
+    assert_eq!(
+        std::fs::read_to_string(content.join("nginx_1.24.0_amd64.deb")).unwrap(),
+        "deb:nginx=1.24.0\n"
+    );
+    assert!(!content.join("lock").exists());
+    assert!(!content.join("partial").exists());
     assert_eq!(
         read_meta(Path::new(&got.store_path)).unwrap().provider,
         "apt"
     );
+}
+
+#[test]
+fn apt_noop_download_fails_with_empty_staging() {
+    let root = tempfile::tempdir().unwrap();
+    let bin = root.path().join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    write_exec(
+        &bin.join("apt-get"),
+        "#!/bin/sh\n\
+         conf=\"\"\n\
+         while [ $# -gt 0 ]; do\n\
+           if [ \"$1\" = \"-c\" ]; then conf=\"$2\"; shift 2; continue; fi\n\
+           shift\n\
+         done\n\
+         dest=$(sed -n 's/^Dir::Cache::archives \"\\(.*\\)\";$/\\1/p' \"$conf\")\n\
+         : > \"$dest/lock\"\n\
+         mkdir -p \"$dest/partial\"\n",
+    );
+
+    let ctx = fake_ctx(root.path(), &bin);
+    let err = execute_import(&config_for(ImportProvider::Apt, "nginx", None), &ctx).unwrap_err();
+    assert!(err.contains("staging directory is empty"), "{err}");
+    assert!(!ctx.store_dir.exists());
 }
 
 #[test]
@@ -115,6 +145,45 @@ fn nix_stand_in_copies_out_path_into_staging() {
         read_meta(Path::new(&got.store_path)).unwrap().provider,
         "nix"
     );
+}
+
+#[test]
+fn nix_stand_in_handles_multiple_readonly_outputs() {
+    let root = tempfile::tempdir().unwrap();
+    let bin = root.path().join("bin");
+    let out1 = root.path().join("nix-out");
+    let out2 = root.path().join("nix-dev");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::create_dir_all(out1.join("bin")).unwrap();
+    std::fs::create_dir_all(out2.join("include")).unwrap();
+    std::fs::write(out1.join("bin/tool"), "exe\n").unwrap();
+    std::fs::write(out2.join("include/tool.h"), "hdr\n").unwrap();
+    std::fs::set_permissions(&out1, std::fs::Permissions::from_mode(0o555)).unwrap();
+    std::fs::set_permissions(&out2, std::fs::Permissions::from_mode(0o555)).unwrap();
+
+    write_exec(
+        &bin.join("nix"),
+        &format!(
+            "#!/bin/sh\nprintf '%s\\n%s\\n' '{}' '{}'\n",
+            out1.display(),
+            out2.display()
+        ),
+    );
+
+    let ctx = fake_ctx(root.path(), &bin);
+    let got = execute_import(&config_for(ImportProvider::Nix, "nixpkgs#tool", None), &ctx).unwrap();
+
+    let content = entry_content(&got.store_path);
+    assert_eq!(
+        std::fs::read_to_string(content.join("bin/tool")).unwrap(),
+        "exe\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(content.join("include/tool.h")).unwrap(),
+        "hdr\n"
+    );
+    std::fs::set_permissions(&out1, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::set_permissions(&out2, std::fs::Permissions::from_mode(0o755)).unwrap();
 }
 
 #[test]
@@ -190,19 +259,23 @@ fn terraform_stand_in_stores_outputs_json() {
 }
 
 #[test]
-fn apr_stand_in_copies_pulled_model_into_staging() {
+fn apr_stand_in_copies_pulled_symlinked_model_bytes_into_staging() {
     let root = tempfile::tempdir().unwrap();
     let bin = root.path().join("bin");
+    let blobs = root.path().join("apr-blobs");
     let cache = root.path().join("apr-cache");
     std::fs::create_dir_all(&bin).unwrap();
+    std::fs::create_dir_all(&blobs).unwrap();
     std::fs::create_dir_all(&cache).unwrap();
+    let blob = blobs.join("sha256-blob");
+    std::fs::write(&blob, "gguf-weights\n").unwrap();
     let model = cache.join("llama3.gguf");
-    std::fs::write(&model, "gguf-weights\n").unwrap();
+    std::os::unix::fs::symlink(&blob, &model).unwrap();
 
     write_exec(
         &bin.join("apr"),
         &format!(
-            "#!/bin/sh\nprintf '\\033[32mPath:\\033[0m %s\\n' '{}'\n",
+            "#!/bin/sh\nprintf 'Downloading model...\\n\\033[32mPath:\\033[0m %s  \\r\\n' '{}'\n",
             model.display()
         ),
     );
@@ -215,6 +288,13 @@ fn apr_stand_in_copies_pulled_model_into_staging() {
     .unwrap();
 
     let stored = entry_content(&got.store_path).join("llama3.gguf");
+    assert!(
+        std::fs::symlink_metadata(&stored)
+            .unwrap()
+            .file_type()
+            .is_file(),
+        "stored model must be a regular file, not an external symlink"
+    );
     assert_eq!(std::fs::read_to_string(&stored).unwrap(), "gguf-weights\n");
     assert_eq!(
         read_meta(Path::new(&got.store_path)).unwrap().provider,

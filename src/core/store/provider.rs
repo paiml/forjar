@@ -105,7 +105,7 @@ pub fn import_command(config: &ImportConfig) -> String {
     let name = shell_word(&config.reference);
     match config.provider {
         ImportProvider::Apt => format!(
-            "printf \"Dir::Cache::archives \\\"%s\\\";\\n\" \"$STAGING\" > \"$STAGING/.apt.conf\" && apt-get install -y --download-only -c \"$STAGING/.apt.conf\" {} && rm -f \"$STAGING/.apt.conf\"",
+            "mkdir -p \"$STAGING/partial\" && trap \"rm -f \\\"$STAGING.apt.conf\\\"\" EXIT && printf \"Dir::Cache::archives \\\"%s\\\";\\n\" \"$STAGING\" > \"$STAGING.apt.conf\" && apt-get install -y --download-only -c \"$STAGING.apt.conf\" {} && rm -f \"$STAGING/lock\" \"$STAGING/partial/\"* && rmdir \"$STAGING/partial\"",
             versioned_word(config, "=")
         ),
         ImportProvider::Cargo => {
@@ -120,7 +120,7 @@ pub fn import_command(config: &ImportConfig) -> String {
             versioned_word(config, "==")
         ),
         ImportProvider::Nix => format!(
-            "set -o pipefail; nix build --print-out-paths --no-link {name} | while IFS= read -r out; do [ -n \"$out\" ] || continue; src=\"$out\"; [ -d \"$out\" ] && src=\"$out/.\"; cp -a \"$src\" \"$STAGING/\" || exit 1; done"
+            "set -o pipefail; nix build --print-out-paths --no-link {name} | while IFS= read -r out; do [ -n \"$out\" ] || continue; src=\"$out\"; [ -d \"$out\" ] && src=\"$out/.\"; cp -a \"$src\" \"$STAGING/\" && chmod -R u+w \"$STAGING\" || exit 1; done"
         ),
         // Remove the container this import creates, success or failure (#621:
         // an unremoved `Created` container leaked on every call). `pipefail`
@@ -138,7 +138,7 @@ pub fn import_command(config: &ImportConfig) -> String {
             format!("terraform -chdir={name} output -json > \"$STAGING/outputs.json\"")
         }
         ImportProvider::Apr => format!(
-            "apr_out=$(apr pull {name}) && cached=$(printf \"%s\\n\" \"$apr_out\" | sed -n \"s/\\x1b\\[[0-9;]*m//g; s/.*Path:[[:space:]]*//p\" | head -n 1) && [ -n \"$cached\" ] && [ -e \"$cached\" ] && cp -a \"$cached\" \"$STAGING/\""
+            "apr_out=$(apr pull {name}) && esc=$(printf \"\\033\") && cached=$(printf \"%s\\n\" \"$apr_out\" | sed -n \"/Path:/{{ s/${{esc}}\\[[0-9;]*m//g; s/.*Path:[[:space:]]*//; s/[[:space:]]*$//; p; }}\" | head -n 1) && [ -n \"$cached\" ] && [ -e \"$cached\" ] && cp -RL \"$cached\" \"$STAGING/\""
         ),
     }
 }
