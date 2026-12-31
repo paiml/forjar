@@ -456,7 +456,7 @@ pub(crate) fn cmd_undo_resume(
         .cloned()
         .collect();
 
-    let (target, resuming) = partial_undo_target(state_dir, &machines);
+    let (target, _) = partial_undo_target(state_dir, &machines);
     let Some(target) = target else {
         return Err("no partial undo found — nothing to resume".to_string());
     };
@@ -468,10 +468,14 @@ pub(crate) fn cmd_undo_resume(
         return Err("undo --resume requires --yes to confirm".to_string());
     }
 
-    let target_gen_dir = state_dir.join("generations").join(target.to_string());
-    let _locks = hold_every_machine(state_dir).map_err(ForjarError::into_message)?;
-    let body = super::undo_replay::load_snapshot(&target_gen_dir)
-        .ok_or_else(|| super::undo_replay::no_snapshot_error(target, &target_gen_dir))?;
+    let (_locks, body) = super::undo_replay::lock_and_load_resume_snapshot(state_dir, target)
+        .map_err(ForjarError::into_message)?;
+    let (now_target, resuming) = partial_undo_target(state_dir, &machines);
+    if now_target != Some(target) {
+        return Err(format!(
+            "partial undo target changed under locks (expected generation {target})"
+        ));
+    }
     let (replay, _) = stage_target_config(file, target, &body)?;
 
     println!("\nRe-applying generation {target}'s recorded config to complete the undo...");
@@ -481,9 +485,6 @@ pub(crate) fn cmd_undo_resume(
         machine_filter,
         (&config.name, file),
     );
-    // Without this the ledger stays Partial after a successful resume and
-    // `--resume` would find the same undo for ever. It was unreachable before
-    // GH-376 only because the ledger never survived the rollback at all.
     mark_undo_progress_final(state_dir, resuming.iter(), result.is_ok());
     result
 }

@@ -260,3 +260,32 @@ pub(super) fn unreplayable_error(target: u32, offenders: &[String]) -> String {
         offenders.join(", ")
     )
 }
+
+/// Load and verify the target generation's recorded config BEFORE acquiring the
+/// state locks, then re-read it under the locks so a concurrent deletion cannot
+/// race past the pre-lock check (#2517).
+pub(super) fn lock_and_load_resume_snapshot(
+    state_dir: &Path,
+    target: u32,
+) -> Result<(crate::core::state::ProcessLockGuard, String), crate::core::error::ForjarError> {
+    lock_and_load_resume_snapshot_hook(state_dir, target, || {})
+}
+
+/// Hooked variant of [`lock_and_load_resume_snapshot`] for deterministic TOCTOU tests.
+pub(super) fn lock_and_load_resume_snapshot_hook(
+    state_dir: &Path,
+    target: u32,
+    after_locks: impl FnOnce(),
+) -> Result<(crate::core::state::ProcessLockGuard, String), crate::core::error::ForjarError> {
+    use crate::core::error::ForjarError;
+    let target_gen_dir = state_dir.join("generations").join(target.to_string());
+    let _pre = load_snapshot(&target_gen_dir)
+        .ok_or_else(|| ForjarError::other(no_snapshot_error(target, &target_gen_dir)))?;
+    let locks = crate::core::state::hold_every_machine(state_dir)?;
+    after_locks();
+    super::generation::restore::refuse_multi_stack_restore(state_dir, Some(target))
+        .map_err(ForjarError::from_untyped)?;
+    let body = load_snapshot(&target_gen_dir)
+        .ok_or_else(|| ForjarError::other(no_snapshot_error(target, &target_gen_dir)))?;
+    Ok((locks, body))
+}

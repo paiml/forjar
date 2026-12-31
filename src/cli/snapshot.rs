@@ -3,7 +3,28 @@
 use crate::core::error::ForjarError;
 use std::path::{Path, PathBuf};
 
+/// State-dir subdirectories that belong to history/checkpoints rather than live
+/// machine state and must be preserved across snapshot save/restore (#2517).
+const PRESERVED_DIRS: &[&str] = &["generations", "snapshots", ".snapshots"];
+const RESTORE_SKIP_DIRS: &[&str] = &[".snapshot.yaml", "generations", "snapshots", ".snapshots"];
+
+/// Reject empty names, `.`, `..`, or any path containing separators/prefixes (#2517).
+fn validate_snapshot_name(name: &str) -> Result<(), ForjarError> {
+    let mut comps = Path::new(name).components();
+    let is_single_normal = matches!(comps.next(), Some(std::path::Component::Normal(_)))
+        && comps.next().is_none()
+        && !name.contains('/')
+        && !name.contains('\\');
+    if !is_single_normal {
+        return Err(ForjarError::other(format!(
+            "invalid snapshot name '{name}'"
+        )));
+    }
+    Ok(())
+}
+
 pub(crate) fn cmd_snapshot_save(name: &str, state_dir: &Path) -> Result<(), String> {
+    validate_snapshot_name(name).map_err(ForjarError::into_message)?;
     if !state_dir.exists() {
         return Err(format!(
             "state directory does not exist: {}",
@@ -16,8 +37,8 @@ pub(crate) fn cmd_snapshot_save(name: &str, state_dir: &Path) -> Result<(), Stri
     }
     std::fs::create_dir_all(&snap_dir).map_err(|e| format!("cannot create snapshot dir: {e}"))?;
 
-    // Copy all files/dirs in state_dir except "snapshots" itself
-    copy_dir_recursive(state_dir, &snap_dir, "snapshots")?;
+    // Copy all files/dirs in state_dir except history/snapshot directories and locks
+    copy_dir_skip(state_dir, &snap_dir, PRESERVED_DIRS).map_err(ForjarError::into_message)?;
 
     // Write metadata
     let meta = format!(
@@ -91,22 +112,47 @@ fn print_snapshot_list(snapshots: &[(String, String)], json: bool) -> serde_json
 }
 
 pub(crate) fn cmd_snapshot_restore(name: &str, state_dir: &Path, yes: bool) -> Result<(), String> {
+    snapshot_restore_hook(name, state_dir, yes, || {}).map_err(ForjarError::into_message)
+}
+
+/// Core snapshot restore with a post-lock hook for deterministic TOCTOU tests.
+pub(super) fn snapshot_restore_hook(
+    name: &str,
+    state_dir: &Path,
+    yes: bool,
+    after_locks: impl FnOnce(),
+) -> Result<(), ForjarError> {
+    validate_snapshot_name(name)?;
     let snap_dir = snapshots_dir(state_dir).join(name);
-    if !snap_dir.exists() {
-        return Err(format!("snapshot '{name}' does not exist"));
+    if !snap_dir.is_dir() {
+        return Err(ForjarError::other(format!(
+            "snapshot '{name}' does not exist"
+        )));
     }
     if !yes {
-        return Err("Restore will overwrite current state. Use --yes to confirm.".to_string());
+        return Err(ForjarError::other(
+            "Restore will overwrite current state. Use --yes to confirm.",
+        ));
     }
 
     // #920: an `apply` that runs now would write into the state this replaces.
-    let _locks =
-        crate::core::state::hold_every_machine(state_dir).map_err(ForjarError::into_message)?;
-    let _global = crate::core::state::hold_global_lock(state_dir)?;
-    clear_state_dir(state_dir, &["snapshots"]).map_err(ForjarError::into_message)?;
+    let _locks = crate::core::state::hold_every_machine(state_dir)?;
+    let _global =
+        crate::core::state::hold_global_lock(state_dir).map_err(ForjarError::from_untyped)?;
+    after_locks();
+    // #2517: re-check existence and readability under the locks so a snapshot
+    // deleted or made unreadable while waiting never wipes live state.
+    if !snap_dir.is_dir() {
+        return Err(ForjarError::other(format!(
+            "snapshot '{name}' does not exist"
+        )));
+    }
+    std::fs::read_dir(&snap_dir)
+        .map_err(|e| ForjarError::other(format!("cannot read snapshot '{name}': {e}")))?;
+    clear_state_dir(state_dir, PRESERVED_DIRS)?;
 
-    // Copy snapshot back (excluding .snapshot.yaml metadata)
-    copy_dir_recursive(&snap_dir, state_dir, ".snapshot.yaml")?;
+    // Copy snapshot back (excluding metadata, preserved dirs, and lock files)
+    copy_dir_skip(&snap_dir, state_dir, RESTORE_SKIP_DIRS)?;
 
     println!("Restored snapshot: {name}");
     Ok(())
@@ -151,6 +197,7 @@ fn clear_entry(entry: &std::fs::DirEntry) -> Result<(), ForjarError> {
 }
 
 pub(crate) fn cmd_snapshot_delete(name: &str, state_dir: &Path) -> Result<(), String> {
+    validate_snapshot_name(name).map_err(ForjarError::into_message)?;
     let snap_dir = snapshots_dir(state_dir).join(name);
     if !snap_dir.exists() {
         return Err(format!("snapshot '{name}' does not exist"));
@@ -168,30 +215,49 @@ pub(crate) fn snapshots_dir(state_dir: &Path) -> PathBuf {
 
 /// Recursively copy a directory, skipping entries whose name matches `skip`.
 pub(crate) fn copy_dir_recursive(src: &Path, dst: &Path, skip: &str) -> Result<(), String> {
-    let entries =
-        std::fs::read_dir(src).map_err(|e| format!("cannot read {}: {}", src.display(), e))?;
-    for entry in entries.flatten() {
+    let list: &[&str] = if skip.is_empty() { &[] } else { &[skip] };
+    copy_dir_skip(src, dst, list).map_err(ForjarError::into_message)
+}
+
+/// Recursively copy a directory, skipping entries in `skip`, symlinks, and lock files.
+fn copy_dir_skip(src: &Path, dst: &Path, skip: &[&str]) -> Result<(), ForjarError> {
+    let entries = std::fs::read_dir(src)
+        .map_err(|e| ForjarError::other(format!("cannot read {}: {e}", src.display())))?;
+    for entry in entries {
+        let entry = entry.map_err(|e| {
+            ForjarError::other(format!("cannot read entry in {}: {e}", src.display()))
+        })?;
         let name = entry.file_name();
         let text = name.to_string_lossy();
-        if text == skip || crate::core::state::is_lock_file(&text) {
+        if skip.contains(&text.as_ref()) || crate::core::state::is_lock_file(&text) {
             continue;
         }
-        let src_path = entry.path();
-        let dst_path = dst.join(&name);
-        if src_path.is_dir() {
-            std::fs::create_dir_all(&dst_path)
-                .map_err(|e| format!("cannot create {}: {}", dst_path.display(), e))?;
-            copy_dir_recursive(&src_path, &dst_path, "")?;
-        } else {
-            std::fs::copy(&src_path, &dst_path).map_err(|e| {
-                format!(
-                    "cannot copy {} → {}: {}",
-                    src_path.display(),
-                    dst_path.display(),
-                    e
-                )
-            })?;
-        }
+        copy_dir_entry(&entry, &dst.join(&name))?;
     }
     Ok(())
+}
+
+/// Copy one directory entry recursively without following symlinks.
+fn copy_dir_entry(entry: &std::fs::DirEntry, dst_path: &Path) -> Result<(), ForjarError> {
+    let src_path = entry.path();
+    let ft = entry
+        .file_type()
+        .map_err(|e| ForjarError::other(format!("cannot inspect {}: {e}", src_path.display())))?;
+    if ft.is_dir() {
+        std::fs::create_dir_all(dst_path).map_err(|e| {
+            ForjarError::other(format!("cannot create {}: {e}", dst_path.display()))
+        })?;
+        copy_dir_skip(&src_path, dst_path, &[])
+    } else if ft.is_file() {
+        std::fs::copy(&src_path, dst_path).map_err(|e| {
+            ForjarError::other(format!(
+                "cannot copy {} → {}: {e}",
+                src_path.display(),
+                dst_path.display()
+            ))
+        })?;
+        Ok(())
+    } else {
+        Ok(())
+    }
 }

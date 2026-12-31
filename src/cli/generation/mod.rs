@@ -73,30 +73,57 @@ pub(crate) fn rollback_to_generation(
     generation: u32,
     yes: bool,
 ) -> Result<(), String> {
+    rollback_to_generation_hook(state_dir, generation, yes, || {})
+        .map_err(crate::core::error::ForjarError::into_message)
+}
+
+/// Core rollback implementation with a post-lock hook for deterministic TOCTOU tests.
+pub(super) fn rollback_to_generation_hook(
+    state_dir: &Path,
+    generation: u32,
+    yes: bool,
+    after_locks: impl FnOnce(),
+) -> Result<(), crate::core::error::ForjarError> {
+    use crate::core::error::ForjarError;
     if !yes {
-        return Err("rollback --generation requires --yes to confirm state overwrite".to_string());
+        return Err(ForjarError::other(
+            "rollback --generation requires --yes to confirm state overwrite",
+        ));
     }
     // PMAT-161 (#469): before anything is read or moved. The restore below is
     // whole-dir, so in a state dir several stacks share it reverts all of them;
     // every caller — `undo`, `rollback --generation`, `apply
     // --rollback-on-failure` — arrives here, which is why the guard is here and
     // not in any one of them.
-    restore::refuse_multi_stack_restore(state_dir, Some(generation))?;
+    restore::refuse_multi_stack_restore(state_dir, Some(generation))
+        .map_err(ForjarError::from_untyped)?;
     let gen_dir = generations_dir(state_dir);
     let target = gen_dir.join(generation.to_string());
-    if !target.exists() {
-        return Err(format!("generation {generation} does not exist"));
+    if !target.is_dir() {
+        return Err(ForjarError::other(format!(
+            "generation {generation} does not exist"
+        )));
     }
 
     // #920: the restore replaces the state of every machine, so it runs beside
     // no other forjar. A caller that holds some of the locks keeps them.
-    let _locks = crate::core::state::hold_every_machine(state_dir)
-        .map_err(crate::core::error::ForjarError::into_message)?;
-    let _global = crate::core::state::hold_global_lock(state_dir)?;
-    restore::restore_generation_to_state(&target, state_dir)?;
+    let _locks = crate::core::state::hold_every_machine(state_dir)?;
+    let _global =
+        crate::core::state::hold_global_lock(state_dir).map_err(ForjarError::from_untyped)?;
+    after_locks();
+    // #2517: re-check ownership and source existence under the held locks so a
+    // concurrent apply or gc while waiting never wipes live state.
+    restore::refuse_multi_stack_restore(state_dir, Some(generation))
+        .map_err(ForjarError::from_untyped)?;
+    if !target.is_dir() {
+        return Err(ForjarError::other(format!(
+            "generation {generation} does not exist"
+        )));
+    }
+    restore::restore_generation_to_state(&target, state_dir).map_err(ForjarError::from_untyped)?;
 
     // Switch current symlink
-    restore::atomic_symlink_switch(&gen_dir, &target)?;
+    restore::atomic_symlink_switch(&gen_dir, &target).map_err(ForjarError::from_untyped)?;
 
     // destroy-undo-roundtrip-v1 contract: after rollback, `current` must
     // resolve to the restored generation.
