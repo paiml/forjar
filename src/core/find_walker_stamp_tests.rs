@@ -157,3 +157,105 @@ fn unrelated_permission_denied_does_not_mask_move_into_root_or_vanished_sibling(
         );
     }
 }
+
+#[test]
+fn ephemeral_file_recreated_in_second_look_does_not_mask_move_into_same_dir() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("root");
+    let (a, b) = (root.join("a"), root.join("b"));
+    for base in [&a, &b] {
+        std::fs::create_dir_all(base.join("child")).unwrap();
+        std::fs::write(base.join("child/k"), b"k").unwrap();
+        std::fs::write(base.join("ephemeral"), b"e").unwrap();
+        std::fs::create_dir_all(base.join("precious")).unwrap();
+        std::fs::write(base.join("precious/data"), b"p").unwrap();
+    }
+    let eph_hits = Cell::new(0_u8);
+    let moved = Cell::new(false);
+    let skip = |p: &Path| {
+        if p.file_name() == Some(std::ffi::OsStr::new("ephemeral")) {
+            let n = eph_hits.get() + 1;
+            eph_hits.set(n);
+            if n == 1 {
+                let _ = std::fs::remove_file(p);
+            } else if n == 2 && !p.exists() {
+                let _ = std::fs::write(p, b"recreated");
+            }
+        }
+        false
+    };
+    let (_found, lost) = walk(&root, &skip, &|p| {
+        if !moved.get() && p == a.join("child/k") {
+            tick_ctime();
+            std::fs::rename(b.join("precious"), a.join("precious_moved")).unwrap();
+            moved.set(true);
+        } else if !moved.get() && p == b.join("child/k") {
+            tick_ctime();
+            std::fs::rename(a.join("precious"), b.join("precious_moved")).unwrap();
+            moved.set(true);
+        }
+    });
+    assert!(moved.get(), "concurrent move must fire");
+    assert!(
+        !lost.is_empty(),
+        "recreating ephemeral file in second_look must not mask move into same dir"
+    );
+}
+
+#[test]
+fn vanished_descendant_does_not_mask_move_into_root_or_vanished_parent() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("root");
+    let (a, b) = (root.join("a"), root.join("b"));
+    for base in [&a, &b] {
+        std::fs::create_dir_all(base.join("sub")).unwrap();
+        std::fs::write(base.join("sub/f"), b"s").unwrap();
+        std::fs::write(base.join("done"), b"d").unwrap();
+    }
+    std::fs::create_dir_all(root.join("c/tmp_dir")).unwrap();
+    let first_done = Cell::new(None);
+    let vanished = Cell::new(None);
+    let (_found, lost) = walk(&root, &|_| false, &|p| {
+        if p == root.join("c/tmp_dir") {
+            let _ = std::fs::remove_dir_all(p);
+        } else if p == a.join("done") {
+            on_done('a', &root, &b, &first_done, &vanished);
+        } else if p == b.join("done") {
+            on_done('b', &root, &a, &first_done, &vanished);
+        }
+    });
+    let gone_dir = if vanished.get() == Some('a') { &a } else { &b };
+    assert!(vanished.get().is_some(), "mutations must fire");
+    assert!(lost.contains(&root), "root move must be lost: {lost:?}");
+    assert!(
+        lost.contains(gone_dir),
+        "vanished parent must be lost: {lost:?}"
+    );
+}
+
+#[test]
+fn file_delete_during_read_dir_does_not_mask_concurrent_subdir_rename() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("root");
+    std::fs::create_dir_all(root.join("sub")).unwrap();
+    std::fs::write(root.join("sub/data"), b"d").unwrap();
+    std::fs::write(root.join("tmp"), b"t").unwrap();
+
+    let mutated = Cell::new(false);
+    let skip = |p: &Path| {
+        if p == root.join("tmp") && !mutated.replace(true) {
+            tick_ctime();
+            let _ = std::fs::remove_file(p);
+            if root.join("sub").exists() {
+                let _ = std::fs::rename(root.join("sub"), root.join("sub_renamed"));
+            }
+        }
+        false
+    };
+    let (_found, lost) = walk(&root, &skip, &|_| {});
+    assert!(mutated.get(), "concurrent delete + rename must fire");
+    assert!(
+        !lost.is_empty(),
+        "deleting a regular file during read_dir must not mask a concurrent subdir rename"
+    );
+}

@@ -192,8 +192,12 @@ fn a_file_is_named_when_a_folder_above_or_the_root_is_renamed() {
             false
         };
         let (found, lost) = walk(&root, &skip, &|_| {});
-        assert_eq!(found, [a, b.clone()], "{of_root}");
-        assert_eq!(lost, [b, f], "{of_root}");
+        assert_eq!(found, [a.clone(), b.clone()], "{of_root}");
+        if of_root {
+            assert_eq!(lost, [b, f, root, a], "{of_root}");
+        } else {
+            assert_eq!(lost, [b, f, a], "{of_root}");
+        }
     }
 }
 
@@ -419,14 +423,13 @@ fn read_dir_item_error_is_reported_to_lost() {
         stack: Vec::new(),
         later: Vec::new(),
         visited: Vec::new(),
+        visited_dir_ids: HashSet::new(),
         reported_lost: HashSet::new(),
         again: false,
     };
     let io_err = std::io::Error::from_raw_os_error(libc::EIO);
-    let mut saw_gone_file = false;
-    let flow = walk.visit_entry(&a, None, Err(io_err), &mut saw_gone_file);
+    let flow = walk.visit_entry(&a, None, Err(io_err));
     assert!(flow.is_continue());
-    assert!(!saw_gone_file);
     assert_eq!(lost_paths, [(a, Some(libc::EIO))]);
 }
 

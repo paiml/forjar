@@ -184,7 +184,7 @@ fn has_entries(file: &Path) -> Result<bool, ForjarError> {
         Ok(m) => m,
     };
     if !meta.file_type().is_file() {
-        return Ok(true);
+        return Err(fail(file, "is not a find index"));
     }
     let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NOFOLLOW;
     let conn = open(file, flags).map_err(|e| fail(file, e))?;
@@ -244,8 +244,15 @@ fn is_unfinished_index(path: &Path) -> std::io::Result<bool> {
 }
 
 fn is_index_with_id(path: &Path, expected_id: i32) -> std::io::Result<bool> {
+    let mut file = OpenOptions::new()
+        .read(true)
+        .custom_flags(nix::libc::O_NOFOLLOW | nix::libc::O_NONBLOCK)
+        .open(path)?;
+    if !file.metadata()?.file_type().is_file() {
+        return Ok(false);
+    }
     let mut head = [0; 72];
-    match File::open(path)?.read_exact(&mut head) {
+    match file.read_exact(&mut head) {
         Err(e) if e.kind() == ErrorKind::UnexpectedEof => Ok(false),
         read => read.map(|()| {
             head.starts_with(b"SQLite format 3\0") && head[68..] == expected_id.to_be_bytes()
@@ -338,6 +345,7 @@ fn fill(
     if !has_same_id(tmp, staged.id) {
         return Err(fail(tmp, "was replaced during the build"));
     }
+    check_sqlite_siblings(tmp)?;
     let mark = mark(root)?;
     let flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NOFOLLOW;
     let conn = open(tmp, flags).map_err(db)?;

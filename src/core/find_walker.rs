@@ -104,6 +104,7 @@ pub fn walk_all(
         stack: vec![(root.to_path_buf(), folder_id(root))],
         later: Vec::new(),
         visited: Vec::new(),
+        visited_dir_ids: HashSet::new(),
         reported_lost: HashSet::new(),
         again: false,
     };
@@ -125,6 +126,8 @@ struct Walk<'a> {
     later: Vec<(PathBuf, bool, FolderId)>,
     /// Folders listed during the walk, with their `(dev, ino, ctime, ctime_nsec)` baseline.
     visited: Vec<(PathBuf, FolderStamp)>,
+    /// `(dev, ino)` of every directory successfully listed or recorded as opaque.
+    visited_dir_ids: HashSet<(u64, u64)>,
     /// Directories reported to `lost` for moving/changing, to avoid duplicate reports.
     reported_lost: HashSet<PathBuf>,
     /// True once what went away is looked at for the second time.
@@ -159,73 +162,79 @@ impl Walk<'_> {
         }
     }
 
-    /// Refreshes the baseline stamp of `path`'s direct parent if its `(dev, ino)` is unchanged.
-    fn refresh_direct_parent(&mut self, path: &Path) {
-        let Some(parent) = path.parent() else {
-            return;
-        };
-        let now = folder_stamp(parent);
-        for (dir, stamp) in &mut self.visited {
-            if dir == parent && stamp_id(now) == stamp_id(*stamp) {
-                *stamp = now;
+    /// Re-stats every listed directory at the end of the walk. Vanished or replaced directories
+    /// are reported immediately; directories whose `ctime` changed while keeping `(dev, ino)` are
+    /// verified with a single `read_dir` against `visited_dir_ids`.
+    fn check_visited_dirs(&mut self) {
+        let pre_reported = self.reported_lost.clone();
+        for (dir, before) in std::mem::take(&mut self.visited) {
+            if pre_reported.iter().any(|r| &dir == r || dir.starts_with(r)) {
+                continue;
+            }
+            let now = folder_stamp(&dir, dir == self.root);
+            if now == before {
+                continue;
+            }
+            if now.is_none() || stamp_id(now) != stamp_id(before) {
+                self.report_dir_changed(&dir);
+            } else {
+                self.verify_changed_dir(&dir, now);
             }
         }
     }
 
-    /// Re-stats every listed directory at the end of the walk; reports any directory whose
-    /// `(dev, ino, ctime, ctime_nsec)` changed or that vanished without a related `reported_lost`.
-    fn check_visited_dirs(&mut self) {
-        let pre_reported = self.reported_lost.clone();
-        for (dir, before) in std::mem::take(&mut self.visited) {
-            let now = folder_stamp(&dir);
-            if now == before {
-                continue;
-            }
-            let related = pre_reported
-                .iter()
-                .any(|r| r == &dir || r.starts_with(&dir) || dir.starts_with(r));
-            if !related || (stamp_id(now) != stamp_id(before) && now.is_some()) {
-                self.report_dir_changed(&dir);
-            }
+    /// Verifies a `ctime`-changed directory against `visited_dir_ids`; reports `dir` if any
+    /// in-scope subdirectory was never visited, `read_dir` errors, or `dir` changes again.
+    fn verify_changed_dir(&mut self, dir: &Path, stamp: FolderStamp) {
+        let Ok(rd) = std::fs::read_dir(dir) else {
+            self.report_dir_changed(dir);
+            return;
+        };
+        let has_unvisited = rd.into_iter().any(|item| match item {
+            Ok(entry) => self.is_unvisited_dir(&entry.path()),
+            Err(_) => true,
+        });
+        if has_unvisited || folder_stamp(dir, dir == self.root) != stamp {
+            self.report_dir_changed(dir);
         }
+    }
+
+    fn is_unvisited_dir(&self, path: &Path) -> bool {
+        use std::os::unix::fs::MetadataExt;
+        let Ok(m) = std::fs::symlink_metadata(path) else {
+            return false;
+        };
+        m.file_type().is_dir()
+            && m.dev() == self.root_dev
+            && !self.visited_dir_ids.contains(&(m.dev(), m.ino()))
+            && !self.reported_lost.contains(path)
+            && !is_skipped(path, self.skip)
     }
 
     /// Reads one folder. Only a `root` that cannot be read is an error.
     fn folder(&mut self, dir: &Path, id: FolderId) -> Result<ControlFlow<()>, ForjarError> {
-        let before = folder_stamp(dir);
+        let before = folder_stamp(dir, dir == self.root);
         let Some(rd) = self.open_folder(dir, id)? else {
             return Ok(ControlFlow::Continue(()));
         };
-        let mut saw_gone_file = false;
+        if let Some(pair) = id {
+            self.visited_dir_ids.insert(pair);
+        }
         for item in rd {
-            if self
-                .visit_entry(dir, id, item, &mut saw_gone_file)
-                .is_break()
-            {
+            if self.visit_entry(dir, id, item).is_break() {
                 return Ok(ControlFlow::Break(()));
             }
         }
-        self.finish_folder(dir, id, before, saw_gone_file);
+        self.finish_folder(dir, id, before);
         Ok(ControlFlow::Continue(()))
     }
 
     /// Checks whether `dir` moved while it was listed; otherwise records its baseline stamp.
-    fn finish_folder(
-        &mut self,
-        dir: &Path,
-        id: FolderId,
-        before: FolderStamp,
-        saw_gone_file: bool,
-    ) {
+    fn finish_folder(&mut self, dir: &Path, id: FolderId, before: FolderStamp) {
         if folder_id(dir) != id {
             self.report_dir_changed(dir);
         } else {
-            let stamp = if saw_gone_file {
-                folder_stamp(dir)
-            } else {
-                before
-            };
-            self.visited.push((dir.to_path_buf(), stamp));
+            self.visited.push((dir.to_path_buf(), before));
         }
     }
 
@@ -253,10 +262,9 @@ impl Walk<'_> {
         dir: &Path,
         id: FolderId,
         item: std::io::Result<std::fs::DirEntry>,
-        saw_gone_file: &mut bool,
     ) -> ControlFlow<()> {
         match item {
-            Ok(item) => self.child(dir, id, &item, saw_gone_file),
+            Ok(item) => self.child(dir, id, &item),
             Err(e) => {
                 (self.lost)(dir, e);
                 ControlFlow::Continue(())
@@ -264,22 +272,13 @@ impl Walk<'_> {
         }
     }
 
-    fn child(
-        &mut self,
-        dir: &Path,
-        id: FolderId,
-        item: &std::fs::DirEntry,
-        saw_gone_file: &mut bool,
-    ) -> ControlFlow<()> {
+    fn child(&mut self, dir: &Path, id: FolderId, item: &std::fs::DirEntry) -> ControlFlow<()> {
         let path = item.path();
         match visit(&path, self.skip, self.root_dev, name_of(dir)) {
             Ok(Some((m, kind))) => return self.hand_out(path, dir, &m, kind),
             Ok(None) => {}
             Err(e) => {
                 let is_file = item.file_type().is_ok_and(|t| !t.is_dir());
-                if gone(&e) && is_file {
-                    *saw_gone_file = true;
-                }
                 self.missed(&path, false, id.filter(|_| is_file), e);
             }
         }
@@ -289,10 +288,7 @@ impl Walk<'_> {
     fn second_look(&mut self, path: PathBuf, listed: bool, id: FolderId) -> ControlFlow<()> {
         let parent = path.parent().unwrap_or(self.root).to_path_buf();
         match visit(&path, self.skip, self.root_dev, name_of(&parent)) {
-            Ok(found) => {
-                self.refresh_direct_parent(&path);
-                self.second_look_found(path, &parent, listed, id, found)
-            }
+            Ok(found) => self.second_look_found(path, &parent, listed, id, found),
             Err(e) => {
                 self.missed(&path, listed, id, e);
                 ControlFlow::Continue(())
@@ -332,9 +328,12 @@ impl Walk<'_> {
         m: &std::fs::Metadata,
         kind: EntryKind,
     ) -> ControlFlow<()> {
+        use std::os::unix::fs::MetadataExt;
         (self.on_entry)(walk_entry(path.clone(), parent, m, kind))?;
         if kind == EntryKind::Dir {
             self.stack.push((path, id_of(m)));
+        } else if kind == EntryKind::OpaqueStore {
+            self.visited_dir_ids.insert((m.dev(), m.ino()));
         }
         ControlFlow::Continue(())
     }
@@ -345,11 +344,6 @@ impl Walk<'_> {
         if gone(&e) && !self.again {
             self.later.push((path.to_path_buf(), listed, id));
         } else if listed || !(gone(&e) && is_deleted_file(path, id)) {
-            let dir_changed = (listed && e.kind() != std::io::ErrorKind::PermissionDenied)
-                || (gone(&e) && id.is_none());
-            if dir_changed {
-                self.reported_lost.insert(path.to_path_buf());
-            }
             (self.lost)(path, e);
         }
     }

@@ -55,7 +55,8 @@ fn unreadable_old_list_during_scan_is_not_replaced() {
     let (_d, root, file) = setup();
     std::fs::write(root.join("x"), b"x").unwrap();
     build_at(&root, &file).unwrap();
-    std::fs::remove_file(root.join("x")).unwrap();
+    // Keep `root` non-empty (add a second file) so only the unreadable old list can fail the build.
+    std::fs::write(root.join("y"), b"y").unwrap();
     let locked = std::cell::Cell::new(false);
     let res = build(&root, &file, &|_| {
         if !locked.replace(true) {
@@ -68,6 +69,11 @@ fn unreadable_old_list_during_scan_is_not_replaced() {
     std::fs::set_permissions(&file, PermissionsExt::from_mode(0o600)).unwrap();
     if unreadable {
         assert!(res.is_err(), "unreadable old list must fail closed");
+        let conn = Connection::open(&file).unwrap();
+        let entries: i64 = conn
+            .query_row("SELECT entries FROM snapshot", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(entries, 1, "original 1-entry snapshot must survive intact");
     }
 }
 

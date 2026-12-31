@@ -23,9 +23,16 @@ pub(super) fn id_of(m: &std::fs::Metadata) -> FolderId {
 }
 
 #[cfg(unix)]
-pub(super) fn folder_stamp(dir: &Path) -> FolderStamp {
+pub(super) fn folder_stamp(dir: &Path, is_root: bool) -> FolderStamp {
     use std::os::unix::fs::MetadataExt;
-    let m = std::fs::metadata(dir).ok()?;
+    let m = if is_root {
+        std::fs::metadata(dir).ok()?
+    } else {
+        std::fs::symlink_metadata(dir).ok()?
+    };
+    if !m.file_type().is_dir() {
+        return None;
+    }
     Some((m.dev(), m.ino(), m.ctime(), m.ctime_nsec()))
 }
 
