@@ -162,6 +162,29 @@ fn bash_files(
     Ok(out)
 }
 
+fn is_valid_mode(mode: &str) -> bool {
+    mode.len() == 6 && mode.bytes().all(|b| matches!(b, b'0'..=b'7'))
+}
+
+fn is_hex_oid(oid: &str) -> bool {
+    matches!(oid.len(), 40 | 64)
+        && oid
+            .bytes()
+            .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
+}
+
+fn parse_ls_meta(meta: &str) -> Option<(&str, &str, &str)> {
+    let mut parts = meta.split(' ');
+    let (Some(mode), Some(obj_type), Some(oid), None) =
+        (parts.next(), parts.next(), parts.next(), parts.next())
+    else {
+        return None;
+    };
+    let ok =
+        is_valid_mode(mode) && matches!(obj_type, "blob" | "commit" | "tree") && is_hex_oid(oid);
+    ok.then_some((mode, obj_type, oid))
+}
+
 fn parse_ls_entry(entry: &[u8]) -> Result<(&str, &str, &str, &[u8]), ForjarError> {
     let bad = || ForjarError::partial("git ls-tree printed a line that cannot be read");
     let tab = entry.iter().position(|b| *b == b'\t').ok_or_else(bad)?;
@@ -170,12 +193,7 @@ fn parse_ls_entry(entry: &[u8]) -> Result<(&str, &str, &str, &[u8]), ForjarError
         return Err(bad());
     }
     let meta = std::str::from_utf8(meta_bytes).map_err(|_| bad())?;
-    let mut parts = meta.split(' ');
-    let (Some(mode), Some(obj_type), Some(oid), None) =
-        (parts.next(), parts.next(), parts.next(), parts.next())
-    else {
-        return Err(bad());
-    };
+    let (mode, obj_type, oid) = parse_ls_meta(meta).ok_or_else(bad)?;
     Ok((mode, obj_type, oid, path))
 }
 
@@ -228,19 +246,29 @@ fn record_blob(
     Ok(())
 }
 
+fn parent_dir(path: &[u8]) -> &[u8] {
+    match path.iter().rposition(|b| *b == b'/') {
+        Some(i) => &path[..i],
+        None => b"",
+    }
+}
+
 fn reject_retargeted_links(before: &mut CommitState, after: &CommitState, renames: &mut Renames) {
     for (path, after_oid) in &after.links {
         let key = link(path);
         if before.links.get(path).is_some_and(|oid| oid != after_oid) {
             before.tree.remove(&key);
         }
-        if renamed_link_retargeted(&key, after_oid, &before.links, renames) {
+        if before.tree.contains_key(path)
+            || renamed_link_retargeted(path, &key, after_oid, &before.links, renames)
+        {
             renames.remove(&key);
         }
     }
 }
 
 fn renamed_link_retargeted(
+    new_path: &[u8],
     key: &[u8],
     after_oid: &str,
     before_links: &Links,
@@ -252,7 +280,8 @@ fn renamed_link_retargeted(
     else {
         return false;
     };
-    before_links.get(old_path).map(String::as_str) != Some(after_oid)
+    parent_dir(old_path) != parent_dir(new_path)
+        || before_links.get(old_path).map(String::as_str) != Some(after_oid)
 }
 
 /// The renames git finds, as `status, old, new` in NUL-ended fields.
@@ -263,6 +292,7 @@ fn renames(repo: &Path, from: &str, to: &str) -> Result<Renames, ForjarError> {
         "-z",
         "-M",
         "-l0",
+        "--no-relative",
         "--name-status",
         "--diff-filter=R",
         from,
@@ -289,7 +319,13 @@ fn read_renames(out: &[u8]) -> Result<Renames, ForjarError> {
 }
 
 fn is_rename_status(status: &[u8]) -> bool {
-    matches!(status.len(), 2..=4) && status[0] == b'R' && status[1..].iter().all(u8::is_ascii_digit)
+    matches!(status.len(), 2..=4)
+        && status.first() == Some(&b'R')
+        && status[1..].iter().all(u8::is_ascii_digit)
+        && std::str::from_utf8(&status[1..])
+            .ok()
+            .and_then(|s| s.parse::<u8>().ok())
+            .is_some_and(|n| n <= 100)
 }
 
 fn parse_rename<'a>(

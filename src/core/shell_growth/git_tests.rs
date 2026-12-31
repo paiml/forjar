@@ -114,8 +114,21 @@ fn an_answer_that_is_not_a_list_of_renames_is_an_error() {
         b"R100\0a.sh\0b.sh",
         b"R\0a.sh\0b.sh\0",
         b"Rxyz\0a.sh\0b.sh\0",
+        b"R101\0a.sh\0b.sh\0",
     ] {
         assert!(read_renames(bad).is_err(), "{bad:?}");
+    }
+}
+
+#[test]
+fn parse_ls_entry_rejects_malformed_lines() {
+    for bad in [
+        &b"  \ta.sh"[..],
+        b"120000 blob \ta.sh",
+        b"junk foo bar\ta.sh",
+        b"100644 blob 0123\t",
+    ] {
+        assert!(parse_ls_entry(bad).is_err(), "{bad:?}");
     }
 }
 
@@ -159,7 +172,8 @@ fn retargeting_or_renaming_retargeted_symlink_is_refused() {
         .report;
     assert!(!in_place.passes(), "{in_place:?}");
 
-    // Rename + retarget: old.sh (-> other.txt) -> moved.sh (-> old.txt)
+    // Rename + retarget in git (git only pairs exact symlink renames, so also
+    // exercise reject_retargeted_links directly with a synthetic rename entry).
     std::fs::remove_file(dir.path().join("old.sh")).expect("rm");
     symlink("old.txt", dir.path().join("moved.sh")).expect("relink");
     git(dir.path(), &["add", "-A"]);
@@ -168,6 +182,64 @@ fn retargeting_or_renaming_retargeted_symlink_is_refused() {
         .expect("measured")
         .report;
     assert!(!renamed.passes(), "{renamed:?}");
+
+    let mut before = CommitState::default();
+    before.links.insert(b"old.sh".to_vec(), "a".repeat(40));
+    let mut after = CommitState::default();
+    after.links.insert(b"moved.sh".to_vec(), "b".repeat(40));
+    let mut ren = Renames::new();
+    ren.insert(link(b"moved.sh"), link(b"old.sh"));
+    assert!(ren.contains_key(&link(b"moved.sh")));
+    reject_retargeted_links(&mut before, &after, &mut ren);
+    assert!(!ren.contains_key(&link(b"moved.sh")));
+}
+
+#[cfg(unix)]
+#[test]
+fn cross_directory_symlink_move_is_refused() {
+    use std::os::unix::fs::symlink;
+    let dir = repo();
+    std::fs::create_dir_all(dir.path().join("a")).expect("mkdir a");
+    std::fs::write(dir.path().join("a/payload.txt"), "echo a\n").expect("write a");
+    symlink("payload.txt", dir.path().join("a/old.sh")).expect("link");
+    git(dir.path(), &["add", "-A"]);
+    git(dir.path(), &["commit", "-q", "-m", "base"]);
+
+    std::fs::create_dir_all(dir.path().join("b")).expect("mkdir b");
+    std::fs::write(dir.path().join("b/payload.txt"), "echo b\n").expect("write b");
+    std::fs::rename(dir.path().join("a/old.sh"), dir.path().join("b/new.sh")).expect("mv");
+    git(dir.path(), &["add", "-A"]);
+    git(dir.path(), &["commit", "-q", "-m", "move-across-dirs"]);
+
+    assert!(renames(dir.path(), "HEAD~1", "HEAD")
+        .expect("renames")
+        .contains_key(&link(b"b/new.sh")));
+    let report = measure(dir.path(), "HEAD~1", "HEAD")
+        .expect("measured")
+        .report;
+    let refused: Vec<_> = report.refused.iter().map(|r| text(&r.path)).collect();
+    assert_eq!(refused, ["b/new.sh// (symlink)"]);
+    assert!(!report.passes());
+}
+
+#[cfg(unix)]
+#[test]
+fn renaming_symlink_onto_prior_bash_script_is_refused() {
+    use std::os::unix::fs::symlink;
+    let dir = repo();
+    std::fs::write(dir.path().join("target.txt"), "echo hi\n").expect("write");
+    symlink("target.txt", dir.path().join("existing.sh")).expect("link");
+    commit(dir.path(), "run", "#!/bin/bash\necho orig\n");
+
+    git(dir.path(), &["mv", "-f", "existing.sh", "run"]);
+    git(dir.path(), &["commit", "-q", "-m", "replace-script"]);
+
+    let report = measure(dir.path(), "HEAD~1", "HEAD")
+        .expect("measured")
+        .report;
+    let refused: Vec<_> = report.refused.iter().map(|r| text(&r.path)).collect();
+    assert_eq!(refused, ["run// (symlink)"]);
+    assert!(!report.passes());
 }
 
 #[test]
