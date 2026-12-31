@@ -1,6 +1,6 @@
 use super::*;
-use std::cell::Cell;
-use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::cell::{Cell, RefCell};
+use std::os::unix::fs::{symlink, MetadataExt, PermissionsExt};
 
 fn tick_ctime() {
     std::thread::sleep(std::time::Duration::from_millis(15));
@@ -170,17 +170,17 @@ fn ephemeral_file_recreated_in_second_look_does_not_mask_move_into_same_dir() {
         std::fs::create_dir_all(base.join("precious")).unwrap();
         std::fs::write(base.join("precious/data"), b"p").unwrap();
     }
-    let eph_hits = Cell::new(0_u8);
+    let deleted_path: RefCell<Option<PathBuf>> = RefCell::new(None);
+    let recreated = Cell::new(false);
     let moved = Cell::new(false);
     let skip = |p: &Path| {
-        if p.file_name() == Some(std::ffi::OsStr::new("ephemeral")) {
-            let n = eph_hits.get() + 1;
-            eph_hits.set(n);
-            if n == 1 {
-                let _ = std::fs::remove_file(p);
-            } else if n == 2 && !p.exists() {
-                let _ = std::fs::write(p, b"recreated");
-            }
+        if deleted_path.borrow().is_none()
+            && p.file_name() == Some(std::ffi::OsStr::new("ephemeral"))
+        {
+            let _ = std::fs::remove_file(p);
+            *deleted_path.borrow_mut() = Some(p.to_path_buf());
+        } else if deleted_path.borrow().as_deref() == Some(p) && !recreated.replace(true) {
+            std::fs::write(p, b"recreated").unwrap();
         }
         false
     };
@@ -195,6 +195,10 @@ fn ephemeral_file_recreated_in_second_look_does_not_mask_move_into_same_dir() {
             moved.set(true);
         }
     });
+    assert!(
+        recreated.get(),
+        "ephemeral file must be recreated on second_look"
+    );
     assert!(moved.get(), "concurrent move must fire");
     assert!(
         !lost.is_empty(),
@@ -257,5 +261,66 @@ fn file_delete_during_read_dir_does_not_mask_concurrent_subdir_rename() {
     assert!(
         !lost.is_empty(),
         "deleting a regular file during read_dir must not mask a concurrent subdir rename"
+    );
+}
+
+#[test]
+fn non_root_dir_swapped_for_symlink_before_pop_is_reported_lost() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("root");
+    let (a, b, ext_copy) = (root.join("a"), root.join("b"), dir.path().join("ext_copy"));
+    std::fs::create_dir_all(&a).unwrap();
+    std::fs::create_dir_all(b.join("precious")).unwrap();
+    std::fs::write(b.join("precious/data"), b"p").unwrap();
+    let swapped = Cell::new(false);
+    let (_found, lost) = walk(&root, &|_| false, &|p| {
+        if p == a && !swapped.replace(true) {
+            std::fs::rename(&a, &ext_copy).unwrap();
+            symlink(&ext_copy, &a).unwrap();
+            if b.join("precious").exists() {
+                std::fs::rename(b.join("precious"), ext_copy.join("precious")).unwrap();
+            }
+        }
+    });
+    assert!(swapped.get(), "symlink swap must have fired");
+    assert!(
+        lost.contains(&a),
+        "symlink-swapped dir must be lost: {lost:?}"
+    );
+}
+
+#[test]
+fn unstatable_child_in_ctime_changed_dir_fails_closed_and_reports_dir() {
+    if nix::unistd::Uid::effective().is_root() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("root");
+    let (a, b) = (root.join("a"), root.join("b"));
+    for base in [&a, &b] {
+        std::fs::create_dir_all(base.join("child")).unwrap();
+        std::fs::write(base.join("child/k"), b"k").unwrap();
+        std::fs::create_dir_all(base.join("sub")).unwrap();
+    }
+    let target: RefCell<Option<PathBuf>> = RefCell::new(None);
+    let (_found, lost) = walk(&root, &|_| false, &|p| {
+        if target.borrow().is_none() && (p == a.join("child/k") || p == b.join("child/k")) {
+            let (dst, src) = if p == a.join("child/k") {
+                (&a, &b)
+            } else {
+                (&b, &a)
+            };
+            tick_ctime();
+            std::fs::rename(src.join("sub"), dst.join("moved_sub")).unwrap();
+            // 0o400: readable (`read_dir` succeeds) but unsearchable (`symlink_metadata` gets EACCES).
+            std::fs::set_permissions(dst, PermissionsExt::from_mode(0o400)).unwrap();
+            *target.borrow_mut() = Some(dst.to_path_buf());
+        }
+    });
+    let dst = target.borrow().clone().expect("mutation must have fired");
+    std::fs::set_permissions(&dst, PermissionsExt::from_mode(0o700)).unwrap();
+    assert!(
+        lost.contains(&dst),
+        "ctime-changed dir with unstatable child must fail closed: {lost:?}"
     );
 }

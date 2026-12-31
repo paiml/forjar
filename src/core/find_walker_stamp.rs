@@ -37,6 +37,11 @@ pub(super) fn folder_stamp(dir: &Path, is_root: bool) -> FolderStamp {
 }
 
 #[cfg(unix)]
+pub(super) fn is_non_dir_entry(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok_and(|m| !m.file_type().is_dir())
+}
+
+#[cfg(unix)]
 pub(super) fn stamp_id(stamp: FolderStamp) -> FolderId {
     stamp.map(|(dev, ino, ..)| (dev, ino))
 }

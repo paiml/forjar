@@ -351,8 +351,11 @@ fn folder_moved_onto_already_read_dir_path_is_reported_lost() {
             done.set(true);
         }
     });
-    assert!(done.get(), "Scenario A move must have fired");
-    assert!(!lost.is_empty(), "Scenario A must be reported to lost");
+    assert!(done.get(), "dir-path replacement move must have fired");
+    assert!(
+        !lost.is_empty(),
+        "folder moved onto already-read dir path must be reported to lost"
+    );
 }
 
 #[test]
@@ -379,8 +382,11 @@ fn folder_moved_onto_already_seen_file_path_is_reported_lost() {
             done.set(true);
         }
     });
-    assert!(done.get(), "Scenario B move must have fired");
-    assert!(!lost.is_empty(), "Scenario B must be reported to lost");
+    assert!(done.get(), "file-path replacement move must have fired");
+    assert!(
+        !lost.is_empty(),
+        "folder moved onto already-seen file path must be reported to lost"
+    );
 }
 
 #[test]

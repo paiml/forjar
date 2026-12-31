@@ -38,7 +38,7 @@ mod stamp;
 pub(crate) use stamp::decode_mount_path;
 pub use stamp::parse_bind_mirrors;
 #[cfg(unix)]
-use stamp::{folder_id, folder_stamp, id_of, stamp_id, FolderId, FolderStamp};
+use stamp::{folder_id, folder_stamp, id_of, is_non_dir_entry, stamp_id, FolderId, FolderStamp};
 
 /// Returns true when a directory rolls up into one opaque store entry.
 pub fn is_opaque_store(name: &str, parent_name: Option<&str>) -> bool {
@@ -77,14 +77,16 @@ pub fn walk_each(
 /// or is a symlink to a skipped or secret directory. A dangling or unreadable `root` is an
 /// error. What else cannot be read, or changed place while it was read, goes to `lost`; a
 /// folder that went away before that is looked at once more at the end first. Each listed
-/// folder's `(dev, ino)` is checked right after listing and every visited folder's
-/// `(dev, ino, ctime, ctime_nsec)` is verified at the end of the walk so concurrent moves and
-/// renames are reported to `lost`.
+/// folder's `(dev, ino)` is checked right after listing, and end-of-walk verification checks
+/// every visited folder's `(dev, ino, ctime, ctime_nsec)` (`O(dirs)` memory) to detect
+/// vanished/replaced directories and unvisited subdirectories moved into a `ctime`-changed
+/// directory.
 ///
 /// Limits of a walk by path: a walk without a filesystem snapshot cannot observe entries
-/// created and removed between listings, hard links added elsewhere, or a concurrent rename
-/// inside a directory if the filesystem's directory timestamp does not advance across the walk
-/// or changes after the final check.
+/// created and removed between listings, hard links added elsewhere, individual regular-file
+/// or symlink moves across directories, or a concurrent rename inside a directory if the
+/// filesystem's directory timestamp does not advance across the walk or changes after the
+/// final check.
 #[cfg(unix)]
 pub fn walk_all(
     root: &Path,
@@ -168,16 +170,13 @@ impl Walk<'_> {
     fn check_visited_dirs(&mut self) {
         let pre_reported = self.reported_lost.clone();
         for (dir, before) in std::mem::take(&mut self.visited) {
-            if pre_reported.iter().any(|r| &dir == r || dir.starts_with(r)) {
+            if dir.ancestors().any(|a| pre_reported.contains(a)) {
                 continue;
             }
             let now = folder_stamp(&dir, dir == self.root);
-            if now == before {
-                continue;
-            }
-            if now.is_none() || stamp_id(now) != stamp_id(before) {
+            if before.is_none() || now.is_none() || stamp_id(now) != stamp_id(before) {
                 self.report_dir_changed(&dir);
-            } else {
+            } else if now != before {
                 self.verify_changed_dir(&dir, now);
             }
         }
@@ -202,7 +201,7 @@ impl Walk<'_> {
     fn is_unvisited_dir(&self, path: &Path) -> bool {
         use std::os::unix::fs::MetadataExt;
         let Ok(m) = std::fs::symlink_metadata(path) else {
-            return false;
+            return true;
         };
         m.file_type().is_dir()
             && m.dev() == self.root_dev
@@ -213,7 +212,12 @@ impl Walk<'_> {
 
     /// Reads one folder. Only a `root` that cannot be read is an error.
     fn folder(&mut self, dir: &Path, id: FolderId) -> Result<ControlFlow<()>, ForjarError> {
-        let before = folder_stamp(dir, dir == self.root);
+        let is_root = dir == self.root;
+        if !is_root && is_non_dir_entry(dir) {
+            self.report_dir_changed(dir);
+            return Ok(ControlFlow::Continue(()));
+        }
+        let before = folder_stamp(dir, is_root);
         let Some(rd) = self.open_folder(dir, id)? else {
             return Ok(ControlFlow::Continue(()));
         };
@@ -229,9 +233,10 @@ impl Walk<'_> {
         Ok(ControlFlow::Continue(()))
     }
 
-    /// Checks whether `dir` moved while it was listed; otherwise records its baseline stamp.
+    /// Checks whether `dir` moved or became a non-directory while it was listed; otherwise records
+    /// its baseline stamp.
     fn finish_folder(&mut self, dir: &Path, id: FolderId, before: FolderStamp) {
-        if folder_id(dir) != id {
+        if before.is_none() || stamp_id(folder_stamp(dir, dir == self.root)) != id {
             self.report_dir_changed(dir);
         } else {
             self.visited.push((dir.to_path_buf(), before));

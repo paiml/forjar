@@ -71,9 +71,11 @@ CREATE TABLE snapshot (root BLOB NOT NULL, mark TEXT NOT NULL, started INTEGER N
 /// resolved to absolute paths before walking and storing.
 ///
 /// Limits of a walk by path: because the list is built without a filesystem snapshot, it cannot
-/// see entries created and removed between directory listings, hard links added elsewhere, or a
-/// concurrent rename whose parent directory metadata does not change or changes after the final
-/// check.
+/// see entries created and removed between directory listings, hard links added elsewhere,
+/// individual regular-file or symlink moves across directories, or a concurrent rename whose
+/// parent directory metadata does not change or changes after the final check. End-of-walk
+/// verification detects vanished/replaced directories and unvisited subdirectories moved into a
+/// `ctime`-changed directory (`O(dirs)` memory).
 pub fn build(root: &Path, file: &Path, skip: &dyn Fn(&Path) -> bool) -> Result<u64, ForjarError> {
     let root = std::path::absolute(root).map_err(|e| fail(root, e))?;
     check_place(file)?;
