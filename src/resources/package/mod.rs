@@ -288,19 +288,22 @@ fn apply_brew_absent(resource: &Resource) -> String {
     })
 }
 
+/// Query a single apt package, printing `<pkg>=<version>` only when installed (`ii`) or held (`hi`).
+fn apt_state_query(p: &str) -> String {
+    format!(
+        "(dpkg-query -W -f '${{db:Status-Abbrev}}\\t${{Package}}=${{Version}}\\n' {} 2>/dev/null || true) | awk -F'\\t' '$1 ~ /^[ih]i ?$/ {{ print $2; found = 1 }} END {{ exit !found }}' || echo {}",
+        sh_squote(p),
+        sh_squote(&format!("{p}=MISSING"))
+    )
+}
+
 /// Generate shell to query installed versions (for state hashing).
 pub fn state_query_script(resource: &Resource) -> String {
     let provider = resource.provider.as_deref().unwrap_or("apt");
     let packages = &resource.packages;
 
     match provider {
-        "apt" => per_package_query(packages, |p| {
-            format!(
-                "dpkg-query -W -f '${{Package}}=${{Version}}\\n' {} 2>/dev/null || echo {}",
-                sh_squote(p),
-                sh_squote(&format!("{p}=MISSING"))
-            )
-        }),
+        "apt" => per_package_query(packages, apt_state_query),
         "cargo" => cargo::state_query(packages),
         // #1326: a pinned uv resource reports the installed version, so a
         // version drift changes the state output (unpinned keeps `=installed`).
