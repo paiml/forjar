@@ -821,7 +821,8 @@ Compares the merge base of `--base` and `--head` (default `HEAD`) with `--head`,
 from git objects only. A bash file is a tracked file named `.sh`,
 `.bash`, `.dash` or `.zsh` in any case, or a file that has no extension or is
 executable and whose shebang runs `sh`, `bash`, `dash` or `zsh`. A symlink with
-such a name is a bash file of 0 lines, shown as `NAME// (symlink)`. Other
+such a name, or a symlink replacing a prior bash file (even without a shell
+extension), is a bash file of 0 lines, shown as `NAME// (symlink)`. Other
 symlinks and submodules are not counted.
 
 It refuses a bash file that the merge base did not have, and a total of bash
@@ -830,13 +831,15 @@ least half the same) passes when the file did not grow. A last line without a
 newline counts.
 
 Some changes without new bash are refused as well: a script that is renamed
-while a link or another file stays at its old name, a symlink that is moved and
-points elsewhere in the same change, and a rename that keeps less than half of
-the content. Not counted: an executable without a shebang, and a shell named
-only as an argument, as in `#!/bin/busybox sh`.
+while a link or another file stays at its old name, an existing symlink that is
+retargeted or moved to a different directory, a symlink renamed onto a prior
+bash script, and a rename that keeps less than half of the content. Not counted:
+an executable without a shebang, and a shell named only as an argument, as in
+`#!/bin/busybox sh`.
 
 Exit 0 is a pass, 1 a refusal, and 2 means not measured: not a repository, an
-unknown ref, a shallow clone, no merge base, or git cannot be run.
+unknown ref, a shallow clone, no merge base, multiple merge bases (criss-cross
+merge), or git cannot be run.
 
 ### forjar permission-deny
 

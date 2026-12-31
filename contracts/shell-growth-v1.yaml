@@ -10,12 +10,12 @@ equations:
     invariants:
       - "A bash file is a tracked file whose name ends .sh, .bash, .dash or .zsh in any case, or a file that has no extension or is executable and whose shebang runs sh, bash, dash or zsh; after env any word that names one of them counts"
       - "moved(f) means git sees a rename to f from a bash file, and f has no more lines than it"
-      - "A last line without a newline counts; a symlink with a shell name is a bash file of 0 lines; other symlinks and submodules are not counted"
+      - "A last line without a newline counts; a symlink with a shell name, or replacing a prior bash file, is a bash file of 0 lines; retargeting a symlink, moving a symlink across directories, or renaming a symlink onto a prior bash script is refused; other symlinks and submodules are not counted"
       - "Both trees are read from git objects, never from the working tree; in a partial clone git may fetch missing objects"
   unmeasured_is_not_pass:
     formula: "exit = 0 if passed, 1 if refused, 2 if the comparison could not be made"
     invariants:
-      - "Not a repository, an unknown ref, a shallow clone, no merge base or no git exits 2 and prints no verdict"
+      - "Not a repository, an unknown ref, a shallow clone, no merge base, multiple merge bases (criss-cross merge), or no git exits 2 and prints no verdict"
 
 falsification_tests:
   - id: FALSIFY-SHELL-GROWTH-001

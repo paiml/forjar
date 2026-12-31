@@ -3,7 +3,7 @@
 /// How a path can be a bash file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
-    /// The name says so: `.sh`, `.bash`, `.dash` or `.zsh`, in any case
+    /// The name says so: `.sh`, `.bash`, `.dash`, `.zsh`, `.rbash`, `.ash`, `.hush`, `.ksh`, `.mksh`, `.yash` or `.posh`, in any case
     Named,
     /// No such name, so the first line decides
     NeedsShebang,
@@ -18,12 +18,12 @@ pub fn candidate(path: &[u8], executable: bool) -> Option<Kind> {
     if extension.is_some_and(|e| is_shell(&String::from_utf8_lossy(&e))) {
         return Some(Kind::Named);
     }
-    let dotted = dot.is_some_and(|at| at > 0);
+    let dotted = dot.is_some_and(|at| at > 0 && at + 1 < name.len());
     (executable || !dotted).then_some(Kind::NeedsShebang)
 }
 
-/// Whether the first line is a shebang that runs sh, bash, dash or zsh. Linux
-/// ends the line at a NUL byte as well.
+/// Whether the first line is a shebang that runs a POSIX/Bourne shell.
+/// Linux ends the line at a NUL byte as well.
 pub fn shell_shebang(content: &[u8]) -> bool {
     let first = content
         .split(|b| matches!(b, b'\n' | 0))
@@ -37,32 +37,91 @@ pub fn shell_shebang(content: &[u8]) -> bool {
         .trim_start()
         .split_once(|c: char| c.is_ascii_whitespace())
         .unwrap_or((&line, ""));
-    match base_name(program.trim()) {
-        "env" => env_names_a_shell(args),
-        name => is_shell(name),
+    let prog = base_name(program.trim()).to_ascii_lowercase();
+    if is_shell(&prog) {
+        return true;
     }
+    if prog == "env" {
+        return env_names_a_shell(args);
+    }
+    args.split_ascii_whitespace().any(|w| {
+        let b = base_name(w.trim_matches(|c| c == '"' || c == '\''));
+        is_shell(b) || (b.eq_ignore_ascii_case("env") && env_names_a_shell(args))
+    })
 }
 
 fn is_shell(name: &str) -> bool {
-    matches!(name, "sh" | "bash" | "dash" | "zsh")
+    let lower = name.to_ascii_lowercase();
+    let base = lower
+        .strip_suffix(".distrib")
+        .or_else(|| lower.strip_suffix("-static"))
+        .unwrap_or(&lower);
+    matches!(
+        base,
+        "sh" | "bash"
+            | "dash"
+            | "zsh"
+            | "rbash"
+            | "ash"
+            | "hush"
+            | "ksh"
+            | "ksh93"
+            | "mksh"
+            | "yash"
+            | "posh"
+    )
 }
 
 fn base_name(word: &str) -> &str {
     word.rsplit('/').next().unwrap_or(word)
 }
 
+fn has_env_var_expansion(input: &str) -> bool {
+    let bytes = input.as_bytes();
+    (0..bytes.len()).any(|i| braced_var_end(bytes, i).is_some())
+}
+
+fn braced_var_end(bytes: &[u8], start: usize) -> Option<usize> {
+    if bytes.get(start) != Some(&b'$') || bytes.get(start + 1) != Some(&b'{') {
+        return None;
+    }
+    let first = *bytes.get(start + 2)?;
+    if !(first.is_ascii_alphabetic() || first == b'_') {
+        return None;
+    }
+    let mut j = start + 3;
+    while bytes
+        .get(j)
+        .is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'_')
+    {
+        j += 1;
+    }
+    (bytes.get(j) == Some(&b'}')).then_some(j + 1)
+}
+
 /// Whether a shell is named anywhere after `env`. `env` has many ways to write
-/// a word (`-Sbash`, `'ba'sh`, `--split-string=bash`), so this reads names, not
-/// options: `env -S python3 bash` counts too. `env -S` reads `\_`, `\t` and
-/// the like as a space.
+/// a word (`-Sbash`, `'ba'sh`, `b${X}ash`, `--split-string=bash`), so this
+/// reads names, not options: `env -S python3 bash` counts too. `env -S` reads
+/// `\_`, `\t` and the like as a space, unescapes `\"`/`\'`/`\$`, and expands
+/// `${VAR}` at runtime, so any `${VAR}` expansion is treated conservatively.
 fn env_names_a_shell(args: &str) -> bool {
-    [r"\_", r"\t", r"\n", r"\r", r"\f", r"\v"]
+    let spaced = [r"\_", r"\t", r"\n", r"\r", r"\f", r"\v", r"\c"]
         .iter()
-        .fold(args.replace(['"', '\''], ""), |line, escape| {
-            line.replace(escape, " ")
-        })
+        .fold(args.to_string(), |line, escape| line.replace(escape, " "));
+    let unescaped = spaced.replace(['"', '\'', '\\'], "");
+    if has_env_var_expansion(&unescaped) {
+        return true;
+    }
+    unescaped
         .split(|c: char| !c.is_alphanumeric() && !"_-.".contains(c))
-        .any(|word| is_shell(word) || word.rsplit_once('S').is_some_and(|(_, w)| is_shell(w)))
+        .any(|word| {
+            is_shell(word)
+                || (word.starts_with('-')
+                    && !word.starts_with("--")
+                    && word
+                        .match_indices('S')
+                        .any(|(i, _)| !word[..i].contains('u') && is_shell(&word[i + 1..])))
+        })
 }
 
 #[cfg(test)]

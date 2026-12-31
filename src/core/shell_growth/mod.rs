@@ -2,12 +2,12 @@
 //!
 //! This module is the judgement over two listings; `contracts/shell-growth-v1.yaml`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 mod blobs;
 mod git;
 mod kinds;
-pub use blobs::Blobs;
+pub use blobs::{Blob, Blobs};
 pub use git::{measure, Measured};
 pub use kinds::{candidate, shell_shebang, Kind};
 
@@ -46,20 +46,28 @@ impl Report {
     }
 
     pub fn passes(&self) -> bool {
-        self.refused.is_empty() && self.grown() == 0
+        self.refused.is_empty() && self.grown() == 0 && self.head_files <= self.base_files
     }
 }
 
 /// Compare the bash files of the merge base with those of head.
 pub fn judge(base: Tree, head: Tree, renames: &Renames) -> Report {
+    let mut consumed: BTreeSet<Vec<u8>> = BTreeSet::new();
     let refused = head
         .iter()
         .filter(|(path, _)| !base.contains_key(*path))
         .filter_map(|(path, lines)| {
+            // Chain renames reusing an existing head path are conservatively refused.
             let from = renames
                 .get(path)
+                .filter(|old| !head.contains_key(*old) && !consumed.contains(*old))
                 .and_then(|old| base.get(old).map(|was| (old.clone(), *was)));
             let moved = from.as_ref().is_some_and(|(_, was)| lines <= was);
+            if let Some((ref old, _)) = from {
+                if moved {
+                    consumed.insert(old.clone());
+                }
+            }
             (!moved).then(|| Refused {
                 path: path.clone(),
                 lines: *lines,
@@ -67,11 +75,19 @@ pub fn judge(base: Tree, head: Tree, renames: &Renames) -> Report {
             })
         })
         .collect();
+    let base_total: u128 = base.values().map(|&n| n as u128).sum();
+    let head_total: u128 = head.values().map(|&n| n as u128).sum();
+    let head_lines = usize::try_from(head_total).unwrap_or(usize::MAX);
+    let mut base_lines = usize::try_from(base_total).unwrap_or(usize::MAX);
+    if head_total > base_total && head_lines == base_lines {
+        let delta = usize::try_from(head_total - base_total).unwrap_or(usize::MAX);
+        base_lines = head_lines.saturating_sub(delta.max(1));
+    }
     Report {
         base_files: base.len(),
-        base_lines: base.values().sum(),
+        base_lines,
         head_files: head.len(),
-        head_lines: head.values().sum(),
+        head_lines,
         refused,
     }
 }

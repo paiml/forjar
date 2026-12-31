@@ -29,38 +29,16 @@ mod subcmd_args;
 mod surface_args;
 mod validate_args;
 mod verify_args;
-pub use apply_args::*;
-pub use apply_lock_args::*;
 use clap::Subcommand;
-pub use comply_args::*;
-pub use dist_args::*;
-pub use find_args::*;
-pub use gate_args::*;
-pub use graph_args::*;
-pub use lint_args::*;
-pub use lint_gate_args::*;
-pub use lock_core_args::*;
-pub use lock_ops_args::*;
-pub use merge_queue_args::*;
-pub use misc_analysis_args::*;
-pub use misc_args::*;
-pub use misc_ops_args::*;
-pub use misc_policy_args::*;
-pub use observe_args::*;
-pub use ops_intel_args::*;
-pub use permission_deny_args::*;
-pub use plan_args::*;
-pub use platform_args::*;
-pub use pool_args::*;
-pub use print_args::*;
-pub use shell_growth_args::*;
-pub use state_args::*;
-pub use status_args::*;
-pub use store_args::*;
-pub use subcmd_args::*;
-pub use surface_args::*;
-pub use validate_args::*;
-pub use verify_args::*;
+pub use {
+    apply_args::*, apply_lock_args::*, comply_args::*, dist_args::*, find_args::*, gate_args::*,
+    graph_args::*, lint_args::*, lint_gate_args::*, lock_core_args::*, lock_ops_args::*,
+    merge_queue_args::*, misc_analysis_args::*, misc_args::*, misc_ops_args::*,
+    misc_policy_args::*, observe_args::*, ops_intel_args::*, permission_deny_args::*, plan_args::*,
+    platform_args::*, pool_args::*, print_args::*, shell_growth_args::*, state_args::*,
+    status_args::*, store_args::*, subcmd_args::*, surface_args::*, validate_args::*,
+    verify_args::*,
+};
 /// Top-level CLI subcommands.
 #[derive(Subcommand, Debug)]
 #[allow(clippy::large_enum_variant)]
