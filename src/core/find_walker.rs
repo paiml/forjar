@@ -32,41 +32,19 @@ pub struct WalkEntry {
     pub kind: EntryKind,
 }
 
+#[path = "find_walker_stamp.rs"]
+mod stamp;
+
+pub(crate) use stamp::decode_mount_path;
+pub use stamp::parse_bind_mirrors;
+#[cfg(unix)]
+use stamp::{folder_id, folder_stamp, id_of, stamp_id, FolderId, FolderStamp};
+
 /// Returns true when a directory rolls up into one opaque store entry.
 pub fn is_opaque_store(name: &str, parent_name: Option<&str>) -> bool {
     matches!(name, "sccache" | "target" | "node_modules" | "overlay2")
         || (name == "objects" && parent_name == Some(".git"))
         || (name == "registry" && parent_name == Some(".cargo"))
-}
-
-/// Parses `/proc/self/mountinfo` lines and returns bind-mount mirror paths.
-pub fn parse_bind_mirrors(mountinfo: &str) -> HashSet<PathBuf> {
-    // A bind mount repeats the device number (`major:minor`, field 3) of the mount it binds.
-    // The first mount with a device number is the original; later repeats are mirrors.
-    let mut seen_devs: HashSet<&str> = HashSet::new();
-    mountinfo
-        .lines()
-        .filter_map(|line| mirror_from_line(line, &mut seen_devs))
-        .collect()
-}
-
-/// Returns the mount point of one `mountinfo` line when it is a mirror.
-///
-/// A mount is a mirror when its root is not `/`, or when its device number was seen before.
-/// The mount point `/` is never a mirror: a btrfs subvolume root (root `/@`, mount point `/`)
-/// would otherwise hide the whole filesystem from a walk of `/`.
-fn mirror_from_line<'a>(line: &'a str, seen_devs: &mut HashSet<&'a str>) -> Option<PathBuf> {
-    let f: Vec<&str> = line.split(" - ").next()?.split_whitespace().collect();
-    let (dev, r, p) = (*f.get(2)?, *f.get(3)?, *f.get(4)?);
-    let repeated_dev = !seen_devs.insert(dev);
-    let mirror = r != "/" || repeated_dev;
-    (mirror && p != "/").then(|| decode_mount_path(p))
-}
-
-/// Decodes the octal escapes `mountinfo` uses for space, tab, newline and backslash.
-pub(crate) fn decode_mount_path(p: &str) -> PathBuf {
-    let d = p.replace("\\040", " ").replace("\\011", "\t");
-    PathBuf::from(d.replace("\\012", "\n").replace("\\134", "\\"))
 }
 
 /// Collects every entry `walk_each` reports.
@@ -156,37 +134,6 @@ struct Walk<'a> {
     any_lost: bool,
     /// True once what went away is looked at for the second time.
     again: bool,
-}
-
-/// Device and inode of a folder, if it could be asked.
-#[cfg(unix)]
-type FolderId = Option<(u64, u64)>;
-
-/// Metadata stamp of a folder: `(dev, ino, ctime, ctime_nsec)`.
-#[cfg(unix)]
-type FolderStamp = Option<(u64, u64, i64, i64)>;
-
-#[cfg(unix)]
-fn folder_id(dir: &Path) -> FolderId {
-    std::fs::metadata(dir).ok().and_then(|m| id_of(&m))
-}
-
-#[cfg(unix)]
-fn id_of(m: &std::fs::Metadata) -> FolderId {
-    use std::os::unix::fs::MetadataExt;
-    Some((m.dev(), m.ino()))
-}
-
-#[cfg(unix)]
-fn folder_stamp(dir: &Path) -> FolderStamp {
-    use std::os::unix::fs::MetadataExt;
-    let m = std::fs::metadata(dir).ok()?;
-    Some((m.dev(), m.ino(), m.ctime(), m.ctime_nsec()))
-}
-
-#[cfg(unix)]
-fn stamp_id(stamp: FolderStamp) -> FolderId {
-    stamp.map(|(dev, ino, ..)| (dev, ino))
 }
 
 #[cfg(unix)]
@@ -484,19 +431,6 @@ mod tests {
     use std::os::unix::fs::MetadataExt;
 
     #[test]
-    fn mount_point_slash_is_never_a_mirror() {
-        // A btrfs subvolume root has root "/@" and mount point "/".
-        let skips = parse_bind_mirrors("30 1 0:5 /@ / rw - btrfs /dev/sdc rw\n");
-        assert!(skips.is_empty());
-        // A repeated device number on mount point "/" is not a mirror either.
-        let skips = parse_bind_mirrors(
-            "20 1 8:1 / / rw - ext4 /dev/sda1 rw\n\
-             31 20 8:1 /@ / rw - btrfs /dev/sda1 rw\n",
-        );
-        assert!(!skips.contains(Path::new("/")));
-    }
-
-    #[test]
     fn visit_returns_none_for_a_different_device_and_some_for_the_root_device() {
         let dir = tempfile::tempdir().unwrap();
         let child = dir.path().join("plain.txt");
@@ -528,45 +462,6 @@ mod tests {
         assert!(is_opaque_store("registry", Some(".cargo")));
         assert!(!is_opaque_store("registry", Some(".git")));
         assert!(!is_opaque_store("registry", None));
-    }
-
-    #[test]
-    fn bind_mirror_mount_points_decode_the_space_escape() {
-        let mirrors = parse_bind_mirrors(concat!(
-            "40 30 0:9 /srv /mnt/a\\040b rw - ext4 /dev/sdb1 rw\n",
-            "41 30 0:10 /srv /srv/media\\040one rw - ext4 /dev/sdc1 rw\n",
-        ));
-        assert_eq!(mirrors.len(), 2, "{mirrors:?}");
-        assert!(mirrors.contains(Path::new("/mnt/a b")), "{mirrors:?}");
-        assert!(mirrors.contains(Path::new("/srv/media one")), "{mirrors:?}");
-    }
-
-    #[test]
-    fn decode_mount_path_restores_tab_newline_and_backslash() {
-        assert_eq!(
-            decode_mount_path(r"/srv/x\011y"),
-            PathBuf::from("/srv/x\ty")
-        );
-        assert_eq!(
-            decode_mount_path(r"/srv/x\012y"),
-            PathBuf::from("/srv/x\ny")
-        );
-        assert_eq!(
-            decode_mount_path(r"/srv/back\134slash"),
-            PathBuf::from("/srv/back\\slash")
-        );
-    }
-
-    #[test]
-    fn decode_mount_path_matches_whole_escapes_only() {
-        // One character short of an escape, or one character off it, is left as is.
-        assert_eq!(
-            decode_mount_path(r"/a\04/b\041"),
-            PathBuf::from(r"/a\04/b\041")
-        );
-        // A whole escape decodes; the digit after it stays.
-        assert_eq!(decode_mount_path(r"/a\0400"), PathBuf::from("/a 0"));
-        assert_eq!(decode_mount_path("/srv/media"), PathBuf::from("/srv/media"));
     }
 }
 

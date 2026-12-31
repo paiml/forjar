@@ -408,5 +408,9 @@ fn fail(path: &Path, why: impl std::fmt::Display) -> ForjarError {
 mod tests;
 
 #[cfg(test)]
+#[path = "find_store_fault_tests.rs"]
+mod fault_tests;
+
+#[cfg(test)]
 #[path = "find_store_lost_tests.rs"]
 mod lost_tests;
