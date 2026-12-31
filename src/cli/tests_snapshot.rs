@@ -282,10 +282,10 @@ fn falsify_920_a_restore_keeps_the_locks_and_no_copy_has_one() {
         let taken = locks.iter().any(|l| sd.join(copy).join(l).exists());
         assert!(!taken, "{copy} holds a lock");
     }
-    let restores: [&dyn Fn() -> Result<(), String>; 2] = [
-        &|| rollback_to_generation(sd, 0, true),
-        &|| cmd_snapshot_restore("one", sd, true),
-    ];
+    let restores: [&dyn Fn() -> Result<(), String>; 2] =
+        [&|| rollback_to_generation(sd, 0, true), &|| {
+            cmd_snapshot_restore("one", sd, true)
+        }];
     for restore in restores {
         write("m/state.lock.yaml", "new");
         write("later/state.lock.yaml", "new");
@@ -294,4 +294,155 @@ fn falsify_920_a_restore_keeps_the_locks_and_no_copy_has_one() {
         assert_eq!(read("m/state.lock.yaml"), "old");
         assert!(!sd.join("later").exists(), "a machine of today is left");
     }
+}
+
+/// #2517: `snapshot restore` must preserve `generations/` (including generations
+/// recorded after the snapshot) and `.snapshots/`, and `snapshot save` must not
+/// duplicate them into the snapshot.
+#[test]
+fn snapshot_restore_keeps_post_snapshot_generations_and_dot_snapshots() {
+    use super::generation::{create_generation, current_generation, rollback_to_generation};
+    let dir = tempfile::tempdir().unwrap();
+    let sd = dir.path();
+    std::fs::create_dir_all(sd.join("m")).unwrap();
+    std::fs::create_dir_all(sd.join(".snapshots")).unwrap();
+    std::fs::write(sd.join("m/state.lock.yaml"), "v1").unwrap();
+    std::fs::write(sd.join(".snapshots/keep.txt"), "hidden").unwrap();
+
+    cmd_snapshot_save("s1", sd).unwrap();
+    assert!(!sd.join("snapshots/s1/generations").exists());
+    assert!(!sd.join("snapshots/s1/.snapshots").exists());
+
+    std::fs::write(sd.join("m/state.lock.yaml"), "v2").unwrap();
+    assert_eq!(create_generation(sd, None).unwrap(), 0);
+    std::fs::write(sd.join("m/state.lock.yaml"), "v3").unwrap();
+    assert_eq!(create_generation(sd, None).unwrap(), 1);
+
+    // Even a legacy snapshot containing a stale generations/ folder must not
+    // overwrite post-snapshot generations on restore.
+    std::fs::create_dir_all(sd.join("snapshots/s1/generations/0")).unwrap();
+    std::fs::write(sd.join("snapshots/s1/generations/0/stale.txt"), "old").unwrap();
+
+    cmd_snapshot_restore("s1", sd, true).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(sd.join("m/state.lock.yaml")).unwrap(),
+        "v1"
+    );
+    assert_eq!(current_generation(&sd.join("generations")), Some(1));
+    assert!(sd.join("generations/0").is_dir());
+    assert!(sd.join("generations/1").is_dir());
+    assert!(!sd.join("generations/0/stale.txt").exists());
+    assert_eq!(
+        std::fs::read_to_string(sd.join(".snapshots/keep.txt")).unwrap(),
+        "hidden"
+    );
+
+    rollback_to_generation(sd, 0, true).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(sd.join("m/state.lock.yaml")).unwrap(),
+        "v2"
+    );
+}
+
+/// #2517: if a generation disappears while waiting for locks, `rollback_to_generation`
+/// must refuse under the locks without wiping live state.
+#[test]
+fn rollback_to_generation_rechecks_source_under_locks_without_wiping_state() {
+    use super::generation::{create_generation, rollback_to_generation_hook};
+    let dir = tempfile::tempdir().unwrap();
+    let sd = dir.path();
+    std::fs::create_dir_all(sd.join("m")).unwrap();
+    std::fs::write(sd.join("m/state.lock.yaml"), "v1").unwrap();
+    assert_eq!(create_generation(sd, None).unwrap(), 0);
+    std::fs::write(sd.join("m/state.lock.yaml"), "live-v2").unwrap();
+
+    let err = rollback_to_generation_hook(sd, 0, true, || {
+        std::fs::remove_dir_all(sd.join("generations/0")).unwrap();
+    })
+    .unwrap_err()
+    .into_message();
+    assert!(err.contains("generation 0 does not exist"), "got: {err}");
+    assert_eq!(
+        std::fs::read_to_string(sd.join("m/state.lock.yaml")).unwrap(),
+        "live-v2"
+    );
+}
+
+/// #2517: if a snapshot disappears while waiting for locks, `cmd_snapshot_restore`
+/// must refuse under the locks without wiping live state.
+#[test]
+fn snapshot_restore_rechecks_source_under_locks_without_wiping_state() {
+    let dir = tempfile::tempdir().unwrap();
+    let sd = dir.path();
+    std::fs::create_dir_all(sd.join("m")).unwrap();
+    std::fs::write(sd.join("m/state.lock.yaml"), "v1").unwrap();
+    cmd_snapshot_save("s1", sd).unwrap();
+    std::fs::write(sd.join("m/state.lock.yaml"), "live-v2").unwrap();
+
+    let err = snapshot_restore_hook("s1", sd, true, || {
+        std::fs::remove_dir_all(sd.join("snapshots/s1")).unwrap();
+    })
+    .unwrap_err()
+    .into_message();
+    assert!(err.contains("snapshot 's1' does not exist"), "got: {err}");
+    assert_eq!(
+        std::fs::read_to_string(sd.join("m/state.lock.yaml")).unwrap(),
+        "live-v2"
+    );
+}
+
+/// #2517: `cmd_undo_resume` verifies the target snapshot before taking locks
+/// (leaving no lock files on refusal) and re-verifies it under the locks.
+#[test]
+fn undo_resume_checks_snapshot_before_locks_and_rechecks_under_locks() {
+    use crate::core::types::{ResourceProgress, ResourceProgressStatus, UndoProgress, UndoStatus};
+    let cfg_dir = tempfile::tempdir().unwrap();
+    let state_dir = tempfile::tempdir().unwrap();
+    let sd = state_dir.path();
+    let cfg_path = cfg_dir.path().join("forjar.yaml");
+    std::fs::write(
+        &cfg_path,
+        "version: '1.0'\nname: t\nmachines:\n  web:\n    hostname: w\n    addr: 127.0.0.1\nresources: {}\n",
+    )
+    .unwrap();
+    std::fs::create_dir_all(sd.join("generations/1")).unwrap();
+    let mut resources = std::collections::HashMap::new();
+    resources.insert(
+        "nginx".to_string(),
+        ResourceProgress {
+            status: ResourceProgressStatus::Pending,
+            at: None,
+        },
+    );
+    let progress = UndoProgress {
+        generation_from: 2,
+        generation_to: 1,
+        started_at: "2026-01-01T00:00:00Z".to_string(),
+        status: UndoStatus::Partial,
+        resources,
+    };
+    super::undo::write_undo_progress(sd, "web", &progress);
+
+    let err = super::undo::cmd_undo_resume(&cfg_path, sd, None, false, true).unwrap_err();
+    assert!(err.contains("records no config"), "got: {err}");
+    assert!(
+        !sd.join(".forjar.lock").exists(),
+        "lock created before snapshot check"
+    );
+    assert!(
+        !sd.join("web/.forjar.lock").exists(),
+        "machine lock created before snapshot check"
+    );
+
+    std::fs::write(
+        sd.join("generations/1/.applied-config.yaml"),
+        "version: '1.0'\n",
+    )
+    .unwrap();
+    let race_err = super::undo_replay::lock_and_load_resume_snapshot_hook(sd, 1, || {
+        std::fs::remove_file(sd.join("generations/1/.applied-config.yaml")).unwrap();
+    })
+    .unwrap_err()
+    .into_message();
+    assert!(race_err.contains("records no config"), "got: {race_err}");
 }

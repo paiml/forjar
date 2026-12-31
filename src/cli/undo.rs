@@ -468,10 +468,8 @@ pub(crate) fn cmd_undo_resume(
         return Err("undo --resume requires --yes to confirm".to_string());
     }
 
-    let target_gen_dir = state_dir.join("generations").join(target.to_string());
-    let _locks = hold_every_machine(state_dir).map_err(ForjarError::into_message)?;
-    let body = super::undo_replay::load_snapshot(&target_gen_dir)
-        .ok_or_else(|| super::undo_replay::no_snapshot_error(target, &target_gen_dir))?;
+    let (_locks, body) = super::undo_replay::lock_and_load_resume_snapshot(state_dir, target)
+        .map_err(ForjarError::into_message)?;
     let (replay, _) = stage_target_config(file, target, &body)?;
 
     println!("\nRe-applying generation {target}'s recorded config to complete the undo...");
