@@ -381,6 +381,22 @@ fn release_if(lock_path: &Path, ours: impl Fn(&LockInfo) -> bool) {
     }
 }
 
+#[cfg(test)]
+fn release_if_after_open(
+    lock_path: &Path,
+    ours: impl Fn(&LockInfo) -> bool,
+    on_opened: impl FnOnce(),
+) {
+    let removed = super::lock_remove::remove_if_after_open(
+        lock_path,
+        |content| ours(&LockInfo::parse(content)),
+        on_opened,
+    );
+    if removed.is_err() && read_lock_info(lock_path).is_some_and(|i| ours(&i)) {
+        let _ = std::fs::remove_file(lock_path);
+    }
+}
+
 /// FJ-LOCK-001 C2 (#922): the apply's hold on a set of locks, released on Drop.
 ///
 /// The lock used to be taken in the executor, after the drift gate had already

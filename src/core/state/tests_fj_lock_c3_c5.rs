@@ -106,6 +106,7 @@ fn c3_force_unlock_by_id_clears_a_dead_holder_and_checks_the_id() {
 #[test]
 fn c3_force_unlock_by_id_refuses_replaced_lock() {
     use super::lock_info::read_lock_info;
+    use super::lock_remove::force_unlock_inner;
     use super::process_lock::force_unlock_path;
 
     let dir = tempfile::tempdir().unwrap();
@@ -130,30 +131,23 @@ fn c3_force_unlock_by_id_refuses_replaced_lock() {
         "replacement lock must stay intact"
     );
 
-    // Case 2: lock replaced between read and removal (TOCTOU race while kernel lock is held).
+    // Case 2: lock replaced strictly between validate_force_unlock and remove_if_or_plain.
     let stale = LockInfo {
         id: "stale-id".into(),
         pid: 4_294_967_290,
         ..LockInfo::current()
     };
     std::fs::write(&lock, stale.render()).unwrap();
-    let held = std::fs::File::open(&lock).unwrap();
-    held.lock().unwrap();
-    let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
-    let (p, b) = (lock.clone(), barrier.clone());
-    let unlocker = std::thread::spawn(move || {
-        b.wait();
-        force_unlock_path(&p, Some("stale-id"))
-    });
-    barrier.wait();
-    let tmp = lock.with_file_name(".forjar.lock.replacement");
-    std::fs::write(&tmp, replacement.render()).unwrap();
-    std::fs::rename(&tmp, &lock).unwrap();
-    drop(held);
-    let race_err = unlocker.join().unwrap().unwrap_err();
+    let race_err = force_unlock_inner(&lock, Some("stale-id"), || {
+        let tmp = lock.with_file_name(".forjar.lock.replacement");
+        std::fs::write(&tmp, replacement.render()).unwrap();
+        std::fs::rename(&tmp, &lock).unwrap();
+    })
+    .unwrap_err()
+    .into_message();
     assert!(
-        race_err.contains("replaced") || race_err.contains("different lock"),
-        "expected replacement error: {race_err}"
+        race_err.contains("was replaced by another lock, which stays"),
+        "expected post-read replacement error: {race_err}"
     );
     assert_eq!(
         read_lock_info(&lock).map(|i| i.id),
@@ -163,20 +157,60 @@ fn c3_force_unlock_by_id_refuses_replaced_lock() {
 }
 
 #[test]
-fn c3_remove_plain_fallback_checks_content_before_unlinking() {
-    use super::lock_remove::remove_plain_if;
+fn c3_remove_if_or_plain_and_unsupported_error_detection() {
+    use super::lock_remove::{is_lock_unsupported, remove_if_or_plain, remove_plain_if};
+
+    // Error classification: Unsupported / EOPNOTSUPP / ENOSYS / ENOLCK trigger fallback;
+    // PermissionDenied / Interrupted do not.
+    assert!(is_lock_unsupported(&std::io::Error::from(
+        std::io::ErrorKind::Unsupported
+    )));
+    assert!(!is_lock_unsupported(&std::io::Error::from(
+        std::io::ErrorKind::PermissionDenied
+    )));
+    assert!(!is_lock_unsupported(&std::io::Error::from(
+        std::io::ErrorKind::Interrupted
+    )));
+    #[cfg(unix)]
+    {
+        for raw in [
+            nix::errno::Errno::EOPNOTSUPP as i32,
+            nix::errno::Errno::ENOSYS as i32,
+            nix::errno::Errno::ENOLCK as i32,
+        ] {
+            assert!(is_lock_unsupported(&std::io::Error::from_raw_os_error(raw)));
+        }
+    }
 
     let dir = tempfile::tempdir().unwrap();
     let lock = dir.path().join(".forjar.lock");
     std::fs::write(&lock, "id: one\npid: 999999999\n").unwrap();
-    // Mismatched content is left alone.
-    assert!(!remove_plain_if(&lock, |c| c.contains("id: other")).unwrap());
+    assert!(!remove_if_or_plain(&lock, |c| c.contains("id: other")).unwrap());
     assert!(lock.exists());
-    // Matching content is removed.
-    assert!(remove_plain_if(&lock, |c| c.contains("id: one")).unwrap());
+    assert!(remove_if_or_plain(&lock, |c| c.contains("id: one")).unwrap());
     assert!(!lock.exists());
-    // Missing file returns Ok(false).
-    assert!(!remove_plain_if(&lock, |_| true).unwrap());
+    assert!(!remove_if_or_plain(&lock, |_| true).unwrap());
+
+    // Direct plain-fallback checks.
+    std::fs::write(&lock, "id: two\npid: 999999999\n").unwrap();
+    assert!(!remove_plain_if(&lock, |c| c.contains("id: other")).unwrap());
+    assert!(remove_plain_if(&lock, |c| c.contains("id: two")).unwrap());
+    assert!(!lock.exists());
+
+    // Real removal error on a read-only directory propagates (not masked or swallowed).
+    #[cfg(unix)]
+    if nix::unistd::Uid::effective().as_raw() != 0 {
+        use std::os::unix::fs::PermissionsExt;
+        let ro_dir = dir.path().join("ro");
+        std::fs::create_dir(&ro_dir).unwrap();
+        let ro_lock = ro_dir.join(".forjar.lock");
+        std::fs::write(&ro_lock, "id: stuck\npid: 999999999\n").unwrap();
+        std::fs::set_permissions(&ro_dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+        let err = remove_if_or_plain(&ro_lock, |c| c.contains("id: stuck")).unwrap_err();
+        std::fs::set_permissions(&ro_dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(err.kind(), std::io::ErrorKind::PermissionDenied);
+        assert!(ro_lock.exists());
+    }
 }
 
 /// A recycled PID is not the holder: the recorded starttime must match.

@@ -460,17 +460,23 @@ fn falsify_920_a_release_waits_for_who_removes_the_lock() {
     let old = acquire_at(&lock, Duration::ZERO).unwrap();
     let held = std::fs::File::open(&lock).unwrap();
     held.lock().unwrap();
-    let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
+    let (opened_tx, opened_rx) = std::sync::mpsc::channel();
     let (done_tx, done_rx) = std::sync::mpsc::channel();
-    let (path, b) = (lock.clone(), barrier.clone());
+    let path = lock.clone();
     let release = std::thread::spawn(move || {
-        b.wait();
-        release_owned(&path, &old.id);
+        release_if_after_open(
+            &path,
+            |i| i.id == old.id,
+            move || opened_tx.send(()).unwrap(),
+        );
         let _ = done_tx.send(());
     });
-    barrier.wait();
+    opened_rx.recv().unwrap();
     assert!(
-        done_rx.try_recv().is_err(),
+        matches!(
+            done_rx.recv_timeout(Duration::from_millis(50)),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+        ),
         "it removed a lock another one holds"
     );
     std::fs::remove_file(&lock).unwrap();
