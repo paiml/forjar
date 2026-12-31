@@ -78,6 +78,7 @@ fn mode_conflict(args: &ApplyArgs, format: ApplyFormat) -> Option<&'static str> 
 
 /// Has the caller already asked only to look, either with `--dry-run` or with
 /// the older read-only spelling of the same `format`?
+/// (`--dry-run-verbose` dispatches to `cmd_apply_dry_run_graph`, matching `contradicted`.)
 fn already_looks(args: &ApplyArgs, format: ApplyFormat) -> bool {
     args.dry_run
         || match format {
@@ -143,17 +144,36 @@ mod tests {
         }
     }
 
+    fn assert_contradicted(mut args: ApplyArgs, label: &str) {
+        let err = settle(&mut args).unwrap_err().into_message();
+        assert!(
+            err.contains("two different outputs"),
+            "{label}: expected conflict error, got: {err}"
+        );
+    }
+
     #[test]
     fn mismatched_look_flags_remain_refused() {
-        let mut graph_cost = with_format(ApplyFormat::Cost);
-        graph_cost.dry_run_graph = true;
-        let err = settle(&mut graph_cost).unwrap_err().into_message();
-        assert!(err.contains("--format"), "{err}");
-
-        let mut verbose_check = with_format(ApplyFormat::Check);
-        verbose_check.dry_run_verbose = true;
-        let err = settle(&mut verbose_check).unwrap_err().into_message();
-        assert!(err.contains("--format"), "{err}");
+        for dry_run in [false, true] {
+            for format in [ApplyFormat::Cost, ApplyFormat::Check] {
+                let mut args = with_format(format);
+                args.dry_run = dry_run;
+                args.dry_run_graph = true;
+                assert_contradicted(args, &format!("dry_run={dry_run} graph+{format:?}"));
+            }
+            for format in [
+                ApplyFormat::Check,
+                ApplyFormat::Text,
+                ApplyFormat::Json,
+                ApplyFormat::Events,
+                ApplyFormat::Cost,
+            ] {
+                let mut args = with_format(format);
+                args.dry_run = dry_run;
+                args.dry_run_verbose = true;
+                assert_contradicted(args, &format!("dry_run={dry_run} verbose+{format:?}"));
+            }
+        }
     }
 
     #[test]
