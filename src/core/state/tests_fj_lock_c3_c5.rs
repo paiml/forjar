@@ -103,6 +103,82 @@ fn c3_force_unlock_by_id_clears_a_dead_holder_and_checks_the_id() {
     assert!(!lock.exists());
 }
 
+#[test]
+fn c3_force_unlock_by_id_refuses_replaced_lock() {
+    use super::lock_info::read_lock_info;
+    use super::process_lock::force_unlock_path;
+
+    let dir = tempfile::tempdir().unwrap();
+    let lock = dir.path().join("a/.forjar.lock");
+    std::fs::create_dir_all(lock.parent().unwrap()).unwrap();
+
+    // Case 1: lock already replaced by a different dead holder before force_unlock_path reads it.
+    let replacement = LockInfo {
+        id: "new-holder-id".into(),
+        pid: 4_294_967_290,
+        ..LockInfo::current()
+    };
+    std::fs::write(&lock, replacement.render()).unwrap();
+    let err = force_unlock_path(&lock, Some("old-holder-id")).unwrap_err();
+    assert!(
+        err.contains("now holds a different lock"),
+        "expected replacement refusal: {err}"
+    );
+    assert_eq!(
+        read_lock_info(&lock).map(|i| i.id),
+        Some("new-holder-id".into()),
+        "replacement lock must stay intact"
+    );
+
+    // Case 2: lock replaced between read and removal (TOCTOU race while kernel lock is held).
+    let stale = LockInfo {
+        id: "stale-id".into(),
+        pid: 4_294_967_290,
+        ..LockInfo::current()
+    };
+    std::fs::write(&lock, stale.render()).unwrap();
+    let held = std::fs::File::open(&lock).unwrap();
+    held.lock().unwrap();
+    let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
+    let (p, b) = (lock.clone(), barrier.clone());
+    let unlocker = std::thread::spawn(move || {
+        b.wait();
+        force_unlock_path(&p, Some("stale-id"))
+    });
+    barrier.wait();
+    let tmp = lock.with_file_name(".forjar.lock.replacement");
+    std::fs::write(&tmp, replacement.render()).unwrap();
+    std::fs::rename(&tmp, &lock).unwrap();
+    drop(held);
+    let race_err = unlocker.join().unwrap().unwrap_err();
+    assert!(
+        race_err.contains("replaced") || race_err.contains("different lock"),
+        "expected replacement error: {race_err}"
+    );
+    assert_eq!(
+        read_lock_info(&lock).map(|i| i.id),
+        Some("new-holder-id".into()),
+        "replacement lock must survive concurrent force-unlock"
+    );
+}
+
+#[test]
+fn c3_remove_plain_fallback_checks_content_before_unlinking() {
+    use super::lock_remove::remove_plain_if;
+
+    let dir = tempfile::tempdir().unwrap();
+    let lock = dir.path().join(".forjar.lock");
+    std::fs::write(&lock, "id: one\npid: 999999999\n").unwrap();
+    // Mismatched content is left alone.
+    assert!(!remove_plain_if(&lock, |c| c.contains("id: other")).unwrap());
+    assert!(lock.exists());
+    // Matching content is removed.
+    assert!(remove_plain_if(&lock, |c| c.contains("id: one")).unwrap());
+    assert!(!lock.exists());
+    // Missing file returns Ok(false).
+    assert!(!remove_plain_if(&lock, |_| true).unwrap());
+}
+
 /// A recycled PID is not the holder: the recorded starttime must match.
 #[test]
 fn c3_pid_reuse_is_detected_by_starttime() {

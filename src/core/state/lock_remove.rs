@@ -7,14 +7,53 @@
 //! take the file away, and no new one can appear under its name. A crash lets
 //! the kernel's lock go.
 
+use super::lock_info::{Holder, LockInfo};
 use std::fs::File;
-use std::io::{Error, ErrorKind, Result};
+use std::io::{ErrorKind, Result};
 use std::path::Path;
 
 /// Removes the lock at `path` if it is there and `is_it` accepts its content.
 /// `false`: there is no such lock (any more), and nothing was removed.
 pub(super) fn remove_if(path: &Path, is_it: impl FnOnce(&str) -> bool) -> Result<bool> {
     remove_if_observed(path, is_it, || {})
+}
+
+/// Like [`remove_if`], falling back to a plain check-and-remove when kernel
+/// locking is unavailable on the filesystem (still refusing to remove a lock
+/// whose content changed, and still returning real removal errors).
+pub(super) fn remove_if_or_plain(path: &Path, is_it: impl Fn(&str) -> bool) -> Result<bool> {
+    match remove_if(path, &is_it) {
+        Ok(removed) => Ok(removed),
+        Err(err) => remove_plain_if(path, &is_it).or(Err(err)),
+    }
+}
+
+pub(super) fn remove_plain_if(path: &Path, is_it: impl Fn(&str) -> bool) -> Result<bool> {
+    let Some(current) = if_there(std::fs::read_to_string(path))? else {
+        return Ok(false);
+    };
+    if !is_it(&current) {
+        return Ok(false);
+    }
+    Ok(if_there(std::fs::remove_file(path))?.is_some())
+}
+
+/// [`remove_if`] with `on_opened` run right after opening `path` (before locking).
+#[cfg(test)]
+pub(super) fn remove_if_after_open(
+    path: &Path,
+    is_it: impl FnOnce(&str) -> bool,
+    on_opened: impl FnOnce(),
+) -> Result<bool> {
+    let Some(file) = if_there(open(path))? else {
+        return Ok(false);
+    };
+    on_opened();
+    file.lock()?;
+    if !leads_to(path, &file)? || !is_it(&std::io::read_to_string(&file)?) {
+        return Ok(false);
+    }
+    Ok(if_there(std::fs::remove_file(path))?.is_some())
 }
 
 /// [`remove_if`] with `on_confirmed` run right before the removal.
@@ -57,7 +96,10 @@ fn leads_to(path: &Path, file: &File) -> Result<bool> {
     match std::fs::symlink_metadata(path) {
         Ok(now) => Ok((now.dev(), now.ino()) == (open.dev(), open.ino())),
         Err(e) if e.kind() == ErrorKind::NotFound => Ok(false),
-        Err(e) => Err(Error::new(e.kind(), format!("{}: {e}", path.display()))),
+        Err(e) => Err(std::io::Error::new(
+            e.kind(),
+            format!("{}: {e}", path.display()),
+        )),
     }
 }
 
@@ -65,4 +107,55 @@ fn leads_to(path: &Path, file: &File) -> Result<bool> {
 #[cfg(not(unix))]
 fn leads_to(path: &Path, _file: &File) -> Result<bool> {
     path.try_exists()
+}
+
+fn validate_force_unlock(
+    lock_path: &Path,
+    info: &LockInfo,
+    expected_id: Option<&str>,
+) -> std::result::Result<(), crate::core::error::ForjarError> {
+    if let Some(id) = expected_id.filter(|id| info.id != *id) {
+        return Err(crate::core::error::ForjarError::other(format!(
+            "refusing --force-unlock {id}: {} now holds a different lock ({})",
+            lock_path.display(),
+            info.describe()
+        )));
+    }
+    if info.holder() == Holder::LiveLocal {
+        return Err(crate::core::error::ForjarError::other(format!(
+            "refusing to force-unlock {}: its holder is alive on this host ({}); \
+             wait for it, or stop that process",
+            lock_path.display(),
+            info.describe()
+        )));
+    }
+    Ok(())
+}
+
+/// FJ-LOCK-001 C3 (#923): the Terraform `force-unlock <ID>` model. Removes the
+/// lock at `lock_path` unless its holder is a live process on THIS host, and,
+/// when `expected_id` is given, unless the lock's id differs (the operator
+/// named a lock that has since been replaced). A remote holder cannot be
+/// verified from here, so the named id is the operator's attestation.
+pub(crate) fn force_unlock_path(
+    lock_path: &Path,
+    expected_id: Option<&str>,
+) -> std::result::Result<(), String> {
+    let Ok(content) = std::fs::read_to_string(lock_path) else {
+        return Ok(());
+    };
+    let info = LockInfo::parse(&content);
+    validate_force_unlock(lock_path, &info, expected_id)
+        .map_err(crate::core::error::ForjarError::into_message)?;
+    // Exactly the lock judged above: one that replaced it stays (#920).
+    // Falls back to a plain check-and-remove where the filesystem has no kernel locks.
+    let removed = remove_if_or_plain(lock_path, |current| current == content)
+        .map_err(|e| format!("cannot remove lock file: {e}"))?;
+    if let Some(id) = expected_id.filter(|_| !removed && lock_path.exists()) {
+        return Err(format!(
+            "--force-unlock {id}: {} was replaced by another lock, which stays",
+            lock_path.display()
+        ));
+    }
+    Ok(())
 }

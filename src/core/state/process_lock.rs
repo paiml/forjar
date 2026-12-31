@@ -16,6 +16,7 @@
 
 use super::lock_folder::{make_folder, LockAcquireError};
 use super::lock_info::{is_pid_running, read_lock_info, Holder, LockInfo};
+pub(crate) use super::lock_remove::force_unlock_path;
 use super::lock_remove::remove_if;
 use super::lock_wait;
 use std::path::{Path, PathBuf};
@@ -53,6 +54,13 @@ pub(crate) fn acquire_at(lock_path: &Path, timeout: Duration) -> Result<LockInfo
     outcome.map(|()| info)
 }
 
+enum AcquireStep {
+    Acquired,
+    ReapBackoff,
+    Poll,
+    Fail(String),
+}
+
 /// One bounded pass of the create / reap / wait loop.
 fn acquire_loop(
     lock_path: &Path,
@@ -67,46 +75,84 @@ fn acquire_loop(
     loop {
         // FIFO: only the head of the queue may attempt, so a late arrival
         // cannot take the lock from a waiter that has been queued longer.
-        let my_turn = ticket.is_none_or(lock_wait::is_head);
-        if my_turn {
-            match try_create_lock(lock_path, content) {
-                Ok(()) => return Ok(()),
-                Err(LockAcquireError::Io(e) | LockAcquireError::FolderGone(e)) => return Err(e),
-                Err(LockAcquireError::AlreadyExists) => {
-                    match reap_or_reject_stale_lock(lock_path)? {
-                        ReapOutcome::Retry => {
-                            reap_attempts += 1;
-                            if reap_attempts >= MAX_LOCK_ACQUIRE_ATTEMPTS {
-                                return Err(format!(
-                                    "could not acquire state lock {} after {} attempts",
-                                    lock_path.display(),
-                                    MAX_LOCK_ACQUIRE_ATTEMPTS
-                                ));
-                            }
-                            std::thread::sleep(LOCK_ACQUIRE_BACKOFF);
-                            continue;
-                        }
-                        ReapOutcome::HeldByLivePid(msg) => {
-                            if Instant::now() >= deadline {
-                                return Err(timeout_message(msg, ticket.is_some()));
-                            }
-                        }
-                    }
-                }
-            }
-        } else if Instant::now() >= deadline {
-            let holder = read_lock_info(lock_path).map(|i| i.describe());
-            return Err(timeout_message(
-                format!(
-                    "state lock {} is queued behind earlier waiters (holder: {})",
-                    lock_path.display(),
-                    holder.unwrap_or_else(|| "none".into())
-                ),
-                true,
-            ));
+        let step = if ticket.is_none_or(lock_wait::is_head) {
+            acquire_turn(
+                lock_path,
+                content,
+                deadline,
+                ticket.is_some(),
+                &mut reap_attempts,
+            )
+        } else {
+            wait_behind_queue(lock_path, deadline)
+        };
+        match step {
+            AcquireStep::Acquired => return Ok(()),
+            AcquireStep::Fail(msg) => return Err(msg),
+            AcquireStep::ReapBackoff => std::thread::sleep(LOCK_ACQUIRE_BACKOFF),
+            AcquireStep::Poll => std::thread::sleep(LOCK_WAIT_POLL),
         }
-        std::thread::sleep(LOCK_WAIT_POLL);
     }
+}
+
+fn acquire_turn(
+    lock_path: &Path,
+    content: &str,
+    deadline: Instant,
+    waited: bool,
+    reap_attempts: &mut u32,
+) -> AcquireStep {
+    match try_create_lock(lock_path, content) {
+        Ok(()) => AcquireStep::Acquired,
+        Err(LockAcquireError::Io(e) | LockAcquireError::FolderGone(e)) => AcquireStep::Fail(e),
+        Err(LockAcquireError::AlreadyExists) => {
+            handle_existing_lock(lock_path, deadline, waited, reap_attempts)
+        }
+    }
+}
+
+fn retry_or_cap(lock_path: &Path, reap_attempts: &mut u32) -> AcquireStep {
+    *reap_attempts += 1;
+    if *reap_attempts >= MAX_LOCK_ACQUIRE_ATTEMPTS {
+        AcquireStep::Fail(format!(
+            "could not acquire state lock {} after {} attempts",
+            lock_path.display(),
+            MAX_LOCK_ACQUIRE_ATTEMPTS
+        ))
+    } else {
+        AcquireStep::ReapBackoff
+    }
+}
+
+fn handle_existing_lock(
+    lock_path: &Path,
+    deadline: Instant,
+    waited: bool,
+    reap_attempts: &mut u32,
+) -> AcquireStep {
+    match reap_or_reject_stale_lock(lock_path) {
+        Err(e) => AcquireStep::Fail(e),
+        Ok(ReapOutcome::Retry) => retry_or_cap(lock_path, reap_attempts),
+        Ok(ReapOutcome::HeldByLivePid(msg)) if Instant::now() >= deadline => {
+            AcquireStep::Fail(timeout_message(msg, waited))
+        }
+        Ok(ReapOutcome::HeldByLivePid(_)) => AcquireStep::Poll,
+    }
+}
+
+fn wait_behind_queue(lock_path: &Path, deadline: Instant) -> AcquireStep {
+    if Instant::now() < deadline {
+        return AcquireStep::Poll;
+    }
+    let holder = read_lock_info(lock_path).map(|i| i.describe());
+    AcquireStep::Fail(timeout_message(
+        format!(
+            "state lock {} is queued behind earlier waiters (holder: {})",
+            lock_path.display(),
+            holder.unwrap_or_else(|| "none".into())
+        ),
+        true,
+    ))
 }
 
 fn timeout_message(msg: String, waited: bool) -> String {
@@ -418,45 +464,6 @@ impl Drop for ProcessLockGuard {
 /// Force-remove the process lock (for --force-unlock), refusing a live holder.
 pub fn force_unlock(state_dir: &Path) -> Result<(), String> {
     force_unlock_path(&process_lock_path(state_dir), None)
-}
-
-/// FJ-LOCK-001 C3 (#923): the Terraform `force-unlock <ID>` model. Removes the
-/// lock at `lock_path` unless its holder is a live process on THIS host, and,
-/// when `expected_id` is given, unless the lock's id differs (the operator
-/// named a lock that has since been replaced). A remote holder cannot be
-/// verified from here, so the named id is the operator's attestation.
-pub(crate) fn force_unlock_path(lock_path: &Path, expected_id: Option<&str>) -> Result<(), String> {
-    let Ok(content) = std::fs::read_to_string(lock_path) else {
-        return Ok(());
-    };
-    let info = LockInfo::parse(&content);
-    if let Some(id) = expected_id {
-        if info.id != id {
-            return Err(format!(
-                "refusing --force-unlock {id}: {} now holds a different lock ({})",
-                lock_path.display(),
-                info.describe()
-            ));
-        }
-    }
-    if info.holder() == Holder::LiveLocal {
-        return Err(format!(
-            "refusing to force-unlock {}: its holder is alive on this host ({}); \
-             wait for it, or stop that process",
-            lock_path.display(),
-            info.describe()
-        ));
-    }
-    // Exactly the lock judged above: one that replaced it stays (#920).
-    let removed = remove_if(lock_path, |current| current == content)
-        .map_err(|e| format!("cannot remove lock file: {e}"))?;
-    match expected_id {
-        Some(id) if !removed && lock_path.exists() => Err(format!(
-            "--force-unlock {id}: {} was replaced by another lock, which stays",
-            lock_path.display()
-        )),
-        _ => Ok(()),
-    }
 }
 
 /// Parse PID from lock file content (kept for the legacy-format tests).
