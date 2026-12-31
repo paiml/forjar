@@ -255,7 +255,9 @@ fn tampered_existing_content_dir_still_fails_closed() {
     std::fs::write(content_dir.join("f.txt"), b"tampered").unwrap();
 
     let expected_hash = hash_staging_dir(&staging).unwrap();
-    let err = place_in_store(&staging, &content_dir, &expected_hash).unwrap_err();
+    let err = place_in_store(&staging, &content_dir, &expected_hash)
+        .unwrap_err()
+        .into_message();
     assert!(err.contains("does not match its address"), "{err}");
     assert_eq!(
         std::fs::read(content_dir.join("f.txt")).unwrap(),
@@ -332,7 +334,9 @@ fn symlink_at_content_dir_is_rejected_by_place_in_store() {
     let live_target = root.path().join("store/live/content");
     std::fs::create_dir_all(live_target.parent().unwrap()).unwrap();
     std::os::unix::fs::symlink(&decoy, &live_target).unwrap();
-    let err_live = place_in_store(&staging, &live_target, &hash).unwrap_err();
+    let err_live = place_in_store(&staging, &live_target, &hash)
+        .unwrap_err()
+        .into_message();
     assert!(
         err_live.contains("does not match its address"),
         "{err_live}"
@@ -341,7 +345,9 @@ fn symlink_at_content_dir_is_rejected_by_place_in_store() {
     let dangling_target = root.path().join("store/dangling/content");
     std::fs::create_dir_all(dangling_target.parent().unwrap()).unwrap();
     std::os::unix::fs::symlink("/nonexistent/store-target", &dangling_target).unwrap();
-    let err_dangling = place_in_store(&staging, &dangling_target, &hash).unwrap_err();
+    let err_dangling = place_in_store(&staging, &dangling_target, &hash)
+        .unwrap_err()
+        .into_message();
     assert!(
         err_dangling.contains("does not match its address"),
         "{err_dangling}"

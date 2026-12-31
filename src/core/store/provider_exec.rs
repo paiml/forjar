@@ -8,6 +8,7 @@ use super::meta::{write_meta, Addressing, Provenance, StoreMeta, SCHEMA_VERSION}
 use super::provider::{
     import_command, origin_ref_string, validate_import, ImportConfig, ImportResult,
 };
+use crate::core::error::ForjarError;
 use crate::core::purifier;
 use crate::core::types::Machine;
 use crate::transport;
@@ -93,7 +94,7 @@ fn import_through(
     let hash_bare = store_hash.strip_prefix("blake3:").unwrap_or(&store_hash);
     let store_entry = ctx.store_dir.join(hash_bare);
     let content_dir = store_entry.join("content");
-    place_in_store(staging, &content_dir, &store_hash)?;
+    place_in_store(staging, &content_dir, &store_hash).map_err(ForjarError::into_message)?;
 
     // Step 8: Write meta.yaml. GH-236: the digest of the bytes that actually
     // landed is recorded here, computed AFTER the atomic move. `store_hash`
@@ -134,7 +135,7 @@ pub fn build_staging_script(cli_command: &str, staging_dir: &Path) -> String {
 pub fn hash_staging_dir(dir: &Path) -> Result<String, String> {
     let mut components = Vec::new();
 
-    collect_file_hashes(dir, dir, &mut components)?;
+    collect_file_hashes(dir, dir, &mut components).map_err(ForjarError::into_message)?;
 
     if components.is_empty() {
         return Err("staging directory is empty — nothing to hash".to_string());
@@ -154,10 +155,12 @@ fn collect_file_hashes(
     base: &Path,
     dir: &Path,
     components: &mut Vec<String>,
-) -> Result<(), String> {
-    let entries = std::fs::read_dir(dir).map_err(|e| format!("read dir {}: {e}", dir.display()))?;
+) -> Result<(), ForjarError> {
+    let entries = std::fs::read_dir(dir)
+        .map_err(|e| ForjarError::other(format!("read dir {}: {e}", dir.display())))?;
     for entry in entries {
-        let entry = entry.map_err(|e| format!("read dir {}: {e}", dir.display()))?;
+        let entry =
+            entry.map_err(|e| ForjarError::other(format!("read dir {}: {e}", dir.display())))?;
         collect_entry_hash(base, &entry.path(), components)?;
     }
     Ok(())
@@ -167,9 +170,9 @@ fn collect_entry_hash(
     base: &Path,
     path: &Path,
     components: &mut Vec<String>,
-) -> Result<(), String> {
-    let meta =
-        std::fs::symlink_metadata(path).map_err(|e| format!("stat {}: {e}", path.display()))?;
+) -> Result<(), ForjarError> {
+    let meta = std::fs::symlink_metadata(path)
+        .map_err(|e| ForjarError::other(format!("stat {}: {e}", path.display())))?;
     let rel = path.strip_prefix(base).unwrap_or(path);
     let ft = meta.file_type();
     if ft.is_symlink() {
@@ -180,30 +183,30 @@ fn collect_entry_hash(
     } else if ft.is_file() {
         components.push(hash_file_entry(rel, path, &meta)?);
     } else {
-        return Err(format!(
+        return Err(ForjarError::validation(format!(
             "unsupported file type in staging dir: {}",
             path.display()
-        ));
+        )));
     }
     Ok(())
 }
 
 #[cfg(unix)]
-fn file_mode(meta: &std::fs::Metadata, path: &Path) -> Result<u32, String> {
+fn file_mode(meta: &std::fs::Metadata, path: &Path) -> Result<u32, ForjarError> {
     use std::os::unix::fs::PermissionsExt;
     let raw = meta.permissions().mode();
     if raw & 0o7000 != 0 {
-        return Err(format!(
+        return Err(ForjarError::validation(format!(
             "store import rejects special mode bits (0o{:o}) on regular file: {}",
             raw & 0o7777,
             path.display()
-        ));
+        )));
     }
     Ok(raw & 0o777)
 }
 
 #[cfg(not(unix))]
-fn file_mode(_meta: &std::fs::Metadata, _path: &Path) -> Result<u32, String> {
+fn file_mode(_meta: &std::fs::Metadata, _path: &Path) -> Result<u32, ForjarError> {
     Ok(0o644)
 }
 
@@ -218,9 +221,14 @@ fn dir_mode(_meta: &std::fs::Metadata) -> u32 {
     0o755
 }
 
-fn hash_file_entry(rel: &Path, path: &Path, meta: &std::fs::Metadata) -> Result<String, String> {
+fn hash_file_entry(
+    rel: &Path,
+    path: &Path,
+    meta: &std::fs::Metadata,
+) -> Result<String, ForjarError> {
     let mode = file_mode(meta, path)?;
-    let content = std::fs::read(path).map_err(|e| format!("read file {}: {e}", path.display()))?;
+    let content = std::fs::read(path)
+        .map_err(|e| ForjarError::other(format!("read file {}: {e}", path.display())))?;
     let content_hash = blake3::hash(&content);
     let mut hasher = blake3::Hasher::new();
     hasher.update(b"f\0");
@@ -232,9 +240,9 @@ fn hash_file_entry(rel: &Path, path: &Path, meta: &std::fs::Metadata) -> Result<
     Ok(hasher.finalize().to_hex().to_string())
 }
 
-fn hash_symlink_entry(rel: &Path, path: &Path) -> Result<String, String> {
-    let target =
-        std::fs::read_link(path).map_err(|e| format!("read link {}: {e}", path.display()))?;
+fn hash_symlink_entry(rel: &Path, path: &Path) -> Result<String, ForjarError> {
+    let target = std::fs::read_link(path)
+        .map_err(|e| ForjarError::other(format!("read link {}: {e}", path.display())))?;
     let mut hasher = blake3::Hasher::new();
     hasher.update(b"l\0");
     hasher.update(rel.as_os_str().as_encoded_bytes());
@@ -308,17 +316,17 @@ fn path_present_nofollow(path: &Path) -> bool {
 }
 
 /// Verify that an already-present store content dir is a real directory matching `store_hash`.
-fn verify_existing_entry(content_dir: &Path, store_hash: &str) -> Result<(), String> {
+fn verify_existing_entry(content_dir: &Path, store_hash: &str) -> Result<(), ForjarError> {
     let is_real_dir = std::fs::symlink_metadata(content_dir)
         .map(|m| m.file_type().is_dir())
         .unwrap_or(false);
     if is_real_dir && hash_staging_dir(content_dir).as_deref() == Ok(store_hash) {
         return Ok(());
     }
-    Err(format!(
+    Err(ForjarError::validation(format!(
         "store entry {} exists and its content does not match its address",
         content_dir.display()
-    ))
+    )))
 }
 
 /// Move the staged tree to its address. The address comes from the content, so an entry that is
@@ -328,7 +336,7 @@ pub(super) fn place_in_store(
     staging: &Path,
     content_dir: &Path,
     store_hash: &str,
-) -> Result<(), String> {
+) -> Result<(), ForjarError> {
     if path_present_nofollow(content_dir) {
         return verify_existing_entry(content_dir, store_hash);
     }
@@ -337,7 +345,7 @@ pub(super) fn place_in_store(
         Err(_) if path_present_nofollow(content_dir) => {
             verify_existing_entry(content_dir, store_hash)
         }
-        Err(e) => Err(e),
+        Err(e) => Err(ForjarError::other(e)),
     }
 }
 
@@ -430,19 +438,20 @@ pub fn dir_stats(dir: &Path) -> (u64, u64) {
 /// Walk directory recursively, returning (path, size) pairs for files.
 pub fn walkdir(dir: &Path) -> Result<Vec<(PathBuf, u64)>, String> {
     let mut results = Vec::new();
-    walkdir_inner(dir, &mut results)?;
+    walkdir_inner(dir, &mut results).map_err(ForjarError::into_message)?;
     Ok(results)
 }
 
-fn walkdir_inner(dir: &Path, results: &mut Vec<(PathBuf, u64)>) -> Result<(), String> {
-    let entries = std::fs::read_dir(dir).map_err(|e| format!("read dir {}: {e}", dir.display()))?;
+fn walkdir_inner(dir: &Path, results: &mut Vec<(PathBuf, u64)>) -> Result<(), ForjarError> {
+    let entries = std::fs::read_dir(dir)
+        .map_err(|e| ForjarError::other(format!("read dir {}: {e}", dir.display())))?;
     for entry in entries.flatten() {
         walkdir_entry(&entry.path(), results)?;
     }
     Ok(())
 }
 
-fn walkdir_entry(path: &Path, results: &mut Vec<(PathBuf, u64)>) -> Result<(), String> {
+fn walkdir_entry(path: &Path, results: &mut Vec<(PathBuf, u64)>) -> Result<(), ForjarError> {
     let Ok(meta) = std::fs::symlink_metadata(path) else {
         return Ok(());
     };

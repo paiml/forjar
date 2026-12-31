@@ -4,6 +4,7 @@
 //! architecture, provider, creation time, and provenance chain.
 
 use super::content;
+use crate::core::error::ForjarError;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -161,7 +162,7 @@ fn try_open_meta_tmp(
     }
 }
 
-fn create_unique_meta_tmp(dir: &Path) -> Result<(PathBuf, std::fs::File), String> {
+fn create_unique_meta_tmp(dir: &Path) -> Result<(PathBuf, std::fs::File), ForjarError> {
     static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let pid = std::process::id();
     let nanos = std::time::SystemTime::now()
@@ -169,16 +170,17 @@ fn create_unique_meta_tmp(dir: &Path) -> Result<(PathBuf, std::fs::File), String
         .map_or(0, |d| d.as_nanos());
     for _ in 0..64 {
         let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let opened = try_open_meta_tmp(dir, pid, nanos, seq)
-            .map_err(|e| format!("cannot create meta temp in {}: {e}", dir.display()))?;
+        let opened = try_open_meta_tmp(dir, pid, nanos, seq).map_err(|e| {
+            ForjarError::other(format!("cannot create meta temp in {}: {e}", dir.display()))
+        })?;
         if let Some(pair) = opened {
             return Ok(pair);
         }
     }
-    Err(format!(
+    Err(ForjarError::other(format!(
         "exhausted meta temp filenames in {}",
         dir.display()
-    ))
+    )))
 }
 
 /// Write store metadata atomically (O_EXCL temp file + rename).
@@ -191,7 +193,7 @@ pub fn write_meta(dir: &Path, meta: &StoreMeta) -> Result<(), String> {
     let path = dir.join("meta.yaml");
     let yaml = serde_yaml_ng::to_string(meta).map_err(|e| format!("serialize meta error: {e}"))?;
 
-    let (tmp_path, mut file) = create_unique_meta_tmp(dir)?;
+    let (tmp_path, mut file) = create_unique_meta_tmp(dir).map_err(ForjarError::into_message)?;
     if let Err(e) = file.write_all(yaml.as_bytes()) {
         drop(file);
         let _ = std::fs::remove_file(&tmp_path);
