@@ -140,6 +140,7 @@ cli,command,schema,yes,yes
 cli,command,score,yes,yes
 cli,command,secrets,yes,yes
 cli,command,security-scan,yes,yes
+cli,command,shell-growth,yes,yes
 cli,command,show,yes,yes
 cli,command,snapshot,yes,yes
 cli,command,sovereignty,yes,yes

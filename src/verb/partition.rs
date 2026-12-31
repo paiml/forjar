@@ -233,6 +233,7 @@ static PARTITION: &[Leaf] = &[
     Leaf { path: &["secrets", "rotate"], bucket: Bucket::Pending("paiml/forjar#288") },
     Leaf { path: &["secrets", "view"], bucket: Bucket::Pending("paiml/forjar#288") },
     Leaf { path: &["security-scan"], bucket: Bucket::Pending("paiml/forjar#288") },
+    Leaf { path: &["shell-growth"], bucket: Bucket::CliOnly("reads a git repository on the disk of the computer that runs it, so a remote caller would name a path on the server") },
     Leaf { path: &["show"], bucket: Bucket::Unified },
     Leaf { path: &["snapshot", "delete"], bucket: Bucket::Pending("paiml/forjar#288") },
     Leaf { path: &["snapshot", "list"], bucket: Bucket::Pending("paiml/forjar#288") },

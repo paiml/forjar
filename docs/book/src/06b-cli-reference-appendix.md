@@ -810,6 +810,40 @@ It asks for each `github_release` with a version tag and each `package` with
 codes are those of `forjar comply`. `forjar image` without a subcommand makes an
 image, as before.
 
+### forjar shell-growth
+
+```bash
+forjar shell-growth --repo . --base origin/main
+forjar shell-growth --repo . --base origin/main --head my-branch --json
+```
+
+Compares the merge base of `--base` and `--head` (default `HEAD`) with `--head`,
+from git objects only. A bash file is a tracked file named `.sh`,
+`.bash`, `.dash` or `.zsh` in any case, or a file that has no extension or is
+executable and whose shebang runs `sh`, `bash`, `dash` or `zsh`. A symlink with
+such a name, or a symlink replacing a prior bash file (even without a shell
+extension), is a bash file of 0 lines, shown as `NAME// (symlink)`. Other
+symlinks and submodules are not counted.
+
+It refuses a bash file that the merge base did not have, and a total of bash
+lines above the total at the merge base. A rename that git detects (content at
+least half the same) passes when the file did not grow. A last line without a
+newline counts.
+
+Some changes without new bash are refused as well: a script that is renamed
+while a link or another file stays at its old name, an existing symlink that is
+retargeted or moved to a different directory, a symlink renamed onto a prior
+bash script, and a rename that keeps less than half of the content. Not counted:
+an executable without a shebang, and a shell named only as an argument, as in
+`#!/bin/busybox sh`.
+
+Exit 0 is a pass, 1 a refusal, and 2 means not measured (printing nothing to
+stdout): not a repository, an unknown ref, a shallow clone, no merge base,
+multiple merge bases (criss-cross merge), or git cannot be run. In a partial
+clone git may fetch missing objects. With `--json`, stdout is one JSON object
+containing `verdict`, `merge_base`, `head`, `base`, `at_head`, `grown_lines`,
+and `refused`.
+
 ### forjar permission-deny
 
 ```bash

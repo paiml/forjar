@@ -72,7 +72,7 @@ const INTENTS: &[(Intent, &str)] = &[
          output parallel-apply plugin/list plugin/verify policy policy-coverage pool/plan \
          preservation privilege-analysis provenance query registry-list remediate \
          repro-proof rules/coverage rules/validate saga sbom schema score secrets/decrypt \
-         secrets/encrypt secrets/view security-scan snapshot/list sovereignty stack-diff \
+         secrets/encrypt secrets/view security-scan shell-growth snapshot/list sovereignty stack-diff \
          stack-graph state-backend state-list state-reconstruct status store/diff \
          store/list suggest surface template trace validate verb/call verb/list \
          verb/schema workspace/current workspace/list",
