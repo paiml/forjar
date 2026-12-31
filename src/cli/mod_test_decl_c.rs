@@ -39,6 +39,8 @@ mod tests_snapshot_cov;
 #[cfg(test)]
 mod tests_snapshot_2517;
 #[cfg(test)]
+mod tests_snapshot_2517_b;
+#[cfg(test)]
 mod tests_iso_export_cov;
 #[cfg(test)]
 mod tests_validate_ordering_ext_cov;

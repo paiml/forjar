@@ -366,6 +366,15 @@ fn top_level_symlink_sources_refused_without_wiping_live_state() {
     .into_message();
     assert!(err3.contains("snapshot 's1' does not exist"), "got: {err3}");
     assert_eq!(read_live(sd3, "m"), "live-v3");
+
+    let err4 = rollback_to_generation_hook(sd3, 0, true, || {
+        std::fs::remove_dir_all(sd3.join("generations/0")).unwrap();
+        symlink("..", sd3.join("generations/0")).unwrap();
+    })
+    .unwrap_err()
+    .into_message();
+    assert!(err4.contains("generation 0 does not exist"), "got: {err4}");
+    assert_eq!(read_live(sd3, "m"), "live-v3");
 }
 
 #[cfg(unix)]
@@ -392,22 +401,36 @@ fn copy_dir_skip_ignores_symlink_cycles() {
 fn undo_resume_refuses_partial_target_drift_under_locks() {
     let dir = tempfile::tempdir().unwrap();
     let sd = dir.path();
-    write_live(sd, "web", "v1");
+    write_live(sd, "a", "v1");
+    write_live(sd, "b", "v1");
     let snap = sd.join("generations/1/.applied-config.yaml");
     std::fs::create_dir_all(snap.parent().unwrap()).unwrap();
     std::fs::write(&snap, "version: '1.0'\nname: t\n").unwrap();
-    write_partial_progress(sd, "web", 2, 1);
+    write_partial_progress(sd, "a", 2, 1);
+    write_partial_progress(sd, "b", 2, 1);
+    let machines = vec!["a".to_string(), "b".to_string()];
 
+    // Drift machine "a" from gen 1 -> gen 2 while "b" stays at gen 1.
     let (_guard, _body) = lock_and_load_resume_snapshot_hook(sd, 1, || {
-        write_partial_progress(sd, "web", 3, 2);
+        write_partial_progress(sd, "a", 3, 2);
     })
     .unwrap();
-    let err = recheck_resume_target(sd, &["web".to_string()], 1)
+    let err = recheck_resume_target(sd, &machines, 1, &machines)
         .unwrap_err()
         .into_message();
     assert!(
-        err.contains("partial undo target changed under locks"),
-        "got: {err}"
+        err.contains("conflicting partial undo targets"),
+        "expected conflicting targets error, got: {err}"
+    );
+
+    // Drift both machines together to gen 2 -> refused as target drift.
+    write_partial_progress(sd, "b", 3, 2);
+    let err2 = recheck_resume_target(sd, &machines, 1, &machines)
+        .unwrap_err()
+        .into_message();
+    assert!(
+        err2.contains("partial undo target changed under locks"),
+        "got: {err2}"
     );
 }
 

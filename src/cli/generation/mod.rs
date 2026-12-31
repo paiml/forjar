@@ -77,6 +77,19 @@ pub(crate) fn rollback_to_generation(
         .map_err(crate::core::error::ForjarError::into_message)
 }
 
+fn verify_generation_dir(
+    gen_dir: &Path,
+    generation: u32,
+) -> Result<PathBuf, crate::core::error::ForjarError> {
+    let target = gen_dir.join(generation.to_string());
+    if !super::snapshot::is_real_dir(gen_dir) || !super::snapshot::is_real_dir(&target) {
+        return Err(crate::core::error::ForjarError::other(format!(
+            "generation {generation} does not exist"
+        )));
+    }
+    Ok(target)
+}
+
 /// Core rollback implementation with a post-lock hook for deterministic TOCTOU tests.
 pub(super) fn rollback_to_generation_hook(
     state_dir: &Path,
@@ -98,12 +111,7 @@ pub(super) fn rollback_to_generation_hook(
     restore::refuse_multi_stack_restore(state_dir, Some(generation))
         .map_err(ForjarError::from_untyped)?;
     let gen_dir = generations_dir(state_dir);
-    let target = gen_dir.join(generation.to_string());
-    if !super::snapshot::is_real_dir(&target) {
-        return Err(ForjarError::other(format!(
-            "generation {generation} does not exist"
-        )));
-    }
+    let _pre = verify_generation_dir(&gen_dir, generation)?;
 
     // #920: the restore replaces the state of every machine, so it runs beside
     // no other forjar. A caller that holds some of the locks keeps them.
@@ -115,11 +123,7 @@ pub(super) fn rollback_to_generation_hook(
     // locks so a concurrent apply or gc while waiting never wipes live state.
     restore::refuse_multi_stack_restore(state_dir, Some(generation))
         .map_err(ForjarError::from_untyped)?;
-    if !super::snapshot::is_real_dir(&target) {
-        return Err(ForjarError::other(format!(
-            "generation {generation} does not exist"
-        )));
-    }
+    let target = verify_generation_dir(&gen_dir, generation)?;
     super::snapshot::verify_dir_readable(
         &target,
         &[".generation.yaml", super::undo_replay::APPLIED_CONFIG],

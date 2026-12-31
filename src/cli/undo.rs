@@ -433,7 +433,9 @@ pub(crate) fn cmd_undo_resume(
         .cloned()
         .collect();
 
-    let (target, _) = super::undo_replay::partial_undo_target(state_dir, &machines);
+    let (target, pre_resuming) =
+        super::undo_replay::collect_partial_undo_targets(state_dir, &machines, false)
+            .map_err(ForjarError::into_message)?;
     let Some(target) = target else {
         return Err("no partial undo found — nothing to resume".to_string());
     };
@@ -447,8 +449,9 @@ pub(crate) fn cmd_undo_resume(
 
     let (_locks, body) = super::undo_replay::lock_and_load_resume_snapshot(state_dir, target)
         .map_err(ForjarError::into_message)?;
-    let resuming = super::undo_replay::recheck_resume_target(state_dir, &machines, target)
-        .map_err(ForjarError::into_message)?;
+    let resuming =
+        super::undo_replay::recheck_resume_target(state_dir, &machines, target, &pre_resuming)
+            .map_err(ForjarError::into_message)?;
     let (replay, _) = stage_target_config(file, target, &body)?;
 
     println!("\nRe-applying generation {target}'s recorded config to complete the undo...");
