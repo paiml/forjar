@@ -98,7 +98,14 @@ pub fn walk_each(
 /// A `root` that is skipped or is a secret path yields no entries, whether it is given as is
 /// or is a symlink to a skipped or secret directory. A dangling or unreadable `root` is an
 /// error. What else cannot be read, or changed place while it was read, goes to `lost`; a
-/// folder that went away before that is looked at once more at the end first.
+/// folder that went away before that is looked at once more at the end first, and any listed
+/// folder whose directory metadata changed during the walk is re-listed once (or reported to
+/// `lost` if it changes again).
+///
+/// Limits of a walk by path: a walk without a filesystem snapshot cannot observe entries
+/// created and removed between listings, hard links added elsewhere, or a concurrent rename
+/// inside a directory if the filesystem's directory timestamp, link count, and size all
+/// remain identical across the walk or change after the final check.
 #[cfg(unix)]
 pub fn walk_all(
     root: &Path,
@@ -117,6 +124,8 @@ pub fn walk_all(
         lost,
         stack: vec![(root.to_path_buf(), folder_id(root))],
         later: Vec::new(),
+        visited: Vec::new(),
+        seen: HashSet::new(),
         again: false,
     };
     walk.run().map(|_| ())
@@ -135,13 +144,21 @@ struct Walk<'a> {
     /// What went away under the walk, to be looked at once more at the end: true for a folder that
     /// was handed out, with what it was then; else false, for a file with the folder it was in.
     later: Vec<(PathBuf, bool, FolderId)>,
-    /// True once what went away is looked at for the second time.
+    /// Folders listed during the first pass, with their metadata stamp taken before `read_dir`.
+    visited: Vec<(PathBuf, FolderStamp)>,
+    /// Paths already handed out, so re-listing a changed directory emits only unseen entries.
+    seen: HashSet<PathBuf>,
+    /// True once what went away or changed is looked at for the second time.
     again: bool,
 }
 
 /// Device and inode of a folder, if it could be asked.
 #[cfg(unix)]
 type FolderId = Option<(u64, u64)>;
+
+/// Metadata stamp of a folder: `(dev, ino, ctime, ctime_nsec, nlink, len)`.
+#[cfg(unix)]
+type FolderStamp = Option<(u64, u64, i64, i64, u64, u64)>;
 
 #[cfg(unix)]
 fn folder_id(dir: &Path) -> FolderId {
@@ -152,6 +169,25 @@ fn folder_id(dir: &Path) -> FolderId {
 fn id_of(m: &std::fs::Metadata) -> FolderId {
     use std::os::unix::fs::MetadataExt;
     Some((m.dev(), m.ino()))
+}
+
+#[cfg(unix)]
+fn folder_stamp(dir: &Path) -> FolderStamp {
+    use std::os::unix::fs::MetadataExt;
+    let m = std::fs::metadata(dir).ok()?;
+    Some((
+        m.dev(),
+        m.ino(),
+        m.ctime(),
+        m.ctime_nsec(),
+        m.nlink(),
+        m.len(),
+    ))
+}
+
+#[cfg(unix)]
+fn stamp_id(stamp: FolderStamp) -> FolderId {
+    stamp.map(|(dev, ino, ..)| (dev, ino))
 }
 
 #[cfg(unix)]
@@ -172,11 +208,24 @@ impl Walk<'_> {
                     return Ok(ControlFlow::Break(()));
                 }
             }
+            self.requeue_changed_dirs();
+        }
+    }
+
+    /// Re-queues any first-pass directory whose metadata stamp changed while keeping the same
+    /// `(dev, ino)` (e.g. a concurrent move into an already-read folder or rename during listing).
+    fn requeue_changed_dirs(&mut self) {
+        for (dir, before) in std::mem::take(&mut self.visited) {
+            let now = folder_stamp(&dir);
+            if before.is_some() && stamp_id(now) == stamp_id(before) && now != before {
+                self.stack.push((dir, stamp_id(now)));
+            }
         }
     }
 
     /// Reads one folder. Only a `root` that cannot be read is an error.
     fn folder(&mut self, dir: &Path, id: FolderId) -> Result<ControlFlow<()>, ForjarError> {
+        let before = folder_stamp(dir);
         let Some(rd) = self.open_folder(dir, id)? else {
             return Ok(ControlFlow::Continue(()));
         };
@@ -185,11 +234,19 @@ impl Walk<'_> {
                 return Ok(ControlFlow::Break(()));
             }
         }
-        // Its entries were looked at by path: if that led elsewhere meanwhile, some may be missing.
+        self.finish_folder(dir, id, before);
+        Ok(ControlFlow::Continue(()))
+    }
+
+    /// Checks whether `dir` moved or changed while it was listed.
+    fn finish_folder(&mut self, dir: &Path, id: FolderId, before: FolderStamp) {
         if folder_id(dir) != id {
             (self.lost)(dir, std::io::ErrorKind::NotFound.into());
+        } else if !self.again {
+            self.visited.push((dir.to_path_buf(), before));
+        } else if folder_stamp(dir) != before {
+            (self.lost)(dir, std::io::ErrorKind::NotFound.into());
         }
-        Ok(ControlFlow::Continue(()))
     }
 
     fn open_folder(
@@ -228,6 +285,9 @@ impl Walk<'_> {
 
     fn child(&mut self, dir: &Path, id: FolderId, item: &std::fs::DirEntry) -> ControlFlow<()> {
         let path = item.path();
+        if self.again && self.seen.contains(&path) {
+            return ControlFlow::Continue(());
+        }
         match visit(&path, self.skip, self.root_dev, name_of(dir)) {
             Ok(Some((m, kind))) => return self.hand_out(path, dir, &m, kind),
             Ok(None) => {}
@@ -266,6 +326,7 @@ impl Walk<'_> {
         m: &std::fs::Metadata,
         kind: EntryKind,
     ) -> ControlFlow<()> {
+        self.seen.insert(path.clone());
         (self.on_entry)(walk_entry(path.clone(), parent, m, kind))?;
         if kind == EntryKind::Dir {
             self.stack.push((path, id_of(m)));

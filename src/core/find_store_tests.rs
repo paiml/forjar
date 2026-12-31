@@ -29,7 +29,13 @@ fn assert_refused(root: &Path, file: &Path, why: &str) {
 #[test]
 fn every_field_of_an_entry_is_stored_and_a_name_keeps_its_bytes() {
     let (_d, root, file) = setup();
-    let path = root.join(OsStr::from_bytes(b"d\xff"));
+    // macOS APFS rejects non-UTF-8 filenames; test raw non-UTF-8 bytes on non-macOS Unix.
+    let name = if cfg!(target_os = "macos") {
+        OsStr::new("d_utf8")
+    } else {
+        OsStr::from_bytes(b"d\xff")
+    };
+    let path = root.join(name);
     std::fs::write(&path, vec![7; 5000]).unwrap();
     std::fs::hard_link(&path, root.join("second")).unwrap();
     build_at(&root, &file).unwrap();
@@ -231,12 +237,21 @@ fn a_lock_that_is_a_link_or_holds_data_is_refused() {
 }
 
 #[test]
-fn a_leftover_new_file_is_replaced_only_when_it_is_empty_or_a_list() {
+fn a_leftover_new_file_is_replaced_only_when_it_is_empty_or_unfinished() {
     let (_d, root, file) = setup();
     let new = sibling(&file, ".new");
     File::create(&new).unwrap();
     build_at(&root, &file).unwrap();
+    // A finished list named X.new must NOT be mistaken for a leftover and removed (#2589).
     std::fs::copy(&file, &new).unwrap();
+    let finished = std::fs::read(&new).unwrap();
+    assert_refused(&root, &file, "is not a find index");
+    assert_eq!(std::fs::read(&new).unwrap(), finished);
+    // An unfinished staging index (BUILDING_APP_ID) IS a leftover and may be taken over.
+    let conn = Connection::open(&new).unwrap();
+    conn.execute_batch(&format!("PRAGMA application_id = {BUILDING_APP_ID};"))
+        .unwrap();
+    drop(conn);
     build_at(&root, &file).unwrap();
     assert!(!new.exists());
     std::fs::write(&new, b"not ours").unwrap();
@@ -332,4 +347,115 @@ fn the_lock_is_free_after_a_build_even_while_a_copy_of_its_handle_lives() {
     let _copy = held.0.try_clone().unwrap();
     drop(held);
     build_at(&root, &file).unwrap();
+}
+
+#[test]
+fn foreign_file_written_at_target_during_scan_is_not_overwritten() {
+    let (_d, root, file) = setup();
+    std::fs::write(root.join("x"), b"x").unwrap();
+    let wrote = std::cell::Cell::new(false);
+    let err = build(&root, &file, &|_| {
+        if !wrote.replace(true) {
+            std::fs::write(&file, b"foreign payload").unwrap();
+        }
+        false
+    })
+    .unwrap_err()
+    .to_string();
+    assert!(err.contains("is not a find index"), "{err}");
+    assert_eq!(std::fs::read(&file).unwrap(), b"foreign payload");
+    assert!(!sibling(&file, ".new").exists());
+}
+
+#[test]
+fn sqlite_sibling_files_next_to_tmp_are_refused_and_never_deleted() {
+    for ext in ["-journal", "-wal", "-shm"] {
+        let (_d, root, file) = setup();
+        let side = sibling(&sibling(&file, ".new"), ext);
+        std::fs::write(&side, b"other program data").unwrap();
+        assert_refused(&root, &file, "already exists");
+        assert_eq!(std::fs::read(&side).unwrap(), b"other program data");
+        assert!(!sibling(&file, ".new").exists());
+    }
+}
+
+#[test]
+fn unreadable_old_list_during_scan_is_not_replaced() {
+    let (_d, root, file) = setup();
+    std::fs::write(root.join("x"), b"x").unwrap();
+    build_at(&root, &file).unwrap();
+    std::fs::remove_file(root.join("x")).unwrap();
+    let locked = std::cell::Cell::new(false);
+    let res = build(&root, &file, &|_| {
+        if !locked.replace(true) {
+            std::fs::set_permissions(&file, PermissionsExt::from_mode(0o000)).unwrap();
+        }
+        false
+    });
+    let unreadable = File::open(&file).is_err();
+    std::fs::set_permissions(&file, PermissionsExt::from_mode(0o600)).unwrap();
+    if unreadable {
+        assert!(res.is_err(), "unreadable old list must fail closed");
+    }
+}
+
+#[test]
+fn replaced_tmp_file_is_detected_before_rename_and_left_alone() {
+    let (_d, root, file) = setup();
+    std::fs::write(root.join("x"), b"x").unwrap();
+    let tmp = sibling(&file, ".new");
+    let swapped = std::cell::Cell::new(false);
+    let err = build(&root, &file, &|p| {
+        if p.ends_with("x") && !swapped.replace(true) {
+            let other = file.with_file_name("other.tmp");
+            std::fs::write(&other, b"someone else").unwrap();
+            std::fs::rename(&other, &tmp).unwrap();
+        }
+        false
+    })
+    .unwrap_err()
+    .to_string();
+    assert!(err.contains("was replaced during the build"), "{err}");
+    assert_eq!(std::fs::read(&tmp).unwrap(), b"someone else");
+    assert!(!file.exists());
+}
+
+fn relative_to_cwd(target: &Path) -> PathBuf {
+    let cwd = std::env::current_dir().unwrap();
+    let depth = cwd.components().count().saturating_sub(1);
+    let mut rel = PathBuf::new();
+    for _ in 0..depth {
+        rel.push("..");
+    }
+    rel.push(target.strip_prefix("/").unwrap());
+    rel
+}
+
+#[test]
+fn relative_root_is_stored_as_absolute_path() {
+    let (_d, root, file) = setup();
+    std::fs::write(root.join("a"), b"x").unwrap();
+    let rel = relative_to_cwd(&root);
+    assert!(!rel.is_absolute());
+    build_at(&rel, &file).unwrap();
+    let conn = Connection::open(&file).unwrap();
+    let stored: Vec<u8> = conn
+        .query_row("SELECT root FROM snapshot", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(stored, bytes(&std::path::absolute(&rel).unwrap()));
+}
+
+#[test]
+fn build_syncs_staged_file_before_rename_and_create_new_refuses_existing() {
+    let (_d, root, file) = setup();
+    let before = SYNC_COUNT.load(std::sync::atomic::Ordering::Relaxed);
+    build_at(&root, &file).unwrap();
+    let after = SYNC_COUNT.load(std::sync::atomic::Ordering::Relaxed);
+    assert!(after > before, "sync_all must run before rename");
+
+    let tmp = sibling(&file, ".new");
+    std::fs::write(&tmp, b"keep").unwrap();
+    let err = create_new(&tmp).unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::AlreadyExists);
+    assert_eq!(std::fs::read(&tmp).unwrap(), b"keep");
 }
