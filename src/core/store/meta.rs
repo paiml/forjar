@@ -4,8 +4,9 @@
 //! architecture, provider, creation time, and provenance chain.
 
 use super::content;
+use crate::core::error::ForjarError;
 use serde::{Deserialize, Serialize};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// Schema version written by this build.
 ///
@@ -143,22 +144,64 @@ pub fn seal_output(
     Ok(())
 }
 
-/// Write store metadata atomically (temp file + rename).
-pub fn write_meta(dir: &Path, meta: &StoreMeta) -> Result<(), String> {
-    if let Some(parent) = dir.parent() {
-        std::fs::create_dir_all(parent)
-            .map_err(|e| format!("cannot create dir {}: {}", parent.display(), e))?;
+fn try_open_meta_tmp(
+    dir: &Path,
+    pid: u32,
+    nanos: u128,
+    seq: u64,
+) -> std::io::Result<Option<(PathBuf, std::fs::File)>> {
+    let tmp_path = dir.join(format!("meta.yaml.tmp.{pid}.{nanos}.{seq}"));
+    match std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&tmp_path)
+    {
+        Ok(file) => Ok(Some((tmp_path, file))),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(None),
+        Err(e) => Err(e),
     }
+}
+
+fn create_unique_meta_tmp(dir: &Path) -> Result<(PathBuf, std::fs::File), ForjarError> {
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let pid = std::process::id();
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    for _ in 0..64 {
+        let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let opened = try_open_meta_tmp(dir, pid, nanos, seq).map_err(|e| {
+            ForjarError::other(format!("cannot create meta temp in {}: {e}", dir.display()))
+        })?;
+        if let Some(pair) = opened {
+            return Ok(pair);
+        }
+    }
+    Err(ForjarError::other(format!(
+        "exhausted meta temp filenames in {}",
+        dir.display()
+    )))
+}
+
+/// Write store metadata atomically (O_EXCL temp file + rename).
+pub fn write_meta(dir: &Path, meta: &StoreMeta) -> Result<(), String> {
+    use std::io::Write;
+
     std::fs::create_dir_all(dir)
         .map_err(|e| format!("cannot create dir {}: {}", dir.display(), e))?;
 
     let path = dir.join("meta.yaml");
     let yaml = serde_yaml_ng::to_string(meta).map_err(|e| format!("serialize meta error: {e}"))?;
 
-    let tmp_path = path.with_extension("yaml.tmp");
-    std::fs::write(&tmp_path, &yaml)
-        .map_err(|e| format!("cannot write {}: {}", tmp_path.display(), e))?;
+    let (tmp_path, mut file) = create_unique_meta_tmp(dir).map_err(ForjarError::into_message)?;
+    if let Err(e) = file.write_all(yaml.as_bytes()) {
+        drop(file);
+        let _ = std::fs::remove_file(&tmp_path);
+        return Err(format!("cannot write {}: {}", tmp_path.display(), e));
+    }
+    drop(file);
     std::fs::rename(&tmp_path, &path).map_err(|e| {
+        let _ = std::fs::remove_file(&tmp_path);
         format!(
             "cannot rename {} → {}: {}",
             tmp_path.display(),
