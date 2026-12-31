@@ -1,8 +1,6 @@
 //! `forjar shell-growth` as a shipped binary: `contracts/shell-growth-v1.yaml`.
 
-mod shell_growth_repo;
-
-use shell_growth_repo::Repo;
+use super::shell_growth_repo::Repo;
 
 #[test]
 fn shrinking_and_deleting_pass() {

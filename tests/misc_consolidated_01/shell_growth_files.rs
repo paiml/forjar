@@ -1,8 +1,6 @@
 //! Which files `forjar shell-growth` counts: `contracts/shell-growth-v1.yaml`.
 
-mod shell_growth_repo;
-
-use shell_growth_repo::Repo;
+use super::shell_growth_repo::Repo;
 
 const ODD: [&str; 4] = ["a b.sh", "q\"'.sh", "t\tb.sh", "n\nl.sh"];
 

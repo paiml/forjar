@@ -28,39 +28,39 @@ falsification_tests:
     if_fails: "scripts grow unseen"
   - id: FALSIFY-SHELL-GROWTH-003
     prediction: "a renamed file that grew is refused"
-    test: tests/shell_growth_files.rs::a_renamed_file_that_grew_is_refused
+    test: tests/misc_consolidated_01/shell_growth_files.rs::a_renamed_file_that_grew_is_refused
     if_fails: "a rename hides growth"
   - id: FALSIFY-SHELL-GROWTH-004
     prediction: "a .py or python file that becomes bash is a new bash file"
-    test: tests/shell_growth_files.rs::python_that_becomes_bash_is_a_new_bash_file
+    test: tests/misc_consolidated_01/shell_growth_files.rs::python_that_becomes_bash_is_a_new_bash_file
     if_fails: "a new script enters as a rewrite"
   - id: FALSIFY-SHELL-GROWTH-005
     prediction: "shell scripts count by name or shebang, and a new symlink with a shell name is refused; submodules and other files do not count"
-    test: tests/shell_growth_files.rs::shebang_files_and_shell_links_count_and_submodules_do_not
+    test: tests/misc_consolidated_01/shell_growth_files.rs::shebang_files_and_shell_links_count_and_submodules_do_not
     if_fails: "a script without a shell name, or a link to one, is not seen"
   - id: FALSIFY-SHELL-GROWTH-006
     prediction: "a last line without a newline counts, with CRLF and binary content"
-    test: tests/shell_growth_files.rs::crlf_binary_and_a_last_line_without_a_newline_are_counted
+    test: tests/misc_consolidated_01/shell_growth_files.rs::crlf_binary_and_a_last_line_without_a_newline_are_counted
     if_fails: "one line can be added unseen"
   - id: FALSIFY-SHELL-GROWTH-007
     prediction: "names with spaces, quotes, tabs and newlines are read whole and printed on one line"
-    test: tests/shell_growth_files.rs::odd_names_move_without_a_refusal_and_print_on_one_line
+    test: tests/misc_consolidated_01/shell_growth_files.rs::odd_names_move_without_a_refusal_and_print_on_one_line
     if_fails: "a name breaks the listing"
   - id: FALSIFY-SHELL-GROWTH-008
     prediction: "the working tree is not read, and the merge base, not the base tip, is compared"
-    test: tests/shell_growth_files.rs::only_git_objects_and_the_merge_base_are_read
+    test: tests/misc_consolidated_01/shell_growth_files.rs::only_git_objects_and_the_merge_base_are_read
     if_fails: "a change on the base branch is charged to head"
   - id: FALSIFY-SHELL-GROWTH-009
     prediction: "what cannot be measured exits 2 and prints no verdict"
-    test: tests/shell_growth_cli.rs::what_cannot_be_measured_exits_2_and_prints_no_verdict
+    test: tests/misc_consolidated_01/shell_growth_cli.rs::what_cannot_be_measured_exits_2_and_prints_no_verdict
     if_fails: "an unmeasured change passes"
   - id: FALSIFY-SHELL-GROWTH-010
     prediction: "a missing git exits 2"
-    test: tests/shell_growth_cli.rs::git_missing_exits_2
+    test: tests/misc_consolidated_01/shell_growth_cli.rs::git_missing_exits_2
     if_fails: "a host without git passes every change"
   - id: FALSIFY-SHELL-GROWTH-011
     prediction: "a shallow clone exits 2"
-    test: tests/shell_growth_cli.rs::a_shallow_clone_exits_2
+    test: tests/misc_consolidated_01/shell_growth_cli.rs::a_shallow_clone_exits_2
     if_fails: "a cut history gives an older merge base, and growth passes"
   - id: FALSIFY-SHELL-GROWTH-012
     prediction: "a shell joined to an option of env is a shell"
