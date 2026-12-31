@@ -445,3 +445,28 @@ fn replacing_unreadable_subdir_with_unvisited_dir_reports_parent_lost() {
         "replacing unreadable subdir with unvisited dir must report parent lost: {lost:?}"
     );
 }
+
+#[test]
+fn opaque_store_renamed_to_another_opaque_name_is_reported_lost() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("root");
+    let target = root.join("target");
+    std::fs::create_dir_all(&target).unwrap();
+    std::fs::write(target.join("artifact"), b"a").unwrap();
+    std::fs::create_dir_all(root.join("other")).unwrap();
+    std::fs::write(root.join("other/f"), b"f").unwrap();
+
+    let renamed = Cell::new(false);
+    let (_found, lost) = walk(&root, &|_| false, &|p| {
+        if !renamed.get() && p == root.join("other/f") {
+            tick_ctime();
+            std::fs::rename(&target, root.join("node_modules")).unwrap();
+            renamed.set(true);
+        }
+    });
+    assert!(renamed.get(), "opaque-to-opaque rename must have fired");
+    assert!(
+        lost.contains(&root),
+        "renaming opaque store to another opaque name must report root lost: {lost:?}"
+    );
+}

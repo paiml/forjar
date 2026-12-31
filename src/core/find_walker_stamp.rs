@@ -43,17 +43,6 @@ pub(super) fn is_non_dir_entry(path: &Path) -> bool {
     std::fs::symlink_metadata(path).is_ok_and(|m| !m.file_type().is_dir())
 }
 
-/// Returns true when `path` is classified as an opaque store at its current name and parent.
-#[cfg(unix)]
-pub(super) fn is_opaque_path(path: &Path) -> bool {
-    let name = path.file_name().and_then(|s| s.to_str()).unwrap_or("");
-    let parent = path
-        .parent()
-        .and_then(|p| p.file_name())
-        .and_then(|s| s.to_str());
-    super::is_opaque_store(name, parent)
-}
-
 /// Builds the index record for one entry from its metadata.
 #[cfg(unix)]
 pub(super) fn walk_entry(

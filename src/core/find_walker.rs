@@ -3,7 +3,9 @@
 use crate::core::error::ForjarError;
 #[cfg(unix)]
 use crate::core::find_exclude::is_excluded_secret_path;
-use std::collections::{HashMap, HashSet};
+#[cfg(unix)]
+use std::collections::HashMap;
+use std::collections::HashSet;
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 
@@ -39,8 +41,8 @@ pub(crate) use stamp::decode_mount_path;
 pub use stamp::parse_bind_mirrors;
 #[cfg(unix)]
 use stamp::{
-    classify, folder_id, folder_stamp, id_of, is_non_dir_entry, is_opaque_path, stamp_id,
-    walk_entry, FolderId, FolderStamp,
+    classify, folder_id, folder_stamp, id_of, is_non_dir_entry, stamp_id, walk_entry, FolderId,
+    FolderStamp,
 };
 
 /// Returns true when a directory rolls up into one opaque store entry.
@@ -110,7 +112,7 @@ pub fn walk_all(
         later: Vec::new(),
         visited: Vec::new(),
         visited_dir_ids: HashSet::new(),
-        opaque_dir_ids: HashSet::new(),
+        opaque_dir_ids: HashMap::new(),
         failed_dir_ids: HashMap::new(),
         reported_lost: HashSet::new(),
         again: false,
@@ -135,8 +137,8 @@ struct Walk<'a> {
     visited: Vec<(PathBuf, FolderStamp)>,
     /// `(dev, ino)` of every directory successfully listed from start to finish.
     visited_dir_ids: HashSet<(u64, u64)>,
-    /// `(dev, ino)` of every directory recorded as an `OpaqueStore` (not descended).
-    opaque_dir_ids: HashSet<(u64, u64)>,
+    /// `(path -> (dev, ino))` of every directory recorded as an `OpaqueStore` (not descended).
+    opaque_dir_ids: HashMap<PathBuf, (u64, u64)>,
     /// `(path -> (dev, ino))` for directories whose `open_folder` failed with a non-gone error.
     failed_dir_ids: HashMap<PathBuf, (u64, u64)>,
     /// Directories reported to `lost` for moving/changing, to avoid duplicate reports.
@@ -220,18 +222,18 @@ impl Walk<'_> {
 
     fn is_seen_dir(&self, path: &Path, id: (u64, u64)) -> bool {
         self.visited_dir_ids.contains(&id)
-            || (self.opaque_dir_ids.contains(&id) && is_opaque_path(path))
+            || self.opaque_dir_ids.get(path) == Some(&id)
             || self.failed_dir_ids.get(path) == Some(&id)
     }
 
     /// Reads one folder. Only a `root` that cannot be read is an error.
     fn folder(&mut self, dir: &Path, id: FolderId) -> Result<ControlFlow<()>, ForjarError> {
         let is_root = dir == self.root;
-        if !is_root && is_non_dir_entry(dir) {
+        let before = folder_stamp(dir, is_root);
+        if !is_root && before.is_none() && is_non_dir_entry(dir) {
             self.report_dir_changed(dir);
             return Ok(ControlFlow::Continue(()));
         }
-        let before = folder_stamp(dir, is_root);
         if before.is_some() && stamp_id(before) != id {
             self.missed(dir, true, id, std::io::ErrorKind::NotFound.into());
             return Ok(ControlFlow::Continue(()));
@@ -270,7 +272,7 @@ impl Walk<'_> {
     ) -> Result<Option<std::fs::ReadDir>, ForjarError> {
         match std::fs::read_dir(dir) {
             // Asked once it is open: another folder, or a link to one, may have taken the name.
-            Ok(rd) if folder_id(dir) == id => Ok(Some(rd)),
+            Ok(rd) if stamp_id(folder_stamp(dir, dir == self.root)) == id => Ok(Some(rd)),
             Err(e) if dir == self.root => {
                 Err(ForjarError::other(format!("read {}: {e}", dir.display())))
             }
@@ -371,7 +373,7 @@ impl Walk<'_> {
         if kind == EntryKind::Dir {
             self.stack.push((path, id_of(m)));
         } else if kind == EntryKind::OpaqueStore {
-            self.opaque_dir_ids.insert((m.dev(), m.ino()));
+            self.opaque_dir_ids.insert(path, (m.dev(), m.ino()));
         }
         ControlFlow::Continue(())
     }
