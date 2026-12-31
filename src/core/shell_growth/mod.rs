@@ -5,8 +5,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 mod blobs;
+mod git;
 mod kinds;
 pub use blobs::{Blob, Blobs};
+pub use git::{measure, Measured};
 pub use kinds::{candidate, shell_shebang, Kind};
 
 #[cfg(test)]
