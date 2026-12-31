@@ -435,10 +435,16 @@ fn falsify_920_a_lock_with_the_same_content_is_another_lock() {
     std::fs::write(&lock, stale).unwrap();
     let first = std::fs::File::open(&lock).unwrap();
     first.lock().unwrap();
+    let (opened_tx, opened_rx) = std::sync::mpsc::channel();
     let path = lock.clone();
-    let late = std::thread::spawn(move || remove_if(&path, |found| found == stale));
-    // It has opened the first lock by now and waits for its turn.
-    std::thread::sleep(Duration::from_millis(300));
+    let late = std::thread::spawn(move || {
+        super::super::lock_remove::remove_if_after_open(
+            &path,
+            |found| found == stale,
+            move || opened_tx.send(()).unwrap(),
+        )
+    });
+    opened_rx.recv().unwrap();
     std::fs::remove_file(&lock).unwrap();
     std::fs::write(&lock, stale).unwrap();
     drop(first);
@@ -454,16 +460,29 @@ fn falsify_920_a_release_waits_for_who_removes_the_lock() {
     let old = acquire_at(&lock, Duration::ZERO).unwrap();
     let held = std::fs::File::open(&lock).unwrap();
     held.lock().unwrap();
+    let (opened_tx, opened_rx) = std::sync::mpsc::channel();
+    let (done_tx, done_rx) = std::sync::mpsc::channel();
     let path = lock.clone();
-    let release = std::thread::spawn(move || release_owned(&path, &old.id));
-    std::thread::sleep(Duration::from_millis(300));
+    let release = std::thread::spawn(move || {
+        release_if_after_open(
+            &path,
+            |i| i.id == old.id,
+            move || opened_tx.send(()).unwrap(),
+        );
+        let _ = done_tx.send(());
+    });
+    opened_rx.recv().unwrap();
     assert!(
-        !release.is_finished(),
+        matches!(
+            done_rx.recv_timeout(Duration::from_millis(50)),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+        ),
         "it removed a lock another one holds"
     );
     std::fs::remove_file(&lock).unwrap();
     let new = acquire_at(&lock, Duration::ZERO).unwrap();
     drop(held);
+    done_rx.recv().unwrap();
     release.join().unwrap();
     assert_eq!(read_lock_info(&lock).map(|i| i.id), Some(new.id));
 }

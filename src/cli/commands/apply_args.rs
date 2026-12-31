@@ -695,7 +695,7 @@ pub struct ApplyArgs {
     /// FJ-1230: Refresh state only — re-read live state without applying changes
     #[arg(long)]
     pub refresh_only: bool,
-    /// FJ-1240: Encrypt state lock files with age (requires FORJAR_AGE_KEY)
+    /// FJ-1240: Encrypt state lock files with age (requires FORJAR_AGE_KEY); best-effort: on lock contention or encryption failure, warns on stderr, exits 0, and leaves state unencrypted
     #[arg(long)]
     pub encrypt_state: bool,
     /// FJ-2300: Operator identity for authorization (default: $USER@hostname)
