@@ -105,7 +105,13 @@ pub fn import_command(config: &ImportConfig) -> String {
     let name = shell_word(&config.reference);
     match config.provider {
         ImportProvider::Apt => format!(
-            "apt-get install -y --download-only {}",
+            concat!(
+                r#"mkdir -p "$STAGING/partial" && printf "Dir::Cache::archives \"%s\";\n" "#,
+                r#""$(cd "$STAGING" && pwd | sed "s/\\\\/\\\\\\\\/g; s/\"/\\\\\"/g")" "#,
+                r#"> "$STAGING.apt.conf" && {{ apt-get install -y --download-only -c "$STAGING.apt.conf" -- {} "#,
+                r#"&& rm -f "$STAGING.apt.conf" "$STAGING/lock" && find "$STAGING/partial" -delete; }} "#,
+                r#"|| {{ rm -f "$STAGING.apt.conf"; false; }}"#,
+            ),
             versioned_word(config, "=")
         ),
         ImportProvider::Cargo => {
@@ -119,7 +125,15 @@ pub fn import_command(config: &ImportConfig) -> String {
             "uv pip install --target $STAGING {}",
             versioned_word(config, "==")
         ),
-        ImportProvider::Nix => format!("nix build --print-out-paths {name}"),
+        ImportProvider::Nix => format!(
+            concat!(
+                r#"( set -o pipefail; nix build --print-out-paths --no-link -- {} "#,
+                r#"| while IFS= read -r out || [ -n "$out" ]; do [ -n "$out" ] || continue; "#,
+                r#"src="$out"; [ -d "$out" ] && src="$out/."; "#,
+                r#"cp -a -- "$src" "$STAGING/" && chmod -R u+w "$STAGING" || exit 1; done )"#,
+            ),
+            name
+        ),
         // Remove the container this import creates, success or failure (#621:
         // an unremoved `Created` container leaked on every call). `pipefail`
         // in the subshell makes `rc` the export's status: without it `rc` is
@@ -129,9 +143,23 @@ pub fn import_command(config: &ImportConfig) -> String {
             "cid=$(docker create {}) && {{ (set -o pipefail; docker export \"$cid\" | tar -x -C \"$STAGING\"); rc=$?; docker rm \"$cid\" >/dev/null; exit $rc; }}",
             versioned_word(config, ":")
         ),
-        ImportProvider::Tofu => format!("tofu -chdir={name} output -json"),
-        ImportProvider::Terraform => format!("terraform -chdir={name} output -json"),
-        ImportProvider::Apr => format!("apr pull {name}"),
+        ImportProvider::Tofu => {
+            format!("tofu -chdir={name} output -json > \"$STAGING/outputs.json\"")
+        }
+        ImportProvider::Terraform => {
+            format!("terraform -chdir={name} output -json > \"$STAGING/outputs.json\"")
+        }
+        ImportProvider::Apr => format!(
+            concat!(
+                r#"apr_out=$(apr pull {}) && esc=$(printf "\033") && {{ "#,
+                r#"cached=$(printf "%s\n" "$apr_out" | sed -n "/Path:/{{ s/${{esc}}\[[0-9;]*[A-Za-z]//g; "#,
+                r#"s/^[^:]*Path:[[:space:]]*//; s/[[:space:]]*\$//; p; }}" | head -n 1) "#,
+                r#"&& [ -n "$cached" ] && [ -e "$cached" ] "#,
+                r#"|| {{ printf "apr pull did not report a cached model path\n" >&2; false; }}; }} "#,
+                r#"&& cp -RL -- "$cached" "$STAGING/" && chmod -R u+w "$STAGING""#,
+            ),
+            name
+        ),
     }
 }
 
