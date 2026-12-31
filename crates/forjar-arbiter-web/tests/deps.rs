@@ -60,6 +60,6 @@ fn the_page_uses_only_the_agreed_crates() {
     assert_eq!(names, ALLOWED);
     for name in ["aprender-present-lib", TESTS_ONLY] {
         let dep = deps.iter().find(|d| d["name"] == name).expect("listed");
-        assert_eq!(dep["req"], "=0.82.0", "{name}: one pinned version");
+        assert_eq!(dep["req"], "=0.83.2", "{name}: one pinned version");
     }
 }
