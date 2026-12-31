@@ -308,7 +308,7 @@ forjar cache push user@host:path      # Push to SSH binary cache
 forjar cache verify                   # Re-hash all entries
 forjar store gc --dry-run             # Preview garbage collection
 forjar store diff <hash>              # Diff against upstream origin
-forjar store-import cargo ripgrep     # Import with cargo, uv or docker
+forjar store-import cargo ripgrep     # Import package, model, or outputs into store
 forjar archive pack <hash>            # Pack into .far archive
 forjar convert --reproducible         # Auto-convert recipe to store model
 ```

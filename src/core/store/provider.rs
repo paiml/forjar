@@ -105,7 +105,7 @@ pub fn import_command(config: &ImportConfig) -> String {
     let name = shell_word(&config.reference);
     match config.provider {
         ImportProvider::Apt => format!(
-            "apt-get install -y --download-only {}",
+            "printf \"Dir::Cache::archives \\\"%s\\\";\\n\" \"$STAGING\" > \"$STAGING/.apt.conf\" && apt-get install -y --download-only -c \"$STAGING/.apt.conf\" {} && rm -f \"$STAGING/.apt.conf\"",
             versioned_word(config, "=")
         ),
         ImportProvider::Cargo => {
@@ -119,7 +119,9 @@ pub fn import_command(config: &ImportConfig) -> String {
             "uv pip install --target $STAGING {}",
             versioned_word(config, "==")
         ),
-        ImportProvider::Nix => format!("nix build --print-out-paths {name}"),
+        ImportProvider::Nix => format!(
+            "set -o pipefail; nix build --print-out-paths --no-link {name} | while IFS= read -r out; do [ -n \"$out\" ] || continue; src=\"$out\"; [ -d \"$out\" ] && src=\"$out/.\"; cp -a \"$src\" \"$STAGING/\" || exit 1; done"
+        ),
         // Remove the container this import creates, success or failure (#621:
         // an unremoved `Created` container leaked on every call). `pipefail`
         // in the subshell makes `rc` the export's status: without it `rc` is
@@ -129,9 +131,15 @@ pub fn import_command(config: &ImportConfig) -> String {
             "cid=$(docker create {}) && {{ (set -o pipefail; docker export \"$cid\" | tar -x -C \"$STAGING\"); rc=$?; docker rm \"$cid\" >/dev/null; exit $rc; }}",
             versioned_word(config, ":")
         ),
-        ImportProvider::Tofu => format!("tofu -chdir={name} output -json"),
-        ImportProvider::Terraform => format!("terraform -chdir={name} output -json"),
-        ImportProvider::Apr => format!("apr pull {name}"),
+        ImportProvider::Tofu => {
+            format!("tofu -chdir={name} output -json > \"$STAGING/outputs.json\"")
+        }
+        ImportProvider::Terraform => {
+            format!("terraform -chdir={name} output -json > \"$STAGING/outputs.json\"")
+        }
+        ImportProvider::Apr => format!(
+            "apr_out=$(apr pull {name}) && cached=$(printf \"%s\\n\" \"$apr_out\" | sed -n \"s/\\x1b\\[[0-9;]*m//g; s/.*Path:[[:space:]]*//p\" | head -n 1) && [ -n \"$cached\" ] && [ -e \"$cached\" ] && cp -a \"$cached\" \"$STAGING/\""
+        ),
     }
 }
 

@@ -175,6 +175,8 @@ mod tests_provider_exec;
 #[cfg(test)]
 mod tests_provider_exec_hash;
 #[cfg(test)]
+mod tests_provider_exec_providers;
+#[cfg(test)]
 mod tests_provider_exec_run;
 #[cfg(test)]
 mod tests_provider_quoting;
