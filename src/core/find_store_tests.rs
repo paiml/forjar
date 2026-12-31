@@ -29,7 +29,13 @@ fn assert_refused(root: &Path, file: &Path, why: &str) {
 #[test]
 fn every_field_of_an_entry_is_stored_and_a_name_keeps_its_bytes() {
     let (_d, root, file) = setup();
-    let path = root.join(OsStr::from_bytes(b"d\xff"));
+    // macOS APFS rejects non-UTF-8 filenames; test raw non-UTF-8 bytes on non-macOS Unix.
+    let name = if cfg!(target_os = "macos") {
+        OsStr::new("d_utf8")
+    } else {
+        OsStr::from_bytes(b"d\xff")
+    };
+    let path = root.join(name);
     std::fs::write(&path, vec![7; 5000]).unwrap();
     std::fs::hard_link(&path, root.join("second")).unwrap();
     build_at(&root, &file).unwrap();
@@ -231,16 +237,25 @@ fn a_lock_that_is_a_link_or_holds_data_is_refused() {
 }
 
 #[test]
-fn a_leftover_new_file_is_replaced_only_when_it_is_empty_or_a_list() {
+fn a_leftover_new_file_is_replaced_only_when_it_is_empty_or_unfinished() {
     let (_d, root, file) = setup();
     let new = sibling(&file, ".new");
     File::create(&new).unwrap();
     build_at(&root, &file).unwrap();
+    // A finished list named X.new must NOT be mistaken for a leftover and removed (#2589).
     std::fs::copy(&file, &new).unwrap();
+    let finished = std::fs::read(&new).unwrap();
+    assert_refused(&root, &file, "is not an unfinished find index");
+    assert_eq!(std::fs::read(&new).unwrap(), finished);
+    // An unfinished staging index (BUILDING_APP_ID) IS a leftover and may be taken over.
+    let conn = Connection::open(&new).unwrap();
+    conn.execute_batch(&format!("PRAGMA application_id = {BUILDING_APP_ID};"))
+        .unwrap();
+    drop(conn);
     build_at(&root, &file).unwrap();
     assert!(!new.exists());
     std::fs::write(&new, b"not ours").unwrap();
-    assert_refused(&root, &file, "is not a find index");
+    assert_refused(&root, &file, "is not an unfinished find index");
     assert_eq!(std::fs::read(&new).unwrap(), b"not ours");
 }
 
@@ -252,7 +267,7 @@ fn a_refused_file_leaves_nothing_behind() {
     assert!(!sibling(&file, ".lock").exists());
     std::fs::remove_file(&file).unwrap();
     std::fs::write(sibling(&file, ".new"), b"not ours").unwrap();
-    assert_refused(&root, &file, "is not a find index");
+    assert_refused(&root, &file, "is not an unfinished find index");
     assert!(!sibling(&file, ".lock").exists());
 }
 
