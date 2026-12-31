@@ -105,7 +105,13 @@ pub fn import_command(config: &ImportConfig) -> String {
     let name = shell_word(&config.reference);
     match config.provider {
         ImportProvider::Apt => format!(
-            "mkdir -p \"$STAGING/partial\" && trap \"rm -f \\\"$STAGING.apt.conf\\\"\" EXIT && printf \"Dir::Cache::archives \\\"%s\\\";\\n\" \"$STAGING\" > \"$STAGING.apt.conf\" && apt-get install -y --download-only -c \"$STAGING.apt.conf\" {} && rm -f \"$STAGING/lock\" \"$STAGING/partial/\"* && rmdir \"$STAGING/partial\"",
+            concat!(
+                r#"mkdir -p "$STAGING/partial" && printf "Dir::Cache::archives \"%s\";\n" "#,
+                r#""$(cd "$STAGING" && pwd | sed "s/\\\\/\\\\\\\\/g; s/\"/\\\\\"/g")" "#,
+                r#"> "$STAGING.apt.conf" && {{ apt-get install -y --download-only -c "$STAGING.apt.conf" -- {} "#,
+                r#"&& rm -f "$STAGING.apt.conf" "$STAGING/lock" && find "$STAGING/partial" -delete; }} "#,
+                r#"|| {{ rm -f "$STAGING.apt.conf"; false; }}"#,
+            ),
             versioned_word(config, "=")
         ),
         ImportProvider::Cargo => {
@@ -120,7 +126,13 @@ pub fn import_command(config: &ImportConfig) -> String {
             versioned_word(config, "==")
         ),
         ImportProvider::Nix => format!(
-            "set -o pipefail; nix build --print-out-paths --no-link {name} | while IFS= read -r out; do [ -n \"$out\" ] || continue; src=\"$out\"; [ -d \"$out\" ] && src=\"$out/.\"; cp -a \"$src\" \"$STAGING/\" && chmod -R u+w \"$STAGING\" || exit 1; done"
+            concat!(
+                r#"( set -o pipefail; nix build --print-out-paths --no-link -- {} "#,
+                r#"| while IFS= read -r out || [ -n "$out" ]; do [ -n "$out" ] || continue; "#,
+                r#"src="$out"; [ -d "$out" ] && src="$out/."; "#,
+                r#"cp -a -- "$src" "$STAGING/" && chmod -R u+w "$STAGING" || exit 1; done )"#,
+            ),
+            name
         ),
         // Remove the container this import creates, success or failure (#621:
         // an unremoved `Created` container leaked on every call). `pipefail`
@@ -138,7 +150,15 @@ pub fn import_command(config: &ImportConfig) -> String {
             format!("terraform -chdir={name} output -json > \"$STAGING/outputs.json\"")
         }
         ImportProvider::Apr => format!(
-            "apr_out=$(apr pull {name}) && esc=$(printf \"\\033\") && cached=$(printf \"%s\\n\" \"$apr_out\" | sed -n \"/Path:/{{ s/${{esc}}\\[[0-9;]*m//g; s/.*Path:[[:space:]]*//; s/[[:space:]]*$//; p; }}\" | head -n 1) && [ -n \"$cached\" ] && [ -e \"$cached\" ] && cp -RL \"$cached\" \"$STAGING/\""
+            concat!(
+                r#"apr_out=$(apr pull {}) && esc=$(printf "\033") && {{ "#,
+                r#"cached=$(printf "%s\n" "$apr_out" | sed -n "/Path:/{{ s/${{esc}}\[[0-9;]*[A-Za-z]//g; "#,
+                r#"s/^[^:]*Path:[[:space:]]*//; s/[[:space:]]*\$//; p; }}" | head -n 1) "#,
+                r#"&& [ -n "$cached" ] && [ -e "$cached" ] "#,
+                r#"|| {{ printf "apr pull did not report a cached model path\n" >&2; false; }}; }} "#,
+                r#"&& cp -RL -- "$cached" "$STAGING/" && chmod -R u+w "$STAGING""#,
+            ),
+            name
         ),
     }
 }

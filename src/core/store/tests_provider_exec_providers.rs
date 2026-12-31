@@ -71,6 +71,7 @@ fn apt_stand_in_stores_downloaded_deb_and_cleans_lock_partial() {
          [ -n \"$dest\" ] || exit 9\n\
          : > \"$dest/lock\"\n\
          mkdir -p \"$dest/partial\"\n\
+         : > \"$dest/partial/.apt-acquire-privs-test\"\n\
          printf 'deb:%s\\n' \"$pkg\" > \"$dest/nginx_1.24.0_amd64.deb\"\n",
     );
 
@@ -88,10 +89,38 @@ fn apt_stand_in_stores_downloaded_deb_and_cleans_lock_partial() {
     );
     assert!(!content.join("lock").exists());
     assert!(!content.join("partial").exists());
+    let apt_conf_left = std::fs::read_dir(root.path())
+        .unwrap()
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().ends_with(".apt.conf"))
+        .count();
+    assert_eq!(apt_conf_left, 0);
     assert_eq!(
         read_meta(Path::new(&got.store_path)).unwrap().provider,
         "apt"
     );
+}
+
+#[test]
+fn apt_failure_cleans_up_apt_conf_and_stores_nothing() {
+    let root = tempfile::tempdir().unwrap();
+    let bin = root.path().join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    write_exec(
+        &bin.join("apt-get"),
+        "#!/bin/sh\necho 'E: Unable to locate package' >&2\nexit 100\n",
+    );
+
+    let ctx = fake_ctx(root.path(), &bin);
+    let err = execute_import(&config_for(ImportProvider::Apt, "missing", None), &ctx).unwrap_err();
+    assert!(err.contains("exit code"), "{err}");
+    assert!(!ctx.store_dir.exists());
+    let apt_conf_left = std::fs::read_dir(root.path())
+        .unwrap()
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().ends_with(".apt.conf"))
+        .count();
+    assert_eq!(apt_conf_left, 0);
 }
 
 #[test]
@@ -155,16 +184,18 @@ fn nix_stand_in_handles_multiple_readonly_outputs() {
     let out2 = root.path().join("nix-dev");
     std::fs::create_dir_all(&bin).unwrap();
     std::fs::create_dir_all(out1.join("bin")).unwrap();
-    std::fs::create_dir_all(out2.join("include")).unwrap();
+    std::fs::create_dir_all(out2.join("bin")).unwrap();
     std::fs::write(out1.join("bin/tool"), "exe\n").unwrap();
-    std::fs::write(out2.join("include/tool.h"), "hdr\n").unwrap();
+    std::fs::write(out2.join("bin/tool-config"), "cfg\n").unwrap();
+    std::fs::set_permissions(out1.join("bin"), std::fs::Permissions::from_mode(0o555)).unwrap();
+    std::fs::set_permissions(out2.join("bin"), std::fs::Permissions::from_mode(0o555)).unwrap();
     std::fs::set_permissions(&out1, std::fs::Permissions::from_mode(0o555)).unwrap();
     std::fs::set_permissions(&out2, std::fs::Permissions::from_mode(0o555)).unwrap();
 
     write_exec(
         &bin.join("nix"),
         &format!(
-            "#!/bin/sh\nprintf '%s\\n%s\\n' '{}' '{}'\n",
+            "#!/bin/sh\nprintf '%s\\n%s' '{}' '{}'\n",
             out1.display(),
             out2.display()
         ),
@@ -179,11 +210,13 @@ fn nix_stand_in_handles_multiple_readonly_outputs() {
         "exe\n"
     );
     assert_eq!(
-        std::fs::read_to_string(content.join("include/tool.h")).unwrap(),
-        "hdr\n"
+        std::fs::read_to_string(content.join("bin/tool-config")).unwrap(),
+        "cfg\n"
     );
     std::fs::set_permissions(&out1, std::fs::Permissions::from_mode(0o755)).unwrap();
     std::fs::set_permissions(&out2, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::set_permissions(out1.join("bin"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::set_permissions(out2.join("bin"), std::fs::Permissions::from_mode(0o755)).unwrap();
 }
 
 #[test]
@@ -259,6 +292,33 @@ fn terraform_stand_in_stores_outputs_json() {
 }
 
 #[test]
+fn tofu_and_terraform_failures_store_nothing() {
+    let root = tempfile::tempdir().unwrap();
+    let bin = root.path().join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    write_exec(
+        &bin.join("tofu"),
+        "#!/bin/sh\necho 'no state' >&2\nexit 3\n",
+    );
+    write_exec(
+        &bin.join("terraform"),
+        "#!/bin/sh\necho 'no state' >&2\nexit 4\n",
+    );
+
+    let ctx = fake_ctx(root.path(), &bin);
+    let err_tofu =
+        execute_import(&config_for(ImportProvider::Tofu, "./infra", None), &ctx).unwrap_err();
+    assert!(err_tofu.contains("exit code 3"), "{err_tofu}");
+    let err_tf = execute_import(
+        &config_for(ImportProvider::Terraform, "./infra", None),
+        &ctx,
+    )
+    .unwrap_err();
+    assert!(err_tf.contains("exit code 4"), "{err_tf}");
+    assert!(!ctx.store_dir.exists());
+}
+
+#[test]
 fn apr_stand_in_copies_pulled_symlinked_model_bytes_into_staging() {
     let root = tempfile::tempdir().unwrap();
     let bin = root.path().join("bin");
@@ -315,7 +375,7 @@ fn apr_missing_path_output_fails_cleanly() {
         &ctx,
     )
     .unwrap_err();
-    assert!(err.contains("exit code 1"), "{err}");
+    assert!(err.contains("did not report a cached model path"), "{err}");
     assert!(!ctx.store_dir.exists());
 }
 
