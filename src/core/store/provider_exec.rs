@@ -189,24 +189,44 @@ fn collect_entry_hash(
 }
 
 #[cfg(unix)]
-fn entry_mode(meta: &std::fs::Metadata) -> u32 {
+fn file_mode(meta: &std::fs::Metadata, path: &Path) -> Result<u32, String> {
+    use std::os::unix::fs::PermissionsExt;
+    let raw = meta.permissions().mode();
+    if raw & 0o7000 != 0 {
+        return Err(format!(
+            "store import rejects special mode bits (0o{:o}) on regular file: {}",
+            raw & 0o7777,
+            path.display()
+        ));
+    }
+    Ok(raw & 0o777)
+}
+
+#[cfg(not(unix))]
+fn file_mode(_meta: &std::fs::Metadata, _path: &Path) -> Result<u32, String> {
+    Ok(0o644)
+}
+
+#[cfg(unix)]
+fn dir_mode(meta: &std::fs::Metadata) -> u32 {
     use std::os::unix::fs::PermissionsExt;
     meta.permissions().mode() & 0o777
 }
 
 #[cfg(not(unix))]
-fn entry_mode(_meta: &std::fs::Metadata) -> u32 {
-    0o644
+fn dir_mode(_meta: &std::fs::Metadata) -> u32 {
+    0o755
 }
 
 fn hash_file_entry(rel: &Path, path: &Path, meta: &std::fs::Metadata) -> Result<String, String> {
+    let mode = file_mode(meta, path)?;
     let content = std::fs::read(path).map_err(|e| format!("read file {}: {e}", path.display()))?;
     let content_hash = blake3::hash(&content);
     let mut hasher = blake3::Hasher::new();
     hasher.update(b"f\0");
     hasher.update(rel.as_os_str().as_encoded_bytes());
     hasher.update(b"\0");
-    hasher.update(&entry_mode(meta).to_le_bytes());
+    hasher.update(&mode.to_le_bytes());
     hasher.update(b"\0");
     hasher.update(content_hash.as_bytes());
     Ok(hasher.finalize().to_hex().to_string())
@@ -228,7 +248,7 @@ fn hash_dir_entry(rel: &Path, meta: &std::fs::Metadata) -> String {
     hasher.update(b"d\0");
     hasher.update(rel.as_os_str().as_encoded_bytes());
     hasher.update(b"\0");
-    hasher.update(&entry_mode(meta).to_le_bytes());
+    hasher.update(&dir_mode(meta).to_le_bytes());
     hasher.finalize().to_hex().to_string()
 }
 
@@ -283,9 +303,16 @@ pub fn atomic_move_to_store(staging: &Path, target: &Path) -> Result<(), String>
     })
 }
 
-/// Verify that an already-present store content dir matches `store_hash`.
+fn path_present_nofollow(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok()
+}
+
+/// Verify that an already-present store content dir is a real directory matching `store_hash`.
 fn verify_existing_entry(content_dir: &Path, store_hash: &str) -> Result<(), String> {
-    if hash_staging_dir(content_dir).as_deref() == Ok(store_hash) {
+    let is_real_dir = std::fs::symlink_metadata(content_dir)
+        .map(|m| m.file_type().is_dir())
+        .unwrap_or(false);
+    if is_real_dir && hash_staging_dir(content_dir).as_deref() == Ok(store_hash) {
         return Ok(());
     }
     Err(format!(
@@ -302,12 +329,14 @@ pub(super) fn place_in_store(
     content_dir: &Path,
     store_hash: &str,
 ) -> Result<(), String> {
-    if content_dir.exists() {
+    if path_present_nofollow(content_dir) {
         return verify_existing_entry(content_dir, store_hash);
     }
     match atomic_move_to_store(staging, content_dir) {
         Ok(()) => Ok(()),
-        Err(_) if content_dir.exists() => verify_existing_entry(content_dir, store_hash),
+        Err(_) if path_present_nofollow(content_dir) => {
+            verify_existing_entry(content_dir, store_hash)
+        }
         Err(e) => Err(e),
     }
 }
@@ -330,9 +359,10 @@ fn try_create_staging_dir(
 
 /// Create a staging folder that no other import has: `<base>-<pid>-<nanos>-<seq>`.
 /// Retries on `AlreadyExists` so concurrent same-nanosecond imports never collide.
-fn create_staging(base: &Path) -> std::io::Result<PathBuf> {
+pub(super) fn create_staging(base: &Path) -> std::io::Result<PathBuf> {
     static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    if let Some(parent) = base.parent().filter(|p| !p.as_os_str().is_empty()) {
+    let clean_base: PathBuf = base.components().collect();
+    if let Some(parent) = clean_base.parent().filter(|p| !p.as_os_str().is_empty()) {
         std::fs::create_dir_all(parent)?;
     }
     let pid = std::process::id();
@@ -341,13 +371,13 @@ fn create_staging(base: &Path) -> std::io::Result<PathBuf> {
         .map_or(0, |d| d.as_nanos());
     for _ in 0..64 {
         let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        if let Some(staging) = try_create_staging_dir(base, pid, nanos, seq)? {
+        if let Some(staging) = try_create_staging_dir(&clean_base, pid, nanos, seq)? {
             return Ok(staging);
         }
     }
     Err(std::io::Error::new(
         std::io::ErrorKind::AlreadyExists,
-        format!("exhausted staging dir names for {}", base.display()),
+        format!("exhausted staging dir names for {}", clean_base.display()),
     ))
 }
 

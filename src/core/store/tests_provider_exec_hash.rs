@@ -4,10 +4,14 @@
 
 use super::meta::{new_meta, read_meta, write_meta};
 use super::provider::ImportProvider;
+#[cfg(unix)]
+use super::provider_exec::dir_stats;
 use super::provider_exec::{
-    dir_stats, execute_import, folder_id, hash_staging_dir, place_in_store, remove_staging,
+    create_staging, execute_import, folder_id, hash_staging_dir, place_in_store, remove_staging,
     ExecutionContext,
 };
+#[cfg(unix)]
+use super::provider_exec_move::atomic_move_to_store_with;
 use super::tests_provider_exec::sample_config;
 use std::sync::{Arc, Barrier};
 
@@ -257,4 +261,147 @@ fn tampered_existing_content_dir_still_fails_closed() {
         std::fs::read(content_dir.join("f.txt")).unwrap(),
         b"tampered"
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn cross_device_exdev_preserves_staging_hash_fidelity() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let root = tempfile::tempdir().unwrap();
+    let staging = root.path().join("staging");
+    let empty_priv = staging.join("priv_empty");
+    std::fs::create_dir_all(&empty_priv).unwrap();
+    std::fs::set_permissions(&empty_priv, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+    let exec_file = staging.join("run.sh");
+    std::fs::write(&exec_file, b"#!/bin/sh\n").unwrap();
+    std::fs::set_permissions(&exec_file, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let data_file = staging.join("data.txt");
+    std::fs::write(&data_file, b"payload").unwrap();
+    std::fs::set_permissions(&data_file, std::fs::Permissions::from_mode(0o644)).unwrap();
+
+    std::os::unix::fs::symlink("/nonexistent/dangling", staging.join("link")).unwrap();
+
+    let expected = hash_staging_dir(&staging).unwrap();
+    let target = root.path().join("store/entry/content");
+    let mut calls = 0usize;
+    atomic_move_to_store_with(&staging, &target, |src, dst| {
+        calls += 1;
+        if calls == 1 {
+            Err(std::io::Error::from(std::io::ErrorKind::CrossesDevices))
+        } else {
+            std::fs::rename(src, dst)
+        }
+    })
+    .unwrap();
+
+    assert_eq!(calls, 2);
+    assert_eq!(hash_staging_dir(&target).unwrap(), expected);
+}
+
+#[cfg(unix)]
+#[test]
+fn special_mode_bits_on_regular_file_are_rejected() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let root = tempfile::tempdir().unwrap();
+    let staging = root.path().join("staging");
+    std::fs::create_dir_all(&staging).unwrap();
+    let suid = staging.join("suid");
+    std::fs::write(&suid, b"bin").unwrap();
+    std::fs::set_permissions(&suid, std::fs::Permissions::from_mode(0o4755)).unwrap();
+
+    let err = hash_staging_dir(&staging).unwrap_err();
+    assert!(err.contains("special mode bits"), "{err}");
+}
+
+#[cfg(unix)]
+#[test]
+fn symlink_at_content_dir_is_rejected_by_place_in_store() {
+    let root = tempfile::tempdir().unwrap();
+    let staging = root.path().join("staging");
+    let decoy = root.path().join("decoy");
+    std::fs::create_dir_all(&staging).unwrap();
+    std::fs::create_dir_all(&decoy).unwrap();
+    std::fs::write(staging.join("f.txt"), b"same").unwrap();
+    std::fs::write(decoy.join("f.txt"), b"same").unwrap();
+    let hash = hash_staging_dir(&staging).unwrap();
+
+    let live_target = root.path().join("store/live/content");
+    std::fs::create_dir_all(live_target.parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink(&decoy, &live_target).unwrap();
+    let err_live = place_in_store(&staging, &live_target, &hash).unwrap_err();
+    assert!(
+        err_live.contains("does not match its address"),
+        "{err_live}"
+    );
+
+    let dangling_target = root.path().join("store/dangling/content");
+    std::fs::create_dir_all(dangling_target.parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink("/nonexistent/store-target", &dangling_target).unwrap();
+    let err_dangling = place_in_store(&staging, &dangling_target, &hash).unwrap_err();
+    assert!(
+        err_dangling.contains("does not match its address"),
+        "{err_dangling}"
+    );
+}
+
+#[test]
+fn create_staging_normalizes_trailing_slash() {
+    let root = tempfile::tempdir().unwrap();
+    let base = root.path().join("forjar-staging");
+    let with_slash = std::path::PathBuf::from(format!("{}/", base.display()));
+    let created = create_staging(&with_slash).unwrap();
+    assert!(created.is_dir());
+    assert_eq!(created.parent(), Some(root.path()));
+    assert!(created
+        .file_name()
+        .unwrap()
+        .to_string_lossy()
+        .starts_with("forjar-staging-"));
+    std::fs::remove_dir_all(&created).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn dir_mode_change_produces_different_hash() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let root = tempfile::tempdir().unwrap();
+    let d1 = root.path().join("d1");
+    let d2 = root.path().join("d2");
+    std::fs::create_dir_all(d1.join("sub")).unwrap();
+    std::fs::create_dir_all(d2.join("sub")).unwrap();
+    std::fs::set_permissions(d1.join("sub"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::set_permissions(d2.join("sub"), std::fs::Permissions::from_mode(0o700)).unwrap();
+
+    assert_ne!(
+        hash_staging_dir(&d1).unwrap(),
+        hash_staging_dir(&d2).unwrap()
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn self_referential_symlink_cycle_hashes_without_recursing() {
+    let root = tempfile::tempdir().unwrap();
+    let staging = root.path().join("staging");
+    std::fs::create_dir_all(&staging).unwrap();
+    std::os::unix::fs::symlink(".", staging.join("self_loop")).unwrap();
+
+    let hash = hash_staging_dir(&staging).unwrap();
+    assert!(hash.starts_with("blake3:"));
+}
+
+#[test]
+fn differently_named_empty_subdirs_produce_different_hashes() {
+    let root = tempfile::tempdir().unwrap();
+    let a = root.path().join("a");
+    let b = root.path().join("b");
+    std::fs::create_dir_all(a.join("empty_a")).unwrap();
+    std::fs::create_dir_all(b.join("empty_b")).unwrap();
+
+    assert_ne!(hash_staging_dir(&a).unwrap(), hash_staging_dir(&b).unwrap());
 }
