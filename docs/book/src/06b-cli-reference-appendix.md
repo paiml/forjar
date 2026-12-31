@@ -837,9 +837,12 @@ bash script, and a rename that keeps less than half of the content. Not counted:
 an executable without a shebang, and a shell named only as an argument, as in
 `#!/bin/busybox sh`.
 
-Exit 0 is a pass, 1 a refusal, and 2 means not measured: not a repository, an
-unknown ref, a shallow clone, no merge base, multiple merge bases (criss-cross
-merge), or git cannot be run.
+Exit 0 is a pass, 1 a refusal, and 2 means not measured (printing nothing to
+stdout): not a repository, an unknown ref, a shallow clone, no merge base,
+multiple merge bases (criss-cross merge), or git cannot be run. In a partial
+clone git may fetch missing objects. With `--json`, stdout is one JSON object
+containing `verdict`, `merge_base`, `head`, `base`, `at_head`, `grown_lines`,
+and `refused`.
 
 ### forjar permission-deny
 

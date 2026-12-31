@@ -9,17 +9,25 @@ const ODD: [&str; 4] = ["a b.sh", "q\"'.sh", "t\tb.sh", "n\nl.sh"];
 #[test]
 fn odd_names_move_without_a_refusal_and_print_on_one_line() {
     let repo = Repo::new(&ODD.map(|n| (n, n)));
-    repo.git(&["mv", "-k", "a b.sh", "moved a b.sh"]);
-    for name in &ODD[1..] {
+    for name in &ODD {
         repo.git(&["mv", name, &format!("moved {name}")]);
     }
     repo.commit();
-    assert_eq!(repo.judged().0, 0);
+    let (code, out) = repo.judged();
+    assert_eq!(code, 0, "{out}");
+    assert!(
+        out.contains("5 bash lines in 4 files at the merge base, 5 in 4 at head"),
+        "{out}"
+    );
     repo.write(&[("new\nfile.sh", "")]);
     repo.commit();
     let (code, out) = repo.judged();
     assert_eq!((code, out.lines().count()), (1, 2), "{out}");
     assert!(out.contains(r#""new\nfile.sh""#), "{out}");
+    assert!(
+        out.contains("5 bash lines in 4 files at the merge base, 5 in 5 at head"),
+        "{out}"
+    );
 }
 
 #[test]
@@ -49,6 +57,7 @@ fn python_that_becomes_bash_is_a_new_bash_file() {
     assert!(out.contains("\"run\" is a new bash file"), "{out}");
 }
 
+#[cfg(unix)]
 #[test]
 fn shebang_files_and_shell_links_count_and_submodules_do_not() {
     let repo = Repo::new(&[("a.sh", "1\n")]);
