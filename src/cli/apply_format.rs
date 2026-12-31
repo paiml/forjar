@@ -237,12 +237,16 @@ mod tests {
 
     #[test]
     fn diff_only_and_output_scripts_without_format_stay_valid() {
-        let mut diff = ApplyArgs::default();
-        diff.diff_only = true;
+        let mut diff = ApplyArgs {
+            diff_only: true,
+            ..Default::default()
+        };
         settle(&mut diff).unwrap();
 
-        let mut scripts = ApplyArgs::default();
-        scripts.output_scripts = Some(PathBuf::from("/tmp/forjar-scripts"));
+        let mut scripts = ApplyArgs {
+            output_scripts: Some(PathBuf::from("/tmp/forjar-scripts")),
+            ..Default::default()
+        };
         settle(&mut scripts).unwrap();
     }
 }
