@@ -1,7 +1,9 @@
 //! Bind-mount mirror parsing and Unix directory metadata stamps for `find_walker`.
 
 use std::collections::HashSet;
-use std::path::{Path, PathBuf};
+#[cfg(unix)]
+use std::path::Path;
+use std::path::PathBuf;
 
 /// Device and inode of a folder, if it could be asked.
 #[cfg(unix)]

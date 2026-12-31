@@ -3,7 +3,7 @@
 use crate::core::error::ForjarError;
 #[cfg(unix)]
 use crate::core::find_exclude::is_excluded_secret_path;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 
@@ -111,6 +111,7 @@ pub fn walk_all(
         visited: Vec::new(),
         visited_dir_ids: HashSet::new(),
         opaque_dir_ids: HashSet::new(),
+        failed_dir_ids: HashMap::new(),
         reported_lost: HashSet::new(),
         again: false,
     };
@@ -136,6 +137,8 @@ struct Walk<'a> {
     visited_dir_ids: HashSet<(u64, u64)>,
     /// `(dev, ino)` of every directory recorded as an `OpaqueStore` (not descended).
     opaque_dir_ids: HashSet<(u64, u64)>,
+    /// `(path -> (dev, ino))` for directories whose `open_folder` failed with a non-gone error.
+    failed_dir_ids: HashMap<PathBuf, (u64, u64)>,
     /// Directories reported to `lost` for moving/changing, to avoid duplicate reports.
     reported_lost: HashSet<PathBuf>,
     /// True once what went away is looked at for the second time.
@@ -218,6 +221,7 @@ impl Walk<'_> {
     fn is_seen_dir(&self, path: &Path, id: (u64, u64)) -> bool {
         self.visited_dir_ids.contains(&id)
             || (self.opaque_dir_ids.contains(&id) && is_opaque_path(path))
+            || self.failed_dir_ids.get(path) == Some(&id)
     }
 
     /// Reads one folder. Only a `root` that cannot be read is an error.
@@ -232,7 +236,7 @@ impl Walk<'_> {
             self.missed(dir, true, id, std::io::ErrorKind::NotFound.into());
             return Ok(ControlFlow::Continue(()));
         }
-        let Some(rd) = self.open_folder(dir, id)? else {
+        let Some(rd) = self.open_folder(dir, id, before)? else {
             return Ok(ControlFlow::Continue(()));
         };
         for item in rd {
@@ -262,6 +266,7 @@ impl Walk<'_> {
         &mut self,
         dir: &Path,
         id: FolderId,
+        before: FolderStamp,
     ) -> Result<Option<std::fs::ReadDir>, ForjarError> {
         match std::fs::read_dir(dir) {
             // Asked once it is open: another folder, or a link to one, may have taken the name.
@@ -271,9 +276,22 @@ impl Walk<'_> {
             }
             other => {
                 let e = other.err().unwrap_or(std::io::ErrorKind::NotFound.into());
+                self.record_failed_dir(dir, id, before, &e);
                 self.missed(dir, true, id, e);
                 Ok(None)
             }
+        }
+    }
+
+    fn record_failed_dir(
+        &mut self,
+        dir: &Path,
+        id: FolderId,
+        before: FolderStamp,
+        e: &std::io::Error,
+    ) {
+        if let Some(pair) = id.filter(|_| !gone(e) && stamp_id(before) == id) {
+            self.failed_dir_ids.insert(dir.to_path_buf(), pair);
         }
     }
 

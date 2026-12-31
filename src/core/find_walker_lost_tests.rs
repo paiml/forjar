@@ -431,6 +431,7 @@ fn read_dir_item_error_is_reported_to_lost() {
         visited: Vec::new(),
         visited_dir_ids: HashSet::new(),
         opaque_dir_ids: HashSet::new(),
+        failed_dir_ids: HashMap::new(),
         reported_lost: HashSet::new(),
         again: false,
     };

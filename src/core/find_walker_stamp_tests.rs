@@ -337,7 +337,7 @@ fn opaque_store_renamed_to_non_opaque_during_walk_is_reported_lost() {
 
     let promoted = Cell::new(false);
     let (_found, lost) = walk(&root, &|_| false, &|p| {
-        if !promoted.get() && p == target {
+        if !promoted.get() && p == root.join("other/f") {
             tick_ctime();
             std::fs::rename(&target, root.join("promoted")).unwrap();
             promoted.set(true);
@@ -379,5 +379,69 @@ fn swapped_dir_before_pop_does_not_poison_visited_dir_ids_for_moved_original() {
     assert!(
         lost.contains(&a) && lost.contains(&b),
         "both swapped dir and destination dir must be reported lost: {lost:?}"
+    );
+}
+
+#[test]
+fn benign_write_next_to_unreadable_subdir_does_not_falsely_report_parent() {
+    if nix::unistd::Uid::effective().is_root() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("root");
+    let locked = root.join("locked");
+    std::fs::create_dir_all(&locked).unwrap();
+    std::fs::create_dir_all(root.join("other")).unwrap();
+    std::fs::write(root.join("other/f"), b"f").unwrap();
+    std::fs::set_permissions(&locked, PermissionsExt::from_mode(0o000)).unwrap();
+
+    let wrote = Cell::new(false);
+    let (_found, lost) = walk(&root, &|_| false, &|p| {
+        if !wrote.get() && p == root.join("other/f") {
+            tick_ctime();
+            std::fs::write(root.join("benign_file"), b"ok").unwrap();
+            wrote.set(true);
+        }
+    });
+    std::fs::set_permissions(&locked, PermissionsExt::from_mode(0o700)).unwrap();
+    assert!(wrote.get(), "benign write must have fired");
+    assert_eq!(lost, [locked], "parent must not be falsely reported lost");
+}
+
+#[test]
+fn replacing_unreadable_subdir_with_unvisited_dir_reports_parent_lost() {
+    if nix::unistd::Uid::effective().is_root() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("root");
+    let (locked, ext) = (root.join("locked"), dir.path().join("unvisited_dir"));
+    std::fs::create_dir_all(&locked).unwrap();
+    std::fs::create_dir_all(&ext).unwrap();
+    std::fs::write(ext.join("payload"), b"p").unwrap();
+    std::fs::set_permissions(&locked, PermissionsExt::from_mode(0o000)).unwrap();
+
+    let replaced = Cell::new(false);
+    let mut lost = Vec::new();
+    walk_all(
+        &root,
+        &|_| false,
+        &mut |_| ControlFlow::Continue(()),
+        &mut |p, _| {
+            lost.push(p.to_path_buf());
+            if p == locked && !replaced.replace(true) {
+                tick_ctime();
+                std::fs::set_permissions(&locked, PermissionsExt::from_mode(0o700)).unwrap();
+                std::fs::remove_dir(&locked).unwrap();
+                std::fs::rename(&ext, &locked).unwrap();
+            }
+        },
+    )
+    .unwrap();
+    let _ = std::fs::set_permissions(&locked, PermissionsExt::from_mode(0o700));
+    assert!(replaced.get(), "replacement must have fired");
+    assert!(
+        lost.contains(&root),
+        "replacing unreadable subdir with unvisited dir must report parent lost: {lost:?}"
     );
 }
