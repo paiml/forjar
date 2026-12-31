@@ -10,8 +10,10 @@ pub(crate) use super::undo_helpers::cmd_undo_destroy;
 
 // The undo-progress ledger lives in its own module; re-exported so the
 // `undo::*` call sites and the existing tests keep their paths.
+#[cfg(test)]
+pub(super) use super::undo_progress::read_undo_progress;
 pub(super) use super::undo_progress::{
-    init_undo_progress, mark_undo_progress_final, read_undo_progress, write_undo_progress,
+    init_undo_progress, mark_undo_progress_final, write_undo_progress,
 };
 
 /// Print generation metadata summary.
@@ -400,31 +402,6 @@ fn refuse_unsealed_target(
     )))
 }
 
-/// The generation a partial undo was heading for and the machines whose ledgers
-/// say so, announcing each as it goes. Empty when nothing here needs resuming.
-fn partial_undo_target(state_dir: &Path, machines: &[String]) -> (Option<u32>, Vec<String>) {
-    let mut target = None;
-    let mut resuming = Vec::new();
-    for machine in machines {
-        let Some(p) = read_undo_progress(state_dir, machine) else {
-            continue;
-        };
-        if !p.needs_resume() {
-            continue;
-        }
-        let pending = p.pending_count();
-        let failed = p.failed_count();
-        let done = p.completed_count();
-        println!(
-            "Resume {machine}: gen {} → {} ({done} done, {failed} failed, {pending} pending)",
-            p.generation_from, p.generation_to
-        );
-        target = Some(p.generation_to);
-        resuming.push(machine.clone());
-    }
-    (target, resuming)
-}
-
 /// FJ-2003 / GH-376: Resume a partial undo from undo-progress.yaml.
 ///
 /// This replays the generation the interrupted undo was heading for, read from
@@ -456,7 +433,9 @@ pub(crate) fn cmd_undo_resume(
         .cloned()
         .collect();
 
-    let (target, resuming) = partial_undo_target(state_dir, &machines);
+    let (target, pre_resuming) =
+        super::undo_replay::collect_partial_undo_targets(state_dir, &machines, false)
+            .map_err(ForjarError::into_message)?;
     let Some(target) = target else {
         return Err("no partial undo found — nothing to resume".to_string());
     };
@@ -468,10 +447,11 @@ pub(crate) fn cmd_undo_resume(
         return Err("undo --resume requires --yes to confirm".to_string());
     }
 
-    let target_gen_dir = state_dir.join("generations").join(target.to_string());
-    let _locks = hold_every_machine(state_dir).map_err(ForjarError::into_message)?;
-    let body = super::undo_replay::load_snapshot(&target_gen_dir)
-        .ok_or_else(|| super::undo_replay::no_snapshot_error(target, &target_gen_dir))?;
+    let (_locks, body) = super::undo_replay::lock_and_load_resume_snapshot(state_dir, target)
+        .map_err(ForjarError::into_message)?;
+    let resuming =
+        super::undo_replay::recheck_resume_target(state_dir, &machines, target, &pre_resuming)
+            .map_err(ForjarError::into_message)?;
     let (replay, _) = stage_target_config(file, target, &body)?;
 
     println!("\nRe-applying generation {target}'s recorded config to complete the undo...");

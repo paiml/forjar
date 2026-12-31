@@ -95,13 +95,16 @@ pub(super) fn restore_generation_to_state(gen_path: &Path, state_dir: &Path) -> 
         {
             continue;
         }
+        let Ok(ft) = entry.file_type() else {
+            continue;
+        };
         let src = entry.path();
         let dst = state_dir.join(&name);
-        if src.is_dir() {
+        if ft.is_dir() {
             std::fs::create_dir_all(&dst)
                 .map_err(|e| format!("cannot create {}: {e}", dst.display()))?;
             crate::cli::snapshot::copy_dir_recursive(&src, &dst, "")?;
-        } else {
+        } else if ft.is_file() {
             std::fs::copy(&src, &dst)
                 .map_err(|e| format!("cannot copy {} → {}: {e}", src.display(), dst.display()))?;
         }

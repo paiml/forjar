@@ -260,3 +260,113 @@ pub(super) fn unreplayable_error(target: u32, offenders: &[String]) -> String {
         offenders.join(", ")
     )
 }
+
+/// Load and verify the target generation's recorded config BEFORE acquiring the
+/// state locks, then re-read it under the locks so a concurrent deletion cannot
+/// race past the pre-lock check (#2517).
+pub(super) fn lock_and_load_resume_snapshot(
+    state_dir: &Path,
+    target: u32,
+) -> Result<(crate::core::state::ProcessLockGuard, String), crate::core::error::ForjarError> {
+    lock_and_load_resume_snapshot_hook(state_dir, target, || {})
+}
+
+fn load_verified_snapshot(
+    state_dir: &Path,
+    target: u32,
+) -> Result<String, crate::core::error::ForjarError> {
+    use crate::core::error::ForjarError;
+    let gen_dir = state_dir.join("generations");
+    let target_gen_dir = gen_dir.join(target.to_string());
+    let snap_file = target_gen_dir.join(APPLIED_CONFIG);
+    let real = super::snapshot::is_real_dir(&gen_dir)
+        && super::snapshot::is_real_dir(&target_gen_dir)
+        && super::snapshot::is_real_file(&snap_file);
+    if !real {
+        return Err(ForjarError::other(no_snapshot_error(
+            target,
+            &target_gen_dir,
+        )));
+    }
+    load_snapshot(&target_gen_dir)
+        .ok_or_else(|| ForjarError::other(no_snapshot_error(target, &target_gen_dir)))
+}
+
+/// Hooked variant of [`lock_and_load_resume_snapshot`] for deterministic TOCTOU tests.
+pub(super) fn lock_and_load_resume_snapshot_hook(
+    state_dir: &Path,
+    target: u32,
+    after_locks: impl FnOnce(),
+) -> Result<(crate::core::state::ProcessLockGuard, String), crate::core::error::ForjarError> {
+    use crate::core::error::ForjarError;
+    let _pre = load_verified_snapshot(state_dir, target)?;
+    let locks = crate::core::state::hold_every_machine(state_dir)?;
+    after_locks();
+    super::generation::restore::refuse_multi_stack_restore(state_dir, Some(target))
+        .map_err(ForjarError::from_untyped)?;
+    let body = load_verified_snapshot(state_dir, target)?;
+    Ok((locks, body))
+}
+
+fn check_target_agreement(
+    prev: Option<u32>,
+    next: u32,
+    machine: &str,
+) -> Result<(), crate::core::error::ForjarError> {
+    if let Some(first) = prev.filter(|&g| g != next) {
+        return Err(crate::core::error::ForjarError::other(format!(
+            "conflicting partial undo targets: generation {first} vs {machine} generation {next}"
+        )));
+    }
+    Ok(())
+}
+
+fn announce_resume(machine: &str, p: &crate::core::types::UndoProgress) {
+    let (done, failed, pending) = (p.completed_count(), p.failed_count(), p.pending_count());
+    println!(
+        "Resume {machine}: gen {} → {} ({done} done, {failed} failed, {pending} pending)",
+        p.generation_from, p.generation_to
+    );
+}
+
+/// Collect the target generation and resuming machines from partial undo ledgers.
+/// Fails loudly if any two resuming machines disagree on `generation_to` (#2517).
+pub(super) fn collect_partial_undo_targets(
+    state_dir: &Path,
+    machines: &[String],
+    quiet: bool,
+) -> Result<(Option<u32>, Vec<String>), crate::core::error::ForjarError> {
+    let mut target = None;
+    let mut resuming = Vec::new();
+    for machine in machines {
+        let Some(p) = super::undo_progress::read_undo_progress(state_dir, machine)
+            .filter(|p| p.needs_resume())
+        else {
+            continue;
+        };
+        check_target_agreement(target, p.generation_to, machine)?;
+        if !quiet {
+            announce_resume(machine, &p);
+        }
+        target = Some(p.generation_to);
+        resuming.push(machine.clone());
+    }
+    Ok((target, resuming))
+}
+
+/// Re-check the partial undo ledger silently under held locks so a concurrent
+/// resume or rollback cannot redirect `cmd_undo_resume` (#2517).
+pub(super) fn recheck_resume_target(
+    state_dir: &Path,
+    machines: &[String],
+    expected: u32,
+    expected_resuming: &[String],
+) -> Result<Vec<String>, crate::core::error::ForjarError> {
+    let (now_target, resuming) = collect_partial_undo_targets(state_dir, machines, true)?;
+    if now_target != Some(expected) || resuming != expected_resuming {
+        return Err(crate::core::error::ForjarError::other(format!(
+            "partial undo target changed under locks (expected generation {expected})"
+        )));
+    }
+    Ok(resuming)
+}
