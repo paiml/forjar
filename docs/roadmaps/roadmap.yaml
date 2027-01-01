@@ -10161,3 +10161,23 @@ roadmap:
   labels:
   - kind:feature
   notes: null
+- id: PMAT-2624
+  github_issue: 2624
+  item_type: task
+  title: 'release: cut v1.41.0'
+  status: inprogress
+  priority: high
+  assigned_to: null
+  created: 2027-01-01T01:03:00Z
+  updated: 2027-01-01T01:03:00Z
+  spec: null
+  acceptance_criteria:
+  - '[ ] the release pull request is merged with a REVIEW PASS for its head, and the full CI run on the merged commit is green'
+  - '[ ] v1.41.0 is tagged and published by the owner'
+  phases: []
+  subtasks: []
+  estimated_effort: null
+  labels:
+  - kind:docs
+  - release:v1.41.0
+  notes: null

@@ -7,9 +7,60 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.41.0] - 2027-01-01
+
+Minor release after v1.40.0. Adds explicit per-verb `Access` policies through
+unified `verb::dispatch` (#2608), adds the `forjar shell-growth` command to
+measure bash growth across git history (#2610–#2613), populates `$STAGING` for
+the five remaining `store-import` providers (#2618), hardens `store-import`
+hashing and cross-filesystem moves (#2614, #2616), improves `apt` drift queries
+(#2615), tightens `apply` look-only flag validation (#2617), and repairs
+state-lock, generation-restore, and `find` concurrency faults (#2619, #2620,
+#2622). Also links `AGENTS.md` to `CLAUDE.md` (#2531) and bumps
+`forjar-arbiter-web` dependencies to `aprender-present-lib`/`aprender-test-lib`
+`0.83.2` (#2623).
+
 ### Added
 
-- Each verb now states who may run it, and one check asks for it before the verb runs, whether the call came from the command line, MCP or HTTP. Over HTTP nobody is proven yet: `forjar verb serve` still answers whoever reaches its port, as before. For wrong input, the MCP error text now names the verb and says invalid params; its code on the wire is still `-32603`.
+**Every verb declares an explicit Access policy and routes through `verb::dispatch` (PMAT-2607, #2608).**
+Each verb now states who may run it, and one check asks for it before the verb
+runs, whether the call came from the command line, MCP or HTTP. Over HTTP nobody
+is proven yet: `forjar verb serve` still answers whoever reaches its port, as
+before. For wrong input, the MCP error text now names the verb and says invalid
+params; its code on the wire is still `-32603`.
+
+**`forjar shell-growth` measures bash file growth across git commits (#2610, #2611, #2612, #2613).**
+Reads git tree blobs through a single git process, classifies bash files,
+refuses symlinks, and reports net bash growth against the `shell-growth-v1`
+contract.
+
+### Fixed
+
+**`forjar store-import` supports cross-filesystem moves, hashes modes/symlinks/empty directories, and handles concurrent equal imports (#2614, #2616).**
+Cross-filesystem staging-to-store moves use zero-unsafe FD-relative traversal,
+store hashing includes file modes, empty directories, and symlinks, and
+concurrent identical imports resolve idempotently.
+
+**`forjar store-import` populates `$STAGING` for apt, nix, tofu, terraform, and apr providers (#2618).**
+Closes the empty-staging gap noted in v1.40.0 (#2543) so all five providers
+stage their fetched artefacts into `$STAGING` before store import.
+
+**apt package drift queries recognize `rc`-removed packages (#2615).**
+`dpkg -l` state `rc` (removed with residual config) is now distinguished in
+drift state queries instead of being misclassified.
+
+**`forjar apply` accepts matching look-only flags with `--format` and rejects `--diff-only`/`--output-scripts` conflicts (#2617).**
+Compatible look-only flag combinations with `--format` succeed while conflicting
+`--diff-only` and `--output-scripts` options are rejected loudly.
+
+**State lock removal and generation restore re-check sources under locks and preserve generations (#2619, #2622).**
+Follow-up lock-removal safeguards (#2494, #2495) and locked re-checks on restore
+sources prevent stale-source overwrites and preserve existing generations during
+snapshot/undo replay.
+
+**`forjar find` repairs concurrent-walk, staging, and safety faults in `find_store` and `find_walker` (#2620).**
+Hardens directory-stamp tracking and staging isolation when trees change
+concurrently during `find` walks.
 
 ## [1.40.0] - 2026-12-30
 
