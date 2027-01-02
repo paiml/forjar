@@ -132,16 +132,48 @@ jobs:
         run: bash scripts/raid-reap/test-reap.sh
       # The board's page crate (#2376) is its own workspace with its own
       # Cargo.lock, so no `--workspace` command above or elsewhere reaches it.
-      # These steps check it natively; its wasm32 build is not run here.
+      # On pull requests that do not touch crates/forjar-arbiter* or the root
+      # toolchain/lockfile, skip these 4 steps (~510s saved per PR; always runs
+      # on main/tags/workflow_dispatch and fails closed to running on API error).
+      - name: Detect page crate scope
+        id: page-scope
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [ "${EVENT_NAME}" != "pull_request" ] || [ -z "${BASE_SHA}" ] || [ -z "${HEAD_SHA}" ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if ! cmp_json="$(gh api "repos/${REPO}/compare/${BASE_SHA}...${HEAD_SHA}")"; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ "$(jq -r '.files | length' <<<"${cmp_json}")" -ge 300 ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if jq -r '.files[].filename' <<<"${cmp_json}" | grep -E '^(crates/forjar-arbiter-web/|crates/forjar-arbiter/|rust-toolchain)' >/dev/null; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          fi
       - name: Page crate format
+        if: steps.page-scope.outputs.run == 'true'
         run: |
           # A seat's directory override can outrank rust-toolchain.toml; see lint.yml.
           rustup override unset
           cargo clippy --version
           cargo fmt --manifest-path crates/forjar-arbiter-web/Cargo.toml -- --check
       - name: Page crate clippy
+        if: steps.page-scope.outputs.run == 'true'
         run: cargo clippy --manifest-path crates/forjar-arbiter-web/Cargo.toml --locked --all-targets -- -D warnings
       - name: Page crate tests
+        if: steps.page-scope.outputs.run == 'true'
         run: cargo test --manifest-path crates/forjar-arbiter-web/Cargo.toml -p forjar-arbiter-web --locked
       # No other step runs this crate's tests: the shared jobs test the root crate's library only.
       - name: Board engine tests
@@ -149,9 +181,13 @@ jobs:
       # Audits this second lock file from its folder; no ignore flag is passed.
       # `--deny yanked` as in audit.yml.
       - name: Page crate advisories
+        if: steps.page-scope.outputs.run == 'true'
         working-directory: crates/forjar-arbiter-web
         run: |
-          cargo install --locked cargo-audit --version 0.22.1
+          export PATH="${CARGO_HOME}/bin:${PATH}"
+          if ! command -v cargo-audit >/dev/null 2>&1; then
+            cargo install --locked cargo-audit --version 0.22.1
+          fi
           cargo audit --deny yanked
 
   # Regression guard (#179): every shipped standalone example config must pass
